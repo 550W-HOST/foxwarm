@@ -549,6 +549,16 @@ public sealed partial class SessionSaveLane
         return Enum.Parse<QueuedInputChange>(result ?? nameof(QueuedInputChange.Missing));
     }
 
+    // A foreground reservation fences processor claims until this exact removal settles.
+    // Keep any admission-time wait or question transition, just like ordinary queue edits.
+    internal async Task WithdrawForegroundAsync(ForegroundInput input)
+    {
+        using var admission = entry.AdmitMutation();
+        await MutateQueueAsync((_, _, queue) =>
+            queue.RemoveAll(item => ReferenceEquals(item.ForegroundInput, input)) > 0
+                ? "withdrawn" : null).ConfigureAwait(false);
+    }
+
     // Question records share the strict wait/queue lane so ask, answer and close stay ordered.
     // Records hold model-written questions and notes, so they are masked like history.
     internal Task<string?> MutateQuestionsAsync(Func<JsonObject, string?> mutate) =>

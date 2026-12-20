@@ -3,7 +3,10 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
-internal sealed class CompletionsEventAccumulator(ResponsesStreamCallbacks? callbacks = null)
+internal sealed class CompletionsEventAccumulator(
+    ResponsesStreamCallbacks? callbacks = null,
+    Action? onRefusal = null
+)
 {
     private sealed record Tool(int StreamIndex, int ProgressIndex, int Sequence, JsonObject Call);
 
@@ -50,7 +53,10 @@ internal sealed class CompletionsEventAccumulator(ResponsesStreamCallbacks? call
                 changed = true;
             }
             if (SessionWait.Text(delta["refusal"]) is { Length: > 0 })
+            {
                 callbacks?.OnMeaningfulProgress?.Invoke();
+                onRefusal?.Invoke();
+            }
             foreach (var key in new[] { "provider_specific_fields", "extra_fields" })
                 if (delta[key] is JsonObject opaque)
                     message[key] = MergeOpaqueFields(message[key] as JsonObject, opaque);
@@ -196,10 +202,11 @@ internal static class CompletionsSseCollector
     internal static async Task<JsonObject> CollectAsync(
         Stream stream,
         CancellationToken cancellationToken,
-        ResponsesStreamCallbacks? callbacks = null
+        ResponsesStreamCallbacks? callbacks = null,
+        Action? onRefusal = null
     )
     {
-        var accumulator = new CompletionsEventAccumulator(callbacks);
+        var accumulator = new CompletionsEventAccumulator(callbacks, onRefusal);
         await OpenAISseReader
             .ReadAsync(
                 stream,

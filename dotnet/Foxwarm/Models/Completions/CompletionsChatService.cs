@@ -29,6 +29,7 @@ internal sealed class CompletionsChatService(
             options.BaseUri.ToString().TrimEnd('/') + "/chat/completions",
             UriKind.Absolute
         );
+        var refused = false;
         var completed = await OpenAIHttp
             .RequestAsync(
                 http,
@@ -39,7 +40,7 @@ internal sealed class CompletionsChatService(
                 progress,
                 "foxwarm/" + ProductVersion.Value,
                 (stream, token, callbacks) =>
-                    CompletionsSseCollector.CollectAsync(stream, token, callbacks),
+                    CompletionsSseCollector.CollectAsync(stream, token, callbacks, () => refused = true),
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -49,13 +50,15 @@ internal sealed class CompletionsChatService(
             completed.CompletedAt,
             completed.DurationMs
         );
+        var reason = SessionWait.Text(completed.Payload["choices"]?[0]?["finish_reason"]);
+        ModelStop? stop = refused || reason == "content_filter" ? ModelStop.Refusal
+            : reason == "length" ? ModelStop.MaxTokens : null;
         if (options.DisallowEmptyResponse && !OpenAIHttp.HasMeaningfulAssistant(assistant))
-            throw ModelAttemptFailure.Empty();
+            throw ModelAttemptFailure.Empty(stop);
         return new ChatResult(assistant)
         {
-            FinishReason = SessionWait.Text(
-                completed.Payload["choices"]?[0]?["finish_reason"]
-            ) switch
+            Stop = stop,
+            FinishReason = reason switch
             {
                 "tool_calls" or "function_call" => "tool_call",
                 var other => other,

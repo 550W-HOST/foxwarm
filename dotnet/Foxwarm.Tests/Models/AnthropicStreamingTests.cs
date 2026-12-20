@@ -169,6 +169,17 @@ public sealed class AnthropicStreamingTests
         Assert.Equal("length", result.FinishReason);
     }
 
+    [Fact]
+    public async Task An_explicit_refusal_is_still_a_non_retryable_provider_failure()
+    {
+        var events = new[] { Start, TextStart, Close, Stop.Replace("end_turn", "refusal"), End };
+        using var client = Client(new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(events.Select(Event)))));
+        var failure = await Assert.ThrowsAsync<ModelAttemptFailure>(() =>
+            new AnthropicMessagesService(client, Options()).ChatAsync("s", [], default));
+        Assert.Equal(Foxwarm.Sessions.ModelStop.Refusal, failure.Stop);
+        Assert.False(failure.Retryable);
+    }
+
     private static HttpClient Client(Stream stream) =>
         new(
             new Handler(

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
@@ -22,6 +23,7 @@ internal sealed class ModelAttemptFailure(
     internal bool Countable { get; } = countable;
     internal string? Status { get; } = status;
     internal string? LimitCode { get; init; }
+    internal ModelStop? Stop { get; init; }
 
     /// <summary>
     /// A provider configuration problem that repeating the same request cannot repair:
@@ -46,8 +48,8 @@ internal sealed class ModelAttemptFailure(
             PolicyRefusal = true,
         };
 
-    internal static ModelAttemptFailure Empty() =>
-        new("Selected model disallows an empty completed response.", "response-error", true, true);
+    internal static ModelAttemptFailure Empty(ModelStop? stop = null) =>
+        new("Selected model disallows an empty completed response.", "response-error", true, true) { Stop = stop };
 
     internal static ModelAttemptFailure GeneratedImageFailure(string message) =>
         new(message, "response-error", false, false);
@@ -282,4 +284,5 @@ internal sealed class ModelRequestException(
     internal ModelRetryEvent Final { get; } = final;
     internal ModelRequestScope Scope { get; } = scope;
     internal bool TerminalNoticeDelivered { get; set; }
+    internal ModelStop? Stop { get; init; }
 }

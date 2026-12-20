@@ -287,7 +287,9 @@ internal sealed class AnthropicMessagesService(
                     || !hasSearchContent && !OpenAIHttp.HasMeaningfulAssistant(assistant)
                 )
             )
-                throw ModelAttemptFailure.Empty();
+                throw ModelAttemptFailure.Empty(
+                    AnthropicCanonicalConverter.StopReason(payload) is null ? null : ModelStop.MaxTokens
+                );
             return new ChatResult(assistant, usage)
             {
                 HistoryAppend = thread?.Completion(

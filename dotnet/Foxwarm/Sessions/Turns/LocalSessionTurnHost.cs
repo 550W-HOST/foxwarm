@@ -96,6 +96,7 @@ public sealed partial class LocalSessionTurnHost
             return false;
         foreach (var item in items)
             SessionIngress.EnsureSupportedForRunner(item);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Selected);
         var appended = await entry
             .SaveLane.CommitCanonicalAppendWithResultAsync(
                 state => PrepareQueuedAppend(state, items, finalizing: false, clock),
@@ -104,6 +105,7 @@ public sealed partial class LocalSessionTurnHost
             .ConfigureAwait(false);
         NoteInitiator(appended);
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
         if (appended.Count > 0)
             entry.QueuedInputsAppended?.Invoke(appended);
         return appended.Count > 0;
@@ -695,6 +697,8 @@ public sealed partial class LocalSessionTurnHost
 
     public async Task FinalizeStoppedAsync()
     {
+        if (entry.Foreground.ScopedStop)
+            await entry.SaveLane.ClearWaitAsync().ConfigureAwait(false);
         await SafePointAsync().ConfigureAwait(false);
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var items = entry.WithState(state =>
@@ -717,6 +721,7 @@ public sealed partial class LocalSessionTurnHost
         if (entry.TurnStopped is { } stopped)
             await stopped();
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
         if (appended.Count > 0)
             entry.QueuedInputsAppended?.Invoke(appended);
     }
@@ -992,6 +997,16 @@ public sealed partial class LocalSessionTurnHost
                         "Selected queue items disappeared before publish."
                     );
                 live.Queue.RemoveAll(item => selected.Contains(item));
+                // Save the exact committed position even if the store reports a post-commit error.
+                var inputSeq = capturedNextSeq;
+                foreach (var item in selectedItems)
+                {
+                    if (item.ForegroundInput is { } input)
+                        input.Seq = inputSeq;
+                    if (item.Type != QueueItemType.CompactCommit
+                        && (item.Message is not null || item.Parts is { Count: > 0 }))
+                        inputSeq++;
+                }
                 foreach (var (index, marked) in budgetMarks)
                     live.History.Replace(index, marked);
                 live.History.AddRange(appended);

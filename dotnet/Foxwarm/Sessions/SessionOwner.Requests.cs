@@ -8,7 +8,7 @@ internal sealed partial class SessionOwner
 {
     internal string LogicalTurnId { get; private set; } = Guid.NewGuid().ToString();
 
-    internal void BeginLogicalTurn() => LogicalTurnId = Guid.NewGuid().ToString();
+    internal void BeginLogicalTurn() => LogicalTurnId = Entry.Foreground.TurnId ?? Guid.NewGuid().ToString();
 
     private readonly object draftGate = new();
     private JsonObject? draft;

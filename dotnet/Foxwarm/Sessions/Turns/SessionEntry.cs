@@ -169,6 +169,7 @@ public sealed class SessionEntry
 
     public SessionState State { get; }
     public SessionSaveLane SaveLane { get; }
+    internal SessionForeground Foreground { get; }
     public int BestEffortFailureCount => Volatile.Read(ref bestEffortFailures);
     public int ProcessorClaimCount => Volatile.Read(ref processorClaimCount);
     public int PostCommitNotificationFailureCount =>
@@ -191,6 +192,7 @@ public sealed class SessionEntry
     )
     {
         State = state;
+        Foreground = new(this);
         SaveLane = new SessionSaveLane(this, store, migrateGoal);
     }
 
@@ -250,11 +252,12 @@ public sealed class SessionEntry
         return TryClaimAdmittedProcessor();
     }
 
-    internal bool TryClaimAdmittedProcessor(bool finishCompact = false)
+    internal bool TryClaimAdmittedProcessor(bool finishCompact = false, bool ordinary = false)
     {
         lock (stateGate)
         {
-            if (historyMutation != 0 || Interlocked.CompareExchange(ref processorClaim, 1, 0) != 0)
+            if (historyMutation != 0 || !Foreground.CanClaim(ordinary)
+                || Interlocked.CompareExchange(ref processorClaim, 1, 0) != 0)
                 return false;
             // Publish the claim before checking the pause. A concurrent drain then
             // sees this processor or we leave the input for recovery. Stop still
@@ -265,6 +268,7 @@ public sealed class SessionEntry
                 return false;
             }
             Interlocked.Increment(ref processorClaimCount);
+            Foreground.Claimed();
             return true;
         }
     }
@@ -432,6 +436,7 @@ public sealed class SessionEntry
             if (idle)
                 return null;
             State.Stopping = true;
+            Foreground.Stopping();
             if (runQueued)
                 State.Meta["runQueuedAfterStop"] = true;
             else

@@ -167,7 +167,7 @@ internal static class AnthropicCanonicalConverter
                 "response-error",
                 false,
                 false
-            );
+            ) { Stop = ModelStop.Refusal };
         }
         return reason is "max_tokens" or "model_context_window_exceeded" ? reason : null;
     }

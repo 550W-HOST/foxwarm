@@ -66,6 +66,8 @@ public sealed record QueueItem(
     // Runtime-only: the model request in flight when no-wake input arrived at a busy Session.
     internal object? AdmittedDuringRequest { get; init; }
 
+    internal ForegroundInput? ForegroundInput { get; init; }
+
     // An in-flight submission already owns this item; changing delivery cannot recall it.
     internal bool SentToModel { get; set; }
 

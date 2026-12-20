@@ -233,13 +233,12 @@ public sealed class SessionRegistry
             ? entry
             : throw new KeyNotFoundException($"Session '{sessionId}' not found.");
 
-    internal void Trigger(string sessionId)
-    {
-        if (TriggerOverride is not null)
-            _ = TriggerOverride(sessionId);
-        else
-            _ = ObserveTriggeredProcessorAsync(sessionId, Runner.ProcessQueueAsync(sessionId));
-    }
+    internal void Trigger(string sessionId) => _ = TriggerAsync(sessionId);
+
+    internal Task TriggerAsync(string sessionId) =>
+        TriggerOverride is not null
+            ? TriggerOverride(sessionId)
+            : ObserveTriggeredProcessorAsync(sessionId, Runner.ProcessQueueAsync(sessionId));
 
     public Task TriggerProcessingAsync(string sessionId) => Runner.ProcessQueueAsync(sessionId);
 

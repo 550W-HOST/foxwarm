@@ -266,6 +266,7 @@ internal sealed partial class SessionOwner
 
     private void Publish(SessionRuntimeEvent value, JsonObject? catalogRow)
     {
+        Entry.Foreground.Update(value);
         ChangedProjection?.Invoke(value, catalogRow);
         Changed?.Invoke(value);
         PublishToSubscribers(value);

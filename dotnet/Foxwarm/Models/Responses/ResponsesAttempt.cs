@@ -273,6 +273,11 @@ internal sealed class ResponsesAttempt : IDisposable
         )
         {
             CommittedSegments = committed.ToArray(),
+            Stop = output.OfType<JsonObject>().Any(item =>
+                SessionWait.Text(item["type"]) == "message"
+                && item["content"] is JsonArray content
+                && content.OfType<JsonObject>().Any(part => SessionWait.Text(part["type"]) == "refusal")
+            ) ? ModelStop.Refusal : null,
             FinishReason =
                 output.Any(item =>
                     SessionWait.Text((item as JsonObject)?["type"]) == "function_call"

@@ -130,7 +130,7 @@ public sealed class SessionTurnRunner
                     if (retry)
                         throw new SessionTurnShutdownException();
                 }
-                else if (entry.TryClaimAdmittedProcessor(finishCompact))
+                else if (entry.TryClaimAdmittedProcessor(finishCompact, ordinary: !retry))
                 {
                     settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     processors.Add(entry, settled);
@@ -204,6 +204,7 @@ public sealed class SessionTurnRunner
     )
     {
         var turnScope = entry.EnterTurnScope();
+        var foreground = entry.Foreground;
         IDisposable? turnSlot = null;
         var claimed = false;
         var ranTurn = false;
@@ -286,6 +287,7 @@ public sealed class SessionTurnRunner
                 IReadOnlyList<QueueItem>? batch = null;
                 if (retryPending)
                 {
+                    foreground.EndPrevious();
                     retryPending = false;
                     await entry.SaveLane.ClearWaitAsync().ConfigureAwait(false);
                     if (registry.OnTurnStarting is not null)
@@ -308,6 +310,7 @@ public sealed class SessionTurnRunner
                         )
                     )
                         break;
+                    foreground.EndPrevious();
                     if (registry.OnTurnStarting is not null)
                         await registry.OnTurnStarting(entry).ConfigureAwait(false);
                     await entry.SaveLane.SaveBestEffortAsync().ConfigureAwait(false);
@@ -319,6 +322,7 @@ public sealed class SessionTurnRunner
                     turnSelected = true;
                 }
                 var turnId = Guid.NewGuid().ToString();
+                foreground.Start(turnId);
                 using var span = registry.Traces?.StartRun(sessionId, turnId);
                 try
                 {
@@ -328,6 +332,7 @@ public sealed class SessionTurnRunner
                     )
                     {
                         turnSelected = false;
+                        foreground.Seal(ForegroundEnding.NotStarted);
                         FoxwarmTraces.End(span, "cancelled");
                         continue;
                     }
@@ -347,6 +352,15 @@ public sealed class SessionTurnRunner
                     completed = false;
                     var result = await host.ChatAsync(turnId, providerShutdown.Token)
                         .ConfigureAwait(false);
+                    foreground.Seal(result switch
+                    {
+                        { Suspended: true } => ForegroundEnding.Suspended,
+                        { Terminal: true } => ForegroundEnding.Completed,
+                        { Stop: ModelStop.Refusal } => ForegroundEnding.Refusal,
+                        { Stop: ModelStop.MaxTokens } or { FinishReason: "length" }
+                            or { TruncatedStopReason: not null } => ForegroundEnding.MaxTokens,
+                        _ => ForegroundEnding.Completed,
+                    });
                     completed = !result.Suspended;
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)
@@ -404,6 +418,7 @@ public sealed class SessionTurnRunner
                 }
                 catch (Foxwarm.Tools.ToolAuthorizationUnavailableException error)
                 {
+                    foreground.Seal(ForegroundEnding.Failed);
                     FoxwarmTraces.End(span, "failed", error.GetType().Name);
                     failed = true; // This terminal outcome must not immediately consume/retrigger queued work.
                     entry.RecordBackgroundProcessorFailure(error);
@@ -444,6 +459,15 @@ public sealed class SessionTurnRunner
                                 Scope: Foxwarm.Models.ModelRequestScope.Canonical,
                                 Final.Final: true,
                             };
+                    foreground.Seal(error switch
+                    {
+                        ToolLoopLimitException => ForegroundEnding.MaxTurnRequests,
+                        Foxwarm.Models.ModelRequestException { Stop: ModelStop.MaxTokens } when llmFailed =>
+                            ForegroundEnding.MaxTokens,
+                        Foxwarm.Models.ModelRequestException { Stop: ModelStop.Refusal } when llmFailed =>
+                            ForegroundEnding.Refusal,
+                        _ => ForegroundEnding.Failed,
+                    }, llmFailed);
                     entry.RecordBackgroundProcessorFailure(error);
                     // Retry-notice persistence is best-effort; an unrepresented model failure uses temporary presentation.
                     if (registry.OnTurnFailure is not null)
@@ -527,9 +551,10 @@ public sealed class SessionTurnRunner
                             .ConfigureAwait(false);
                 }
             }
-            catch
+            catch (Exception error)
             {
                 failed = true;
+                escapingError = error;
                 throw;
             }
             finally
@@ -540,6 +565,12 @@ public sealed class SessionTurnRunner
                 {
                     processors.Remove(entry);
                     entry.ReleaseProcessor();
+                    // A follow-up submitted on observing the end can reserve immediately. The
+                    // next processor still cannot publish a start ahead of this local marker.
+                    foreground.End(
+                        interrupted || closing ? ForegroundEnding.Shutdown : ForegroundEnding.NotStarted,
+                        escapingError is not null
+                    );
                 }
                 // The busy-turn slot goes after the claim, so its waiters find this Session idle.
                 if (turnSlot is not null)
@@ -607,6 +638,7 @@ public sealed class SessionTurnRunner
             // Run queued runs everything queued, including held when-idle input.
             await entry.SaveLane.ReleaseHeldAsync().ConfigureAwait(false);
             await entry.SaveLane.SaveBestEffortAsync().ConfigureAwait(false);
+            entry.Foreground.End(ForegroundEnding.Cancelled);
         }
         return resume;
     }

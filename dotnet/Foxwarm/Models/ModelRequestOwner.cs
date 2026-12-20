@@ -965,6 +965,16 @@ internal sealed class ModelRequestOwner(
                     failure = error switch
                     {
                         ModelAttemptFailure known => known,
+                        OpenAiResponsesTerminalException { TerminalKind: "response.incomplete" } incomplete =>
+                            new ModelAttemptFailure(error.Message, "request-error", true, true)
+                            {
+                                Stop = SessionWait.Text((incomplete.Details?["incomplete_details"] as JsonObject)?["reason"]) switch
+                                {
+                                    "max_output_tokens" => ModelStop.MaxTokens,
+                                    "content_filter" => ModelStop.Refusal,
+                                    _ => null,
+                                },
+                            },
                         ResponsesHttpException response => ModelAttemptFailure.Http(
                             (int)response.StatusCode!,
                             response.ClassificationBody
@@ -1164,6 +1174,7 @@ internal sealed class ModelRequestOwner(
                     )
                     {
                         TerminalNoticeDelivered = delivered,
+                        Stop = failure.Stop,
                     };
                 try
                 {
