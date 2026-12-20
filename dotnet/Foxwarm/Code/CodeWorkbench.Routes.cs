@@ -8,9 +8,7 @@ namespace Foxwarm.Code;
 
 internal sealed partial class CodeWorkbench
 {
-    // The installers refuse a directory with `.git`; the same marker identifies a source checkout,
-    // the only installation where the npm preparation commands work.
-    private bool SourceCheckout => Path.Exists(Path.Combine(applicationRoot, ".git"));
+    private bool SourceCheckout => HostPaths.IsSourceCheckout(applicationRoot);
 
     private string SourceOptionsHtml()
     {

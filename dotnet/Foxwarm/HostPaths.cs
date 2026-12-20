@@ -17,6 +17,10 @@ internal sealed record HostPaths(
 {
     internal string ModelsPath => Path.Combine(DataRoot, "state", "models.yaml");
 
+    // The installers reject this marker, a directory in a checkout or a file in a linked worktree.
+    internal static bool IsSourceCheckout(string applicationRoot) =>
+        Path.Exists(Path.Combine(applicationRoot, ".git"));
+
     internal static HostPaths Capture(
         string? applicationRoot = null,
         string? resourceRoot = null,
@@ -50,7 +54,8 @@ internal sealed record HostPaths(
             data,
             Path.Combine(data, "state", "config.yaml"),
             Path.Combine(data, "agents"),
-            Path.Combine(app, "skills"),
+            // Source edits take effect without a rebuild. Packages use the running release's copy.
+            Path.Combine(IsSourceCheckout(app) ? app : resources, "skills"),
             Path.Combine(data, "state", "mcp.json")
         );
     }
