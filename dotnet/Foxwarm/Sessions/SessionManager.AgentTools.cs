@@ -495,6 +495,8 @@ internal sealed partial class SessionManager
                         childOutput,
                         delivered && after == "wait" ? child.Id : null
                     );
+                    // The created ID as a native field, so a script needn't parse the receipt text.
+                    childResult["sessionId"] = child.Id;
                     childResult["sentNotifications"] = sentNotifications;
                     return (
                         childResult,
