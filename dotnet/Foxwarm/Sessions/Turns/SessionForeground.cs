@@ -183,7 +183,7 @@ internal sealed class SessionForeground(SessionEntry entry)
                     : registry.Runner.Closing ? ForegroundEnding.Shutdown
                     : refusal
             );
-            if (reserved && !submission.Accepted)
+            if (reserved)
                 TriggerRemaining(registry);
             return;
         }
@@ -284,8 +284,7 @@ internal sealed class SessionForeground(SessionEntry entry)
         }
         entry.WithState(_ => ticket = null);
         Finish(submission, null, result);
-        if (result == ForegroundEnding.Cancelled)
-            TriggerRemaining(submission.Registry);
+        TriggerRemaining(submission.Registry);
     }
 
     private void TriggerRemaining(SessionRegistry registry)

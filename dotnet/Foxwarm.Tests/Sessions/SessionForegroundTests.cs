@@ -101,6 +101,42 @@ public sealed partial class SessionForegroundTests
         Assert.Equal("already queued", Assert.Single(run.Entry.Snapshot().Queue).ClientMessageId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_ticket_releases_the_remaining_runnable_input(bool withdraw)
+    {
+        var run = new Run();
+        var queued = Signal();
+        var resume = Signal();
+        run.Registry.TriggerOverride = async id =>
+        {
+            if (withdraw && queued.TrySetResult())
+            {
+                await resume.Task;
+                return;
+            }
+            run.Store.ClearFailure(id, SaveKind.Strict);
+            await run.Registry.Runner.ProcessQueueAsync(id);
+        };
+        if (!withdraw)
+            run.Store.Fail("s", new AuthorityCommittedException("projection", new IOException()), SaveKind.Strict);
+        var ticket = Submit(run.Registry);
+        if (withdraw)
+        {
+            await queued.Task.WaitAsync(Deadline);
+            run.Store.Fail("s", new IOException("withdrawal"), SaveKind.Strict);
+            ticket.Cancel();
+        }
+        var end = await run.End(ticket);
+        resume.SetResult();
+        Assert.True(end.Accepted);
+        Assert.Equal(ForegroundEnding.Failed, end.Ending);
+        await run.Released.Task.WaitAsync(Deadline);
+        Assert.Single(run.Chat.Calls);
+        Assert.Empty(run.Entry.Snapshot().Queue);
+    }
+
     [Fact]
     public async Task Cancellation_during_strict_save_withdraws_only_its_own_input_and_keeps_the_wake()
     {
