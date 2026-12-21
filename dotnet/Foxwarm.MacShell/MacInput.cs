@@ -140,17 +140,24 @@ internal sealed class MacInput
                 return null;
             var bytes = CFDataGetBytePtr(layout);
             var keyboard = LMGetKbdType();
+            Key? keypad = null;
             // UCKeyTranslate uses the high byte of the Carbon modifier word: shift=2, option=8.
             foreach (uint state in new uint[] { 0, 2, 8, 10 })
                 for (ushort code = 0; code < 128; code++)
                 {
                     uint dead = 0;
-                    if (UCKeyTranslate(bytes, code, 0, state, keyboard, 0, ref dead, 1, out var length, out var unit) == 0
-                        && dead == 0 && length == 1 && unit == character)
-                        return new Key(code, ((state & 2) != 0 ? CGEventFlags.Shift : 0)
-                            | ((state & 8) != 0 ? CGEventFlags.Alternate : 0));
+                    if (UCKeyTranslate(bytes, code, 0, state, keyboard, 0, ref dead, 1, out var length, out var unit) != 0
+                        || dead != 0 || length != 1 || unit != character)
+                        continue;
+                    var key = new Key(code, ((state & 2) != 0 ? CGEventFlags.Shift : 0)
+                        | ((state & 8) != 0 ? CGEventFlags.Alternate : 0));
+                    // Prefer main-keyboard shortcuts (e.g. Shift+8 for * on US) to keypad equivalents.
+                    if (code is >= 0x41 and <= 0x5C or 0x5F)
+                        keypad ??= key;
+                    else
+                        return key;
                 }
-            return null;
+            return keypad;
         }
         finally
         {

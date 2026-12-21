@@ -29,6 +29,7 @@ internal sealed class MacAnnotations : NSView
             BackgroundColor = NSColor.Clear,
             HasShadow = false,
             HidesOnDeactivate = false,
+            CanHide = false,
             IgnoresMouseEvents = true,
             Level = NSWindowLevel.PopUpMenu,
             CollectionBehavior = NSWindowCollectionBehavior.CanJoinAllSpaces | NSWindowCollectionBehavior.FullScreenAuxiliary

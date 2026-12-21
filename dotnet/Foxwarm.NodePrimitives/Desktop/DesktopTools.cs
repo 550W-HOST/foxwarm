@@ -434,6 +434,9 @@ internal sealed class DesktopTools : INodeHostTools
             _ => "ready",
         };
 
+    private const string RegrantPermission =
+        " If System Settings already shows a required permission as on, remove the app from that list, add it again, and restart the app.";
+
     internal static string Message(DesktopUnavailable state) =>
         state switch
         {
@@ -446,11 +449,11 @@ internal sealed class DesktopTools : INodeHostTools
             DesktopUnavailable.SecureDesktop =>
                 "This computer is showing a secure screen, such as an administrator prompt or the sign-in screen. Only the person at the computer can answer it.",
             DesktopUnavailable.ScreenRecordingRequired =>
-                "Allow this app to record the screen in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen the app.",
+                "Allow this app to record the screen in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen the app." + RegrantPermission,
             DesktopUnavailable.AccessibilityRequired =>
-                "Allow this app in System Settings › Privacy & Security › Accessibility to send input. Screenshots and marks still work.",
+                "Allow this app in System Settings › Privacy & Security › Accessibility to send input. Screenshots and marks still work." + RegrantPermission,
             DesktopUnavailable.ScreenRecordingAndAccessibilityRequired =>
-                "Allow this app in System Settings › Privacy & Security under both Screen & System Audio Recording and Accessibility, then reopen the app.",
+                "Allow this app in System Settings › Privacy & Security under both Screen & System Audio Recording and Accessibility, then reopen the app." + RegrantPermission,
             _ => "",
         };
 
