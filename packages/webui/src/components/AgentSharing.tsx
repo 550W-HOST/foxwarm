@@ -70,7 +70,7 @@ function SharingDialog({ id, close }: { id: string; close: () => void }) {
         <label className="block text-fw-control font-medium" htmlFor="agent-recipient">{t('members.work')}</label>
         <p className="my-1 text-fw-small text-fw-text-muted">{t('members.workHint')}</p>
         {/* Each check or removal applies at once, as one grant or revocation. */}
-        <MultiSelect id="agent-recipient" data-work-access aria-label={t('members.work')} placeholder={t('members.addPerson')} disabled={busy}
+        <MultiSelect id="agent-recipient" data-work-access aria-label={t('members.work')} placeholder={t('members.addPerson')} busy={busy}
           value={work.map(row => row.account.id)}
           options={members.map(row => ({ value: row.account.id, label: memberName(row.account), detail: row.account.identities?.[0]?.value }))}
           lockedNote={account => work.find(row => row.account.id === account)?.personalAgent === id ? t('members.personalAssistant') : undefined}

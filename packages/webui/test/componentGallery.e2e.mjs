@@ -182,8 +182,12 @@ test('MultiSelect: rows check and uncheck with the list open, from the pointer a
   assert.deepEqual(await chips(), ['research', 'main', 'release', 'infra'])
   await page.click('[data-multi-select-search]', { clickCount: 3 })
   await page.keyboard.press('Backspace')
+  // Home skips the locked row; Down and Up move between rows that can change.
   await page.keyboard.press('Home')
   await page.keyboard.press('ArrowDown')
+  assert.equal(await page.$eval('[data-multi-select-option][data-active="true"]', row => row.dataset.multiSelectOption), 'sandbox')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
   assert.equal(await page.$eval('[data-multi-select-option][data-active="true"]', row => row.dataset.multiSelectOption), 'research')
   await page.keyboard.press('Enter')
   assert.deepEqual(await chips(), ['main', 'release', 'infra'])
@@ -202,6 +206,74 @@ test('MultiSelect: rows check and uncheck with the list open, from the pointer a
   assert.equal(await page.$eval('[data-multi-select-search]', input => input.value), 'doc')
   await page.keyboard.press('Tab')
   await page.waitForSelector('[data-multi-select-panel]', { hidden: true })
+  // Tab moves on from the field to the next control, not to the start of the page.
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[data-gallery-select="multi-saving"]')), true)
+})
+
+test('MultiSelect in a form dialog: a chip removal, Escape and Tab stay with the field', async () => {
+  await open({ section: 'dialogs' })
+  await page.click('[data-gallery-open="form"]')
+  const dialog = await page.waitForSelector('[data-gallery-dialog="form"][open]', { visible: true })
+  const field = '[data-gallery-select="dialog-multi"]'
+  const dialogChips = () => page.$$eval(`${field} [data-multi-select-chip]`, items => items.map(item => item.dataset.multiSelectChip))
+  const activeRow = () => page.evaluate(() => {
+    const id = document.querySelector('[data-multi-select-search]')?.getAttribute('aria-activedescendant')
+    const row = id && document.getElementById(id)
+    return row ? { value: row.dataset.multiSelectOption, disabled: row.getAttribute('aria-disabled') === 'true' } : null
+  })
+  await page.focus('#gallery-work')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-multi-select-panel]', { visible: true })
+  // The locked assistant row comes first; the keyboard starts on, and returns to, the first row it can change.
+  assert.deepEqual(await activeRow(), { value: 'research', disabled: false })
+  await page.keyboard.press('End')
+  await page.keyboard.press('Home')
+  assert.deepEqual(await activeRow(), { value: 'research', disabled: false })
+  await page.click(`${field} [data-multi-select-remove="support"]`)
+  assert.deepEqual(await dialogChips(), ['main', 'research'])
+  assert.ok(await page.$('[data-multi-select-panel]'), 'the list stays open after a chip removal')
+  assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-multi-select-search')), true)
+  // Escape closes the list only; the form and its draft stay.
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-multi-select-panel]', { hidden: true })
+  assert.equal(await dialog.evaluate(element => element.open), true)
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'gallery-work')
+  // Tab and Shift+Tab from the list move to the fields after and before it.
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-multi-select-panel]', { visible: true })
+  await page.keyboard.press('Tab')
+  await page.waitForSelector('[data-multi-select-panel]', { hidden: true })
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'gallery-handle')
+  await page.focus('#gallery-work')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-multi-select-panel]', { visible: true })
+  await page.keyboard.down('Shift')
+  await page.keyboard.press('Tab')
+  await page.keyboard.up('Shift')
+  await page.waitForSelector('[data-multi-select-panel]', { hidden: true })
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-multi-select-remove')), 'research')
+  assert.equal(await dialog.evaluate(element => element.open), true)
+})
+
+test('MultiSelect that saves each change keeps its list open and waits for each save', async () => {
+  await open({ section: 'select' })
+  const field = '[data-gallery-select="multi-saving"]'
+  const savingChips = () => page.$$eval(`${field} [data-multi-select-chip]`, items => items.map(item => item.dataset.multiSelectChip))
+  await page.click(`${field} [data-multi-select-trigger]`)
+  await page.waitForSelector('[data-multi-select-panel]', { visible: true })
+  await page.click('[data-multi-select-option="sandbox"]')
+  await page.waitForSelector('[data-multi-select-list][aria-busy="true"]')
+  // A change while one is saving waits; the list stays open throughout.
+  await page.click('[data-multi-select-option="infra"]')
+  await page.waitForSelector('[data-multi-select-list]:not([aria-busy])')
+  assert.deepEqual(await savingChips(), ['research', 'sandbox'])
+  assert.ok(await page.$('[data-multi-select-panel]'), 'the list stays open after a save')
+  assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-multi-select-search')), true)
+  await page.click('[data-multi-select-option="infra"]')
+  await page.waitForSelector('[data-multi-select-list]:not([aria-busy])')
+  await page.waitForFunction(selector => document.querySelectorAll(`${selector} [data-multi-select-chip]`).length === 3, {}, field)
+  assert.deepEqual(await savingChips(), ['research', 'sandbox', 'infra'])
+  assert.ok(await page.$('[data-multi-select-panel]'))
 })
 
 test('MultiSelect on a phone: a full-screen sheet with Done, and touch-sized chips', async () => {
@@ -218,4 +290,34 @@ test('MultiSelect on a phone: a full-screen sheet with Done, and touch-sized chi
   await page.tap('[data-multi-select-done]')
   await page.waitForSelector('[data-multi-select-sheet]', { hidden: true })
   assert.deepEqual(await chips(), ['research', 'support', 'main', 'release'])
+})
+
+test('MultiSelect sheet in a form dialog: the close request and a navigation close only the sheet', async () => {
+  await open({ section: 'dialogs', viewport: PHONE })
+  await page.tap('[data-gallery-open="form"]')
+  const dialog = await page.waitForSelector('[data-gallery-dialog="form"][open]', { visible: true })
+  const field = '[data-gallery-select="dialog-multi"]'
+  await page.tap('#gallery-work')
+  const sheet = await page.waitForSelector('[data-multi-select-sheet]', { visible: true })
+  // The trigger names the sheet it opened; the focused list names its highlighted row.
+  assert.equal(await page.$eval('#gallery-work', (trigger, id) => trigger.getAttribute('aria-controls') === id, await sheet.evaluate(element => element.id)), true)
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await page.evaluate(() => {
+    const list = document.activeElement
+    const row = list?.getAttribute('aria-activedescendant') && document.getElementById(list.getAttribute('aria-activedescendant'))
+    return list?.hasAttribute('data-multi-select-list') && row?.getAttribute('data-active') === 'true'
+  }), true)
+  await page.tap('[data-multi-select-sheet] [data-multi-select-option="sandbox"]')
+  // The platform's close request (Back, a swipe, Escape) arrives as the dialog's cancel.
+  await page.focus('[data-multi-select-done]')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-multi-select-sheet]', { hidden: true })
+  assert.equal(await dialog.evaluate(element => element.open), true)
+  assert.ok((await page.$$eval(`${field} [data-multi-select-chip]`, items => items.map(item => item.dataset.multiSelectChip))).includes('sandbox'))
+  // A navigation (Back, or leaving a retained page) closes the sheet and leaves no modal behind it.
+  await page.tap('#gallery-work')
+  await page.waitForSelector('[data-multi-select-sheet]', { visible: true })
+  await page.evaluate(() => { location.hash = '#elsewhere' })
+  await page.waitForSelector('[data-multi-select-sheet]', { hidden: true })
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('dialog')].filter(element => element.matches(':modal')).every(element => element.hasAttribute('data-gallery-dialog'))), true)
 })

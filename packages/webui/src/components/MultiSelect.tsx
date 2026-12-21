@@ -29,6 +29,8 @@ export type MultiSelectProps = DataAttributes & {
   /** Supply more matches from a bounded catalog as the search changes. */
   onSearchChange?: (query: string) => void
   disabled?: boolean
+  /** A change is being saved: the list stays open, but checks and removals wait until it ends. */
+  busy?: boolean
   /** A chip's text when the value isn't among `options` (or needs other wording). */
   chipLabel?: (value: string) => { label: string; detail?: string }
   /** A value that can't be removed here: its chip shows this note instead of a remove button. */
@@ -60,6 +62,7 @@ export default function MultiSelect({
   searchPlaceholder,
   onSearchChange,
   disabled = false,
+  busy = false,
   chipLabel,
   lockedNote,
   emptyLabel,
@@ -70,6 +73,7 @@ export default function MultiSelect({
   const sheet = usePrimaryPointerCoarse()
   const baseId = useId()
   const listId = `${baseId}-list`
+  const sheetId = `${baseId}-sheet`
   const optionId = (index: number) => `${baseId}-option-${index}`
   const fieldRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -86,9 +90,13 @@ export default function MultiSelect({
   const chosen = useMemo(() => new Set(value), [value])
   const filter = useMemo(() => createSelectFilter(options), [options])
   const shown = useMemo(() => open ? filter(query) : options, [filter, open, query, options])
-  const keptIndex = activeValue === null ? -1 : shown.findIndex(option => option.value === activeValue)
-  const active = !open ? -1 : keptIndex >= 0 && !shown[keptIndex].disabled ? keptIndex : firstEnabledIndex(shown)
-  const setActive = (index: number) => setActiveValue(index >= 0 ? shown[index]?.value ?? null : null)
+  // A chosen value that can't be removed here is as unavailable as a disabled option, for the
+  // pointer, the keyboard and assistive technology alike.
+  const isLocked = (item: string) => chosen.has(item) && !!lockedNote?.(item)
+  const navigable = shown.map(option => option.disabled || !isLocked(option.value) ? option : { ...option, disabled: true })
+  const keptIndex = activeValue === null ? -1 : navigable.findIndex(option => option.value === activeValue)
+  const active = !open ? -1 : keptIndex >= 0 && !navigable[keptIndex].disabled ? keptIndex : firstEnabledIndex(navigable)
+  const setActive = (index: number) => setActiveValue(index >= 0 ? navigable[index]?.value ?? null : null)
   const dataAttributes = Object.fromEntries(Object.entries(rest).filter(([key]) => key.startsWith('data-')))
 
   const close = useCallback((restoreFocus = false) => {
@@ -108,14 +116,17 @@ export default function MultiSelect({
   useEffect(() => { if (disabled && open) close() }, [close, disabled, open])
 
   const toggle = (next: string) => {
+    if (busy) return
     if (chosen.has(next)) {
       if (lockedNote?.(next)) return
       onChange(value.filter(item => item !== next))
     } else onChange([...value, next])
   }
 
+  // Both forms close on history navigation and when their owner is hidden (a retained Management
+  // page); the phone sheet stays open while an on-screen keyboard resizes the viewport.
+  useMenuDismissal({ open, menuRef: sheet ? sheetRef : panelRef, insideRefs: [fieldRef], onDismiss: close, escape: false, resize: !sheet })
   // Desktop: an anchored panel under (or above) the whole field, as wide as the field.
-  useMenuDismissal({ open: open && !sheet, menuRef: panelRef, insideRefs: [fieldRef], onDismiss: close, escape: false })
   const anchor = useAnchorBox(fieldRef.current, open && !sheet)
   useLayoutEffect(() => {
     const panel = panelRef.current
@@ -174,18 +185,19 @@ export default function MultiSelect({
       return
     }
     if (!LIST_KEYS.has(event.key) || (sheet && event.key === 'Tab')) return
-    if (event.key === 'Tab') { close(); return }
+    // Tab moves on from the field, as from a closed Select: focus returns to the trigger first.
+    if (event.key === 'Tab') { close(true); return }
     event.preventDefault()
     event.stopPropagation()
     if (event.key === 'Escape') { close(true); return }
     if (event.key === 'Enter') {
-      const option = shown[active]
+      const option = navigable[active]
       if (option && !option.disabled) toggle(option.value)
       return
     }
-    const next = event.key === 'Home' ? firstEnabledIndex(shown)
-      : event.key === 'End' ? lastEnabledIndex(shown)
-      : stepEnabledIndex(shown, active, event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : event.key === 'PageDown' ? SELECT_PAGE_STEP : -SELECT_PAGE_STEP)
+    const next = event.key === 'Home' ? firstEnabledIndex(navigable)
+      : event.key === 'End' ? lastEnabledIndex(navigable)
+      : stepEnabledIndex(navigable, active, event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : event.key === 'PageDown' ? SELECT_PAGE_STEP : -SELECT_PAGE_STEP)
     setActive(next)
   }
 
@@ -210,8 +222,15 @@ export default function MultiSelect({
         <span className="min-w-0 truncate">{label}</span>
         {detail ? <span className="min-w-0 max-w-[10rem] shrink truncate text-fw-small text-fw-text-muted">{detail}</span> : null}
         {locked ? <span className="shrink-0 text-fw-small text-fw-text-muted">{locked}</span> : (
-          <button type="button" data-multi-select-remove={item} aria-label={t('common.removeItem', { name: label })} title={t('common.removeItem', { name: label })} disabled={disabled}
-            onClick={event => { event.stopPropagation(); toggle(item) }}
+          <button type="button" data-multi-select-remove={item} aria-label={t('common.removeItem', { name: label })} title={t('common.removeItem', { name: label })} disabled={disabled || busy}
+            // With the list open the search keeps the focus, so Escape still closes only the list.
+            onMouseDown={event => { if (open) event.preventDefault() }}
+            onClick={event => {
+              event.stopPropagation()
+              toggle(item)
+              // The button leaves with its chip; focus stays in the field.
+              ;(open && !sheet ? inputRef : triggerRef).current?.focus({ preventScroll: true })
+            }}
             className={`flex shrink-0 items-center justify-center rounded-[max(0px,calc(var(--foxwarm-chip-radius)-2px))] text-fw-text-muted transition-colors duration-fw hover:bg-fw-text-strong/10 hover:text-fw-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring disabled:cursor-not-allowed ${sheet ? 'h-9 w-9' : 'h-6 w-6'}`}>
             <X aria-hidden="true" className="h-3.5 w-3.5" />
           </button>
@@ -222,8 +241,7 @@ export default function MultiSelect({
 
   const rows = open ? shown.map((option, index) => {
     const checked = chosen.has(option.value)
-    const locked = checked && !!lockedNote?.(option.value)
-    const unavailable = option.disabled || locked
+    const unavailable = !!navigable[index].disabled
     return (
       <div key={option.value} className="contents">
         {option.group && option.group !== shown[index - 1]?.group ? <div role="presentation" className="fw-menu-header truncate">{option.group}</div> : null}
@@ -284,7 +302,8 @@ export default function MultiSelect({
     ? <p role="status" data-multi-select-empty className="px-3 py-6 text-center text-fw-control text-fw-text-muted">{options.length === 0 ? emptyLabel ?? t('common.noOptions') : t('common.noMatches')}</p>
     : null
   const listbox = (className: string) => (
-    <div ref={listRef} id={listId} role="listbox" aria-multiselectable="true" aria-label={ariaLabel} tabIndex={-1} data-multi-select-list
+    <div ref={listRef} id={listId} role="listbox" aria-multiselectable="true" aria-label={ariaLabel} aria-busy={busy || undefined} tabIndex={-1} data-multi-select-list
+      aria-activedescendant={sheet && active >= 0 ? optionId(active) : undefined}
       onKeyDown={sheet ? handleListKey : undefined} className={className}>
       {rows}
     </div>
@@ -293,8 +312,10 @@ export default function MultiSelect({
   let popup: ReactNode = null
   if (open && sheet) {
     popup = (
-      <dialog ref={sheetRef} aria-label={ariaLabel} data-multi-select-sheet {...ownPresses}
-        onCancel={event => { event.preventDefault(); close(true) }}
+      <dialog ref={sheetRef} id={sheetId} aria-label={ariaLabel} data-multi-select-sheet {...ownPresses}
+        // The platform's close request (Back, a swipe, Escape) closes only the sheet: React would
+        // pass the cancel on to an enclosing form dialog, which would discard its draft.
+        onCancel={event => { event.preventDefault(); event.stopPropagation(); close(true) }}
         className="fixed bottom-auto left-0 right-0 m-0 h-auto max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent p-0 text-fw-text backdrop:bg-fw-overlay/40"
         style={{ top: 'var(--foxwarm-app-top-offset, 0px)', height: 'var(--foxwarm-app-height, 100dvh)' }}>
         <div className="flex h-full w-full sm:items-center sm:justify-center sm:p-6" {...sheetBackdrop}>
@@ -357,7 +378,7 @@ export default function MultiSelect({
           role="combobox"
           aria-haspopup={sheet ? 'dialog' : 'listbox'}
           aria-expanded={open}
-          aria-controls={open && !sheet ? listId : undefined}
+          aria-controls={open ? sheet ? sheetId : listId : undefined}
           aria-label={value.length ? `${ariaLabel}: ${placeholder}` : undefined}
           aria-describedby={ariaDescribedBy}
           disabled={disabled}

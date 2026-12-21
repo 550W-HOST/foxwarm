@@ -51,7 +51,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-i18n](../units/webui-i18n.md) — browser-local language choice, typed English catalogs with on-demand Simplified Chinese, fallback rules and locale-aware formatting ([D-webui-i18n](../units/webui-i18n.md#d-webui-i18n)).
 - [webui-theme-system](../units/webui-theme-system.md) — versioned portable manifests, built-ins, browser-local registry/selection, semantic runtime, Setup management, and renderer adapters.
 - [webui-terminal](../units/webui-terminal.md) — xterm browser client.
-- [webui-editor](../units/webui-editor.md) (including the [shared Debug/Timeline JSON inspector](../units/webui-editor.md#d-editor-json-inspection)), [small components](../units/webui-small-components.md).
+- [webui-editor](../units/webui-editor.md) (including the [shared Debug/Timeline JSON inspector](../units/webui-editor.md#d-editor-json-inspection)), [small components](../units/webui-small-components.md), [multi-select](../units/webui-multi-select.md).
 - WebUI identity access is defined by `access.identities.<identityId>.surfaces.webui`; there is no persisted WebUI identity-token storage layer.
 - Session list/state/history/settings routes and session update streams consume immutable SessionRuntime DTOs; destructive lifecycle and channel-attachment routes retain their explicit manager-owned coordination boundary.
 - [VS Code Web routes](../units/code-services.md) and [extensions](../units/vscode-web-extensions.md).

@@ -472,7 +472,8 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         id={sheetId}
         aria-label={ariaLabel}
         data-select-sheet
-        onCancel={event => { event.preventDefault(); close(true) }}
+        // The platform's close request closes only the sheet, not an enclosing form dialog.
+        onCancel={event => { event.preventDefault(); event.stopPropagation(); close(true) }}
         className="fixed bottom-auto left-0 right-0 m-0 h-auto max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent p-0 text-fw-text backdrop:bg-fw-overlay/40"
         style={{ top: 'var(--foxwarm-app-top-offset, 0px)', height: 'var(--foxwarm-app-height, 100dvh)' }}
         {...ownPresses}

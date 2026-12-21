@@ -188,6 +188,13 @@ function SelectSection() {
   const [agent, setAgent] = useState('')
   const [person, setPerson] = useState('bob')
   const [agents, setAgents] = useState(['research', 'support', 'main'])
+  // Applies each change after a short save, as Agent sharing does with one request per change.
+  const [shared, setShared] = useState(['research'])
+  const [saving, setSaving] = useState(false)
+  const saveShared = (next: string[]) => {
+    setSaving(true)
+    window.setTimeout(() => { setShared(next); setSaving(false) }, 300)
+  }
   return (
     <Section id="select" title="Select and multi-select">
       <p className="text-fw-small text-fw-text-muted">Open a list to see it: tests open each one and drive hover and keyboard highlight.</p>
@@ -208,6 +215,10 @@ function SelectSection() {
         <Specimen name="multi-select" label="Multi-select: chips in the field, one locked; the list stays open while checking">
           <MultiSelect data-gallery-select="multi" aria-label={t('members.work')} placeholder={t('members.addAgent')} value={agents} options={AGENTS}
             lockedNote={value => value === 'main' ? t('members.personalAssistant') : undefined} onChange={setAgents} />
+        </Specimen>
+        <Specimen name="multi-select-saving" label="Multi-select that saves each change: the list stays open while saving">
+          <MultiSelect data-gallery-select="multi-saving" aria-label={t('members.work')} placeholder={t('members.addAgent')} value={shared} options={AGENTS}
+            busy={saving} onChange={saveShared} />
         </Specimen>
         <Specimen name="multi-select-empty" label="Multi-select: empty, disabled">
           <div className="space-y-2">
@@ -301,6 +312,7 @@ function DialogsSection() {
   const roles = useRoleOptions()
   const [dialog, setDialog] = useState<'form' | 'confirm' | null>(null)
   const [role, setRole] = useState('member')
+  const [agents, setAgents] = useState(['main', 'research', 'support'])
   return (
     <Section id="dialogs" title="Dialogs">
       <div className="flex flex-wrap gap-2">
@@ -312,6 +324,11 @@ function DialogsSection() {
           <div>
             <label htmlFor="gallery-role" className="block text-fw-control font-medium text-fw-text-strong">{t('members.role')}</label>
             <Select id="gallery-role" className={`mt-1 ${GALLERY_FIELD_CLASS}`} value={role} options={roles} onChange={setRole} />
+          </div>
+          <div>
+            <label htmlFor="gallery-work" className="block text-fw-control font-medium text-fw-text-strong">{t('members.work')}</label>
+            <MultiSelect id="gallery-work" data-gallery-select="dialog-multi" className="mt-1" aria-label={t('members.work')} placeholder={t('members.addAgent')}
+              value={agents} options={AGENTS} lockedNote={value => value === 'main' ? t('members.personalAssistant') : undefined} onChange={setAgents} />
           </div>
           <div>
             <label htmlFor="gallery-handle" className="block text-fw-control font-medium text-fw-text-strong">{t('members.invite.github')}</label>
