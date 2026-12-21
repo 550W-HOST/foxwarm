@@ -98,7 +98,16 @@ public sealed class ChannelCreationCompensationTests
                     {
                         candidate = await f.Manager.CreateAsync();
                         if (!consumed)
+                        {
                             candidate.Registry.TriggerOverride = _ => Task.CompletedTask;
+                            // Releasing the deletion claim starts processing directly. Keep the
+                            // turn queued until the state directory is writable for model preparation.
+                            candidate.Registry.TurnAdmission = async token =>
+                            {
+                                await release.Task.WaitAsync(token);
+                                return Foxwarm.Limits.AdmissionSlots.None;
+                            };
+                        }
                         var routed = await f.Router.HandleMessageAsync(
                             new(candidate.Id, "webui"),
                             new("accepted input", "preserved-input")
