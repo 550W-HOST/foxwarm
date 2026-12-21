@@ -26,7 +26,10 @@ function retryWaitId(retry: SessionRuntimeRetryDetails | undefined, now: number)
 
 export function retryLabel(retry: SessionRuntimeRetryDetails, now = Date.now()): string {
   const seconds = Math.max(0, Math.ceil(((retry.retryAt || 0) - now) / 1000))
-  return `${seconds ? t('runtimeStatus.retryIn', { seconds }) : t('runtimeStatus.retrying')} · ${retry.nextAttempt || retry.attempt}/${retry.maxAttempts}`
+  const timing = seconds ? t('runtimeStatus.retryIn', { seconds }) : t('runtimeStatus.retrying')
+  const label = retry.cause === 'connection-failed'
+    ? t('runtimeStatus.retryConnection', { host: retry.host || t('timeline.notice.modelService'), timing }) : timing
+  return `${label} · ${retry.nextAttempt || retry.attempt}/${retry.maxAttempts}`
 }
 
 export function describeRuntimeTool(runtime: SessionRuntimeState): { label: string; details: Array<[string, string]> } {

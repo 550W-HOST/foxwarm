@@ -884,6 +884,7 @@ internal sealed class ModelRequestOwner(
                 cancellationToken.ThrowIfCancellationRequested();
                 ModelAttemptFailure failure;
                 string? sizeDiagnostic = null;
+                string? requestCause = null;
                 var bodyLimit = false;
                 ChatResult? result = null;
                 var succeeded = false;
@@ -996,6 +997,7 @@ internal sealed class ModelRequestOwner(
                     var limitCode = sizeAware ? RequestSizeDiagnostics.LimitCode(error) : null;
                     bodyLimit = sizeAware && failure.Cause is null
                         && (failure.Status == "413" || limitCode is not null and not "too_many_images");
+                    requestCause = failure.RequestCause(error, bodyLimit);
                     if (bodyLimit && (failure.Retryable || failure.Countable))
                         failure = new ModelAttemptFailure(
                             failure.Message, failure.Kind, false, false, failure.Status
@@ -1138,12 +1140,13 @@ internal sealed class ModelRequestOwner(
                     final ? null : attempt + 1,
                     final ? null : retryDelay,
                     final,
-                    cause,
+                    cause ?? requestCause,
                     explanation,
                     backoff?.Id,
                     failure.Platform is { } platform
                         ? platform with { HasOwnModels = catalog.All.Any(m => !m.IsVirtual && !m.IsPlatform) }
-                        : null
+                        : null,
+                    Host: requestCause == "connection-failed" && !leaf.IsPlatform ? leaf.BaseUri.Authority : null
                 );
                 if (failure.PolicyRefusal)
                     lastRefusal = value;

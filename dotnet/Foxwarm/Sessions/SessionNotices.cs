@@ -100,6 +100,9 @@ internal sealed partial class SessionOwner
         // A failed retry append or an independent planner can leave this as the only notice.
         if (error is ModelRequestException { Final.Platform: not null } request)
             message["__meta"]!["retry"] = request.Final.ToJson();
+        // An empty catalog fails before a provider attempt or retry exists.
+        if (source == "session" && error.Data["modelFailureCause"] is string modelCause)
+            message["__meta"]!["modelFailureCause"] = modelCause;
         var appended = false;
         IReadOnlyList<JsonObject> rows = [];
         // Never send a second semantic append down the authority path whose failure is being presented.

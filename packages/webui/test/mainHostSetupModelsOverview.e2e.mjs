@@ -655,6 +655,56 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
   }
 })
 
+test('First run saves a typed model when the service has no matching row', async () => {
+  const fixture = await createHostFixture('setup-typed-model')
+  try {
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.waitForSelector('[data-service-tile="custom"]')
+    await page.click('[data-service-tile="custom"]')
+    await page.type('[data-add-base-url]', 'http://127.0.0.1:8080/v1')
+    await page.type('[data-add-model-filter]', ' my-chat ')
+    const preview = await page.$eval('[data-add-yaml-preview]', node => node.innerText)
+    assert.match(preview, /default: custom\/my-chat/)
+    await page.click('[data-add-confirm]')
+    await page.waitForSelector('[data-mode-choice]')
+    const saved = YAML.parse(await readFile(fixture.modelPath, 'utf8'))
+    assert.deepEqual(saved.providers.custom.models, ['my-chat'])
+    assert.equal(saved.default, 'custom/my-chat')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('Overview shows the effective default and lets the user clear Advisor after removing the last provider', async () => {
+  const fixture = await createHostFixture('setup-missing-default')
+  const setup = await catalog('setup')
+  try {
+    await writeFile(fixture.modelPath, 'default: old/chat\nproviders:\n  local: { models: [chat] }\n  advisor: local/chat\n')
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const picker = '[data-overview-default-model]'
+    await page.waitForSelector(`${picker}[value="local/chat"]`)
+    const warning = await page.$eval('[data-model-keys] [role="status"]', node => node.innerText)
+    assert.ok(warning.includes('old/chat') && warning.includes('local/chat'))
+    await chooseModelOption(page, picker, 'local/chat')
+    await page.waitForSelector('[data-model-keys] [role="status"]', { hidden: true })
+    await page.click('[data-provider-settings="local"]')
+    await page.waitForSelector('[data-provider-settings-dialog]')
+    await page.$eval('[data-provider-settings-dialog]', (dialog, label) =>
+      [...dialog.querySelectorAll('button')].find(button => button.innerText.trim() === label).click(), setup.text('setup.models.providerDialog.removeProvider'))
+    await page.waitForSelector('[data-effective-error]')
+    assert.ok((await page.$eval('[data-effective-error]', node => node.innerText)).includes(setup.text('setup.error.advisorModel')))
+    await chooseModelOption(page, '[data-overview-advisor-model]', '__default__')
+    await page.waitForSelector('[data-effective-error]', { hidden: true })
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('First run masks pasted key, preserves draft across YAML round trip and ignores Ctrl+S in wizard', async () => {
   const fixture = await createHostFixture('setup-models-first-run-flow')
   try {

@@ -239,7 +239,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [savingConfig, setSavingConfig] = useState(false)
   const [modelsSaveResult, setModelsSaveResult] = useState<SaveResult | null>(null)
   const [configSaveResult, setConfigSaveResult] = useState<SaveResult | null>(null)
-  // A save that failed on YAML syntax moves that editor's cursor to the error.
+  // A failed save with a source position moves that editor's cursor to the error.
   const [modelsErrorAt, setModelsErrorAt] = useState<YamlErrorPosition | null>(null)
   const [configErrorAt, setConfigErrorAt] = useState<YamlErrorPosition | null>(null)
   const modelsSectionRef = useRef<HTMLElement | null>(null)
@@ -458,7 +458,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         const data = await res.json().catch(() => ({}))
         if (gen !== effectiveGenerationRef.current) return
         if (!res.ok) {
-          setEffectiveError(typeof data.error === 'string' ? data.error : t('setup.error.preview', { status: res.status }))
+          setEffectiveError(yamlSaveError(data, t('setup.error.preview', { status: res.status })).message)
         } else {
           setEffectiveState({ yaml: submittedYaml, data: data as EffectivePreview })
           setEffectiveError(null)

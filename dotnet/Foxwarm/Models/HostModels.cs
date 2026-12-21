@@ -176,6 +176,7 @@ internal sealed partial class HostModels
     public string DefaultKey => owner is null ? defaultKey : Capture().DefaultKey;
 
     // Session preferences belong to a captured catalog, never to a provider or route.
+    internal string? IgnoredDefaultModel { get; private init; }
     internal string? DefaultEffort { get; private init; }
     internal string? DefaultChildModel { get; private init; }
     internal string? DefaultChildEffort { get; private init; }
@@ -191,7 +192,10 @@ internal sealed partial class HostModels
             return Capture().Resolve(rawKey);
         return rawKey is not null && entries.TryGetValue(rawKey, out var selected) ? selected
             : entries.TryGetValue(defaultKey, out var fallback) ? fallback
-            : throw new InvalidDataException("No model is configured.");
+            : throw new InvalidDataException("No model is configured.")
+            {
+                Data = { ["modelFailureCause"] = "no-model" },
+            };
     }
 
     public bool Contains(string key) =>
@@ -598,9 +602,15 @@ internal sealed partial class HostModels
                 || virtuals.Any(entry => entry.Key == target)
                 || !models.TryGetValue(target, out var leaf)
             )
+            {
+                if (key == "advisor")
+                    throw new InvalidDataException(
+                        "Advisor still refers to an unavailable model. Choose another model for Advisor or set it to Unset."
+                    ) { Data = { ["advisorTargetMissing"] = true } };
                 throw new InvalidDataException(
                     "Provider alias " + key + " requires a known concrete model target."
                 );
+            }
             models[key] = leaf;
             display.Add(key);
         }
@@ -692,7 +702,8 @@ internal sealed partial class HostModels
                 )
             ))
             .ToArray();
-        var requested = platform is null ? SessionWait.Text(root["default"]) : Text(root, "default") ?? platform.Catalog.DefaultKey;
+        var configured = SessionWait.Text(root["default"]);
+        var requested = platform is null ? configured : Text(root, "default") ?? platform.Catalog.DefaultKey;
         var selected =
             requested is not null && aliasKeys.Contains(requested) ? requested
             : requested is not null && models.TryGetValue(requested, out var named) ? named.Key
@@ -713,6 +724,9 @@ internal sealed partial class HostModels
             child = childEntry.Key;
         return new HostModels(selected, models, ordered, aliasKeys)
         {
+            IgnoredDefaultModel = root.ContainsKey("default") && (configured is null || !models.ContainsKey(configured))
+                ? configured ?? (root["default"] is JsonValue scalar ? scalar.ToString() : "<invalid>")
+                : null,
             DefaultEffort = EffortPreference("defaultEffort"),
             DefaultChildModel = child,
             DefaultChildEffort = EffortPreference("defaultChildEffort"),

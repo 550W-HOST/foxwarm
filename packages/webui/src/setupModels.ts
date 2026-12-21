@@ -262,6 +262,7 @@ export type EffectivePreview = {
   options: import('./components/ModelPicker').ModelOption[]
   asOf: string
   defaultKey: string | null
+  ignoredDefaultModel?: string
   ignoredDefaultChildModel?: string
   ignoredPlatformContextLimits?: string[]
   providers: Record<string, EffectiveProvider>

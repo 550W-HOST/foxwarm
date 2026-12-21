@@ -36,6 +36,10 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   if (message.role !== 'model' || message.modelVisible !== false) return null
   if (message.__meta?.noticeType === 'system-event') {
     const notice = parseSessionNotice(message.__meta.sessionNotice)
+    const cause = message.__meta.modelFailureCause
+    if (notice?.source === 'session' && notice.severity === 'error' && cause === 'no-model') {
+      return { ...notice, title: t('runtimeStatus.failed'), summary: finalFailureSummary({ cause }), action: 'open-model-settings' }
+    }
     return notice && withPlatformFailure(notice, message.__meta.retry)
   }
   // Existing first-party retry metadata remains recognizable after an upgrade.
@@ -45,14 +49,16 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   const final = retry?.final === true
   // The provider's and the server's own text stays in Details, untranslated.
   const details = message.parts.map(part => part.text).join('\n').slice(0, 32768)
-  const configuration = final && typeof retry?.cause === 'string'
+  const connecting = retry?.cause === 'connection-failed'
   return withPlatformFailure({
     version: 1, id: `retry:${message.__meta.seq || message.__meta.timestamp || 'legacy'}`,
-    source: 'model-request', severity: final ? 'error' : 'warning', title: final ? t('runtimeStatus.failed') : t('timeline.notice.retryTitle'),
-    summary: final ? finalFailureSummary(retry) : t('timeline.notice.attemptFailed'),
+    source: 'model-request', severity: final ? 'error' : 'warning',
+    title: final ? t('runtimeStatus.failed') : t('timeline.notice.retryTitle', { attempt: retry?.attempt || 1 }),
+    summary: final ? finalFailureSummary(retry) : connecting
+      ? t('timeline.notice.retryConnection', { host: retry.host || t('timeline.notice.modelService') })
+      : t('timeline.notice.attemptFailed'),
     ...(details ? { details } : {}),
-    // A key, access or model-ID rejection leads to model settings.
-    ...(configuration ? { action: 'open-model-settings' as const } : {}),
+    ...(final && typeof retry?.cause === 'string' ? { action: 'open-model-settings' as const } : {}),
   }, retry)
 }
 
@@ -61,12 +67,17 @@ interface FinalFailure {
   kind?: unknown
   status?: unknown
   modelId?: unknown
+  host?: unknown
 }
 
 /** What went wrong and what to do next, from the structured retry metadata, in the interface language. */
 export function finalFailureSummary(retry?: FinalFailure): string {
   const model = typeof retry?.modelId === 'string' && retry.modelId.trim() ? retry.modelId.trim().slice(0, 120) : null
   switch (retry?.cause) {
+    case 'no-model': return t('timeline.notice.cause.noModel')
+    case 'connection-failed': return typeof retry.host === 'string' && retry.host
+      ? t('timeline.notice.cause.connectionFailed', { host: retry.host }) : t('timeline.notice.cause.platformConnectionFailed')
+    case 'context-length-exceeded': return t('timeline.notice.cause.contextLengthExceeded')
     case 'missing-api-key': return t('timeline.notice.cause.missingApiKey')
     case 'authentication': return t('timeline.notice.cause.authentication')
     case 'permission': return model ? t('timeline.notice.cause.permission', { model }) : t('timeline.notice.cause.rejected')

@@ -82,6 +82,20 @@ test('a final request failure is explained in the interface language; the origin
   assert.equal(failure({ cause: 'model-not-found' }).summary, en.text('timeline.notice.cause.modelNotFound', { model: 'custom/gpt-x' }))
   assert.equal(failure({ cause: 'authentication' }).summary, en.text('timeline.notice.cause.authentication'))
   assert.equal(failure({ cause: 'missing-api-key' }).summary, en.text('timeline.notice.cause.missingApiKey'))
+  const connection = { cause: 'connection-failed', host: 'models.example:8443' }
+  const warning = failure({ ...connection, final: false })
+  assert.equal(warning.title, en.text('timeline.notice.retryTitle', { attempt: 1 }))
+  assert.equal(warning.summary, en.text('timeline.notice.retryConnection', { host: connection.host }))
+  assert.equal(warning.action, undefined)
+  const live = getRuntimeStatusView({ state: 'requesting-model', retry: retry(now + 5000, connection) }, true, now)
+  assert.ok(live.label.includes(connection.host))
+  assert.equal(live.retryWaitId, 'w1')
+  assert.equal(failure(connection).summary, en.text('timeline.notice.cause.connectionFailed', { host: connection.host }))
+  assert.equal(failure(connection).action, 'open-model-settings')
+  assert.equal(failure({ cause: 'connection-failed' }).summary, en.text('timeline.notice.cause.platformConnectionFailed'))
+  const large = failure({ cause: 'context-length-exceeded', status: '400' })
+  assert.equal(large.summary, en.text('timeline.notice.cause.contextLengthExceeded'))
+  assert.equal(large.action, 'open-model-settings')
   assert.equal(failure({ cause: 'something-new' }).summary, en.text('timeline.notice.cause.rejected'))
   // Not a configuration problem: no settings action, and the next step is to try again.
   const busy = failure({ kind: 'http-error', status: '429' })
@@ -93,4 +107,14 @@ test('a final request failure is explained in the interface language; the origin
   assert.equal(failure({ kind: 'response-error' }).summary, en.text('timeline.notice.requestIncomplete'))
   // A retry that will be attempted again keeps the short warning.
   assert.equal(failure({ final: false, kind: 'http-error', status: '500' }).summary, en.text('timeline.notice.attemptFailed'))
+})
+
+test('an empty catalog is identified before the first attempt, never by matching error text', async () => {
+  const en = await catalog('timeline')
+  const notice = extra => getSessionNotice({ role: 'model', modelVisible: false, parts: [{ text: 'No model is configured.' }],
+    __meta: { noticeType: 'system-event', ...extra, sessionNotice: { version: 1, id: 'error', source: 'session', severity: 'error', title: 'Run failed', summary: 'Run incomplete' } } })
+  assert.equal(notice({}).action, undefined)
+  const empty = notice({ modelFailureCause: 'no-model' })
+  assert.equal(empty.summary, en.text('timeline.notice.cause.noModel'))
+  assert.equal(empty.action, 'open-model-settings')
 })

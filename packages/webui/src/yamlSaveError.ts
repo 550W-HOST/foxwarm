@@ -1,9 +1,9 @@
 import { t } from './i18n/core'
 
-/** Where a saved YAML document failed to parse, from a save route's `YAML_SYNTAX` error. */
+/** One-based position of a YAML syntax or model selection error. */
 export type YamlErrorPosition = { line: number; column: number }
 
-/** A failed YAML save: its message and, for a syntax error, the one-based position. */
+/** A failed YAML save and its position, when supplied. */
 export class YamlSaveError extends Error {
   constructor(message: string, readonly position: YamlErrorPosition | null) {
     super(message)
@@ -12,10 +12,14 @@ export class YamlSaveError extends Error {
 
 /** The error for a failed YAML save's response body. Other failures keep the server's message. */
 export function yamlSaveError(data: unknown, fallback: string): YamlSaveError {
-  const body = data && typeof data === 'object' ? data as { error?: unknown; code?: unknown; line?: unknown; column?: unknown } : {}
-  if (body.code === 'YAML_SYNTAX' && Number.isInteger(body.line) && Number.isInteger(body.column)) {
+  const body = data && typeof data === 'object' ? data as { error?: unknown; code?: unknown; line?: unknown; column?: unknown; model?: unknown } : {}
+  if (body.code === 'UNKNOWN_ADVISOR_MODEL') return new YamlSaveError(t('setup.error.advisorModel'), null)
+  if (Number.isInteger(body.line) && Number.isInteger(body.column)) {
     const position = { line: body.line as number, column: body.column as number }
-    return new YamlSaveError(t('editor.yamlSyntax', position), position)
+    if (body.code === 'YAML_SYNTAX') return new YamlSaveError(t('editor.yamlSyntax', position), position)
+    if (body.code === 'UNKNOWN_DEFAULT_MODEL' && typeof body.model === 'string') {
+      return new YamlSaveError(t('setup.error.defaultModel', { model: body.model, line: position.line }), position)
+    }
   }
   return new YamlSaveError(typeof body.error === 'string' && body.error ? body.error : fallback, null)
 }

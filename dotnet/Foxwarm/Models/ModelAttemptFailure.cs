@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
@@ -79,6 +80,37 @@ internal sealed class ModelAttemptFailure(
         : status == 401 ? "authentication"
         : status == 403 ? "permission"
         : null;
+
+    // Presentation only. These causes must not exhaust a target, change the retry budget,
+    // or suppress a planner's recovery with a smaller input.
+    internal string? RequestCause(Exception error, bool bodyLimit)
+    {
+        if (PolicyRefusal || Cause is not null || error is OperationCanceledException or TimeoutException)
+            return null;
+        if (Kind == "request-error" && IsConnectionFailure(error))
+            return "connection-failed";
+        if (bodyLimit || error is OpenAiResponsesTerminalException { Code: "context_length_exceeded" })
+            return "context-length-exceeded";
+        return Status is null or "400" or "413" or "422" && RequestSizeDiagnostics.IsSizeFailure(this)
+            ? "context-length-exceeded"
+            : null;
+    }
+
+    private static bool IsConnectionFailure(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+        {
+            if (error is HttpRequestException
+                { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError }
+                or System.Security.Authentication.AuthenticationException)
+                return true;
+            if (error is SocketException socket && socket.SocketErrorCode is
+                SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.TryAgain
+                or SocketError.NoData or SocketError.NoRecovery)
+                return true;
+        }
+        return false;
+    }
 
     internal static string ConfigurationExplanation(string cause, ConcreteHostModel leaf) =>
         cause switch
@@ -235,7 +267,8 @@ internal sealed record ModelRetryEvent(
     string? Explanation = null,
     // The transient identity of the backoff that follows this failure, for Retry now. Never persisted.
     string? WaitId = null,
-    PlatformBudgetFailure? Platform = null
+    PlatformBudgetFailure? Platform = null,
+    string? Host = null
 )
 {
     internal JsonObject ToJson()
@@ -253,11 +286,13 @@ internal sealed record ModelRetryEvent(
             ["delayMs"] = DelayMs,
             ["final"] = Final,
         };
-        // Present only for configuration failures, so ordinary retry records keep their shape.
         if (Cause is not null)
         {
             value["cause"] = Cause;
-            value["explanation"] = Explanation;
+            if (Explanation is not null)
+                value["explanation"] = Explanation;
+            if (Host is not null)
+                value["host"] = Host;
         }
         Platform?.WriteTo(value);
         return value;

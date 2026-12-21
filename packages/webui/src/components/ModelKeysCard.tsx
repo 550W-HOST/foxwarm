@@ -30,7 +30,7 @@ export interface ModelKeysCardProps {
 /**
  * Management › Models: the tenant's default model, advisor and aliases. They live in the tenant's
  * own models file and can point at its own or at platform models, so both Models views show this
- * card. Hidden while there is no model to choose.
+ * card. Keep Advisor reachable after its last provider was removed so it can be unset.
  */
 export default function ModelKeysCard({ outline, platformKeys, preview, yaml, onChangeDefault, onChangeAdvisorModel, onSetAlias, onRemoveAlias }: ModelKeysCardProps) {
   const { t } = useI18n()
@@ -56,22 +56,26 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
     }
     return choices
   }, [effective, concreteOptions, outline])
-  if (!concreteOptions.length) return null
-  const firstOptionValue = concreteOptions[0].value
+  if (!concreteOptions.length && !outline.advisorTarget) {
+    return effective?.ignoredDefaultModel !== undefined
+      ? <div role="status" className="break-words text-fw-small text-fw-warning">{t('setup.models.missingDefaultEmpty', { model: effective.ignoredDefaultModel })}</div>
+      : null
+  }
+  const firstOptionValue = concreteOptions[0]?.value
   const concrete = options.filter(option => !option.isVirtual && option.providerType !== 'alias')
   const canonical = (key: string | null) => {
     if (!key || options.some(option => option.key === key)) return key
     const members = concrete.filter(option => option.providerKey === key)
     return members.length === 1 ? members[0].key : key
   }
-  const defaultKey = canonical(defaults.default.value) || effective?.defaultKey || null
+  const defaultKey = effective?.defaultKey || canonical(defaults.default.value) || null
   const picker = (child: boolean) => {
     const modelField = child ? 'defaultChildModel' : 'default'
     const effortField = child ? 'defaultChildEffort' : 'defaultEffort'
     const title = child ? t('setup.models.defaultChildModel') : t('setup.models.defaultModel')
     const fallback = child ? t('setup.models.followParent') : platformKeys.length ? t('platformModels.defaultModel') : undefined
-    const missing = child && effective?.ignoredDefaultChildModel
-    const selected = missing ? null : canonical(defaults[modelField].value)
+    const missing = child ? effective?.ignoredDefaultChildModel : effective?.ignoredDefaultModel
+    const selected = missing === undefined ? canonical(defaults[modelField].value) : child ? null : defaultKey
     const resolved = selected || defaultKey
     const model = options.find(option => option.key === resolved)
     // A session may use any model. A child is constrained only by an explicit child target.
@@ -104,8 +108,10 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
             },
           }}
         />
-        {missing
-          ? <div role="status" className="break-words text-fw-small text-fw-warning">{t('setup.models.missingChildModel', { model: missing })}</div>
+        {missing !== undefined
+          ? <div role="status" className="break-words text-fw-small text-fw-warning">{child
+            ? t('setup.models.missingChildModel', { model: missing })
+            : t('setup.models.missingDefaultModel', { model: missing, fallback: defaultKey || '' })}</div>
           : <div className="text-fw-small text-fw-text-muted">{child ? t('setup.models.childHint') : t('setup.models.defaultHint')}</div>}
       </div>
     )
@@ -137,8 +143,8 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
       </div>
       <div className="space-y-4 p-4">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4">
-          {picker(false)}
-          {picker(true)}
+          {firstOptionValue && picker(false)}
+          {firstOptionValue && picker(true)}
           <div className="min-w-0 space-y-1">
             <div className="text-fw-control font-medium text-fw-text-strong">{t('setup.models.advisor')}</div>
             <ModelPicker
@@ -165,7 +171,7 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
               <div className="text-xs font-medium text-fw-text-strong">{t('setup.models.aliases')}</div>
               <div className="text-xs text-fw-text-muted">{t('setup.models.aliasesHint')}</div>
             </div>
-            {!addingAlias && outline.providersEditability.editable && (
+            {firstOptionValue && !addingAlias && outline.providersEditability.editable && (
               <button
                 type="button"
                 data-add-alias-btn

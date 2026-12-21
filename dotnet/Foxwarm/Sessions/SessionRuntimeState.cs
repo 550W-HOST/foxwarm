@@ -278,6 +278,11 @@ internal sealed partial class SessionOwner
                 1024
             ),
         };
+        if (value.Cause == "connection-failed")
+        {
+            retry["cause"] = value.Cause;
+            retry["host"] = value.Host;
+        }
         value.Platform?.WriteTo(retry);
         return retry;
     }

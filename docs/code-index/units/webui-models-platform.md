@@ -49,7 +49,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 - `refreshPlatformUsage` / `usePlatformUsageSnapshot` (`platformUsage.ts`) — the page-wide platform usage snapshot and its refresh.
 - `usePlatformBudget` (`platformUsage.ts`) — Usage's budget: undefined while loading, null without one; refreshes with each report and at the week's end, with bounded retries.
 - `budgetWeekRange` (`usageOverview.ts`) — the budget week as Usage's daily boundaries.
-- `ModelKeysCard` — default model, advisor and aliases over the tenant file, with own and platform keys as targets; shown by both views and hidden while there is nothing to choose.
+- `ModelKeysCard` — default model, advisor and aliases over the tenant file, with own and platform keys as targets. Both views warn about an [unavailable default](./model-configuration.md#session-defaults) and show its effective fallback. Removing the last provider leaves a referenced Advisor reachable so it can be unset.
 - `modelKeyChoices` (`setupModels.ts`) — the card's concrete choices: own models from the current YAML (labelled by a preview only for that text), then platform keys.
 - `readPlatformUsage` / `loadPlatformUsage` — parse and load `/platform-usage`; `null` where the deployment has none.
 - `useModelsSource` / `readModelsSource` / `writeModelsSource` — the browser-local platform/own choice, kept in step across windows.

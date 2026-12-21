@@ -6,6 +6,36 @@ namespace Foxwarm.Tests;
 
 public sealed class HttpErrorClassificationTests
 {
+    [Fact]
+    public void Connection_failures_identify_the_transport_without_changing_retry_policy()
+    {
+        var failure = new ModelAttemptFailure("transport failed", "request-error", true, true);
+        foreach (var error in new Exception[]
+        {
+            new HttpRequestException("failed", new System.Net.Sockets.SocketException(
+                (int)System.Net.Sockets.SocketError.ConnectionRefused)),
+            new HttpRequestException(HttpRequestError.NameResolutionError),
+            new HttpRequestException(HttpRequestError.SecureConnectionError),
+        })
+            Assert.Equal("connection-failed", failure.RequestCause(error, false));
+        Assert.Null(failure.RequestCause(new TimeoutException(), false));
+        Assert.Null(failure.RequestCause(new HttpRequestException("connection refused"), false));
+        Assert.True(failure.Retryable);
+        Assert.Null(failure.Cause);
+    }
+
+    [Theory]
+    [InlineData(400, "{\"error\":{\"code\":\"context_length_exceeded\"}}")]
+    [InlineData(400, "Request too large")]
+    [InlineData(413, "")]
+    public void Oversize_requests_are_distinct_from_bad_model_configuration(int status, string body)
+    {
+        var failure = ModelAttemptFailure.Http(status, body);
+        Assert.Equal("context-length-exceeded", failure.RequestCause(failure, false));
+        Assert.Null(failure.Cause);
+        Assert.False(failure.Retryable);
+        Assert.False(failure.Countable);
+    }
 
     [Theory]
     [InlineData("openai-responses")]

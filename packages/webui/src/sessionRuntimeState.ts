@@ -12,6 +12,8 @@ export interface SessionRuntimeRetryDetails {
   /** The pending backoff's transient ID, which Retry now addresses. */
   waitId?: string
   reason?: string
+  cause?: string
+  host?: string | null
   code?: string
   resetAt?: string
 }

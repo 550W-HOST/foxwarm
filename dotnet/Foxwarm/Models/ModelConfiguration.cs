@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Storage;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 
 namespace Foxwarm.Models;
@@ -308,14 +309,40 @@ internal sealed partial class ModelConfiguration
 
     private HostModels Validate(string raw, bool install = false)
     {
-        var document = ConfigurationYaml.Parse(raw, "models config");
+        var document = ConfigurationYaml.Parse(raw, "models config", out var source);
         Platform?.RemoveCollisions(document, install);
         var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
+        if (install && next.IgnoredDefaultModel is { } missing)
+        {
+            var mark = DefaultField(source)!.Start;
+            throw new InvalidDataException(
+                $"Unknown default model or alias '{missing}' at line {mark.Line}. Choose a configured model or alias."
+            ) { Data = { ["unknownDefaultModel"] = (missing, mark) } };
+        }
         if (Platform?.IgnoredContextLimits(document) is { Length: > 0 } ignored)
             Console.Error.WriteLine($"Warning: ignoring platformContextLimits for unlisted models: {string.Join(", ", ignored)}.".ReplaceLineEndings(" "));
         next.LogPricingWarnings();
         next.PlatformBudget = PlatformBudget;
         return next;
+    }
+
+    // The parser has already validated merges and rejected duplicate keys. Follow only root
+    // merges to find the field, never a nested default (such as an effort setting).
+    private static YamlNode? DefaultField(YamlNode? source)
+    {
+        if (source is YamlMappingNode map)
+            foreach (var (key, value) in map.Children)
+            {
+                if (key is YamlScalarNode { Value: "default" })
+                    return key;
+                if (key is YamlScalarNode { Value: "<<" } && DefaultField(value) is { } merged)
+                    return merged;
+            }
+        if (source is YamlSequenceNode sequence)
+            foreach (var item in sequence.Children)
+                if (DefaultField(item) is { } field)
+                    return field;
+        return null;
     }
 
     /// <summary>
@@ -345,6 +372,8 @@ internal sealed partial class ModelConfiguration
             app: app,
             includeRedundant: includeRedundant
         );
+        if (catalog.IgnoredDefaultModel is { } ignoredDefault)
+            preview["ignoredDefaultModel"] = ignoredDefault;
         if (catalog.DefaultChildModel is null && HostModels.Text(rawRoot, "defaultChildModel") is { } missing)
             preview["ignoredDefaultChildModel"] = missing;
         if (Platform?.IgnoredContextLimits(rawRoot) is { Length: > 0 } ignored)
@@ -577,6 +606,22 @@ internal sealed partial class ModelConfiguration
         try { return SafeError(error, models: await CaptureAsync(token)); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return "Models configuration validation failed."; }
+    }
+
+    internal JsonObject SetupErrorBody(Exception error, JsonObject? input)
+    {
+        var message = SafeError(error, input);
+        var body = YamlSyntaxError.ErrorBody(message, error);
+        if (error.Data["advisorTargetMissing"] is true)
+            body["code"] = "UNKNOWN_ADVISOR_MODEL";
+        if (error.Data["unknownDefaultModel"] is (string model, YamlDotNet.Core.Mark mark) && message == error.Message)
+        {
+            body["code"] = "UNKNOWN_DEFAULT_MODEL";
+            body["model"] = model;
+            body["line"] = (int)mark.Line;
+            body["column"] = (int)mark.Column;
+        }
+        return body;
     }
 
     internal string SafeError(Exception error, JsonObject? incoming = null, HostModels? models = null)

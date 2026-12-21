@@ -219,9 +219,7 @@ internal sealed partial class WebUIChannel
                                 or IOException
                     )
                 {
-                    return Results.BadRequest(
-                        YamlSyntaxError.ErrorBody(configuration.SafeError(error, input), error)
-                    );
+                    return Results.BadRequest(configuration.SetupErrorBody(error, input));
                 }
             }
         );
@@ -270,9 +268,7 @@ internal sealed partial class WebUIChannel
                                 or IOException
                     )
                 {
-                    return Results.BadRequest(
-                        YamlSyntaxError.ErrorBody(configuration.SafeError(error, input), error)
-                    );
+                    return Results.BadRequest(configuration.SetupErrorBody(error, input));
                 }
             }
         );

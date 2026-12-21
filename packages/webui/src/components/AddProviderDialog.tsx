@@ -540,10 +540,17 @@ export default function AddProviderDialog({
     setModelFilter('')
   }
 
+  // First run can use a typed ID directly. Never turn a search for an existing row or a
+  // leftover filter beside checked models into an extra model on save.
+  const trimmedFilter = modelFilter.trim()
+  const typedDefault = mode === 'inline' && !selectedModelIds.length && !visibleCandidates.length
+    ? trimmedFilter : ''
+  const idsToSave = useMemo(() => typedDefault ? [typedDefault] : selectedModelIds, [selectedModelIds, typedDefault])
+
   // D-setup-models-declared-limits: preserve provider-declared limits/imageInput whenever
   // they differ from the matched known row (including family-only or unknown models).
   const buildSelectedEntries = () =>
-    selectedModelIds.map((id) => {
+    idsToSave.map((id) => {
       const cand = candidates.find((c) => c.id === id)
       if (!cand) return id
       const writeContext =
@@ -585,7 +592,7 @@ export default function AddProviderDialog({
       apiKey: keyName,
       requiresKey: keyRequired,
       models: buildSelectedEntries(),
-      defaultModelId: defaultModelId || selectedModelIds[0] || null,
+      defaultModelId: defaultModelId || idsToSave[0] || null,
       setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -601,7 +608,7 @@ export default function AddProviderDialog({
     providerKey,
     providerType,
     saveAsSecret,
-    selectedModelIds,
+    idsToSave,
     selectedService,
     step,
   ])
@@ -639,7 +646,7 @@ export default function AddProviderDialog({
       setValidationError(t('setup.models.add.needApiKey'))
       return
     }
-    if (selectedModelIds.length === 0) {
+    if (idsToSave.length === 0) {
       setValidationError(t('setup.models.add.needModel'))
       return
     }
@@ -674,7 +681,7 @@ export default function AddProviderDialog({
       apiKey: finalApiKey,
       requiresKey: keyRequired,
       models: buildSelectedEntries(),
-      defaultModelId: defaultModelId || selectedModelIds[0] || null,
+      defaultModelId: defaultModelId || idsToSave[0] || null,
       setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
     }
     try {
@@ -684,7 +691,6 @@ export default function AddProviderDialog({
     }
   }
 
-  const trimmedFilter = modelFilter.trim()
   const exactFilterExists =
     trimmedFilter.length > 0 && candidates.some((c) => c.id.toLowerCase() === trimmedFilter.toLowerCase())
 
@@ -1153,10 +1159,12 @@ export default function AddProviderDialog({
 
             <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
               {visibleCandidates.length === 0 ? (
-                <div data-add-model-no-match className="px-3.5 py-4 text-center text-xs text-fw-text-muted">
-                  {trimmedFilter && !exactFilterExists
-                    ? t('setup.models.add.noMatch', { id: trimmedFilter })
-                    : t('setup.models.add.filterPlaceholder')}
+                <div data-add-model-no-match className="break-words px-3.5 py-4 text-center text-fw-small text-fw-text-muted">
+                  {typedDefault
+                    ? t('setup.models.add.saveTypedModel', { id: typedDefault })
+                    : trimmedFilter && !exactFilterExists
+                      ? t('setup.models.add.noMatch', { id: trimmedFilter })
+                      : t('setup.models.add.filterPlaceholder')}
                 </div>
               ) : (
                 visibleCandidates.map((cand) => {
@@ -1331,8 +1339,10 @@ export default function AddProviderDialog({
           : 'mt-4 flex flex-wrap items-center gap-3'
       }
     >
-      <span className="text-xs text-fw-text-muted">
-        {t('setup.models.add.addsCount', { count: selectedModelIds.length })}
+      <span className="text-fw-small text-fw-text-muted">
+        {mode === 'inline' && trimmedFilter && !typedDefault && !selectedModelIds.length
+          ? t('setup.models.add.needModel')
+          : t('setup.models.add.addsCount', { count: idsToSave.length })}
       </span>
       <div className="flex-1" />
       {mode === 'modal' && onClose && (
@@ -1347,9 +1357,9 @@ export default function AddProviderDialog({
       <button
         type="button"
         data-add-confirm
-        disabled={submitting || busy || selectedModelIds.length === 0}
+        disabled={submitting || busy || idsToSave.length === 0}
         onClick={() => void handleConfirm()}
-        className="h-9 rounded-lg bg-fw-accent px-4 text-sm font-medium text-fw-accent-text disabled:opacity-60"
+        className="fw-button fw-button-primary"
       >
         {submitting || busy
           ? t('setup.models.saving')
