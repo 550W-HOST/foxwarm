@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import './SystemOverview.css'
 import { webUiRealtime, type WebUiRealtimeStatus } from '../realtime'
 import { useI18n } from '../i18n/react'
@@ -6,8 +6,8 @@ import WaitReasonText from './WaitReasonText'
 import { formatAge, formatCount, formatPhraseDuration } from '../i18n/format'
 import type { ActivityFilters } from '../activity'
 import {
-  OverviewStore, inputViews, mcpViews, nodeViews, overviewChoreography, overviewHalos, overviewStandingMarks, overviewWires,
-  providerViews, recentAt, routeViews, rowActivity, sessionGroups, shortSessionId, toolTargetName,
+  OverviewStore, inputViews, mcpViews, nodeViews, overviewChoreography, overviewHalos, overviewPulses, overviewRelations, overviewStandingMarks, overviewWires,
+  providerViews, recentAt, routeViews, rowActivity, sessionGroups, shortSessionId, toolTargetName, wireRelated,
   type IdleLine, type NodeKind, type OverviewEvent, type OverviewRecent, type RowActivity, type RowView,
 } from '../overview'
 import { OverviewFlowEngine, layoutWires, measureAnchors, resolveAnchor, type AnchorBox, type OverviewGeometry } from '../overviewFlow'
@@ -161,6 +161,8 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const [status, setStatus] = useState<WebUiRealtimeStatus>('connecting')
   const [now, setNow] = useState(() => Date.now())
   const [selected, setSelected] = useState<string | null>(null)
+  // The hovered or focused Session (`s:`) or Models row (`mk:`) whose relations are highlighted.
+  const [link, setLink] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [geometry, setGeometry] = useState<OverviewGeometry | null>(null)
@@ -231,32 +233,43 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, version, now, expanded])
 
-  // What decides where anchors sit: the stage's size and the rows, keys and targets it shows.
-  // Text inside a row or card doesn't move them.
+  // Rows and target cards related to the hovered or focused row, otherwise to the followed Session.
+  const linkKey = link ?? (selected ? 's:' + selected : null)
+  const relations = useMemo(() => linkKey ? overviewRelations(store, linkKey.startsWith('mk:') ? { kind: 'route', key: linkKey.slice(3) } : { kind: 'session', id: linkKey.slice(2) }, now) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store, version, now, linkKey])
+
+  // What decides where anchors sit: the stage's size and the rows, keys and inputs it shows. Text
+  // inside a row or card doesn't move them, and wires don't reach the outside targets.
   const structure = useMemo(() => [
     mode, size.width, size.height, store.ready, !!store.topology.rules?.agentLayers, selected,
     view.groups.agents.map(group => [group.agent, group.more, group.expanded, ...group.rows.map(item => item.row.id)].join(',')).join(';'),
     view.groups.quiet.length,
     view.routes.routes.map(route => route.route.key + ':' + route.cooling.length).join(','), view.routes.more,
-    ...[view.providers.providers, view.nodes.nodes, view.mcp.servers].map(cards => cards.map(card => card.key).join(',')),
-    ...[view.providers.idle, view.nodes.idle, view.mcp.idle].map(idle => idle.names.length + ':' + idle.more + ':' + idle.busy), view.nodes.offline,
     view.inputs.map(input => input.key).join(','),
   ].join('|'), [mode, size, store, view, selected])
 
-  // After each render: measure the anchors again when the structure changed, lay out the wires
-  // whose ends moved, then fly the packets of the deltas this render shows.
+  // After each render: pulse the target cards the deltas reached, measure the anchors again when
+  // the structure changed, lay out the wires whose ends moved, then fly the deltas' packets.
   useLayoutEffect(() => {
     const stage = stageRef.current
-    if (!stage || mode === 'list') { pending.current = []; return }
+    const events = pending.current.splice(0)
+    if (!stage) return
+    // Two identical animations, alternated, restart the pulse without a reflow.
+    if (events.length && !reducedMotion) for (const key of overviewPulses(events)) {
+      const card = stage.querySelector<HTMLElement>(`[data-ov-target="${CSS.escape(key)}"]`)
+      if (card) card.dataset.pulse = card.dataset.pulse === 'a' ? 'b' : 'a'
+    }
+    if (mode === 'list') return
     if (measured.current?.structure !== structure) measured.current = { structure, anchors: measureAnchors(stage), count: (measured.current?.count || 0) + 1 }
-    const next = layoutWires(measured.current.anchors, view.wires, mode, geometryRef.current, measured.current.count)
+    const next = layoutWires(measured.current.anchors, view.wires, geometryRef.current, measured.current.count)
     if (next.key !== geometryRef.current?.key) {
       geometryRef.current = next
       engineRef.current?.setGeometry(next)
       setGeometry(next)
     }
-    if (pending.current.length && engineRef.current) {
-      const batch = overviewChoreography(pending.current.splice(0))
+    if (events.length && engineRef.current) {
+      const batch = overviewChoreography(events)
       engineRef.current.play(batch.flights, batch.marks, reducedMotion)
     }
   })
@@ -280,11 +293,22 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const statusLabel = status === 'connected' ? t('systemOverview.live') : status === 'reconnecting' ? t('systemOverview.reconnecting') : t('systemOverview.connecting')
   const policy = policyText(t, topology.rules)
   const select = (sessionId: string) => setSelected(current => current === sessionId ? null : sessionId)
+  const related = (key: string) => relations ? relations.has(key) : undefined
+  // Hover with a mouse or keyboard focus links a row; touch only selects.
+  const linkHandlers = (key: string) => {
+    const leave = () => setLink(current => current === key ? null : current)
+    return {
+      onPointerEnter: (event: ReactPointerEvent) => { if (event.pointerType === 'mouse') setLink(key) },
+      onPointerLeave: leave,
+      onFocus: () => setLink(key),
+      onBlur: leave,
+    }
+  }
 
   const row = (item: RowView) => {
     const { row: session, activity, tone, since } = item
     const live = activity.kind === 'model' || activity.kind === 'tool'
-    return <button key={session.id} type="button" className={`ov-srow ov-tone-${tone}`} data-live={live || undefined} data-ov-anchor={'s:' + session.id}
+    return <button key={session.id} type="button" className={`ov-srow ov-tone-${tone}`} data-live={live || undefined} data-ov-anchor={'s:' + session.id} data-related={related('s:' + session.id)} {...linkHandlers('s:' + session.id)}
       data-overview-session={session.id} data-overview-activity={activity.kind} aria-pressed={selected === session.id} title={`${session.id} · ${activityTitle(t, activity)}`}
       aria-label={t('systemOverview.row.select', { session: session.name || session.id })} onClick={() => select(session.id)} onDoubleClick={() => onOpenSession(session.id)}>
       <span className="ov-dot" />
@@ -294,15 +318,15 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     </button>
   }
 
-  const anchorPoint = (keys: string[], side: 'l' | 'r' | 't' | 'b') => geometry ? resolveAnchor(geometry.anchors, { keys, side }, geometry.mode) : null
+  const anchorPoint = (keys: string[], side: 'l' | 'r' | 't' | 'b') => geometry ? resolveAnchor(geometry.anchors, { keys, side }) : null
 
-  return <div className="ov-root" data-mode={mode} data-system-overview data-overview-ready={store.ready || undefined}>
+  return <div className="ov-root" data-mode={mode} data-system-overview data-overview-ready={store.ready || undefined} data-linked={relations ? '' : undefined}>
     <div className="flex items-center justify-between gap-3">
       <span className="ov-status" data-status={status} role="status"><span className="ov-live-dot" />{statusLabel}</span>
     </div>
     <div ref={stageRef} className="ov-stage" role="group" aria-label={t('systemOverview.diagram')}>
       {mode !== 'list' && <svg ref={wiresRef} className="ov-layer ov-wires" aria-hidden="true">
-        {geometry && [...geometry.wires.values()].map(wire => <path key={wire.spec.id} d={wire.d} className={`ov-wire${wire.spec.tone ? ' ov-tone-' + wire.spec.tone : ''}`} data-state={wire.spec.state} data-wire={wire.spec.id} />)}
+        {geometry && [...geometry.wires.values()].map(wire => <path key={wire.spec.id} d={wire.d} className={`ov-wire${wire.spec.tone ? ' ov-tone-' + wire.spec.tone : ''}`} data-state={wire.spec.state} data-wire={wire.spec.id} data-related={relations ? wireRelated(wire.spec, relations) : undefined} />)}
       </svg>}
 
       <section className="ov-column ov-inputs" aria-label={t('systemOverview.inputs')}>
@@ -353,7 +377,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
               <span className="ov-subtle">{t('systemOverview.models.count', { count: routeCount })} · {t('systemOverview.models.providers', { count: providerCount })}</span>
               {store.models.size ? <span className="ov-right ov-pill ov-tone-model">{t('systemOverview.inFlight', { count: store.models.size })}</span> : null}
             </header>
-            {view.routes.routes.map(route => <div key={route.route.key} className="ov-mk" data-ov-anchor={'mk:' + route.route.key} data-live={route.inFlight > 0 || undefined}>
+            {view.routes.routes.map(route => <div key={route.route.key} className="ov-mk" tabIndex={0} data-ov-anchor={'mk:' + route.route.key} data-live={route.inFlight > 0 || undefined} data-related={related('mk:' + route.route.key)} {...linkHandlers('mk:' + route.route.key)}>
               <span className="ov-key" title={route.route.key}>{route.route.key}</span>
               <span className="ov-leaf">
                 {route.route.targets?.length ? route.route.targets.map(target => {
@@ -368,8 +392,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
           </section>
 
           <section className="ov-card ov-hub ov-rules" data-ov-anchor="rules" aria-label={t('systemOverview.rules')}>
-            <span className="ov-rules-edge" data-side="in" data-ov-anchor="rules-in" />
-            <span className="ov-rules-edge" data-side="out" data-ov-anchor="rules-out" />
+            <span className="ov-rules-edge" data-ov-anchor="rules-in" />
             <header>
               <b>{t('systemOverview.rules')}</b>
               {/* The waiting badge takes the subtitle's place. */}
@@ -401,36 +424,36 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
 
       <section className="ov-column ov-outside">
         <div className="ov-outside-group">
-          <div className="ov-kicker" data-ov-anchor="apis">{t('systemOverview.apis')}</div>
+          <div className="ov-kicker">{t('systemOverview.apis')}</div>
           {view.providers.providers.map(provider => {
             const error = provider.error
-            return <div key={provider.key} className="ov-card ov-api" data-ov-anchor={provider.key} data-lit={provider.inFlight ? 'model' : undefined} data-overview-provider={provider.name}>
+            return <div key={provider.key} className="ov-card ov-api" data-ov-target={provider.key} data-related={related(provider.key)} data-lit={provider.inFlight ? 'model' : undefined} data-overview-provider={provider.name}>
               <b className="ov-strong truncate">{provider.name}</b>
               {error ? <span className={`ov-pill ${error.status === '429' ? 'ov-tone-ask' : 'ov-tone-err'}`} data-overview-provider-error>{error.status ? t('systemOverview.api.error', { status: error.status, age: formatAge(error.at, now) }) : t('systemOverview.api.errorNoStatus', { age: formatAge(error.at, now) })}</span>
                 : provider.inFlight ? <span className="ov-pill ov-tone-model">{t('systemOverview.inFlight', { count: provider.inFlight })}</span> : null}
               {provider.type ? <span className="ov-host">{provider.type}</span> : null}
             </div>
           })}
-          <IdleTargets t={t} anchor="api:more" idle={view.providers.idle} />
+          <IdleTargets t={t} group="api" idle={view.providers.idle} />
         </div>
         <div className="ov-outside-group">
-          <div className="ov-kicker" data-ov-anchor="nodes">{t('systemOverview.nodes')}</div>
-          {view.nodes.nodes.map(node => <button key={node.key} type="button" className="ov-card ov-trow" data-ov-anchor={node.key} data-online={node.online} data-lit={node.running ? 'tool' : undefined} title={t('systemOverview.node.open')} onClick={onShowNodes}>
+          <div className="ov-kicker">{t('systemOverview.nodes')}</div>
+          {view.nodes.nodes.map(node => <button key={node.key} type="button" className="ov-card ov-trow" data-ov-target={node.key} data-related={related(node.key)} data-online={node.online} data-lit={node.running ? 'tool' : undefined} title={t('systemOverview.node.open')} onClick={onShowNodes}>
             <span className="ov-dot" />
             <span className="truncate"><b className="ov-strong">{node.name}</b>{node.kind ? <span className="ov-type">{t(NODE_KINDS[node.kind])}</span> : null}</span>
             <span className="ov-right">{[node.running ? t('systemOverview.target.running', { count: node.running }) : null, node.active ? t('systemOverview.node.active', { count: node.active }) : null].filter(Boolean).join(' · ')}</span>
           </button>)}
-          <IdleTargets t={t} anchor="node:more" idle={view.nodes.idle} offline={view.nodes.offline} onClick={onShowNodes} title={t('systemOverview.node.open')} />
+          <IdleTargets t={t} group="node" idle={view.nodes.idle} offline={view.nodes.offline} onClick={onShowNodes} title={t('systemOverview.node.open')} />
         </div>
         {view.mcp.idle.total ? <div className="ov-outside-group">
-          <div className="ov-kicker" data-ov-anchor="mcps">{t('systemOverview.mcpServers')}</div>
-          {view.mcp.servers.map(server => <div key={server.key} className="ov-card ov-trow" data-ov-anchor={server.key} data-lit={server.running ? 'tool' : undefined}>
+          <div className="ov-kicker">{t('systemOverview.mcpServers')}</div>
+          {view.mcp.servers.map(server => <div key={server.key} className="ov-card ov-trow" data-ov-target={server.key} data-related={related(server.key)} data-lit={server.running ? 'tool' : undefined}>
             <span className="ov-dot" data-status="ok" />
             <span className="truncate"><b className="ov-strong">{server.name}</b>{server.transport ? <span className="ov-type">{server.transport}</span> : null}</span>
             <span className="ov-right">{server.running ? t('systemOverview.target.running', { count: server.running }) : ''}</span>
           </div>)}
-          {view.mcp.servers.length ? <IdleTargets t={t} anchor="mcp:more" idle={view.mcp.idle} />
-            : <div className="ov-idle" data-ov-anchor="mcp:more">{t('systemOverview.mcp.noneInUse', { count: view.mcp.idle.total })}</div>}
+          {view.mcp.servers.length ? <IdleTargets t={t} group="mcp" idle={view.mcp.idle} />
+            : <div className="ov-idle" data-ov-idle="mcp">{t('systemOverview.mcp.noneInUse', { count: view.mcp.idle.total })}</div>}
         </div> : null}
       </section>
 
@@ -486,15 +509,15 @@ const OVERLAY_STATES = {
 } as const
 
 /** A target group's idle line: the first idle targets by name, then counts. */
-function IdleTargets({ t, anchor, idle, offline = 0, onClick, title }: { t: Translate; anchor: string; idle: IdleLine; offline?: number; onClick?: () => void; title?: string }) {
+function IdleTargets({ t, group, idle, offline = 0, onClick, title }: { t: Translate; group: 'api' | 'node' | 'mcp'; idle: IdleLine; offline?: number; onClick?: () => void; title?: string }) {
   const parts = [
     idle.busy ? t('systemOverview.idle.busy', { count: idle.busy }) : null,
     idle.names.length ? t('systemOverview.idle.names', { names: [...idle.names, ...(idle.more ? [t('systemOverview.idle.more', { count: idle.more })] : [])].join(' · ') }) : null,
     offline ? t('systemOverview.node.offline', { count: offline }) : null,
   ].filter(Boolean).join(' · ')
   if (!parts) return null
-  return onClick ? <button type="button" className="ov-idle text-left" data-ov-anchor={anchor} title={title} onClick={onClick}>{parts}</button>
-    : <div className="ov-idle" data-ov-anchor={anchor}>{parts}</div>
+  return onClick ? <button type="button" className="ov-idle text-left" data-ov-idle={group} title={title} onClick={onClick}>{parts}</button>
+    : <div className="ov-idle" data-ov-idle={group}>{parts}</div>
 }
 
 function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }: { t: Translate; store: OverviewStore; sessionId: string | null; now: number; onOpen: (id: string) => void; onInspect: (id: string) => void; onClose: () => void }) {

@@ -1,6 +1,8 @@
 // System › Overview client state: applies the Main-owned `overview` feed (snapshot, deltas, gap)
 // and derives what the Flow view draws. Pure data; no DOM and no translations. The view turns the
-// descriptors here into text and the flow engine (overviewFlow.ts) into moving packets.
+// descriptors here into text and the flow engine (overviewFlow.ts) into moving packets. Wires stay
+// inside the Main server; outside targets are related to rows by text and linked highlighting
+// (`overviewRelations`) and pulse when work reaches them (`overviewPulses`).
 
 export type OverviewTool = { source: string; name: string; node?: string | null; server?: string | null }
 export type OverviewRule = { layer?: string | null; id?: string | null }
@@ -217,7 +219,7 @@ export function recentAt(item: OverviewRecent): number {
   return item.kind === 'deny' ? item.at : item.endedAt
 }
 
-/** The anchor key of a tool's target: a Node, an MCP server or Main's built-in tools. */
+/** The key of a tool's target: a Node, an MCP server or Main's built-in tools. */
 export function toolTargetKey(tool: OverviewTool): string {
   if (tool.source === 'mcp') return 'mcp:' + (tool.server || '')
   if (tool.source === 'node') return 'node:' + (tool.node || 'master')
@@ -236,16 +238,10 @@ export function sessionAnchor(sessionId: string, agent = agentOf(sessionId)): st
 }
 
 export function routeAnchor(route: string): string[] { return ['mk:' + route, 'mk:more', 'models'] }
-export function providerAnchor(provider: string): string[] { return ['api:' + provider, 'api:more', 'apis'] }
 
-export function targetAnchor(key: string): string[] {
-  if (key === 'builtin') return ['builtin']
-  if (key.startsWith('node:')) return [key, 'node:more', 'node:offline', 'nodes']
-  return [key, 'mcp:more', 'mcps']
-}
-
-export function inputAnchor(source: string, ref?: string): AnchorRef {
-  if (source === 'mcp-server' && ref) return { keys: ['mcp:' + ref, 'mcp:more', 'mcps'], side: 'l' }
+/** The input card an input arrives through; MCP server notifications have none (they come from an outside target). */
+export function inputAnchor(source: string, ref?: string): AnchorRef | null {
+  if (source === 'mcp-server') return null
   const keys = source === 'webui' ? ['in:webui']
     : source === 'channel' ? ['in:channel:' + (ref || ''), 'in:webui']
       : source === 'webhook' ? ['in:webhooks']
@@ -257,9 +253,8 @@ export function inputAnchor(source: string, ref?: string): AnchorRef {
 
 export const wireIds = {
   sessionModel: (sessionId: string, route: string) => `sm|${sessionId}|${route}`,
-  routeProvider: (route: string, provider: string) => `ma|${route}|${provider}`,
   sessionRules: (sessionId: string) => `sr|${sessionId}`,
-  rulesTarget: (target: string) => `rt|${target}`,
+  rulesBuiltin: () => 'rb',
   input: (source: string, ref: string | undefined, sessionId: string) => `in|${source}|${ref || ''}|${sessionId}`,
   message: (from: string, to: string) => `ss|${from}|${to}`,
 }
@@ -267,19 +262,16 @@ export const wireIds = {
 function sessionModelWire(flight: Pick<OverviewModelFlight, 'sessionId' | 'route'>, state: WireState, tone: WireTone = 'model'): WireSpec {
   return { id: wireIds.sessionModel(flight.sessionId, flight.route), from: { keys: sessionAnchor(flight.sessionId), side: 'r' }, to: { keys: routeAnchor(flight.route), side: 'l', frac: 0.4 }, tone, state }
 }
-function routeProviderWire(route: string, provider: string, state: WireState, tone: WireTone = 'model'): WireSpec {
-  return { id: wireIds.routeProvider(route, provider), from: { keys: routeAnchor(route), side: 'r', frac: 0.4 }, to: { keys: providerAnchor(provider), side: 'l' }, tone, state }
-}
 function sessionRulesWire(sessionId: string, state: WireState, tone: WireTone): WireSpec {
   return { id: wireIds.sessionRules(sessionId), from: { keys: sessionAnchor(sessionId), side: 'r' }, to: { keys: ['rules-in'], side: 'l' }, tone, state }
 }
-function rulesTargetWire(target: string, state: WireState, tone: WireTone = 'tool'): WireSpec {
-  const builtin = target === 'builtin'
-  return { id: wireIds.rulesTarget(target), from: { keys: [builtin ? 'rules' : 'rules-out'], side: builtin ? 'b' : 'r' }, to: { keys: targetAnchor(target), side: builtin ? 't' : 'l' }, tone, state }
+/** Built-in tools sit under the Rules hub inside the Main server; Nodes and MCP servers get no wire. */
+function rulesBuiltinWire(state: WireState, tone: WireTone = 'tool'): WireSpec {
+  return { id: wireIds.rulesBuiltin(), from: { keys: ['rules'], side: 'b' }, to: { keys: ['builtin'], side: 't' }, tone, state }
 }
-function inputWire(source: string, ref: string | undefined, sessionId: string, state: WireState): WireSpec {
+function inputWire(source: string, ref: string | undefined, sessionId: string, state: WireState): WireSpec | null {
   const from = inputAnchor(source, ref)
-  return { id: wireIds.input(source, ref, sessionId), from, to: { keys: sessionAnchor(sessionId), side: from.side === 'l' ? 'r' : 'l' }, tone: 'input', state }
+  return from && { id: wireIds.input(source, ref, sessionId), from, to: { keys: sessionAnchor(sessionId), side: 'l' }, tone: 'input', state }
 }
 function messageWire(from: string, to: string, state: WireState): WireSpec {
   return { id: wireIds.message(from, to), from: { keys: sessionAnchor(from), side: 'l', frac: 0.7 }, to: { keys: sessionAnchor(to), side: 'l', frac: 0.3 }, tone: 'msg', state, arc: -36 }
@@ -420,7 +412,6 @@ export class OverviewStore {
         this.remember({ ...flight, kind: 'model', outcome, status, errorKind: text(value.errorKind), retry: value.retry === true || undefined, cooldown: value.cooldown === true || undefined, endedAt })
         const tone: WireTone = outcome === 'error' ? 'err' : 'model'
         this.linger(sessionModelWire(flight, 'linger', outcome === 'error' && value.retry === true ? 'model' : tone), now)
-        this.linger(routeProviderWire(flight.route, flight.provider, 'linger', tone), now)
         if (outcome === 'error') this.noteProviderError(flight.provider, status, now)
         events.push({ kind: 'model-end', flight, outcome, status, retry: value.retry === true || undefined, short: started.has('model:' + flight.id) })
       } else if (kind === 'tool' && phase === 'start') {
@@ -434,7 +425,7 @@ export class OverviewStore {
         const ok = value.ok !== false
         this.remember({ ...flight, kind: 'tool', ok, endedAt: number(value.at) ?? this.feedNow(now) })
         this.linger(sessionRulesWire(flight.sessionId, 'linger', 'tool'), now)
-        this.linger(rulesTargetWire(toolTargetKey(flight.tool), 'linger', ok ? 'tool' : 'err'), now)
+        if (toolTargetKey(flight.tool) === 'builtin') this.linger(rulesBuiltinWire('linger', ok ? 'tool' : 'err'), now)
         events.push({ kind: 'tool-end', flight, ok, short: started.has('tool:' + flight.id) })
       } else if (kind === 'deny') {
         const sessionId = text(value.sessionId); if (!sessionId) continue
@@ -462,7 +453,8 @@ export class OverviewStore {
         const sessionId = text(value.sessionId), source = text(value.source); if (!sessionId || !source) continue
         const ref = text(value.ref)
         this.flashes.set(sessionId, { kind: 'input', until: now + INPUT_FLASH_MS, source, ref })
-        this.linger(inputWire(source, ref, sessionId, 'linger'), now, INPUT_FLASH_MS)
+        const wire = inputWire(source, ref, sessionId, 'linger')
+        if (wire) this.linger(wire, now, INPUT_FLASH_MS)
         events.push({ kind: 'input', sessionId, source, ref })
       } else if (kind === 'message') {
         const sessionId = text(value.sessionId), from = text(value.from); if (!sessionId || !from) continue
@@ -771,7 +763,8 @@ export function inputViews(store: OverviewStore): InputView[] {
 
 /**
  * Every wire the stage draws now: live flows lit and finished ones fading. Configured routes and
- * idle targets have none ([D-live-overview], 2026-12-14).
+ * idle targets have none ([D-live-overview], 2026-12-14), and no wire leaves the Main server for
+ * a model API, Node or MCP server ([D-live-overview], 2026-12-22).
  */
 export function overviewWires(store: OverviewStore, now: number): WireSpec[] {
   const wires = new Map<string, WireSpec>()
@@ -781,14 +774,10 @@ export function overviewWires(store: OverviewStore, now: number): WireSpec[] {
     if (!prior || rank(wire.state) >= rank(prior.state)) wires.set(wire.id, wire)
   }
   for (const wire of store.lingerWires(now)) put(wire)
-  for (const flight of store.models.values()) {
-    const state: WireState = flight.firstAt ? 'flow' : 'lit'
-    put(sessionModelWire(flight, state))
-    put(routeProviderWire(flight.route, flight.provider, state))
-  }
+  for (const flight of store.models.values()) put(sessionModelWire(flight, flight.firstAt ? 'flow' : 'lit'))
   for (const flight of store.tools.values()) {
     put(sessionRulesWire(flight.sessionId, 'lit', 'tool'))
-    put(rulesTargetWire(toolTargetKey(flight.tool), 'lit'))
+    if (toolTargetKey(flight.tool) === 'builtin') put(rulesBuiltinWire('lit'))
   }
   for (const ask of store.asks.values()) put(sessionRulesWire(ask.sessionId, 'lit', 'ask'))
   return [...wires.values()]
@@ -796,15 +785,67 @@ export function overviewWires(store: OverviewStore, now: number): WireSpec[] {
 
 export type HaloSpec = { key: string; anchor: AnchorRef; tone: WireTone }
 
-/** Pulses where something waits: an API before its first output, a Node or MCP server running a call. */
+/** A pulse on the built-in tools while one runs; outside targets pulse once instead (`overviewPulses`). */
 export function overviewHalos(store: OverviewStore): HaloSpec[] {
-  const halos = new Map<string, HaloSpec>()
-  for (const flight of store.models.values()) if (!flight.firstAt) halos.set('api:' + flight.provider, { key: 'api:' + flight.provider, anchor: { keys: providerAnchor(flight.provider), side: 'l' }, tone: 'model' })
-  for (const flight of store.tools.values()) {
-    const target = toolTargetKey(flight.tool)
-    halos.set(target, { key: target, anchor: { keys: targetAnchor(target), side: target === 'builtin' ? 't' : 'l' }, tone: 'tool' })
+  return [...store.tools.values()].some(flight => toolTargetKey(flight.tool) === 'builtin') ? [{ key: 'builtin', anchor: { keys: ['builtin'], side: 't' }, tone: 'tool' }] : []
+}
+
+/** A row the view relates targets to: a Session row or a Models row, hovered, focused or followed. */
+export type OverviewFocus = { kind: 'session'; id: string } | { kind: 'route'; key: string }
+
+/**
+ * Keys of the rows and cards related to the focused row ([D-live-overview], 2026-12-22), keyed like
+ * the rows (`s:`, `mk:`) and target cards (`api:`, `node:`, `mcp:`). A Session relates to its model
+ * keys (in flight, requested and configured) and the APIs behind them (the API a request went to,
+ * otherwise the key's configured ones), the Node it is placed on, the Nodes its calls and background
+ * commands run on and the MCP servers it calls. A model key relates to its configured APIs, the APIs
+ * its requests went to and the Sessions requesting it or configured with it.
+ */
+export function overviewRelations(store: OverviewStore, focus: OverviewFocus, now: number): Set<string> {
+  const keys = new Set<string>()
+  const routes = new Map(array<OverviewRoute>(store.topology.models?.routes).map(route => [route.key, route]))
+  const addRoute = (key: string) => {
+    keys.add('mk:' + key)
+    const route = routes.get(key)
+    if (route) for (const provider of route.targets?.length ? route.targets.map(target => store.providerOf(target)) : [route.provider]) keys.add('api:' + provider)
   }
-  return [...halos.values()]
+  if (focus.kind === 'route') {
+    addRoute(focus.key)
+    for (const flight of store.models.values()) if (flight.route === focus.key) { keys.add('api:' + flight.provider); keys.add('s:' + flight.sessionId) }
+    for (const row of store.visibleRows(now)) if (row.requestModel === focus.key || row.model === focus.key) keys.add('s:' + row.id)
+    return keys
+  }
+  const id = focus.id
+  keys.add('s:' + id)
+  const flights = [...store.models.values()].filter(flight => flight.sessionId === id)
+  for (const flight of flights) { keys.add('mk:' + flight.route); keys.add('api:' + flight.provider) }
+  const row = store.rows.get(id)
+  for (const key of [row?.requestModel, row?.model]) if (key && !flights.some(flight => flight.route === key)) addRoute(key)
+  if (row) keys.add('node:' + (row.node || 'master'))
+  for (const node of Object.keys(row?.execNodes || {})) keys.add('node:' + node)
+  const tools = [...store.tools.values()].filter(flight => flight.sessionId === id).map(flight => flight.tool)
+  if (row?.tool) tools.push(row.tool)
+  for (const tool of tools) { const key = toolTargetKey(tool); if (key !== 'builtin') keys.add(key) }
+  return keys
+}
+
+/** Whether a wire belongs to the related rows: every row it joins (`s:`, `mk:`) is among `keys`. */
+export function wireRelated(wire: WireSpec, keys: ReadonlySet<string>): boolean {
+  const ends = [wire.from.keys[0], wire.to.keys[0]].filter(key => key.startsWith('s:') || key.startsWith('mk:'))
+  return ends.length > 0 && ends.every(key => keys.has(key))
+}
+
+/**
+ * Target cards that pulse once for a delta's events: a model API when a request to it starts or
+ * its first output arrives, a Node or MCP server when a call starts there.
+ */
+export function overviewPulses(events: OverviewEvent[]): string[] {
+  const keys = new Set<string>()
+  for (const event of events) {
+    if (event.kind === 'model-start' || event.kind === 'model-first') keys.add('api:' + event.flight.provider)
+    else if (event.kind === 'tool-start') { const key = toolTargetKey(event.flight.tool); if (key !== 'builtin') keys.add(key) }
+  }
+  return [...keys]
 }
 
 /** One packet trip along wires. `after` delays it until the named flight lands. */
@@ -812,6 +853,13 @@ export type FlightSpec = { key?: string; after?: string; legs: Array<{ wire: str
 export type MarkSpec = { anchor: AnchorRef; mark: 'ok' | 'deny' | 'ask' | 'code'; text?: string; delay?: number; duration: number; dx?: number; dy?: number }
 
 const RULES_MARK: AnchorRef = { keys: ['rules-in'], side: 'l' }
+
+// A tool call's legs: to the Rules hub, and on to the built-in tools when it runs in Main.
+function toolLegs(flight: OverviewToolFlight, reverse = false): Array<{ wire: string; reverse?: boolean }> {
+  const legs = [{ wire: wireIds.sessionRules(flight.sessionId) }]
+  if (toolTargetKey(flight.tool) === 'builtin') legs.push({ wire: wireIds.rulesBuiltin() })
+  return reverse ? legs.reverse().map(leg => ({ ...leg, reverse: true })) : legs
+}
 
 /** The packets and marks one delta's events produce. Short flights only light their wires. */
 export function overviewChoreography(events: OverviewEvent[]): { flights: FlightSpec[]; marks: MarkSpec[] } {
@@ -821,29 +869,28 @@ export function overviewChoreography(events: OverviewEvent[]): { flights: Flight
       case 'model-start': {
         if (event.short) break
         const { flight } = event
-        flights.push({ key: 'm' + flight.id, legs: [{ wire: wireIds.sessionModel(flight.sessionId, flight.route) }, { wire: wireIds.routeProvider(flight.route, flight.provider) }], tone: 'model', duration: 1100 })
+        flights.push({ key: 'm' + flight.id, legs: [{ wire: wireIds.sessionModel(flight.sessionId, flight.route) }], tone: 'model', duration: 700 })
         break
       }
       case 'model-end': {
         const { flight } = event
+        const wire = wireIds.sessionModel(flight.sessionId, flight.route)
         if (event.outcome === 'error') {
-          if (!event.short) flights.push({ after: 'm' + flight.id, legs: [{ wire: wireIds.routeProvider(flight.route, flight.provider), reverse: true }], tone: 'err', ring: true, duration: 600 })
-          marks.push({ anchor: { keys: providerAnchor(flight.provider), side: 'l' }, mark: 'code', text: event.status || '!', duration: 1800, dx: -22, dy: -12 })
+          if (!event.short) flights.push({ after: 'm' + flight.id, legs: [{ wire, reverse: true }], tone: 'err', ring: true, duration: 600 })
+          marks.push({ anchor: { keys: routeAnchor(flight.route), side: 'l', frac: 0.4 }, mark: 'code', text: event.status || '!', duration: 1800, dx: -18, dy: -12 })
         } else if (event.outcome === 'ok' && !event.short) {
-          flights.push({ after: 'm' + flight.id, legs: [{ wire: wireIds.routeProvider(flight.route, flight.provider), reverse: true }, { wire: wireIds.sessionModel(flight.sessionId, flight.route), reverse: true }], tone: 'model', ring: true, duration: 1000 })
+          flights.push({ after: 'm' + flight.id, legs: [{ wire, reverse: true }], tone: 'model', ring: true, duration: 700 })
         }
         break
       }
       case 'tool-start': {
         if (event.short) break
-        const { flight } = event
-        flights.push({ key: 't' + flight.id, legs: [{ wire: wireIds.sessionRules(flight.sessionId) }, { wire: wireIds.rulesTarget(toolTargetKey(flight.tool)) }], tone: 'tool', duration: 1000 })
+        flights.push({ key: 't' + event.flight.id, legs: toolLegs(event.flight), tone: 'tool', duration: 800 })
         break
       }
       case 'tool-end': {
         if (event.short) break
-        const { flight } = event
-        flights.push({ after: 't' + flight.id, legs: [{ wire: wireIds.rulesTarget(toolTargetKey(flight.tool)), reverse: true }, { wire: wireIds.sessionRules(flight.sessionId), reverse: true }], tone: event.ok ? 'tool' : 'err', ring: true, duration: 900 })
+        flights.push({ after: 't' + event.flight.id, legs: toolLegs(event.flight, true), tone: event.ok ? 'tool' : 'err', ring: true, duration: 750 })
         break
       }
       case 'deny':
@@ -862,7 +909,7 @@ export function overviewChoreography(events: OverviewEvent[]): { flights: Flight
         }
         break
       case 'input':
-        flights.push({ legs: [{ wire: wireIds.input(event.source, event.ref, event.sessionId) }], tone: 'input', duration: 800 })
+        if (inputAnchor(event.source, event.ref)) flights.push({ legs: [{ wire: wireIds.input(event.source, event.ref, event.sessionId) }], tone: 'input', duration: 800 })
         break
       case 'message':
         flights.push({ legs: [{ wire: wireIds.message(event.from, event.sessionId) }], tone: 'msg', duration: 900 })

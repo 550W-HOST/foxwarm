@@ -1,5 +1,6 @@
 /* System › Overview: the Flow stage (inputs, the Main server with Sessions and hubs, outside
-   targets), its wire and packet layers, and the bottom band. Colours are the theme's roles. */
+   targets), its wire and packet layers, the linked highlight, and the bottom band. Colours are
+   the theme's roles. */
 .ov-root { --ov-model: var(--foxwarm-color-accent); --ov-tool: var(--foxwarm-color-special); --ov-ask: var(--foxwarm-color-warning); --ov-err: var(--foxwarm-color-danger); --ov-input: var(--foxwarm-color-info); --ov-ok: var(--foxwarm-color-success); position: relative; font-size: 12px; color: var(--foxwarm-color-text); }
 .ov-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--foxwarm-color-text-muted); }
 .ov-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--foxwarm-color-text-subtle); flex: none; }
@@ -41,11 +42,11 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-agent > header .ov-counts { margin-left: auto; font-size: 11px; color: var(--foxwarm-color-text-muted); white-space: nowrap; }
 .ov-agent[data-folded="true"] > header { border-bottom: 0; }
 /* The name takes the free width; the activity keeps its own width and truncates only once the name is down to a few characters. */
-.ov-srow { display: grid; grid-template-columns: 8px minmax(4.5em, 1fr) minmax(0, max-content) auto; align-items: center; gap: 8px; width: 100%; height: 29px; padding: 0 10px 0 8px; border-top: 1px solid var(--foxwarm-color-border-muted); border-left: 2px solid transparent; text-align: left; transition: background-color .2s; }
+.ov-srow { display: grid; grid-template-columns: 8px minmax(4.5em, 1fr) minmax(0, max-content) auto; align-items: center; gap: 8px; width: 100%; height: 29px; padding: 0 10px 0 8px; border-top: 1px solid var(--foxwarm-color-border-muted); border-left: 2px solid transparent; text-align: left; transition: background-color .2s, opacity .12s; }
 .ov-agent > header + .ov-srow { border-top: 0; }
 .ov-srow:hover { background: var(--foxwarm-color-hover); }
 .ov-srow[aria-pressed="true"] { background: var(--foxwarm-color-selected); }
-.ov-srow:focus-visible, .ov-card:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: -2px; }
+.ov-srow:focus-visible, .ov-card:focus-visible, .ov-mk:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: -2px; }
 .ov-sid { font-weight: 600; color: var(--foxwarm-color-text-strong); }
 .ov-what { color: var(--foxwarm-color-text-muted); }
 .ov-time { font-size: 11px; color: var(--foxwarm-color-text-subtle); font-variant-numeric: tabular-nums; }
@@ -75,7 +76,7 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-pill { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; height: 18px; border-radius: 999px; font-size: 10.5px; font-weight: 600; border: 1px solid var(--foxwarm-color-border); color: var(--foxwarm-color-text-muted); white-space: nowrap; }
 .ov-pill[data-wait-reason] { min-width: 0; max-width: 60%; }
 .ov-pill.ov-tone-model, .ov-pill.ov-tone-tool, .ov-pill.ov-tone-ask, .ov-pill.ov-tone-err, .ov-pill.ov-tone-ok, .ov-pill.ov-tone-wait { color: var(--ov-tone); border-color: color-mix(in srgb, var(--ov-tone) 45%, transparent); background: color-mix(in srgb, var(--ov-tone) 10%, var(--foxwarm-color-surface)); }
-.ov-mk { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; padding: 6px 12px; border-top: 1px solid var(--foxwarm-color-border-muted); transition: background-color .2s; }
+.ov-mk { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; padding: 6px 12px; border-top: 1px solid var(--foxwarm-color-border-muted); transition: background-color .2s, opacity .12s; }
 .ov-hub > header + .ov-mk { border-top: 0; }
 .ov-mk .ov-key { font-family: var(--foxwarm-code-font-family); font-weight: 600; font-size: 11.5px; color: var(--foxwarm-color-text-strong); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-mk .ov-leaf { color: var(--foxwarm-color-text-muted); font-size: 11px; display: flex; flex-wrap: wrap; gap: 2px 6px; min-width: 0; overflow-wrap: anywhere; }
@@ -86,8 +87,7 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-mk-more { padding: 5px 12px 7px; border-top: 1px solid var(--foxwarm-color-border-muted); color: var(--foxwarm-color-text-muted); }
 
 .ov-rules { position: relative; }
-.ov-rules-edge { position: absolute; top: 34px; bottom: 34px; width: 3px; border-radius: 2px; background: var(--foxwarm-color-border-strong); }
-.ov-rules-edge[data-side="in"] { left: -2px; } .ov-rules-edge[data-side="out"] { right: -2px; }
+.ov-rules-edge { position: absolute; top: 34px; bottom: 34px; left: -2px; width: 3px; border-radius: 2px; background: var(--foxwarm-color-border-strong); }
 .ov-rules-body { padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
 .ov-rline { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
 .ov-rline .ov-grow { flex: 1; }
@@ -108,9 +108,9 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-hint { padding: 10px 12px; color: var(--foxwarm-color-text-muted); }
 .ov-code { font-family: var(--foxwarm-code-font-family); font-size: 11px; }
 
-.ov-api { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 7px 10px; transition: border-color .2s, box-shadow .2s; }
+.ov-api { --ov-pulse: var(--ov-model); position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 7px 10px; transition: border-color .2s, box-shadow .2s, opacity .12s; }
 .ov-api .ov-host { grid-column: 1 / -1; font-size: 11px; color: var(--foxwarm-color-text-muted); }
-.ov-trow { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 30px; padding: 0 10px; text-align: left; width: 100%; transition: border-color .2s, box-shadow .2s; }
+.ov-trow { --ov-pulse: var(--ov-tool); position: relative; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 30px; padding: 0 10px; text-align: left; width: 100%; transition: border-color .2s, box-shadow .2s, opacity .12s; }
 .ov-trow .ov-type { color: var(--foxwarm-color-text-subtle); font-size: 11px; margin-left: 6px; font-weight: 400; }
 .ov-trow .ov-right { font-size: 11px; color: var(--foxwarm-color-text-muted); display: flex; gap: 6px; align-items: center; }
 .ov-trow[data-online="false"] { opacity: .7; }
@@ -121,6 +121,22 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 button.ov-idle:hover { color: var(--foxwarm-color-accent); }
 .ov-card[data-lit="model"], .ov-card[data-lit="tool"], .ov-card[data-lit="input"] { border-color: var(--ov-tone); box-shadow: 0 0 0 1px var(--ov-tone); }
 .ov-card[data-lit="model"] { --ov-tone: var(--ov-model); } .ov-card[data-lit="tool"] { --ov-tone: var(--ov-tool); } .ov-card[data-lit="input"] { --ov-tone: var(--ov-input); }
+/* A target card pulses once when a request or call reaches it, or a model's first output comes back.
+   The two identical animations alternate so that the next pulse restarts. */
+.ov-card[data-pulse]::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; border: 2px solid var(--ov-pulse); opacity: 0; pointer-events: none; }
+.ov-card[data-pulse="a"]::after { animation: ov-pulse-a .5s ease-out; }
+.ov-card[data-pulse="b"]::after { animation: ov-pulse-b .5s ease-out; }
+@keyframes ov-pulse-a { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.03, 1.15); } }
+@keyframes ov-pulse-b { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.03, 1.15); } }
+
+/* Linked highlight: while a Session or Models row is hovered, focused or followed, it and what it
+   relates to (model keys, APIs, Nodes, MCP servers, Sessions) stay; the other rows, cards and wires
+   recede. */
+.ov-root[data-linked] :is(.ov-srow, .ov-mk, .ov-api, .ov-trow)[data-related="false"] { opacity: .45; }
+.ov-root[data-linked] .ov-wire[data-related="false"] { opacity: .15; }
+.ov-root[data-linked] .ov-srow[data-related="true"]:not([data-live]):not([aria-pressed="true"]), .ov-root[data-linked] .ov-mk[data-related="true"]:not([data-live]) { background: var(--foxwarm-color-hover); }
+.ov-root[data-linked] .ov-card[data-related="true"] { background: color-mix(in srgb, var(--foxwarm-color-accent) 7%, var(--foxwarm-color-surface)); }
+.ov-root[data-linked] .ov-card[data-related="true"]:not([data-lit]) { border-color: color-mix(in srgb, var(--foxwarm-color-accent) 60%, var(--foxwarm-color-border)); }
 
 .ov-band { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 32px; margin-top: 14px; padding: 12px 4px 4px; border-top: 1px solid var(--foxwarm-color-border); }
 .ov-root[data-mode="list"] .ov-band { grid-template-columns: minmax(0, 1fr); }
@@ -157,4 +173,4 @@ button.ov-idle:hover { color: var(--foxwarm-color-accent); }
 .ov-mark-ok path { stroke: var(--ov-ok); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; fill: none; }
 .ov-mark-ask circle { fill: var(--foxwarm-color-warning-surface); stroke: var(--ov-ask); }
 .ov-mark-ask text { fill: var(--ov-ask); }
-@media (prefers-reduced-motion: reduce) { .ov-halo { animation: none; opacity: .6; } .ov-srow, .ov-mk, .ov-api, .ov-trow { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ov-halo { animation: none; opacity: .6; } .ov-card[data-pulse]::after { animation: none; } .ov-srow, .ov-mk, .ov-api, .ov-trow { transition: none; } }

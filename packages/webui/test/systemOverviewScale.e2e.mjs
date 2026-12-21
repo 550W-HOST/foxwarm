@@ -11,8 +11,10 @@ import { screenshotDir } from './screenshots.mjs'
 // System › Overview at the scale of a large installation, over a fake realtime socket: about
 // 3,000 Sessions in 20 Agents with a few active, 35 model keys, 7 providers with 2 busy, 35 Nodes
 // with 10 online and 15 MCP servers. Only targets with work get cards; idle ones share one line
-// per group, no wire is drawn to an idle target, and a target that starts working is promoted to
-// a card after those already shown and leaves again a while after its work ends.
+// per group, no wire leaves the Main server for a target in either layout, and a target that
+// starts working is promoted to a card after those already shown, pulses unless motion is
+// reduced, and leaves again a while after its work ends. Hovering or focusing a Session or Models
+// row highlights what it relates to.
 // FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark, English and Chinese screenshots.
 const webui = new URL('..', import.meta.url).pathname
 const shots = screenshotDir(import.meta.url)
@@ -129,36 +131,36 @@ before(async () => {
 })
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
 
-async function mount({ data = 'busy', lang = 'en', mode = 'light' } = {}) {
-  await page.setViewport({ width: 1480, height: 940, deviceScaleFactor: shots ? 2 : 1 })
-  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+async function mount({ data = 'busy', lang = 'en', mode = 'light', width = 1480, motion = 'reduce' } = {}) {
+  await page.setViewport({ width, height: 940, deviceScaleFactor: shots ? 2 : 1 })
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion }])
   await page.goto(`${fixtureUrl}/?data=${data}&lang=${lang}&mode=${mode}`)
   await page.waitForSelector('[data-system-overview][data-overview-ready]', { timeout: 15000 })
   await page.evaluate(() => document.fonts.ready)
   await sleep(300)
   const height = await page.$eval('[data-system-overview]', node => Math.round(node.getBoundingClientRect().height))
-  if (shots) await page.screenshot({ path: join(shots, `overview-${data}-${mode}-${lang}.png`), fullPage: true })
+  if (shots && width === 1480) await page.screenshot({ path: join(shots, `overview-${data}-${mode}-${lang}.png`), fullPage: true })
   return height
 }
 
-const cards = selector => page.$$eval(selector, nodes => nodes.map(node => node.getAttribute('data-ov-anchor')))
+const cards = selector => page.$$eval(selector, nodes => nodes.map(node => node.getAttribute('data-ov-target')))
 const wires = () => page.$$eval('[data-wire]', nodes => nodes.map(node => [node.getAttribute('data-wire'), node.getAttribute('data-state')]))
 
 test('only targets with work get cards; idle ones share a line and have no wires', async () => {
   const height = await mount()
   console.log(JSON.stringify({ overviewHeight: height }))
-  assert.deepEqual(await cards('.ov-api[data-ov-anchor]'), ['api:anthropic', 'api:relay'])
-  assert.match(await page.$eval('[data-ov-anchor="api:more"]', node => node.textContent), /^Idle: relay-completions · google · homelab · openai · \+1$/)
-  assert.deepEqual(await cards('.ov-trow[data-ov-anchor^="node:"]'), ['node:build-02'])
-  assert.equal(await page.$eval('[data-ov-anchor="node:build-02"] .ov-right', node => node.textContent), '1 running · 1 active')
-  assert.match(await page.$eval('[data-ov-anchor="node:more"]', node => node.textContent), /^Idle: master · build-01 · build-03 · build-04 · \+5 · 25 offline$/)
-  assert.deepEqual(await cards('.ov-trow[data-ov-anchor^="mcp:"]'), [])
-  assert.equal(await page.$eval('[data-ov-anchor="mcp:more"]', node => node.textContent), '15 servers, none in use')
-  // No standby wires: only the three requests, their keys' providers and the running exec.
+  assert.deepEqual(await cards('.ov-api[data-ov-target]'), ['api:anthropic', 'api:relay'])
+  assert.match(await page.$eval('[data-ov-idle="api"]', node => node.textContent), /^Idle: relay-completions · google · homelab · openai · \+1$/)
+  assert.deepEqual(await cards('.ov-trow[data-ov-target^="node:"]'), ['node:build-02'])
+  assert.equal(await page.$eval('[data-ov-target="node:build-02"] .ov-right', node => node.textContent), '1 running · 1 active')
+  assert.match(await page.$eval('[data-ov-idle="node"]', node => node.textContent), /^Idle: master · build-01 · build-03 · build-04 · \+5 · 25 offline$/)
+  assert.deepEqual(await cards('.ov-trow[data-ov-target^="mcp:"]'), [])
+  assert.equal(await page.$eval('[data-ov-idle="mcp"]', node => node.textContent), '15 servers, none in use')
+  // No standby wires and none to a target: only the three requests to their keys and the exec to the rules.
   const drawn = await wires()
   assert.ok(drawn.every(([, state]) => state === 'lit' || state === 'flow' || state === 'linger'), JSON.stringify(drawn))
   assert.deepEqual(drawn.map(([id]) => id).sort(), [
-    'ma|astra|relay', 'ma|opus|anthropic', 'rt|node:build-02', 'sm|harbor/node-fold|opus', 'sm|kestrel/parser-import|astra', 'sm|kestrel/push-triage|astra', 'sr|harbor/build-check',
+    'sm|harbor/node-fold|opus', 'sm|kestrel/parser-import|astra', 'sm|kestrel/push-triage|astra', 'sr|harbor/build-check',
   ])
   // A Session's name takes the free width: these fit without truncating.
   for (const id of ['harbor/timeline-align', 'harbor/node-fold']) {
@@ -175,13 +177,15 @@ test('a target that starts working is promoted after the shown cards and leaves 
     { kind: 'tool', phase: 'start', id: 32, sessionId: 'kestrel/main', tool: { source: 'mcp', name: 'search', server: 'wiki' }, at: Date.now() },
     { kind: 'tool', phase: 'start', id: 33, sessionId: 'harbor/main', tool: { source: 'node', name: 'exec', node: 'build-01' }, at: Date.now() },
   ], sessions: [{ id: 'kestrel/main', agent: 'kestrel', active: true, state: 'requesting-model', since: Date.now() }, { id: 'harbor/main', agent: 'harbor', active: true, state: 'running-tool', since: Date.now() }] }))
-  await page.waitForSelector('[data-ov-anchor="api:google"]')
+  await page.waitForSelector('[data-ov-target="api:google"]')
   // New cards come after the ones already shown, whatever their configured order.
-  assert.deepEqual(await cards('.ov-api[data-ov-anchor]'), ['api:anthropic', 'api:relay', 'api:google'])
-  assert.deepEqual(await cards('.ov-trow[data-ov-anchor^="node:"]'), ['node:build-02', 'node:build-01'])
-  assert.deepEqual(await cards('.ov-trow[data-ov-anchor^="mcp:"]'), ['mcp:wiki'])
-  assert.match(await page.$eval('[data-ov-anchor="mcp:more"]', node => node.textContent), /^Idle: docs-search · web-search · issue-tracker · calendar · \+10$/)
-  assert.ok((await wires()).some(([id, state]) => id === 'rt|mcp:wiki' && state === 'lit'))
+  assert.deepEqual(await cards('.ov-api[data-ov-target]'), ['api:anthropic', 'api:relay', 'api:google'])
+  assert.deepEqual(await cards('.ov-trow[data-ov-target^="node:"]'), ['node:build-02', 'node:build-01'])
+  assert.deepEqual(await cards('.ov-trow[data-ov-target^="mcp:"]'), ['mcp:wiki'])
+  assert.match(await page.$eval('[data-ov-idle="mcp"]', node => node.textContent), /^Idle: docs-search · web-search · issue-tracker · calendar · \+10$/)
+  assert.ok((await wires()).some(([id, state]) => id === 'sr|kestrel/main' && state === 'lit'))
+  assert.deepEqual((await wires()).map(([id]) => id.split('|')[0]).filter(kind => kind !== 'sm' && kind !== 'sr'), [], 'nothing reaches the new cards')
+  assert.equal(await page.$('[data-ov-target][data-pulse]'), null, 'no pulse with reduced motion')
   await page.evaluate(() => window.overviewEmit({ type: 'overview-delta', events: [
     { kind: 'model', phase: 'end', id: 31, outcome: 'ok', at: Date.now() },
     { kind: 'tool', phase: 'end', id: 32, ok: true, at: Date.now() },
@@ -189,28 +193,87 @@ test('a target that starts working is promoted after the shown cards and leaves 
   ], sessions: [{ id: 'kestrel/main', agent: 'kestrel', active: false }, { id: 'harbor/main', agent: 'harbor', active: false }] }))
   // The cards stay for a while, without an in-flight count, then fold back into the idle line.
   await sleep(500)
-  assert.deepEqual(await cards('.ov-api[data-ov-anchor]'), ['api:anthropic', 'api:relay', 'api:google'])
-  assert.equal(await page.$eval('[data-ov-anchor="api:google"]', node => node.querySelector('.ov-pill')?.textContent || ''), '')
-  await page.waitForFunction(() => !document.querySelector('[data-ov-anchor="api:google"], [data-ov-anchor="mcp:wiki"], [data-ov-anchor="node:build-01"]'), { timeout: 16000 })
-  assert.deepEqual(await cards('.ov-api[data-ov-anchor]'), ['api:anthropic', 'api:relay'])
-  assert.equal(await page.$eval('[data-ov-anchor="mcp:more"]', node => node.textContent), '15 servers, none in use')
+  assert.deepEqual(await cards('.ov-api[data-ov-target]'), ['api:anthropic', 'api:relay', 'api:google'])
+  assert.equal(await page.$eval('[data-ov-target="api:google"]', node => node.querySelector('.ov-pill')?.textContent || ''), '')
+  await page.waitForFunction(() => !document.querySelector('[data-ov-target="api:google"], [data-ov-target="mcp:wiki"], [data-ov-target="node:build-01"]'), { timeout: 16000 })
+  assert.deepEqual(await cards('.ov-api[data-ov-target]'), ['api:anthropic', 'api:relay'])
+  assert.equal(await page.$eval('[data-ov-idle="mcp"]', node => node.textContent), '15 servers, none in use')
   // Their finished wires have faded too.
-  assert.ok(!(await wires()).some(([id]) => id === 'rt|mcp:wiki' || id === 'ma|key-04|google'))
+  assert.ok(!(await wires()).some(([id]) => id.includes('kestrel/main') || id.includes('harbor/main')))
+})
+
+test('a target card pulses once when a request or call reaches it', async () => {
+  await mount({ motion: 'no-preference' })
+  await page.evaluate(() => window.overviewEmit({ type: 'overview-delta', events: [
+    { kind: 'model', phase: 'first', id: 12, at: Date.now() },
+    { kind: 'tool', phase: 'start', id: 34, sessionId: 'harbor/main', tool: { source: 'node', name: 'exec', node: 'build-02' }, at: Date.now() },
+  ] }))
+  await page.waitForSelector('[data-ov-target="api:relay"][data-pulse]')
+  const pulse = selector => page.$eval(selector, node => [node.dataset.pulse, getComputedStyle(node, '::after').animationName])
+  assert.deepEqual(await pulse('[data-ov-target="api:relay"]'), ['a', 'ov-pulse-a'], 'the first output from relay')
+  assert.deepEqual(await pulse('[data-ov-target="node:build-02"]'), ['a', 'ov-pulse-a'])
+  assert.equal(await page.$('[data-ov-target="api:anthropic"][data-pulse]'), null)
+  // The next start there restarts it with the twin animation.
+  await page.evaluate(() => window.overviewEmit({ type: 'overview-delta', events: [
+    { kind: 'tool', phase: 'start', id: 35, sessionId: 'harbor/main', tool: { source: 'node', name: 'exec', node: 'build-02' }, at: Date.now() },
+  ] }))
+  await page.waitForSelector('[data-ov-target="node:build-02"][data-pulse="b"]')
+  assert.deepEqual(await pulse('[data-ov-target="node:build-02"]'), ['b', 'ov-pulse-b'])
+})
+
+test('hovering or focusing a row highlights its model keys, APIs and Nodes; at about 1,000 px wires stay inside the Main server', async () => {
+  await mount({ width: 1040 })
+  assert.equal(await page.$eval('[data-system-overview]', node => node.dataset.mode), 'stacked')
+  const related = () => page.$$eval('[data-related="true"]:is([data-ov-target], [data-ov-anchor])', nodes => nodes.map(node => node.dataset.ovTarget || node.dataset.ovAnchor).sort())
+  const faded = () => page.$$eval('[data-related="false"]:is([data-ov-target], [data-ov-anchor])', nodes => nodes.map(node => node.dataset.ovTarget || node.dataset.ovAnchor).sort())
+  // Every wire sits inside the Main server's box, away from the target cards under it.
+  const outside = await page.evaluate(() => {
+    const main = document.querySelector('.ov-main').getBoundingClientRect()
+    return [...document.querySelectorAll('[data-wire]')].filter(path => { const box = path.getBoundingClientRect(); return box.bottom > main.bottom + 1 || box.right > main.right + 1 }).map(path => path.dataset.wire)
+  })
+  assert.deepEqual(outside, [])
+  assert.equal((await wires()).length, 4)
+  assert.equal(await page.$('[data-linked]'), null, 'nothing recedes until a row is pointed at')
+
+  await page.hover('[data-overview-session="harbor/build-check"]')
+  await page.waitForSelector('[data-linked]')
+  assert.deepEqual(await related(), ['node:build-02', 's:harbor/build-check'])
+  assert.ok((await faded()).includes('api:anthropic'))
+  assert.deepEqual(await page.$$eval('[data-wire][data-related="true"]', nodes => nodes.map(node => node.dataset.wire)), ['sr|harbor/build-check'])
+  await page.hover('[data-overview-session="harbor/node-fold"]')
+  await page.waitForSelector('[data-ov-target="api:anthropic"][data-related="true"]')
+  assert.deepEqual(await related(), ['api:anthropic', 'mk:opus', 's:harbor/node-fold'])
+  await page.mouse.move(2, 2)
+  await page.waitForFunction(() => !document.querySelector('[data-linked]'))
+
+  // A Models row with the keyboard: its API and the Sessions requesting it.
+  await page.focus('[data-ov-anchor="mk:astra"]')
+  await page.waitForSelector('[data-linked]')
+  assert.deepEqual(await related(), ['api:relay', 'mk:astra', 's:kestrel/parser-import', 's:kestrel/push-triage'])
+  await page.evaluate(() => document.activeElement.blur())
+  await page.waitForFunction(() => !document.querySelector('[data-linked]'))
+
+  // A followed Session keeps its highlight.
+  await page.click('[data-overview-session="kestrel/push-triage"]')
+  await page.mouse.move(2, 2)
+  await page.evaluate(() => document.activeElement.blur())
+  await page.waitForSelector('[data-overview-trace="kestrel/push-triage"]')
+  assert.deepEqual(await related(), ['api:relay', 'mk:astra', 's:kestrel/push-triage'])
 })
 
 test('nothing active, and Chinese copy, light and dark', async () => {
   const quiet = await mount({ data: 'quiet' })
   console.log(JSON.stringify({ quietHeight: quiet }))
-  assert.deepEqual(await cards('.ov-api[data-ov-anchor], .ov-trow[data-ov-anchor]'), [])
+  assert.deepEqual(await cards('.ov-api[data-ov-target], .ov-trow[data-ov-target]'), [])
   assert.deepEqual(await wires(), [])
-  assert.match(await page.$eval('[data-ov-anchor="api:more"]', node => node.textContent), /^Idle: relay · relay-completions · anthropic · google · \+3$/)
+  assert.match(await page.$eval('[data-ov-idle="api"]', node => node.textContent), /^Idle: relay · relay-completions · anthropic · google · \+3$/)
   if (shots) {
     await mount({ mode: 'dark' })
     await mount({ data: 'quiet', mode: 'dark', lang: 'zh-CN' })
   }
   await mount({ lang: 'zh-CN' })
-  assert.match(await page.$eval('[data-ov-anchor="api:more"]', node => node.textContent), /^空闲：relay-completions · google · homelab · openai · \+1$/)
-  assert.equal(await page.$eval('[data-ov-anchor="mcp:more"]', node => node.textContent), '15 个服务器，暂无调用')
-  assert.match(await page.$eval('[data-ov-anchor="node:more"]', node => node.textContent), /25 个离线$/)
+  assert.match(await page.$eval('[data-ov-idle="api"]', node => node.textContent), /^空闲：relay-completions · google · homelab · openai · \+1$/)
+  assert.equal(await page.$eval('[data-ov-idle="mcp"]', node => node.textContent), '15 个服务器，暂无调用')
+  assert.match(await page.$eval('[data-ov-idle="node"]', node => node.textContent), /25 个离线$/)
   if (shots) await mount({ lang: 'zh-CN', mode: 'dark' })
 })

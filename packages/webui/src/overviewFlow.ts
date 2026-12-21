@@ -1,19 +1,17 @@
 // Geometry and packet animation for System › Overview. Wires are cubic curves between anchor
-// elements. Anchors are measured only when the stage's structure or size changes, and a wire is
+// elements inside the Main server and from the input cards. Anchors are measured only when the stage's structure or size changes, and a wire is
 // flattened only when its ends move, so a packet's position is a binary search rather than a path
 // measurement per frame. The engine asks for animation frames only while packets or marks are on
 // screen; an idle stage costs nothing.
-import type { AnchorRef, FlightSpec, MarkSpec, WireSpec, WireTone } from './overview'
+import type { AnchorRef, FlightSpec, MarkSpec, WireSpec } from './overview'
 
-export type OverviewLayoutMode = 'wide' | 'stacked'
 export type AnchorBox = { x: number; y: number; w: number; h: number }
 export type AnchorPoint = { x: number; y: number; nx: number; ny: number }
 type Flat = { xs: Float64Array; ys: Float64Array; len: Float64Array; total: number }
 export type WireGeometry = { spec: WireSpec; d: string; flat: Flat; ends: string }
-export type OverviewGeometry = { anchors: Map<string, AnchorBox>; wires: Map<string, WireGeometry>; mode: OverviewLayoutMode; key: string }
+export type OverviewGeometry = { anchors: Map<string, AnchorBox>; wires: Map<string, WireGeometry>; key: string }
 
 const STEPS = 48
-const OUTSIDE = /^(api|node|mcp)(:|s$)|^(apis|nodes|mcps)$/
 
 /** Boxes of every `[data-ov-anchor]` element, relative to the stage. */
 export function measureAnchors(stage: HTMLElement): Map<string, AnchorBox> {
@@ -29,14 +27,12 @@ export function measureAnchors(stage: HTMLElement): Map<string, AnchorBox> {
   return anchors
 }
 
-export function resolveAnchor(anchors: Map<string, AnchorBox>, ref: AnchorRef, mode: OverviewLayoutMode): AnchorPoint | null {
+export function resolveAnchor(anchors: Map<string, AnchorBox>, ref: AnchorRef): AnchorPoint | null {
   for (const key of ref.keys) {
     const box = anchors.get(key)
     if (!box) continue
-    // Under Main, the outside column is reached from above.
-    const side = mode === 'stacked' && ref.side === 'l' && OUTSIDE.test(key) ? 't' : ref.side
     const f = ref.frac ?? 0.5
-    switch (side) {
+    switch (ref.side) {
       case 'r': return { x: box.x + box.w, y: box.y + box.h * f, nx: 1, ny: 0 }
       case 'l': return { x: box.x, y: box.y + box.h * f, nx: -1, ny: 0 }
       case 't': return { x: box.x + box.w * f, y: box.y, nx: 0, ny: -1 }
@@ -74,11 +70,11 @@ export function curve(a: AnchorPoint, b: AnchorPoint, arc?: number): { d: string
  * curve of a wire from `previous` whose ends did not move. `key` changes when a wire appears,
  * changes state or moves, or when the anchors were measured again (`measurement`).
  */
-export function layoutWires(anchors: Map<string, AnchorBox>, specs: WireSpec[], mode: OverviewLayoutMode, previous?: OverviewGeometry | null, measurement = 0): OverviewGeometry {
+export function layoutWires(anchors: Map<string, AnchorBox>, specs: WireSpec[], previous?: OverviewGeometry | null, measurement = 0): OverviewGeometry {
   const wires = new Map<string, WireGeometry>()
-  const parts: string[] = [mode, String(measurement)]
+  const parts: string[] = [String(measurement)]
   for (const spec of specs) {
-    const from = resolveAnchor(anchors, spec.from, mode), to = resolveAnchor(anchors, spec.to, mode)
+    const from = resolveAnchor(anchors, spec.from), to = resolveAnchor(anchors, spec.to)
     if (!from || !to || (Math.abs(from.x - to.x) < 1 && Math.abs(from.y - to.y) < 1)) continue
     const ends = [from.x, from.y, from.nx, from.ny, to.x, to.y, to.nx, to.ny, spec.arc || 0].map(value => value.toFixed(1)).join(',')
     const prior = previous?.wires.get(spec.id)
@@ -86,7 +82,7 @@ export function layoutWires(anchors: Map<string, AnchorBox>, specs: WireSpec[], 
     wires.set(spec.id, { spec, d: shape.d, flat: shape.flat, ends })
     parts.push(spec.id, spec.state, spec.tone || '', ends)
   }
-  return { anchors, wires, mode, key: parts.join('|') }
+  return { anchors, wires, key: parts.join('|') }
 }
 
 function pointOn(flat: Flat, distance: number): { x: number; y: number } {
@@ -201,7 +197,7 @@ export class OverviewFlowEngine {
   }
 
   private drawMark(spec: MarkSpec): SVGGElement | null {
-    const point = this.geometry && resolveAnchor(this.geometry.anchors, spec.anchor, this.geometry.mode)
+    const point = this.geometry && resolveAnchor(this.geometry.anchors, spec.anchor)
     if (!point) return null
     return drawMark(this.sky, spec, point)
   }
@@ -224,5 +220,3 @@ export function drawMark(parent: Element, spec: Pick<MarkSpec, 'mark' | 'text' |
   else svg('text', { y: 3.5 }, group).textContent = '?'
   return group
 }
-
-export const WIRE_TONES: readonly WireTone[] = ['model', 'tool', 'ask', 'err', 'input', 'msg']
