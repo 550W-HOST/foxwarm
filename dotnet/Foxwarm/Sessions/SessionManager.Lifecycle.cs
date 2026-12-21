@@ -372,7 +372,8 @@ internal sealed partial class SessionManager
         string? sessionName,
         string parentSessionId,
         string runtime = "foxwarm",
-        Action? beforeCreation = null
+        Action? beforeCreation = null,
+        string? initialCwd = null
     )
     {
         using var parentUse = await UseRequiredAsync(parentSessionId);
@@ -390,7 +391,8 @@ internal sealed partial class SessionManager
             ),
             parentSessionId: parentSessionId,
             runtime: runtime,
-            beforeCreation: beforeCreation
+            beforeCreation: beforeCreation,
+            initialCwd: initialCwd
         );
         try
         {

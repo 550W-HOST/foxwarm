@@ -130,6 +130,21 @@ export function agentStartLocation(agent: AgentSummary | undefined, installDefau
   return node === 'master' && masterOffered === false ? { node: null, cwd: null } : { node, cwd: agent.defaultCwd || null }
 }
 
+/**
+ * Where a new child of a Session in the same Agent starts: on its parent's Node (master when the
+ * parent names none and there is one). The Agent's working directory applies only when that is
+ * the Agent's effective default Node, as Main decides it. Without a parent Node it is the Agent's
+ * start location.
+ */
+export function childStartLocation(agent: AgentSummary | undefined, parentNode: string | null | undefined, installDefaultNode: string | null | undefined, masterOffered: boolean | null): { node: string | null; cwd: string | null } | null {
+  if (!agent) return null
+  const node = parentNode || (masterOffered === false ? null : 'master')
+  if (!node) return agentStartLocation(agent, installDefaultNode, masterOffered)
+  const resolved = installDefaultNode === undefined && agent.startingNode !== 'master' ? agent.startingNode : null
+  const effective = agent.defaultNode || installDefaultNode || resolved || 'master'
+  return { node, cwd: agent.defaultCwd && node === effective ? agent.defaultCwd : null }
+}
+
 export function validateAgentId(agentId: string): string | null {
   if (!agentId.trim()) return t('agentCreation.error.agentIdRequired')
   if (!/^[a-zA-Z0-9_-]+$/.test(agentId.trim())) {

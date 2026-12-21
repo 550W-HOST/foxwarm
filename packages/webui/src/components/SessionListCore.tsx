@@ -1578,7 +1578,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         label: t('sessionList.menu.createChild'),
         onSelect: () => {
           setContextMenu(null)
-          onRequestSession({ parent: { sessionId: contextMenu.sessionId, label: sessionDisplayTitle(session, contextMenu.sessionId) }, agent: session?.agent })
+          onRequestSession({ parent: { sessionId: contextMenu.sessionId, label: sessionDisplayTitle(session, contextMenu.sessionId), agent: session?.agent, node: session?.currentNode }, agent: session?.agent })
         },
       }] : []),
       {

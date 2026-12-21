@@ -215,9 +215,10 @@ public sealed class PlacementNoticeTests
             return path;
         }
 
-        internal async Task Turn(string text)
+        internal async Task Turn(string text, SessionOwner? session = null)
         {
-            await Owner.Entry.SaveLane.AdmitAsync(
+            var owner = session ?? Owner;
+            await owner.Entry.SaveLane.AdmitAsync(
                 new QueueItem(
                     QueueItemType.User,
                     SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui"),
@@ -225,10 +226,10 @@ public sealed class PlacementNoticeTests
                 ),
                 SaveKind.BestEffort
             );
-            await Owner
-                .Registry.Runner.ProcessQueueAsync(Owner.Id)
+            await owner
+                .Registry.Runner.ProcessQueueAsync(owner.Id)
                 .WaitAsync(TimeSpan.FromSeconds(20));
-            Assert.Null(Owner.Entry.LastBackgroundProcessorFailure);
+            Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
         }
 
         public async ValueTask DisposeAsync()
@@ -297,6 +298,32 @@ public sealed class PlacementNoticeTests
         Assert.Equal(1, Count(h.Inputs[1], Notice));
         Assert.Contains("oldNode=\"other-node\" newNode=\"master\"", h.Inputs[1]);
         Assert.Contains($"oldCwd=\"\" newCwd=\"{spaced}\"", h.Inputs[1]);
+    }
+
+    [Fact]
+    public async Task A_child_created_with_a_cwd_names_it_from_its_opening_rows()
+    {
+        await using var h = await Harness.Create(1);
+        var fromAgent = h.Directory("from-agent");
+        var fromCreate = h.Directory("from-create");
+        await h.F.Manager.SetAgentDefaultPlacementAsync("main", false, null, true, fromAgent);
+        var plain = await h.F.Manager.CreateUserChildAsync("main", "plain", h.Owner.Id);
+        Assert.Equal(fromAgent, plain.BuildDto()["cwd"]?.GetValue<string>());
+
+        // The chosen directory replaces the Agent's from creation: the boundary and the first
+        // request name it, with no settings notice correcting an earlier one.
+        var child = await h.F.Manager.CreateUserChildAsync(
+            "main",
+            "chosen",
+            h.Owner.Id,
+            initialCwd: fromCreate
+        );
+        Assert.Equal(fromCreate, child.BuildDto()["cwd"]?.GetValue<string>());
+        await h.Turn("first", child);
+        Assert.Contains("event=\"user-child-created\"", h.Inputs[0]);
+        Assert.Contains($"cwd=\"{fromCreate}\"", h.Inputs[0]);
+        Assert.DoesNotContain(fromAgent, h.Inputs[0]);
+        Assert.Equal(0, Count(h.Inputs[0], Notice));
     }
 
     [Fact]

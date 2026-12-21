@@ -144,3 +144,16 @@ test('New session starts on the Agent default, then the read installation defaul
   assert.deepEqual(agentStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }, undefined, null), { node: 'master', cwd: '/w' })
   assert.equal(agentStartLocation({ id: 'a', startingNode: null }, undefined, false), null)
 })
+
+test("A child in its parent's Agent starts on the parent's Node, with the Agent directory only on its default Node", async () => {
+  const { childStartLocation } = await loadTypeScriptModule('../src/agentCreation.ts')
+  // The parent moved off the Agent's default Node: the Agent directory doesn't apply there.
+  assert.deepEqual(childStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }, 'fixture/svc', null, true), { node: 'fixture/svc', cwd: null })
+  assert.deepEqual(childStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }, 'master', null, true), { node: 'master', cwd: '/w' })
+  // A parent without a Node is on master where there is one.
+  assert.deepEqual(childStartLocation({ id: 'a', defaultCwd: '/w', startingNode: 'master' }, null, null, true), { node: 'master', cwd: '/w' })
+  assert.deepEqual(childStartLocation({ id: 'a', defaultNode: 'gpu', defaultCwd: '/w', startingNode: 'gpu' }, 'gpu', null, false), { node: 'gpu', cwd: '/w' })
+  // Hosted: a remote parent Node keeps the field available even without an Agent default.
+  assert.deepEqual(childStartLocation({ id: 'a', startingNode: null }, 'box', null, false), { node: 'box', cwd: null })
+  assert.equal(childStartLocation({ id: 'a', startingNode: null }, null, null, false), null)
+})

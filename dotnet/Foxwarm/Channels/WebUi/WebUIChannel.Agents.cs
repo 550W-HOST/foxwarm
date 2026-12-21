@@ -702,29 +702,33 @@ internal sealed partial class WebUIChannel
                                     new JsonObject { ["error"] = "Parent Session not found" }
                                 );
                         }
+                        // A chosen working directory is part of the Session from its creation, so
+                        // its opening rows and first request already name it.
+                        var cwd = SessionWait.Text(body["cwd"])?.Trim() is { Length: > 0 } chosen
+                            ? chosen
+                            : null;
                         hosted =
                             parentId is not null
                                 ? await sessions.CreateUserChildAsync(
                                     agentName,
                                     string.IsNullOrEmpty(requested) ? null : requested,
                                     parentId,
-                                    runtimeSelection
+                                    runtimeSelection,
+                                    initialCwd: cwd
                                 )
                             : agentName == "main"
                             && string.IsNullOrEmpty(requested)
                             && runtimeSelection == "foxwarm"
+                            && cwd is null
                                 ? await sessions.CreateAsync()
                             : await sessions.CreateNamedAsync(
                                 agentName,
                                 string.IsNullOrEmpty(requested) ? null : requested,
                                 null,
                                 null,
-                                runtime: runtimeSelection
+                                runtime: runtimeSelection,
+                                initialCwd: cwd
                             );
-                        // New session's working directory, when it differs from the default the
-                        // Session started with; the same commit as the cwd route.
-                        if (SessionWait.Text(body["cwd"])?.Trim() is { Length: > 0 } cwd)
-                            await hosted.UpdateCwdAsync(cwd);
                     }
                     return Created(hosted.Id);
                 }

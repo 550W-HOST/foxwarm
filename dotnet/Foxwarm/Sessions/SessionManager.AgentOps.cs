@@ -235,7 +235,8 @@ internal sealed partial class SessionManager
         string? parentSessionId = null,
         string runtime = "foxwarm",
         AcpBinding? acpBinding = null,
-        Action? beforeCreation = null
+        Action? beforeCreation = null,
+        string? initialCwd = null
     )
     {
         using var operation = TrackCreation();
@@ -266,7 +267,8 @@ internal sealed partial class SessionManager
                     initialNode: initialNode,
                     runtime: runtime,
                     acpBinding: acpBinding,
-                    beforeCreation: beforeCreation
+                    beforeCreation: beforeCreation,
+                    initialCwd: initialCwd
                 );
             }
             finally
@@ -738,7 +740,9 @@ internal sealed partial class SessionManager
         bool agentMainCreation = false,
         string runtime = "foxwarm",
         AcpBinding? acpBinding = null,
-        Action? beforeCreation = null
+        Action? beforeCreation = null,
+        // A directory the creator chose; it replaces the Agent's default from the start.
+        string? initialCwd = null
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
@@ -844,6 +848,8 @@ internal sealed partial class SessionManager
                         && agents.DefaultCwdFor(agentName, selectedNode) is { } defaultCwd
                     )
                         state.AuthorityEnvelope["cwd"] = defaultCwd;
+                    if (initialCwd is not null)
+                        state.AuthorityEnvelope["cwd"] = initialCwd;
                     if (acpBinding is not null)
                     {
                         state.AuthorityEnvelope["acpBinding"] = acpBinding.ToJson();

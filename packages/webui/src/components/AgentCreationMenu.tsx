@@ -5,7 +5,7 @@ import { OverlayOwnerVisible } from './menuPositioning'
 import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
 import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
-import { agentDisplayName, agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
+import { agentDisplayName, agentStartLocation, childStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
@@ -17,7 +17,8 @@ type CreationMode = 'agent' | 'session'
 /** Presets for the New session dialog: an Agent, and optionally the parent of a child Session. */
 export interface SessionCreationRequest {
   agent?: string
-  parent?: { sessionId: string; label: string }
+  /** The parent of a child Session; a child in the parent's Agent starts on the parent's Node. */
+  parent?: { sessionId: string; label: string; agent?: string; node?: string | null }
 }
 
 interface AgentCreationMenuProps {
@@ -264,7 +265,10 @@ export default function AgentCreationMenu({
 
   const selectedAgentDescription = mode === 'session' ? agents.find(agent => agent.id === sessionAgent)?.description?.trim() || '' : ''
   const selectedAgentFrozen = mode === 'session' && !!agents.find(agent => agent.id === sessionAgent)?.frozenForTransfer
-  const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode, masterOffered) : null
+  const selectedAgent = agents.find(agent => agent.id === sessionAgent)
+  const startLocation = mode !== 'session' ? null
+    : parent && parent.agent === sessionAgent ? childStartLocation(selectedAgent, parent.node, installDefaultNode, masterOffered)
+      : agentStartLocation(selectedAgent, installDefaultNode, masterOffered)
   // Without a start location the Session starts on master, if there is one.
   const startNode = startLocation ? startLocation.node : masterOffered === false ? null : 'master'
 
