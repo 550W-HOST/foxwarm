@@ -252,10 +252,20 @@ public sealed partial class RequestPrefixTests
                 finishTurn.TrySetResult();
                 await turn.WaitAsync(timeout.Token);
             }
+            var host = owner.Registry.HostFor(owner.Id);
+            if (mode == "busy")
+            {
+                // A third call is already durable, but its tool output is still pending.
+                await host.AppendHistoryMessageStrictAsync(JsonNode.Parse("""
+                    {"role":"model","parts":[{"functionCall":{"id":"in-flight","name":"read","args":{"filePath":"file"}}}]}
+                    """)!.AsObject());
+            }
             releasePlan.TrySetResult();
             var warm = await warming.Task.WaitAsync(timeout.Token);
-            Assert.Contains("call-2", warm["input"]!.ToJsonString());
-            Assert.Contains("function_call_output", warm["input"]!.ToJsonString());
+            var input = warm["input"]!.AsArray();
+            Assert.Contains(input, item => (string?)item?["type"] == "function_call_output"
+                && (string?)item?["call_id"] == "call-2");
+            Assert.DoesNotContain("in-flight", input.ToJsonString());
             if (mode == "busy")
             {
                 await owner.Compactor.BeforeContinuationAsync(
@@ -263,6 +273,9 @@ public sealed partial class RequestPrefixTests
                     consume => consume(), timeout.Token);
                 Assert.True(owner.Compactor.Prewarming);
                 Assert.False(owner.Compactor.HasCompletedJob);
+                await host.AppendHistoryMessageStrictAsync(JsonNode.Parse("""
+                    {"role":"tool","parts":[{"functionResponse":{"tool_use_id":"in-flight","name":"read","response":{"text":"complete"}}}]}
+                    """)!.AsObject());
                 releaseWarm.TrySetResult();
                 while (!owner.Compactor.HasCompletedJob)
                     await Task.Delay(10, timeout.Token);
@@ -277,6 +290,8 @@ public sealed partial class RequestPrefixTests
             await owner.Compactor.DrainAsync().WaitAsync(timeout.Token);
             await Turn(owner);
             AssertWarmPrefix(warm, next!);
+            if (mode == "busy")
+                Assert.Contains("in-flight", next!["input"]!.ToJsonString());
             Assert.Equal(1, attempts);
         }
         finally
