@@ -191,9 +191,11 @@ public sealed class OperatorProcessTests
             }
             Assert.Equal("master-host", await db.ScalarAsync("SELECT pinned_role FROM tenants WHERE name='control'"));
             var quotaFile = Path.Combine(root.Path, "quotas.json");
-            await File.WriteAllTextAsync(quotaFile, "{\"execs\":0}");
+            await File.WriteAllTextAsync(quotaFile, "{\"execs\":0,\"ports\":3}");
             const string pool = "/tenants/alpha/provider-grants?providerId=pool";
             Assert.Equal(HttpStatusCode.BadRequest, (await Call(HttpMethod.Put, pool, new JsonObject { ["unknown"] = 1 })).Status);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Call(HttpMethod.Put, pool, new JsonObject { ["ports"] = -1 })).Status);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Call(HttpMethod.Put, pool, new JsonObject { ["ports"] = 1.5 })).Status);
             Assert.Equal(HttpStatusCode.BadRequest, (await Call(HttpMethod.Put, "/tenants/alpha/provider-grants?providerId=legacy", new JsonObject())).Status);
             Assert.Equal(HttpStatusCode.BadRequest, (await Call(HttpMethod.Put, "/tenants/alpha/provider-grants?providerId=Pool", new JsonObject())).Status);
             var granted = JsonNode.Parse(await Cli("--url", origin, "--token-file", tokenFile, "grants", "set", "alpha", "pool", quotaFile))!;
@@ -202,11 +204,16 @@ public sealed class OperatorProcessTests
             Assert.Equal(0,(int)grants["pool"]!["execs"]!);
             Assert.Equal(10,(int)grants["pool"]!["nodes"]!);
             Assert.Equal(60,(int)grants["pool"]!["lifecycleActionsPerHour"]!);
+            Assert.Equal(3,(int)grants["pool"]!["ports"]!);
             Assert.Empty((await Call(HttpMethod.Get, "/tenants/control/provider-grants")).Json.AsObject());
             var revision = await db.ScalarAsync("SELECT settings_revision FROM tenants WHERE name='alpha'");
             Assert.False((bool)(await Call(HttpMethod.Put, pool, grants["pool"]!.AsObject())).Json["changed"]!);
             Assert.Equal(revision, await db.ScalarAsync("SELECT settings_revision FROM tenants WHERE name='alpha'"));
             Assert.Equal(HttpStatusCode.OK,(await Call(HttpMethod.Put, "/tenants/control/provider-grants?providerId=legacy", new JsonObject())).Status);
+            var control = (await Call(HttpMethod.Get, "/tenants/control/provider-grants")).Json;
+            Assert.Equal(0,(int)control["legacy"]!["ports"]!);
+            Assert.Equal(10,(int)control["legacy"]!["nodes"]!);
+            Assert.Equal(60,(int)control["legacy"]!["lifecycleActionsPerHour"]!);
             Assert.False(File.Exists(Path.Combine(root.Path,"calls.jsonl")),"The operator started a Provider subprocess.");
             var replica = await harness.StartAsync("general", new Dictionary<string,string> { ["FOXWARM_KEK_FILE"] = key }, extraConfig: providerConfig);
             var front = $"http://127.0.0.1:{replica.FrontPort}";

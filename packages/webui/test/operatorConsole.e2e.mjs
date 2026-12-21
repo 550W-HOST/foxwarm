@@ -47,10 +47,10 @@ function operatorFixture() {
     defaults: {
       tenantUrl: 'https://{slug}.tenants.example/',
       limits: {},
-      grants: { sandbox: { nodes: 2, execs: 4, lifecycleActionsPerHour: 30 } },
+      grants: { sandbox: { nodes: 2, execs: 4, lifecycleActionsPerHour: 30, ports: 12 } },
       defaultWeeklyBudgetUsd: 20,
     },
-    grants: { alpha: { sandbox: { nodes: 2, execs: 4, lifecycleActionsPerHour: 30 } } },
+    grants: { alpha: { sandbox: { nodes: 2, execs: 4, lifecycleActionsPerHour: 30, ports: 12 } } },
     created: [],
     deleted: [],
     rotations: 0,
@@ -103,7 +103,7 @@ function operatorFixture() {
     if (match) {
       const grants = (op.grants[match[1]] ??= {})
       if (req.method === 'PUT') {
-        const quotas = { nodes: 10, execs: 8, lifecycleActionsPerHour: 60, ...JSON.parse(body) }
+        const quotas = { nodes: 10, execs: 8, lifecycleActionsPerHour: 60, ports: 0, ...JSON.parse(body) }
         const changed = JSON.stringify(grants[match[2]]) !== JSON.stringify(quotas)
         grants[decodeURIComponent(match[2])] = quotas
         res.end(JSON.stringify({ slug: match[1], providerId: match[2], changed }))
@@ -445,12 +445,24 @@ test('operator console creates a tenant, shows its setup token once, edits budge
 
     // Sandbox grant quotas through the grants API: edit, add with defaults left blank, remove.
     await page.waitForSelector('#grants [data-provider="sandbox"] input')
+    assert.equal(await page.$eval('#grants [data-provider="sandbox"] input[data-quota="ports"]', (e) => e.value), '12')
+    assert.equal(
+      await page.$eval('#grants [data-provider="sandbox"] input[data-quota="ports"]', (e) => e.previousElementSibling.textContent),
+      en.text('operator.grants.ports'),
+    )
     await page.$eval('#grants [data-provider="sandbox"] input[data-quota="nodes"]', (e) => (e.value = ''))
     await page.type('#grants [data-provider="sandbox"] input[data-quota="nodes"]', '3')
+    await page.$eval('#grants [data-provider="sandbox"] input[data-quota="ports"]', (e) => (e.value = ''))
+    await page.type('#grants [data-provider="sandbox"] input[data-quota="ports"]', '01')
+    await page.click('#grants [data-provider="sandbox"] button:not([type])')
+    await noticeIs(page, en.text('operator.error.quota'))
+    assert.equal(lastRequest(op, 'PUT', '?providerId=sandbox'), undefined)
+    await page.$eval('#grants [data-provider="sandbox"] input[data-quota="ports"]', (e) => (e.value = ''))
+    await page.type('#grants [data-provider="sandbox"] input[data-quota="ports"]', '7')
     await page.click('#grants [data-provider="sandbox"] button:not([type])')
     await noticeIs(page, en.text('operator.grants.saved'))
     assert.equal(lastRequest(op, 'PUT', '?providerId=sandbox').url, '/operator/v1/tenants/alpha/provider-grants?providerId=sandbox')
-    assert.deepEqual(JSON.parse(lastRequest(op, 'PUT', '?providerId=sandbox').body), { nodes: 3, execs: 4, lifecycleActionsPerHour: 30 })
+    assert.deepEqual(JSON.parse(lastRequest(op, 'PUT', '?providerId=sandbox').body), { nodes: 3, execs: 4, lifecycleActionsPerHour: 30, ports: 7 })
     await page.click('#addGrantSummary')
     await page.type('#grantProvider', 'gpu')
     await page.type('#grantQuotas input[data-quota="execs"]', '1')
@@ -459,6 +471,7 @@ test('operator console creates a tenant, shows its setup token once, edits budge
     assert.deepEqual(JSON.parse(lastRequest(op, 'PUT', '?providerId=gpu').body), { execs: 1 })
     await page.waitForSelector('#grants [data-provider="gpu"]')
     assert.equal(await page.$eval('#grants [data-provider="gpu"] input[data-quota="nodes"]', (e) => e.value), '10')
+    assert.equal(await page.$eval('#grants [data-provider="gpu"] input[data-quota="ports"]', (e) => e.value), '0')
     await page.click('#grants [data-provider="gpu"] button[type="button"]')
     await noticeIs(page, en.text('operator.grants.removed'))
     assert.ok(lastRequest(op, 'DELETE', '?providerId=gpu'))
@@ -571,6 +584,10 @@ test('operator console follows the stored language, then the browser language, a
     ])
     assert.equal(await page.$eval('#budget', (e) => e.value), '12')
     assert.equal(await page.$eval('#grants [data-provider="sandbox"] input[data-quota="execs"]', (e) => e.value), '6')
+    assert.equal(
+      await page.$eval('#grants [data-provider="sandbox"] input[data-quota="ports"]', (e) => e.previousElementSibling.textContent),
+      zh.text('operator.grants.ports'),
+    )
     // No English left in the console's own text.
     const english = await page.evaluate(() => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)

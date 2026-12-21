@@ -13,6 +13,7 @@ internal sealed partial class OperatorStore
             ["nodes"] = quotas.Nodes,
             ["execs"] = quotas.Execs,
             ["lifecycleActionsPerHour"] = quotas.LifecycleActionsPerHour,
+            ["ports"] = quotas.Ports,
         };
 
     internal Task<JsonNode> ReadGrantsAsync(string slug, CancellationToken token) =>
@@ -23,7 +24,7 @@ internal sealed partial class OperatorStore
                 // key (SQL NULL) distinct from an invalid JSON null or quoted number.
                 await using var cmd = tx.Command(
                     """
-                    SELECT g.provider_id,(g.quotas->'nodes')::text,(g.quotas->'execs')::text,(g.quotas->'lifecycleActionsPerHour')::text
+                    SELECT g.provider_id,(g.quotas->'nodes')::text,(g.quotas->'execs')::text,(g.quotas->'lifecycleActionsPerHour')::text,(g.quotas->'ports')::text
                     FROM tenants t LEFT JOIN provider_grants g USING(tenant_id) WHERE t.name=$1 ORDER BY g.provider_id
                     """,
                     slug
@@ -49,7 +50,8 @@ internal sealed partial class OperatorStore
                         new(
                             Count(1, defaults.Nodes),
                             Count(2, defaults.Execs),
-                            Count(3, defaults.LifecycleActionsPerHour)
+                            Count(3, defaults.LifecycleActionsPerHour),
+                            Count(4, defaults.Ports)
                         )
                     );
                 } while (await row.ReadAsync(ct));

@@ -24,7 +24,7 @@ internal sealed class ProviderGrants(DeploymentConfiguration deployment, Action<
         if (quotas is not JsonObject values)
             throw new InvalidDataException("Provider quotas must be an object.");
         foreach (var (key, _) in values)
-            if (key is not ("nodes" or "execs" or "lifecycleActionsPerHour"))
+            if (key is not ("nodes" or "execs" or "lifecycleActionsPerHour" or "ports"))
                 throw new InvalidDataException($"Unknown Provider quota '{key}'.");
 
         int Count(string name, int fallback)
@@ -40,7 +40,8 @@ internal sealed class ProviderGrants(DeploymentConfiguration deployment, Action<
         return new(
             Count("nodes", defaults.Nodes),
             Count("execs", defaults.Execs),
-            Count("lifecycleActionsPerHour", defaults.LifecycleActionsPerHour)
+            Count("lifecycleActionsPerHour", defaults.LifecycleActionsPerHour),
+            Count("ports", defaults.Ports)
         );
     }
 
