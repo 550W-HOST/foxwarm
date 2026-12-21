@@ -40,6 +40,10 @@ Tool results become `function_call_output` text through `ProviderImageParts.Grou
 
 [User decision, 2026-12-12] Audio parts serialize as their `[AUDIO: …]` label followed, for an audio-capable leaf, by `{"type":"input_audio","audio_url":"data:<mime>;base64,…"}`: in user message content, and inside the `function_call_output` array for tool results, exactly like tool images (the official API accepts audio there although its reference lists only text, image and file). HTTP and the WebSocket `response.create` share this serializer. There is no follow-up-user-message fallback and no Files API path; an `audio_too_large` 400 is an ordinary provider error. Contract: [D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input). [2026-11-19] The Responses-only `FormatToolResponsePayload` (raw JSON for recall pages and exec poll results, `error: {type, message}` for typed errors) was removed: it had no caller since the 2026-10-04 image-input rework and no decision recorded it.
 
+## Compaction prewarm
+
+[Prewarm](../threads/compaction-lifecycle.md#d-context-compact-prewarm) uses the full Responses request plan with `max_output_tokens: 16`. The request owner also settles a terminal `response.incomplete` caused by that cap. WS uses the ordinary Session key and a background socket, releasing the result without creating a foreground continuation chain.
+
 ## WebSocket connection reuse
 
 ### Native steering on an active response

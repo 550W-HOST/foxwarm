@@ -120,6 +120,28 @@ test('Overview recognizes request image limits and still lists custom provider f
   ])
 })
 
+test('compactPrewarm is a known provider field and model overrides round-trip through YAML edits', () => {
+  const raw = `default: p/m
+providers:
+  p:
+    providerType: openai-responses
+    compactPrewarm: busy
+    models:
+      - m
+`
+  const info = mod.inspectModelsYaml(raw)
+  assert.equal(info.ok, true)
+  assert.equal(info.providers.p.compactPrewarm, 'busy')
+  assert.deepEqual(info.otherEntries, [])
+  const updated = mod.updateProviderSettingsInYaml(raw, 'p', { compactPrewarm: 'always' })
+  assert.match(updated, /compactPrewarm: always/)
+  assert.equal(mod.inspectModelsYaml(updated).providers.p.compactPrewarm, 'always')
+  assert.equal(mod.updateProviderSettingsInYaml(updated, 'p', { compactPrewarm: null }), raw.replace('    compactPrewarm: busy\n', ''))
+  const withModel = mod.setModelFieldInYaml(raw, 'p', 'm', 'compactPrewarm', 'always')
+  assert.match(withModel, /compactPrewarm: always/)
+  assert.equal(mod.removeModelFieldInYaml(withModel, 'p', 'm', 'compactPrewarm'), raw)
+})
+
 test('provider idle Session lists preserve the distinction between inherited and empty', () => {
   const raw = `defaults:
   idleCompactSessions: &sessions ["*/main", "team/*"]

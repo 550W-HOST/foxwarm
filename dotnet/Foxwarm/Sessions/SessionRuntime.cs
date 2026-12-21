@@ -269,7 +269,10 @@ internal sealed class SessionRuntime(SessionManager manager)
         using var use = await manager.UseRequiredAsync(id);
         var owner = use.Owner;
         if (owner.Compactor.Standalone)
+        {
+            owner.Compactor.CancelPrewarm();
             return new(false, false);
+        }
         var result = await owner.Registry.Control.StopAsync(owner.Id);
         await owner.DrainForegroundAsync();
         return result;

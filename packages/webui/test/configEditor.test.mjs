@@ -117,6 +117,14 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
     },
     {
       providers: {
+        a: {
+          compactPrewarm: 'busy',
+          models: ['m', { id: 'n', compactPrewarm: 'always' }, { id: 'o', compactPrewarm: 'off' }],
+        },
+      },
+    },
+    {
+      providers: {
         main: { service: 'openai', apiKey: 'k', models: ['m-a'] },
         mainWs: { service: 'openai', providerType: 'openai-ws', apiKey: 'k', models: ['m-a'] },
         claude: { service: 'anthropic', apiKey: 'k', messageThreads: true, models: ['m-b'] },
@@ -156,6 +164,11 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
     { providers: { a: { models: [{ id: 'm', service: 'openai' }] } } },
     { providers: { a: { models: [{ id: 'm', listPrices: false }] } } },
     { providers: { a: { models: [{ id: 'm', pricing: { input: 1, cached: 0.1, output: 2, longContext: { above: 0, input: 2, cached: 0.2, output: 4 } } }] } } },
+    { defaults: { compactPrewarm: 'busy' }, providers: { a: { models: ['m'] } } },
+    { providers: { a: { compactPrewarm: 'sometimes', models: ['m'] } } },
+    { providers: { a: { models: [{ id: 'm', compactPrewarm: 'later' }] } } },
+    { providers: { a: { providerType: 'session-hash', targets: ['x/a'], compactPrewarm: 'busy' } } },
+    { providers: { a: { providerType: 'failover', targets: ['x/a', 'x/b'], compactPrewarm: 'always' } } },
   ]
   for (const doc of invalid) assert.equal(validate(doc), false, JSON.stringify(doc))
 })

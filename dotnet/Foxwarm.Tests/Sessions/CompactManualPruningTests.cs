@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Models;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
@@ -56,6 +57,26 @@ public sealed partial class CompactLifecycleTests
         await fixture
             .Owner.Registry.HostFor("s")
             .AppendQueuedInputsAsync(fixture.Owner.Entry.WithState(state => state.Queue.ToArray()));
+    }
+
+    [Theory]
+    [InlineData("busy", 0)]
+    [InlineData("always", 1)]
+    public async Task Idle_pruning_can_warm_only_after_a_rewrite(string mode, int expected)
+    {
+        var catalog = HostModels.Parse(ConfigurationYaml.Parse($$"""
+            providers:
+              p: { models: [m], compactPrewarm: {{mode}} }
+            """, "models"), new JsonObject());
+        await using var fixture = await CompactFixture.CreateAsync(catalog);
+        await SeedManualPruningAsync(fixture);
+        var compactor = fixture.Owner.Compactor;
+        Assert.True((await compactor.PruneToolsManuallyAsync()).Committed);
+        await compactor.DrainAsync();
+        Assert.Equal(expected, fixture.Planner.Requests);
+        Assert.False((await compactor.PruneToolsManuallyAsync()).Committed);
+        await compactor.DrainAsync();
+        Assert.Equal(expected, fixture.Planner.Requests);
     }
 
     [Theory]

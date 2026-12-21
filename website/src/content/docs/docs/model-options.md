@@ -118,6 +118,9 @@ These go on a model object (`- id: ...`) or, for all of a provider's models, on 
 | `maxRequestImages` | Maximum number of input images per request after deduplication. |
 | `imageInput` | Set `false` for a text-only model. Images stay in the Session, but requests to this model carry a short note that the image was not sent. Switching back to an image-capable model sends them again. Default `true`. |
 | `audioInput` | Set `true` for a model that accepts audio input (OpenAI Responses providers only). Audio clips (wav, mp3, m4a, webm, ogg; up to 20 minutes each and 20 minutes per request) are then sent as audio; other models get a short note that the audio was not sent. Default `false`. |
+| `compactPrewarm` | Send one extra billed request to warm the prompt cache and reduce next-request latency. `off` (default) disables it. `busy` warms a background plan only if a turn is still running when planning finishes. `always` also warms after idle compaction, including tool-result pruning. |
+
+Set `compactPrewarm` only on a concrete provider or a model object, not under `defaults` or on a virtual route; a virtual model uses the concrete model that will answer the next turn.
 
 To change a setting for every model, use the root `defaults` block. Don't confuse it with `default`, which selects the default model. For example, to set default input and output limits and the image format:
 

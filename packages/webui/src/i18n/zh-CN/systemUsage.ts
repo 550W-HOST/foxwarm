@@ -65,6 +65,7 @@ const zh: Translation<typeof en> = {
   'systemUsage.purpose.normalTurn': '对话轮次',
   'systemUsage.purpose.normal': '较早的对话轮次',
   'systemUsage.purpose.compactPlan': '上下文压缩',
+  'systemUsage.purpose.compactPrewarm': '压缩预热',
   'systemUsage.purpose.btw': '旁支提问',
   'systemUsage.purpose.toolscript': 'ToolScript 模型调用',
   'systemUsage.purpose.toolscriptRequest': 'ToolScript 对话请求',

@@ -380,7 +380,7 @@ public sealed class ModelConfigurationFormTests
         );
 
         var raw =
-            "# exact raw bytes\r\ndefault: raw/wire\r\nproviders:\r\n  raw: {providerType: openai-responses, asyncCompact: false, disallowEmptyResponse: true, models: [{id: wire, upstreamModelId: raw-external, asyncCompact: true, disallowEmptyResponse: false}]}\r\n";
+            "# exact raw bytes\r\ndefault: raw/wire\r\nproviders:\r\n  raw: {providerType: openai-responses, asyncCompact: false, disallowEmptyResponse: true, compactPrewarm: always, models: [{id: wire, upstreamModelId: raw-external, asyncCompact: true, disallowEmptyResponse: false, compactPrewarm: busy}]}\r\n";
         var rawResponse = await client.PostAsJsonAsync(
             "/api/setup/models",
             new
@@ -401,6 +401,8 @@ public sealed class ModelConfigurationFormTests
         Assert.Equal("wire", rawModel.ModelId);
         Assert.True(rawModel.Configuration["asyncCompact"]!.GetValue<bool>());
         Assert.False(rawModel.Configuration["disallowEmptyResponse"]!.GetValue<bool>());
+        Assert.Equal("busy", rawModel.CompactPrewarm);
+        Assert.Equal("busy", rawModel.Configuration["compactPrewarm"]!.GetValue<string>());
         var rawCatalog = (await client.GetFromJsonAsync<JsonObject>("/api/models"))!;
         Assert.Equal("raw/wire", rawCatalog["defaultKey"]!.GetValue<string>());
         Assert.Equal("raw/wire", rawCatalog["models"]![0]!["key"]!.GetValue<string>());

@@ -1020,3 +1020,68 @@ providers: *t
     await fixture.cleanup()
   }
 })
+
+test('Model Sheet edits compact prewarm and Reset returns to the provider default', async () => {
+  const fixture = await createHostFixture('setup-models-compact-prewarm')
+  try {
+    const initialYaml = `default: p/m
+providers:
+  p:
+    providerType: openai-responses
+    baseUrl: https://relay.example/v1
+    compactPrewarm: busy
+    models:
+      - m
+`
+    await writeFile(fixture.modelPath, initialYaml)
+    await fixture.start()
+    assert.equal((await fixture.api('POST', '/api/setup/models', { yaml: initialYaml })).status, 200)
+
+    const page = await fixture.openApp()
+    await waitForWebUiReady(page)
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-model-row="p/m"]', { visible: true })
+    await page.click('[data-model-row="p/m"]')
+    const row = '[data-sheet-row="compactPrewarm"]'
+    const rowText = () => page.$eval(row, (el) => el.textContent || '')
+    await page.waitForSelector(row, { visible: true })
+    await until(async () => (await rowText()).includes('While busy'), 'provider prewarm shown')
+
+    const applyOverride = async () => {
+      await page.click(`${row} [data-sheet-edit="compactPrewarm"]`)
+      await chooseSelectOption(page, `${row} [role="combobox"]`, 'always')
+      await page.$eval(row, (el) => [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Apply').click())
+      await page.waitForSelector(`${row} [data-sheet-reset="compactPrewarm"]:enabled`, { visible: true })
+      await until(async () => (await rowText()).includes('Always'), 'model prewarm override applied')
+    }
+    await applyOverride()
+    await page.click(`${row} [data-sheet-reset="compactPrewarm"]`)
+    await until(async () => (await rowText()).includes('While busy') && !(await page.$(`${row} [data-sheet-reset="compactPrewarm"]`)), 'reset restores provider prewarm')
+
+    await applyOverride()
+    await page.evaluate(() => {
+      const button = [...document.querySelectorAll('[data-model-sheet] button')].find((b) => b.textContent?.trim() === 'Done')
+      button?.click()
+    })
+    await until(async () => !(await page.$('[data-model-sheet]')), 'model sheet closed')
+    await page.evaluate(() => {
+      const button = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models')
+      button?.click()
+    })
+    await until(async () => {
+      const feedback = await page.$('[data-save-feedback="models"]')
+      return feedback && (await feedback.evaluate((node) => node.textContent || '')).includes('Models saved')
+    }, 'models saved')
+
+    const saved = await readFile(fixture.modelPath, 'utf8')
+    assert.match(saved, /compactPrewarm: busy/)
+    assert.match(saved, /models:\n      - id: m\n        compactPrewarm: always/)
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})

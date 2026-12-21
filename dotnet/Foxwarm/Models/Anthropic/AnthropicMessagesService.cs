@@ -28,6 +28,10 @@ internal sealed class AnthropicMessagesService(
     )
     {
         var body = AnthropicRequestSerializer.BuildRequest(history, options);
+        if (options.CompactPrewarm)
+            // Keep max_tokens compatible with the normal thinking budget. The first
+            // message_start reports input and cache usage; stop reading there.
+            body["stream"] = true;
         if (options.AttemptPrepared is not null)
             await options.AttemptPrepared(body).ConfigureAwait(false);
         var thread = options.MessageThread;
@@ -180,7 +184,8 @@ internal sealed class AnthropicMessagesService(
                             reasoning = active;
                             ScheduleInactivity();
                         },
-                        value => inputContext = value
+                        value => inputContext = value,
+                        stopAfterStart: options.CompactPrewarm
                     )
                     .ConfigureAwait(false);
             }
@@ -200,6 +205,8 @@ internal sealed class AnthropicMessagesService(
             cancellationToken.ThrowIfCancellationRequested();
             activity.Token.ThrowIfCancellationRequested();
             options.Diagnostics?.Response(responseStatus, responseHeaders, payload);
+            if (options.CompactPrewarm)
+                return new ChatResult(null, AnthropicCanonicalConverter.Usage(payload));
             var assistant = AnthropicCanonicalConverter.ConvertAssistant(
                 payload,
                 options.ConcreteModelId,

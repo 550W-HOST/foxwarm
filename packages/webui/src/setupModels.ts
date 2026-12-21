@@ -320,6 +320,7 @@ export type RawProviderInfo = {
   historyReasoningField?: string
   providerImageOutputFormat?: string
   asyncCompact?: boolean
+  compactPrewarm?: string
   idleCompactMinutes?: number
   idleCompactMinContextPercent?: number
   idleCompactSessions?: string[]
@@ -393,6 +394,7 @@ const KNOWN_PROVIDER_FIELDS = new Set([
   'maxRequestImageBytes',
   'maxRequestImages',
   'asyncCompact',
+  'compactPrewarm',
   'disallowEmptyResponse',
   'idleCompactMinutes',
   'idleCompactMinContextPercent',
@@ -1310,6 +1312,7 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
         historyReasoningField: scalarString(resolveYamlAlias(doc, resolvedVal.get('historyReasoningField', true))),
         providerImageOutputFormat: scalarString(resolveYamlAlias(doc, resolvedVal.get('providerImageOutputFormat', true))),
         asyncCompact: scalarBool(resolveYamlAlias(doc, resolvedVal.get('asyncCompact', true))),
+        compactPrewarm: scalarString(resolveYamlAlias(doc, resolvedVal.get('compactPrewarm', true))),
         idleCompactMinutes: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinutes', true))),
         idleCompactMinContextPercent: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinContextPercent', true))),
         idleCompactSessions: selectors?.every((s): s is string => s !== undefined) ? selectors : undefined,
@@ -1793,6 +1796,7 @@ export type ProviderSettingsPatch = {
   disallowEmptyResponse?: boolean | null
   historyReasoningField?: string | null
   asyncCompact?: boolean | null
+  compactPrewarm?: string | null
   idleCompactMinutes?: number | null
   idleCompactMinContextPercent?: number | null
   idleCompactSessions?: string[] | null
@@ -1829,6 +1833,7 @@ export function updateProviderSettingsInYaml(raw: string, providerKey: string, p
     'disallowEmptyResponse',
     'historyReasoningField',
     'asyncCompact',
+    'compactPrewarm',
     'idleCompactMinutes',
     'idleCompactMinContextPercent',
     'idleCompactSessions',

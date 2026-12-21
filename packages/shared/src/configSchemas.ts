@@ -308,6 +308,7 @@ const modelOverrideProperties = {
   ...modelDefaultProperties,
   pricing,
   asyncCompact: { type: 'boolean', description: 'Whether background compaction may use this provider or model. Model entries override the provider default.' },
+  compactPrewarm: { enum: ['off', 'busy', 'always'], description: 'Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default.' },
   disallowEmptyResponse: { type: 'boolean', description: 'Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default.' },
   streamContentInactivityTimeoutMs: { type: 'integer', minimum: 1, maximum: 2147483647, default: 60000, description: 'Streaming output inactivity timeout in milliseconds. Model overrides provider; default 60000. First-output timeout and explicit caller deadline remain independent. Safety buffering uses at least 600000.' },
   effort: modelEffortConfig,
@@ -409,6 +410,7 @@ const providerObjectEntry = {
     effort: modelEffortConfig,
     historyReasoningField: modelOverrideProperties.historyReasoningField,
     asyncCompact: modelOverrideProperties.asyncCompact,
+    compactPrewarm: modelOverrideProperties.compactPrewarm,
     idleCompactMinutes: modelOverrideProperties.idleCompactMinutes,
     idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
     requestCompression: { enum: ['gzip', 'br'], description: 'Optional request-body compression.' },
@@ -435,7 +437,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'compactPrewarm', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -443,7 +445,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'compactPrewarm', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
       },
     },
     {

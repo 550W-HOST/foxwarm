@@ -36,6 +36,10 @@ Chat Completions message-level `provider_specific_fields` and `extra_fields` are
 
 Configured [text redaction](./model-text-redaction.md) wraps these adapters before serialization and restores ordinary progress/result text plus structured tool values. It leaves signed/redacted thinking and opaque provider metadata untouched. Ordinary native text runs follow the [redaction exception](./model-text-redaction.md#d-model-text-redaction), including text split across blocks; citations and encrypted evidence remain unchanged.
 
+## Compaction prewarm
+
+For [prewarm](../threads/compaction-lifecycle.md#d-context-compact-prewarm), Messages preserves the ordinary thinking budget and `max_tokens`, requests SSE and closes the stream at `message_start`, using that event's input, cache and initial output counts. The automatic cache breakpoint stays in the usual position. Chat Completions sends one output token (`max_completion_tokens` if configured, otherwise `max_tokens`) and consumes the usage chunk. Neither path converts partial tool arguments to a Session message.
+
 ## Native hosted web search
 
 `webSearch: true` uses `web_search_20250305` with `name: web_search` beside the existing custom tool declarations. It needs no search beta header; the adapter retains its existing `anthropic-version: 2023-06-01` default and configured header overrides. The basic tool version avoids implicitly enabling dynamic filtering or code execution. Configured `allowedDomains` and `userLocation` translate to native fields; empty domains and blank location fields are omitted like Responses; Responses-only `type`, `toolChoice` and `searchContextSize` do not change Messages declarations. Final `extraFields` still wins. Purpose selection remains shared with the [hosted-tool request policy](./model-responses.md#d-responses-hosted-tool-purpose), including identical normal/compaction declarations.

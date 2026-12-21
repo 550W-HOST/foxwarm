@@ -40,6 +40,8 @@ internal sealed record ConcreteHostModel(
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal string? DisplayName { get; init; }
     internal ModelResolutionInfo? Resolution { get; init; }
+    internal string CompactPrewarm =>
+        HostModels.Text(Configuration, "compactPrewarm") ?? "off";
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
     internal bool IsPlatform { get; init; }
     internal IReadOnlyList<string> MissingSecrets { get; init; } = [];
@@ -112,6 +114,7 @@ internal sealed partial class HostModels
         "effort",
         "historyReasoningField",
         "asyncCompact",
+        "compactPrewarm",
         "idleCompactMinutes",
         "idleCompactMinContextPercent",
         "idleCompactSessions",

@@ -46,6 +46,7 @@ internal static class ModelRoutingFingerprint
                     config["streamContentInactivityTimeoutMs"]?.DeepClone()
                     ?? JsonValue.Create(60000),
                 ["asyncCompact"] = !False(config["asyncCompact"]),
+                ["compactPrewarm"] = leaf.CompactPrewarm,
                 ["disallowEmptyResponse"] = True(config["disallowEmptyResponse"]),
                 ["keepReasoningOnError"] = True(config["keepReasoningOnError"]),
                 ["messageThreads"] = True(config["messageThreads"]),

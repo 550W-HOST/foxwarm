@@ -23,6 +23,16 @@ internal sealed class CompletionsChatService(
             reasoningField,
             promptCacheKey
         );
+        if (options.CompactPrewarm)
+        {
+            if (body.ContainsKey("max_completion_tokens"))
+            {
+                body.Remove("max_tokens");
+                body["max_completion_tokens"] = 1;
+            }
+            else
+                body["max_tokens"] = 1;
+        }
         if (options.AttemptPrepared is not null)
             await options.AttemptPrepared(body).ConfigureAwait(false);
         var endpoint = new Uri(
@@ -44,6 +54,8 @@ internal sealed class CompletionsChatService(
                 cancellationToken
             )
             .ConfigureAwait(false);
+        if (options.CompactPrewarm)
+            return new ChatResult(null, CompletionsCanonicalConverter.Usage(completed.Payload));
         var assistant = CompletionsCanonicalConverter.ConvertAssistant(
             completed.Payload,
             options.ConcreteModelId,

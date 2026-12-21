@@ -857,4 +857,66 @@ public sealed class KnownModelsResolutionTests
         Assert.True(preview["redundant"]!.AsArray().Count >= 80);
         Assert.True(sw.ElapsedMilliseconds < 500, $"Expected <500ms for 80 models, got {sw.ElapsedMilliseconds}ms");
     }
+
+    [Fact]
+    public void Compact_prewarm_resolves_model_provider_off_and_marks_redundant_overrides()
+    {
+        var root = ConfigurationYaml.Parse("""
+            providers:
+              p:
+                compactPrewarm: busy
+                models:
+                  - default
+                  - { id: set, compactPrewarm: always }
+                  - { id: off, compactPrewarm: off }
+                  - { id: duplicate, compactPrewarm: busy }
+              q: { models: [n] }
+            """, "models");
+        var catalog = HostModels.Parse(root, new JsonObject());
+
+        var inherited = catalog.Resolve("p/default");
+        Assert.Equal("busy", inherited.CompactPrewarm);
+        Assert.Equal("busy", SessionWait.Text(inherited.Configuration["compactPrewarm"]));
+        Assert.Equal("provider", inherited.Resolution!.Fields["compactPrewarm"].Source);
+
+        var overridden = catalog.Resolve("p/set");
+        Assert.Equal("always", overridden.CompactPrewarm);
+        Assert.Equal("model", overridden.Resolution!.Fields["compactPrewarm"].Source);
+
+        var explicitOff = catalog.Resolve("p/off");
+        Assert.Equal("off", explicitOff.CompactPrewarm);
+        Assert.Equal("model", explicitOff.Resolution!.Fields["compactPrewarm"].Source);
+
+        var standard = catalog.Resolve("q/n");
+        Assert.Equal("off", standard.CompactPrewarm);
+        Assert.Equal("standard", standard.Resolution!.Fields["compactPrewarm"].Source);
+
+        var preview = ModelEffectivePreview.Build(root, catalog);
+        Assert.Contains(
+            preview["redundant"]!.AsArray().Select(row => row!.AsObject()),
+            row =>
+                SessionWait.Text(row["field"]) == "compactPrewarm"
+                && SessionWait.Text(row["scope"]) == "model"
+                && SessionWait.Text(row["modelId"]) == "duplicate"
+        );
+
+        var changed = (JsonObject)root.DeepClone();
+        changed["providers"]!["p"]!["compactPrewarm"] = "always";
+        var other = HostModels.Parse(changed, new JsonObject()).Resolve("p/default");
+        string Fingerprint(ConcreteHostModel leaf) =>
+            ModelRoutingFingerprint.Build("session-hash", [leaf.Key], [leaf], 5, 600000);
+        Assert.NotEqual(Fingerprint(inherited), Fingerprint(other));
+    }
+
+    [Theory]
+    [InlineData("defaults: { compactPrewarm: busy }\nproviders: { p: { models: [m] } }")]
+    [InlineData("providers: { p: { compactPrewarm: true, models: [{id: m, compactPrewarm: busy}] } }")]
+    [InlineData("providers: { p: { models: [{id: m, compactPrewarm: sometimes}] } }")]
+    [InlineData("providers: { p: { models: [m] }, r: {providerType: session-hash, targets: [p/m], compactPrewarm: busy} }")]
+    public void Compact_prewarm_rejects_invalid_scopes_and_values(string yaml)
+    {
+        var root = ConfigurationYaml.Parse(yaml, "models");
+        var error = Assert.Throws<InvalidDataException>(() => HostModels.Parse(root, new JsonObject()));
+        Assert.Contains("compactPrewarm", error.Message);
+    }
 }

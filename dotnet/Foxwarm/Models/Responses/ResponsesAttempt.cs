@@ -237,6 +237,8 @@ internal sealed class ResponsesAttempt : IDisposable
         await SettleAsync().ConfigureAwait(false);
         if (!confirmedSteeringParent)
             caller.ThrowIfCancellationRequested();
+        if (options.CompactPrewarm)
+            return new ChatResult(null, ResponsesCanonicalConverter.ResponseUsage(response));
         var output = response["output"] as JsonArray ?? [];
         var suffix = (JsonObject)response.DeepClone();
         suffix["output"] = new JsonArray(

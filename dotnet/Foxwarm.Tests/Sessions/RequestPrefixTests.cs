@@ -268,7 +268,8 @@ public sealed partial class RequestPrefixTests
         bool steering = false,
         TimeProvider? clock = null,
         JsonObject? redaction = null,
-        RuntimeCapabilities? capabilities = null
+        RuntimeCapabilities? capabilities = null,
+        string? prewarm = null
     )
     {
         var data = Path.Combine(root, "data");
@@ -318,6 +319,7 @@ public sealed partial class RequestPrefixTests
                             : new JsonArray("wire"),
                         ["contextLimit"] = 200000,
                         ["asyncCompact"] = background,
+                        ["compactPrewarm"] = prewarm ?? "off",
                         ["perMessageEffort"] = messageEffort,
                         ["webSearch"] = new JsonObject
                         {

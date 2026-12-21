@@ -386,13 +386,35 @@ public sealed class PlatformModelTests
         Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
 
+    [Fact]
+    public async Task Prewarm_charges_one_platform_request_even_when_the_output_limit_is_reached()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "upstream-key");
+        var platform = DeploymentConfiguration.Parse(Definition(key)).Platform!;
+        var catalog = HostModels.Parse(new JsonObject(), new(), platform: platform);
+        var now = DateTimeOffset.UtcNow;
+        catalog.PlatformBudget = new(now, 1m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        using var http = new HttpClient(new PricingUpstream([]));
+        var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting());
+        var result = await owner.RequestAsync("s", catalog, "shared/chat", null, "cache", "turn", [],
+            (_, _) => Task.FromResult(""), null, null, null, null, default,
+            scope: ModelRequestScope.CompactPrewarm, journalPurpose: "compact-prewarm");
+        Assert.Null(result.AssistantMessage);
+        Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+    }
+
     private sealed class PricingUpstream(List<string> sent) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var model = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!["model"]!;
+            var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!;
+            var model = (string)body["model"]!;
             sent.Add(model);
-            var response = model == "chat"
+            var response = (int?)body["max_output_tokens"] == 16
+                ? """{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":100,"output_tokens":16}}}"""
+                : model == "chat"
                 ? """{"type":"response.failed","response":{"tool_usage":{"web_search":{"num_requests":1}},"error":{"message":"fixture failure"}}}"""
                 : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
             return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream") };

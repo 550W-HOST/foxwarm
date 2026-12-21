@@ -330,6 +330,8 @@ internal sealed partial class HostModels
                 FallbackSource: pick.FallbackSource
             );
         }
+        // The defaults allowlist excludes this field.
+        ResolveSetting("compactPrewarm", "off");
         ResolveSetting("idleCompactMinutes", 0);
         ResolveSetting("idleCompactMinContextPercent", .5);
         ResolveSetting("idleCompactSessions", new JsonArray("*"));
@@ -833,6 +835,9 @@ internal sealed partial class HostModels
         if (modelsScope)
         {
             ValidateIdleCompact(scope);
+            if (scope.ContainsKey("compactPrewarm")
+                && SessionWait.Text(scope["compactPrewarm"]) is not ("off" or "busy" or "always"))
+                throw new InvalidDataException(label + ".compactPrewarm must be off, busy or always.");
             foreach (var name in new[] { "maxRequestImageBytes", "maxRequestImages" })
                 if (scope.ContainsKey(name))
                     _ = Integer(scope[name], label + "." + name, 1);

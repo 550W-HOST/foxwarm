@@ -59,6 +59,8 @@ internal sealed partial class SessionCompactor
         internal int? Round;
         internal JsonObject? Retry;
         internal bool PruneTools;
+        internal bool SkipPrewarm;
+        internal Prewarm? Warming;
         internal bool Committed,
             Applying,
             Ready,
@@ -127,6 +129,7 @@ internal sealed partial class SessionCompactor
         await DrainIdleAsync();
         while (!lifetimes.IsEmpty)
             await Task.WhenAll(lifetimes.Values.ToArray());
+        await DrainPrewarmAsync();
     }
 
     private CompactRun? Begin(
@@ -248,6 +251,7 @@ internal sealed partial class SessionCompactor
 
     public async Task<(bool Cancelled, bool TooLate)> StopAsync(Action? requested = null)
     {
+        CancelPrewarm();
         CompactRun? run;
         lock (gate)
             run = active;
@@ -256,6 +260,7 @@ internal sealed partial class SessionCompactor
         try
         {
             run.Cancellation.Cancel();
+            run.Warming?.Cancel();
         }
         catch (ObjectDisposedException) { }
         if (!run.Committed)
@@ -446,7 +451,7 @@ internal sealed partial class SessionCompactor
             hosted.Registry.Trigger(hosted.Id);
     }
 
-    public async Task<bool> AutoAfterTurnAsync(ChatResult result)
+    public async Task<bool> AutoAfterTurnAsync(ChatResult result, bool required = false)
     {
         if (result.ContextCompacted)
             return true;
@@ -466,6 +471,7 @@ internal sealed partial class SessionCompactor
         var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
         if (run is null)
             return false;
+        run.SkipPrewarm = required;
         var handedOff = false;
         try
         {
@@ -534,6 +540,8 @@ internal sealed partial class SessionCompactor
             catalog.Resolve(SessionWait.Text(state.AuthorityEnvelope["model"])).ContextLimit
         );
         var overLimit = UsageTotal(result) > limit;
+        if (NeedsThresholdMaintenance(result))
+            await BypassPrewarmAsync(token);
         try
         {
             var committed = false;
@@ -553,7 +561,7 @@ internal sealed partial class SessionCompactor
                 return;
             if (!NeedsThresholdMaintenance(result))
                 return;
-            var applied = await AutoAfterTurnAsync(result);
+            var applied = await AutoAfterTurnAsync(result, required: overLimit);
             if (!overLimit)
                 return;
             AssertCanContinue();
@@ -570,6 +578,7 @@ internal sealed partial class SessionCompactor
                 var phaseLease = hosted.BeginCompactPhase();
                 try
                 {
+                    await BypassPrewarmAsync(token);
                     await pending.PlanningSettled.Task.WaitAsync(token);
                     AssertCanContinue();
                     if (await SafePointAsync(propagateFailure: true) == true)
@@ -702,6 +711,8 @@ internal sealed partial class SessionCompactor
                 await PreparePlanAsync(run, guidance);
                 if (run.Committed)
                     return;
+                if (run.Plan is not null)
+                    await PrewarmAsync(run);
             }
             catch (AuthorityCommittedException error) when (run.Committed)
             {
@@ -925,6 +936,8 @@ internal sealed partial class SessionCompactor
             );
             run.Committed = true;
             IdleCompactionCommitted();
+            if (run.Submission is null && run.Warming is null && !run.SkipPrewarm)
+                _ = PrewarmAsync();
             hosted.PublishStateChanged();
         }
         catch (AuthorityCommittedException)

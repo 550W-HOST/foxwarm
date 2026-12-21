@@ -418,6 +418,7 @@ internal sealed partial class SessionManager
             await RetireCopyTransfersAsync(owner);
             await ToolScript.RetireDetachedAsync(owner.Entry);
             await owner.Compactor.StopAsync();
+            await owner.Compactor.DrainPrewarmAsync();
             await owner.DrainForegroundAsync();
             await waitTimeouts.RetireAsync(id);
             await waitLiveness.RetireAsync(id);

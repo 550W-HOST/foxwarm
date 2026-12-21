@@ -1227,6 +1227,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     private async Task ShutdownCoreAsync(MainPhaseTimeline? phases)
     {
+        // ShutdownAsync publishes this task under lifecycle. Release that lock before
+        // taking owner gates: a cancelling prewarm can publish readiness through lifecycle.
+        await Task.Yield();
         try
         {
             await DrainForShutdownAsync(phases);
@@ -1331,7 +1334,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
         // All owners are fenced before provider cancellation runs transport callbacks.
         foreach (var session in current)
+        {
+            session.Compactor.CancelPrewarm();
             session.Registry.Runner.CancelPendingProvider();
+        }
         admissionStop.Cancel();
         waitTimeouts.Stop();
         waitLiveness.Stop();

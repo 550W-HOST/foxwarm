@@ -40,6 +40,7 @@ public sealed record ResponsesClientOptions(
     internal double? HardTimeoutMs { get; init; }
     internal TimeProvider? Clock { get; init; }
     internal bool KeepReasoningOnError { get; init; }
+    internal bool CompactPrewarm { get; init; }
     internal SteeringRequest? Steering { get; init; }
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal AnthropicMessageThreads.Attempt? MessageThread { get; init; }

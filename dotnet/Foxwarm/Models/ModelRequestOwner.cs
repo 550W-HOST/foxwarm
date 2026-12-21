@@ -896,11 +896,24 @@ internal sealed class ModelRequestOwner(
                         await (catalog.PlatformBudget ?? throw new ModelPreparationException("Platform model budget is unavailable."))
                             .AdmitAsync(cancellationToken).ConfigureAwait(false);
                     requestStarted ??= Stopwatch.GetTimestamp();
-                    result = await service.ChatAsync(sessionId, prepared, cancellationToken);
+                    try
+                    {
+                        result = await service.ChatAsync(sessionId, prepared, cancellationToken);
+                    }
+                    catch (OpenAiResponsesTerminalException error) when (
+                        options.CompactPrewarm && error.TerminalKind == "response.incomplete"
+                        && error.Details is { } terminal
+                        && SessionWait.Text(terminal["incomplete_details"]?["reason"]) == "max_output_tokens"
+                    )
+                    {
+                        // The short output cap is intentional. Settle usage even for SSE/WS
+                        // terminals that would be retryable failures on an ordinary request.
+                        result = new ChatResult(null, ResponsesCanonicalConverter.ResponseUsage(terminal));
+                    }
                     if (!result.ConfirmedSteeringParent)
                         cancellationToken.ThrowIfCancellationRequested();
                     result = await SettleAsync(result);
-                    if (request is not null)
+                    if (request is not null && !options.CompactPrewarm)
                         routing.Success(request, leaf.Key);
                     OverviewEnded("ok");
                     succeeded = true;
@@ -1070,7 +1083,7 @@ internal sealed class ModelRequestOwner(
                         ? "missing-api-key"
                         : failure.Cause;
                 var routed =
-                    failure.Countable && request is not null && selection is not null
+                    !options.CompactPrewarm && failure.Countable && request is not null && selection is not null
                         ? routing.Failed(request, selection, cause is not null)
                         : null;
                 var terminalTarget = routed?.Terminal == true;

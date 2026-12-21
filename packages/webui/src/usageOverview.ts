@@ -65,6 +65,7 @@ const USAGE_PURPOSE_LABELS: Readonly<Record<string, PurposeKey>> = {
   'normal-turn': 'systemUsage.purpose.normalTurn',
   normal: 'systemUsage.purpose.normal',
   'compact-plan': 'systemUsage.purpose.compactPlan',
+  'compact-prewarm': 'systemUsage.purpose.compactPrewarm',
   btw: 'systemUsage.purpose.btw',
   live: 'systemUsage.purpose.live',
   'toolscript-one-shot': 'systemUsage.purpose.toolscript',

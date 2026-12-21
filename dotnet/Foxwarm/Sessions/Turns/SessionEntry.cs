@@ -275,6 +275,7 @@ public sealed class SessionEntry
 
     /// <summary>Runs after a processor has been fully released; see <see cref="NotifyProcessorReleased"/>.</summary>
     internal Action? ProcessorReleased { get; set; }
+    internal Action? CancelPrewarm { get; set; }
 
     public void ReleaseProcessor() => Volatile.Write(ref processorClaim, 0);
 
@@ -428,6 +429,7 @@ public sealed class SessionEntry
     {
         lock (stateGate)
         {
+            CancelPrewarm?.Invoke();
             // A history mutation holds the processor claim without running a turn.
             idle =
                 !State.Busy

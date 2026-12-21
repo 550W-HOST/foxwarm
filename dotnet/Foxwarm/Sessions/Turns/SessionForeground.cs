@@ -113,6 +113,8 @@ internal sealed class SessionForeground(SessionEntry entry)
 
     internal event Action<ForegroundEvent>? Changed;
     internal string? TurnId => turnId;
+    // A processor also claims busy for wake-only work and end-of-turn maintenance.
+    internal bool Running => entry.WithState(_ => turnId is not null && ending is null);
     internal bool ScopedStop =>
         entry.WithState(_ => delegatedStop is not null || ticket is { Claimed: true, CancelRequested: true });
 

@@ -50,6 +50,7 @@ type EditableField =
   | 'upstreamModelId'
   | 'historyReasoningField'
   | 'asyncCompact'
+  | 'compactPrewarm'
   | 'disallowEmptyResponse'
   | 'idleCompactMinutes'
 
@@ -125,6 +126,9 @@ export default function ModelSheet({
       setNumberDraft(current === '' ? '' : String(current))
     } else if (name === 'imageInput' || name === 'audioInput' || name === 'perMessageEffort' || name === 'asyncCompact' || name === 'disallowEmptyResponse') {
       setBoolDraft(Boolean(f?.value))
+    } else if (name === 'compactPrewarm') {
+      const current = typeof f?.value === 'string' ? f.value : 'off'
+      setTextDraft(current === 'busy' || current === 'always' ? current : 'off')
     } else if (name === 'upstreamModelId') {
       setTextDraft(leaf.upstreamModelId || leaf.modelId)
     } else if (name === 'historyReasoningField') {
@@ -193,6 +197,10 @@ export default function ModelSheet({
       editing === 'disallowEmptyResponse'
     ) {
       commitField(editing, boolDraft)
+      return
+    }
+    if (editing === 'compactPrewarm') {
+      commitField(editing, textDraft === 'busy' || textDraft === 'always' ? textDraft : 'off')
       return
     }
     if (editing === 'upstreamModelId') {
@@ -443,6 +451,7 @@ export default function ModelSheet({
   const perMsgField = field('perMessageEffort')
   const priceField = field('pricing')
   const asyncField = field('asyncCompact')
+  const prewarmField = field('compactPrewarm')
   const emptyField = field('disallowEmptyResponse')
   const idleField = field('idleCompactMinutes')
   const historyReasoningField = field('historyReasoningField')
@@ -883,6 +892,36 @@ export default function ModelSheet({
             </div>
             <div className={fromCellClass}><SourcePill source={asyncField?.source ?? 'standard'} /></div>
             <div className={actionCellClass}>{renderAction('asyncCompact')}</div>
+          </div>
+
+          {/* Compaction prewarm */}
+          <div className={rowClass} data-sheet-row="compactPrewarm">
+            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.compactPrewarm')}</div>
+            <div className="min-w-0">
+              {editing === 'compactPrewarm' ? (
+                <Select
+                  aria-label={t('setup.models.sheet.compactPrewarm')}
+                  value={textDraft === 'busy' || textDraft === 'always' ? textDraft : 'off'}
+                  onChange={setTextDraft}
+                  className={`${modelInlineFieldClass} max-w-full`}
+                  options={[
+                    { value: 'off', label: t('setup.models.sheet.off') },
+                    { value: 'busy', label: t('setup.models.sheet.prewarmBusy') },
+                    { value: 'always', label: t('setup.models.sheet.prewarmAlways') },
+                  ]}
+                />
+              ) : (
+                <div className="text-fw-text-strong">
+                  {prewarmField?.value === 'busy'
+                    ? t('setup.models.sheet.prewarmBusy')
+                    : prewarmField?.value === 'always'
+                      ? t('setup.models.sheet.prewarmAlways')
+                      : t('setup.models.sheet.off')}
+                </div>
+              )}
+            </div>
+            <div className={fromCellClass}><SourcePill source={prewarmField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('compactPrewarm')}</div>
           </div>
 
           {/* Empty responses */}

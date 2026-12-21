@@ -74,6 +74,8 @@ internal static class ResponsesRequestPlan
             }
             body["reasoning"] = reasoning.DeepClone();
         }
+        if (options.CompactPrewarm)
+            body["max_output_tokens"] = 16;
         // Inspect the final declarations, after extraFields and effort precedence.
         if (HasSearchTool(body))
         {

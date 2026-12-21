@@ -63,6 +63,7 @@ export default {
   'systemUsage.purpose.normalTurn': 'Conversation turns',
   'systemUsage.purpose.normal': 'Older conversation turns',
   'systemUsage.purpose.compactPlan': 'Context compaction',
+  'systemUsage.purpose.compactPrewarm': 'Compaction prewarm',
   'systemUsage.purpose.btw': 'Side questions',
   'systemUsage.purpose.toolscript': 'ToolScript model calls',
   'systemUsage.purpose.toolscriptRequest': 'ToolScript conversation requests',
