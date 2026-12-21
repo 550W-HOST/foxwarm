@@ -57,8 +57,9 @@ async function shot(page, name) {
 }
 
 async function reopen(page, viewport, locale) {
-  await page.setViewport(viewport)
+  // Changing mobile emulation can itself reload the page.
   await page.evaluate(value => value ? localStorage.setItem('foxwarm_locale_v1', value) : localStorage.removeItem('foxwarm_locale_v1'), locale)
+  await page.setViewport(viewport)
   await page.reload({ waitUntil: 'networkidle0' })
   await waitForWebUiReady(page)
   await page.waitForSelector('[data-simple-app] .foxwarm-chat-root')

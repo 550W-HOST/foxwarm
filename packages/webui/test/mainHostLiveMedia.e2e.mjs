@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { createLiveFixture } from './liveCallFixture.mjs'
 import { until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // Use real peers and RTP tracks; only the capture devices and remote service are synthetic.
 function installDevices() {
@@ -101,6 +102,7 @@ try {
   const secondTab = await page.browser().newPage()
   await secondTab.evaluateOnNewDocument(installDevices)
   await secondTab.goto(options.publicRoot)
+  await waitForWebUiReady(secondTab)
   await secondTab.waitForFunction(() => !!window.foxwarmTest?.switchToSession)
   await secondTab.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
   await secondTab.waitForSelector('[data-live-dial]'); await secondTab.click('[data-live-dial]')
@@ -174,6 +176,7 @@ try {
   assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
   await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
   await page.reload()
+  await waitForWebUiReady(page)
   await wait('[data-simple-app] [data-live-dial]')
   await dial(); await wait(connected)
   await screenshot('live-simple')

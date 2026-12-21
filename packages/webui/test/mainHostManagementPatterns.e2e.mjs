@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
 const shots = screenshotDir(import.meta.url)
@@ -88,6 +89,7 @@ test('Management patterns: Timers empty state and delete confirmation, Nodes hea
 
     // A phone shows each model as a card: no sideways scrolling, and Remove stays in reach.
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await waitForWebUiReady(page)
     await page.waitForSelector('[data-model-cards] [data-model-row="local/model-b"]', { visible: true })
     assert.equal(await page.$('[data-models-overview] table'), null)
     const overflow = await page.$eval('[data-models-overview]', element => element.scrollWidth - element.clientWidth)
@@ -178,6 +180,7 @@ test('Management patterns: add and delete dialogs, the authorization template an
 
     // Phone: a Session's details return to the list through the page header's Back alone.
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await waitForWebUiReady(page)
     await chooseManagementSection(page, 'sessions')
     await visible('[data-architecture-session-id="main"]')
     await page.click('[data-architecture-session-id="main"]')

@@ -114,9 +114,9 @@ try {
   const [code] = await once(disconnected.socket, 'close')
   assert.equal(disconnected.events.at(-1)?.code, 'sideband', JSON.stringify({ code, events: disconnected.events }))
   assert.doesNotMatch(await history(), /Never submitted/)
-  const another = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'fatal' })).body.sessionId
-  const fatal = connect(host.token, host.origin.replace('http:', 'ws:') + '/api/sessions/' + encodeURIComponent(another) + '/live')
-  await fatal.wait('ready')
+  // The same Session is available again as soon as the browser sees the disconnect.
+  const fatal = connect()
+  assert.equal(JSON.parse((await once(fatal.socket, 'message'))[0]).type, 'ready')
   fatal.send({ type: 'offer', sdp: 'synthetic-offer' })
   await fatal.wait('answer')
   peer.send({ type: 'error', error: { code: 'server_error' } })

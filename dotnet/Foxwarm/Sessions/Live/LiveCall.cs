@@ -71,6 +71,12 @@ internal sealed partial class LiveCall : IDisposable
         Task client = Task.CompletedTask, server = Task.CompletedTask, timer = Task.CompletedTask;
         var created = false;
         var stage = "offer";
+        if (Interlocked.CompareExchange(ref owner.LiveCall, this, null) is not null)
+        {
+            await LiveWire.SendAsync(browser, new JsonObject { ["type"] = "error", ["code"] = "busy" }, Token);
+            await browser.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Token);
+            return;
+        }
         try
         {
             RequireCurrent();
@@ -108,10 +114,19 @@ internal sealed partial class LiveCall : IDisposable
         }
         finally
         {
-            owner.Entry.Foreground.Changed -= Observe;
-            active.Cancel();
-            usage.Video(false, Environment.TickCount64);
-            await CloseAsync(client);
+            try
+            {
+                owner.Entry.Foreground.Changed -= Observe;
+                active.Cancel();
+                usage.Video(false, Environment.TickCount64);
+                await CloseUpstreamAsync();
+            }
+            finally
+            {
+                // The browser can redial as soon as it sees the terminal event.
+                Interlocked.Exchange(ref owner.LiveCall, null);
+            }
+            await CloseBrowserAsync(client);
             attached.Cancel();
             await Task.WhenAll(client, server, timer);
             if (created)
@@ -227,7 +242,7 @@ internal sealed partial class LiveCall : IDisposable
         finally { active.Cancel(); }
     }
 
-    private async Task CloseAsync(Task client)
+    private async Task CloseUpstreamAsync()
     {
         if (!closed.Task.IsCompleted && upstream.State == WebSocketState.Open)
         {
@@ -239,6 +254,10 @@ internal sealed partial class LiveCall : IDisposable
             }
             catch (Exception) { }
         }
+    }
+
+    private async Task CloseBrowserAsync(Task client)
+    {
         if (browser.State == WebSocketState.Open)
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));

@@ -1,4 +1,3 @@
-using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 using Microsoft.AspNetCore.Http.Features;
@@ -45,20 +44,7 @@ internal sealed partial class WebUIChannel
                 using var call = new LiveCall(sessions, use.Owner, connection, socket,
                     WebUiAccess.Sender(context.Request), WebUiAccess.Author(context.Request),
                     () => request?.Current != false, context.RequestAborted, app.Lifetime.ApplicationStopping);
-                if (Interlocked.CompareExchange(ref use.Owner.LiveCall, call, null) is not null)
-                {
-                    await LiveWire.SendAsync(socket, new JsonObject { ["type"] = "error", ["code"] = "busy" }, context.RequestAborted);
-                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, context.RequestAborted);
-                    return;
-                }
-                try
-                {
-                    await call.RunAsync();
-                }
-                finally
-                {
-                    Interlocked.CompareExchange(ref use.Owner.LiveCall, null, call);
-                }
+                await call.RunAsync();
             });
     }
 }

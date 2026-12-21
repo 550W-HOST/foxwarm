@@ -210,6 +210,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     const path = url.pathname.slice(apiBase.length)
     if (path === '/auth/session') return json({ role: 'admin' })
     if (path === '/auth/methods') return json({ providers: [] })
+    if (path === '/live/status') return json({ enabled: false, model: null, service: null })
     if (path === '/platform-usage') return json({}, 404)
     const recorded = getIndex.get(path)?.get(sortedQuery(url.searchParams))
     if (recorded) return json(recorded.body, recorded.status)
@@ -363,7 +364,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       }
       return json({
         asOf: '',
-        defaultKey: outline.defaultModel || null,
+        defaultKey: outline.sessionDefaults.default.value,
         providers,
         models,
         redundant: [],
