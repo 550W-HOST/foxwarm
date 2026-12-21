@@ -37,6 +37,9 @@ internal static class ToolAuthorizationYamlGraph
         var anchors = new Dictionary<string, PolicyYamlNode>(StringComparer.Ordinal);
         PolicyYamlNode? root = null;
         var documents = 0;
+        // The rule ID may follow the duplicate. Keep the first occurrence and finish reading
+        // the document so the diagnostic can name the enclosing rule in either order.
+        (string Path, Mark Start, PolicyYamlNode? Rule)? duplicate = null;
         void Attach(PolicyYamlNode value)
         {
             if (stack.Count == 0)
@@ -77,7 +80,25 @@ internal static class ToolAuthorizationYamlGraph
             }
             var name = Key(key);
             if (frame.Value.Map!.ContainsKey(name) && !frame.Overridable.Remove(name))
-                throw ToolAuthorizationYaml.Invalid(name, key.Start, "Duplicate YAML policy key.");
+            {
+                if (duplicate is null)
+                {
+                    var path = new StringBuilder();
+                    var parents = stack.Reverse().ToArray();
+                    var rule = parents.Length >= 3 && parents[0].Key?.Scalar?.Value == "rules"
+                        && parents[1].Value.List is not null ? parents[2].Value : null;
+                    foreach (var parent in parents)
+                    {
+                        if (parent.Value.List is { } items)
+                            path.Append($"[{items.Count}]");
+                        else if (parent.Key is { } field)
+                            path.Append(path.Length == 0 ? "" : ".").Append(Key(field));
+                    }
+                    path.Append(path.Length == 0 ? "" : ".").Append(name);
+                    duplicate = (path.ToString(), key.Start, rule);
+                }
+                return;
+            }
             frame.Value.KeyStarts![name] = key.Start;
             frame.Value.Map[name] = value;
         }
@@ -160,6 +181,13 @@ internal static class ToolAuthorizationYamlGraph
                     break;
             }
         }
+        if (duplicate is { } repeated)
+            throw ToolAuthorizationYaml.Invalid(
+                repeated.Path,
+                repeated.Start,
+                "Duplicate YAML policy key.",
+                repeated.Rule?.Map?.GetValueOrDefault("id")?.Scalar?.Value
+            );
         return documents == 1 && stack.Count == 0 && root is not null
             ? root
             : throw new InvalidDataException("Tool policy requires one YAML object document.");

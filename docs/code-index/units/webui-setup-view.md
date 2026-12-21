@@ -172,7 +172,7 @@ After the first save, App opens the Session named by the receipt's `firstSession
 
 ### D-setup-authorization-entry
 
-(user, 2026-12-21) An empty Tool authorization editor offers three localized, commented examples: read-only Node access first, then command and directory-write approvals (first match wins). A Node row's **Permissions…** opens it with the exact Node ID via `ManagementFocus`. Only an untouched starter follows language and target changes; drafts and saved documents show the selector alongside.
+(user, 2026-12-21) An empty Tool authorization editor offers three localized, commented examples: read-only Node access first, then command and directory-write approvals (first match wins). A Node row's **Permissions…** opens it with the exact Node ID via `ManagementFocus`. The Node selection lasts for that visit. Only an untouched starter follows language and target changes; drafts and saved documents show the selector alongside.
 
 ### D-setup-save-feedback
 

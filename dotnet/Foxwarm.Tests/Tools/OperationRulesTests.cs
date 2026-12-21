@@ -143,6 +143,39 @@ public sealed partial class OperationRulesTests
         Assert.Contains($"line 5, column {column}", error.Message);
     }
 
+    [Theory]
+    [InlineData("tool", "exec")]
+    [InlineData("op", "env.exec")]
+    public void Unknown_agent_and_generated_fields_take_precedence_over_a_missing_action(
+        string selector, string name
+    )
+    {
+        var rules = new JsonArray(new JsonObject { [selector] = name, ["actoin"] = "deny" });
+        var local = Assert.Throws<InvalidDataException>(() => AgentRulePolicy.Parse(rules));
+        Assert.Contains("Unsupported policy field", local.Message);
+        var output = Assert.Throws<InvalidDataException>(() => ToolAuthorizationPolicy.Normalize(
+            new JsonObject { ["version"] = 1, ["rules"] = rules.DeepClone() }, fromScript: true
+        ));
+        Assert.Contains("Policy script output rule[0]: Unsupported policy field", output.Message);
+    }
+
+    [Theory]
+    [InlineData("id: duplicate\n    action: ask\n    action: deny", "action", 6, 5)]
+    [InlineData("tool: {name: exec, name: write}\n    id: duplicate", "tool.name", 4, 24)]
+    public void Duplicate_policy_key_names_the_enclosing_rule_even_when_id_comes_last(
+        string rule, string path, int line, int column
+    )
+    {
+        var error = Assert.Throws<InvalidDataException>(() =>
+            Yaml($"rules:\n  - action: allow\n  - {rule}\n")
+        );
+        var problem = Assert.IsType<ToolAuthorizationYaml.Problem>(error.Data[typeof(ToolAuthorizationYaml.Problem)]);
+        Assert.Equal($"rules[1].{path}", problem.Path);
+        Assert.Equal("duplicate", problem.RuleId);
+        Assert.Equal(line, problem.Start.Line);
+        Assert.Equal(column, problem.Start.Column);
+    }
+
     [Fact]
     public void Incorrect_policy_action_points_at_the_key_in_an_unnamed_rule()
     {

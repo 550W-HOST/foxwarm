@@ -116,11 +116,28 @@ try {
   assert.deepEqual(await explain('read-only', await readEditor()), ['allow', 'deny', 'deny', 'deny'])
   assert.equal(await exists(policyPath), false)
 
+  // A Node selection is a one-visit hint, even when the Workbench retains the editor.
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), session)
+  await page.waitForSelector(editor, { hidden: true })
+  await page.click('[data-tab-id="system:agents"]')
+  await page.waitForSelector(editor, { visible: true })
+  await until(async () => await readEditor() === starter, 'returning to the tab resets the starter Node')
+
   // Opening permissions again preserves the draft. Saving it names the offending field and
   // places the cursor on that line, even when the value starts on the next line.
   const typo = 'version: 1\nrules:\n  - id: bad-rule\n    tool:\n      naem:\n        exec\n    action: ask\n'
   await replaceEditorText(typo)
   await permissions()
+  assert.equal((await readEditor()).trim(), typo.trim())
+  const selector = '#setup-panel-authorization code.select-all'
+  await page.waitForSelector(selector, { visible: true })
+  await chooseManagementSection(page, 'agents')
+  await page.waitForSelector('[data-agent-tab="rules"]', { visible: true })
+  await page.click('[data-agent-tab="rules"]')
+  await page.waitForSelector('[data-rule-installation-setup]')
+  await page.click('[data-rule-installation-setup]')
+  await page.waitForSelector(editor, { visible: true })
+  assert.equal(await page.$(selector), null, 'the Agent entry carries no Node')
   assert.equal((await readEditor()).trim(), typo.trim())
   await clickSave()
   const problem = await feedback('alert')

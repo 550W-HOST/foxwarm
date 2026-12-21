@@ -5,10 +5,10 @@ export default {
   'toolAuthorization.absent': 'No policy yet. Agents can use every tool their own rules allow; connected clients can’t use any.',
   // The reason is the server's own text.
   'toolAuthorization.invalid': 'The saved policy is invalid, so Agents can’t respond and no tool can run until it’s fixed: {error}',
-  'toolAuthorization.examples.start': 'Remove # from rules: and the rules you want to use.',
+  'toolAuthorization.examples.start': "To use a rule, remove the # from rules: and from that rule's lines.",
   'toolAuthorization.examples.order': 'First match wins. Agent rules may further restrict access.',
   'toolAuthorization.examples.readOnly': 'Keep this Node read-only. Set exact to its ID.',
-  'toolAuthorization.examples.exec': 'Ask before running a command on any other Node.',
+  'toolAuthorization.examples.exec': 'Ask before running any command.',
   'toolAuthorization.examples.write': 'Ask before writing to this folder on master. Change the path as needed.',
   'toolAuthorization.nodeSelector': 'Selector for this Node: {selector}',
   'toolAuthorization.error.field': 'Line {line}, column {column}: Unknown field {path}. Allowed fields: {fields}.',

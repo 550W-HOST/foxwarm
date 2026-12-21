@@ -12,7 +12,7 @@ import type { ModelsSource } from './platformUsage'
 export type ManagementFocusTarget =
   | 'instanceName' | 'tabIcon' | 'timeZone' | 'theme' | 'language' | 'interfaceMode'
   | 'defaultModel' | 'childModel' | 'effort' | 'advisor' | 'aliases'
-  | { authorizationNode: string }
+  | { authorizationNode: string | undefined }
 
 export interface ManagementAnchor {
   label: PlainMessageKey

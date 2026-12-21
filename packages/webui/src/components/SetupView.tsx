@@ -392,6 +392,16 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   // Appearance waits for the settings it shows; Models leaves YAML for Overview when the file has
   // one, else gives up (a file it can't outline).
   const [focus, setFocusTarget] = useContext(ManagementFocus)
+  // Consume a Node request once. The selector belongs to this visit, even if the editor
+  // stays mounted in a hidden tab and keeps its draft for the next visit.
+  const [authorizationNode, setAuthorizationNode] = useState<string>()
+  useEffect(() => {
+    if (!authorizationActive) setAuthorizationNode(undefined)
+    else if (focus && typeof focus === 'object') {
+      setAuthorizationNode(focus.authorizationNode)
+      setFocusTarget(null)
+    }
+  }, [authorizationActive, focus, setFocusTarget])
   const focusTarget = typeof focus === 'string' ? focus : null
   const focusSection = !focusTarget ? null : MODELS_FOCUS_TARGETS.has(focusTarget) ? 'models' : 'appearance'
   const focusSectionActive = focusSection === 'models' ? modelsActive : focusSection === 'appearance' && appearanceActive
@@ -1052,7 +1062,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         return <section id="setup-panel-authorization" data-setup-section="authorization" className={fillClass}>
           <ManagementSectionActions>{refreshAction('authorization')}</ManagementSectionActions>
           <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0}
-            nodeId={typeof focus === 'object' ? focus?.authorizationNode : undefined} />
+            nodeId={authorizationNode} />
         </section>
       case 'mcp':
         return <section id="setup-panel-mcp" data-setup-section="mcp" className={sectionClass}>

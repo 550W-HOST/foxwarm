@@ -587,14 +587,37 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         }
     }
 
+    private static string RuleAction(JsonObject rule, int index, PolicyYamlNode? source)
+    {
+        var effect = SessionWait.Text(rule["action"]);
+        if (effect is "allow" or "ask" or "deny")
+            return effect;
+        const string message = "Invalid policy action. Expected allow, ask or deny.";
+        if (source is null)
+            throw new InvalidDataException(message);
+        throw ToolAuthorizationYaml.Invalid(
+            $"rules[{index}].action",
+            source.KeyStarts!.GetValueOrDefault("action", source.Start),
+            message,
+            SessionWait.Text(rule["id"])
+        );
+    }
+
     // An operation rule (a rule with `op`): the same id, enabled, action, approval and reason as
     // a version-1 rule, with operation selectors instead of tool, args and match.
-    private static JsonObject OperationRule(JsonObject rule, int position, HashSet<string> ids, string effect)
+    private static JsonObject OperationRule(
+        JsonObject rule,
+        int position,
+        HashSet<string> ids,
+        PolicyYamlNode? source
+    )
     {
+        Fields(rule, ["id", "enabled", "action", "reason", "approval", .. OperationRules.Selectors]);
         var id = rule.ContainsKey("id") ? String(rule["id"], 128) : $"rule-{position + 1}";
         if (!ids.Add(id))
             throw new InvalidDataException("Duplicate policy rule ID.");
         var enabled = !rule.ContainsKey("enabled") || Boolean(rule["enabled"]);
+        var effect = RuleAction(rule, position, source);
         if (rule.ContainsKey("approval") && effect != "ask")
             throw new InvalidDataException("Policy approval options require action ask.");
         var normalized = new JsonObject { ["id"] = id, ["enabled"] = enabled };
@@ -636,23 +659,9 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             {
             if (node is not JsonObject rule)
                 throw new InvalidDataException("Policy rule must be an object.");
-            var effect = SessionWait.Text(rule["action"]);
-            if (effect is not ("allow" or "ask" or "deny"))
-            {
-                const string message = "Invalid policy action. Expected allow, ask or deny.";
-                if (sourceRules is null)
-                    throw new InvalidDataException(message);
-                var source = sourceRules[index];
-                throw ToolAuthorizationYaml.Invalid(
-                    $"rules[{index}].action",
-                    source.KeyStarts!.GetValueOrDefault("action", source.Start),
-                    message,
-                    SessionWait.Text(rule["id"])
-                );
-            }
             if (rule.ContainsKey("op"))
             {
-                rules.Add(OperationRule(rule, index, ids, effect));
+                rules.Add(OperationRule(rule, index, ids, sourceRules?[index]));
                 continue;
             }
             Fields(
@@ -690,6 +699,7 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             if (!ids.Add(id))
                 throw new InvalidDataException("Duplicate policy rule ID.");
             var enabled = !rule.ContainsKey("enabled") || Boolean(rule["enabled"]);
+            var effect = RuleAction(rule, index, sourceRules?[index]);
             if (rule.ContainsKey("approval") && effect != "ask")
                 throw new InvalidDataException("Policy approval options require action ask.");
             var match = new JsonObject();

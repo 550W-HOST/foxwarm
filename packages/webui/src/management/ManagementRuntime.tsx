@@ -185,7 +185,11 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
   return <Registration.Provider value={register}><ManagementWebhooks.Provider value={webhooks}><ManagementOffers.Provider value={offers}>
     <ManagementFocus.Provider value={focus}>
       {children}
-      {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => navigate('authorization')} />)}
+      {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => {
+        // The editor may already be visible beside the Agent inspector.
+        focus[1]({ authorizationNode: undefined })
+        navigate('authorization')
+      }} />)}
       {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
     </ManagementFocus.Provider>
     {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} /></Suspense>)}
