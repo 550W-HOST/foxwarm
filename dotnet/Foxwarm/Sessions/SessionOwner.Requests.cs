@@ -637,6 +637,8 @@ internal sealed partial class SessionOwner
 internal sealed class RequestChatService(IChatService inner, SessionOwner hosted)
     : ISessionChatService
 {
+    internal SessionChatService? SessionChat => inner as SessionChatService;
+
     internal void BeginPreparation() => hosted.BeginModelAttempt(preparing: true);
 
     public Task<ChatResult> ChatAsync(

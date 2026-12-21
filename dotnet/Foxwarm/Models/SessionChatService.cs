@@ -4,7 +4,7 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Models;
 
-internal sealed class SessionChatService(
+internal sealed partial class SessionChatService(
     ModelRequestOwner requests,
     ResponsesClientOptions baseOptions,
     SessionOwner hosted,

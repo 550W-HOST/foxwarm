@@ -208,7 +208,8 @@ internal sealed class ModelRequestOwner(
         SessionSteering? steering = null,
         Func<bool>? steeringSettingsUnchanged = null,
         Func<ChatResult, bool>? steeringNeedsSafePoint = null,
-        RetryBackoffWake? retryWake = null
+        RetryBackoffWake? retryWake = null,
+        string? fastThreadEffort = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -413,7 +414,7 @@ internal sealed class ModelRequestOwner(
                     };
                 }
                 // Attribution of the finished response, like its model; never request input.
-                var responseEffort = MessageEffort.Response(
+                var responseEffort = fastThreadEffort ?? MessageEffort.Response(
                     options,
                     history.Messages,
                     leaf.ProviderType == "anthropic"
@@ -437,6 +438,7 @@ internal sealed class ModelRequestOwner(
                 }
                 options = options with
                 {
+                    FastThreadEffort = fastThreadEffort,
                     MessageThread = thread,
                     Images = images,
                     TextRedactorSource = secrets is null ? null : secrets.TextRedactor,

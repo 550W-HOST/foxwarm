@@ -62,6 +62,8 @@ The transport uses the published leaf settings at take/open and again at release
 
 ## Per-message effort
 
+`ResponsesRequestPlan.Build` applies the [fast-thread exception](../overview.md#d-request-prefix-stability) after assembling the normal request. `FastThreadEffort` controls the temporary update (including `none`) and response attribution independently of the ordinary history's base. The developer role is a separate, final input item. Neither item is a persisted effort change.
+
 `ResponsesRequestPlan.Build` replays the [destination leaf's effort changes](./model-configuration.md#per-message-effort) as `{"type":"configuration_update","reasoning":{"effort":E}}` at their original positions in `input`. The shared base effort goes in `reasoning.effort`. With the option off or current effort `none`, the existing top-level path applies. An explicit `extraFields.input` replaces the history, so it also uses the current top-level effort.
 
 Responses applies the update to the **next response**, even directly after `function_call_output` inside a tool loop. The response's `reasoning.effort` reports the request-level value. By contrast, [Anthropic](./model-anthropic-completions.md#d-anthropic-message-effort) waits for new user input in a tool loop. See the [Responses reasoning guide](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation).

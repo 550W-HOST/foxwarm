@@ -5,6 +5,9 @@ namespace Foxwarm.Models;
 
 internal static class ResponsesRequestPlan
 {
+    private const string FastThreadRole =
+        "You are the fast thread of this Session, a second loop working beside the ordinary thread on the same history. Do the latest task given by `ctl fast start` or `ctl fast update`, acting through tool calls without waiting for confirmation, and keep any text to a few words. The ordinary thread talks to the user, plans and controls the Session; don't address the user. When the task is done or you are blocked, run `ctl fast stop --reason \"<result or blocker>\"`.";
+
     internal static JsonObject Build(
         IReadOnlyList<JsonObject> history,
         ResponsesClientOptions options
@@ -76,6 +79,24 @@ internal static class ResponsesRequestPlan
             if (!include.Any(value => SessionWait.Text(value) == HostedSearchSources.Include))
                 include.Add((System.Text.Json.Nodes.JsonNode?)(HostedSearchSources.Include));
             body["include"] = include.DeepClone();
+        }
+        if (options.FastThreadEffort is { } fast)
+        {
+            // Keep the ordinary request intact through the last committed item, including its
+            // base effort and any durable updates. Neither of these items enters Session history.
+            var input = body["input"]!.AsArray();
+            if (fast != (MessageEffort.Response(options, history, anthropic: false) ?? "none"))
+                input.Add(new JsonObject
+                {
+                    ["type"] = "configuration_update",
+                    ["reasoning"] = new JsonObject { ["effort"] = fast },
+                });
+            input.Add(new JsonObject
+            {
+                ["type"] = "message",
+                ["role"] = "developer",
+                ["content"] = FastThreadRole,
+            });
         }
         return body;
     }

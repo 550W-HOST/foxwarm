@@ -22,6 +22,28 @@ public sealed class ResponsesMessageEffortTests
 
     private static JsonObject Obj(string json) => JsonNode.Parse(json)!.AsObject();
 
+    [Theory]
+    [InlineData("none", 2)]
+    [InlineData("low", 1)]
+    public void Fast_role_and_effort_follow_the_intact_ordinary_prefix(string effort, int extra)
+    {
+        JsonObject[] history =
+        [
+            Obj("""{"role":"user","parts":[{"text":"run"}]}"""),
+            new EffortChangeRecord(Leaf, "high", "low").ToRow(),
+        ];
+        var ordinary = ResponsesRequestPlan.Build(history, Options);
+        var fast = ResponsesRequestPlan.Build(history, Options with { FastThreadEffort = effort });
+        var input = fast["input"]!.AsArray();
+        Assert.Equal("developer", input[^1]!["role"]!.ToString());
+        if (extra == 2)
+            Assert.Equal("none", input[^2]!["reasoning"]!["effort"]!.ToString());
+        for (var i = 0; i < extra; i++)
+            input.RemoveAt(input.Count - 1);
+        Assert.Equal(ordinary.ToJsonString(), fast.ToJsonString());
+        Assert.Equal(ordinary.ToJsonString(), ResponsesRequestPlan.Build(history, Options).ToJsonString());
+    }
+
     [Fact]
     public void Tool_continuation_replays_each_update_at_its_position_in_input()
     {

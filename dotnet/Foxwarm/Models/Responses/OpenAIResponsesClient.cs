@@ -45,6 +45,7 @@ public sealed record ResponsesClientOptions(
     internal AnthropicMessageThreads.Attempt? MessageThread { get; init; }
     internal bool PerMessageEffort { get; init; }
     internal string? HistoryBaseEffort { get; init; }
+    internal string? FastThreadEffort { get; init; }
     internal ModelInteractionDiagnostics.Interaction.Attempt? Diagnostics { get; init; }
     internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
     internal string? ProviderPromptCacheKey { get; init; }
