@@ -1080,7 +1080,8 @@ export default function AddProviderDialog({
           {listError && (
             <div data-add-list-error className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
               <div>{listError}</div>
-              {candidates.length > 0 && <div className="mt-1">{t('setup.models.add.listFailedFallback')}</div>}
+              {/* Only when the rows come from the built-in catalog, not a kept listing or typed IDs alone. */}
+              {!listedModels?.length && knownForService.length > 0 && <div data-add-list-fallback className="mt-1">{t('setup.models.add.listFailedFallback')}</div>}
             </div>
           )}
           {!listedModels && !listing && selectedService && !selectedService.listModels && (

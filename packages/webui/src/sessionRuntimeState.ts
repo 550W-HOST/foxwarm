@@ -46,7 +46,7 @@ export interface SessionRuntimeState {
   activity?: SessionRuntimeActivity
   active?: {
     iteration?: number
-    phase?: 'normal-turn' | 'compaction' | 'managed-step' | 'unknown'
+    phase?: 'normal-turn' | 'compaction' | 'external-runtime' | 'managed-step' | 'unknown'
     modelKey?: string
     streamId?: string
   }
@@ -127,6 +127,8 @@ const RUNTIME_STATE_LABELS = {
 const RUNTIME_PHASE_LABELS: Readonly<Record<string, PlainMessageKey>> = {
   'normal-turn': 'system.sessions.phase.normalTurn',
   compaction: 'system.sessions.phase.compaction',
+  'external-runtime': 'system.sessions.phase.externalRuntime',
+  unknown: 'system.sessions.phase.unknown',
 }
 
 /** The Session inspector's name for a runtime state or turn phase; a value this WebUI doesn't name shows as received. */

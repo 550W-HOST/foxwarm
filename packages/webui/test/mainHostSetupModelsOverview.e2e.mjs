@@ -638,6 +638,9 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
     await page.click('[data-add-refresh-models]')
     await until(() => page.$eval('[data-add-refresh-models]', (b) => !b.disabled), 'refresh finished')
     assert(await page.$('[data-add-model-row="gpt-6.3-astra"]'), 'the listed model stays after a failed refresh')
+    // The error shows, but the kept rows came from the service, so they aren't called built-in models.
+    await page.waitForSelector('[data-add-list-error]')
+    assert.equal(await page.$('[data-add-list-fallback]'), null)
     assert.deepEqual(await ticked(), ['gpt-6.3-astra', 'manual'])
     await page.click('[data-add-confirm]')
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
@@ -650,6 +653,35 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
     throw error
   } finally {
     release()
+    await loopback.close()
+    await fixture.cleanup()
+  }
+})
+
+test('A failed listing on a service without built-in models keeps a typed ID without calling it built in', async () => {
+  const fixture = await createHostFixture('setup-models-add-failed-typed')
+  const loopback = await startLoopbackListServer(async (req, res) => {
+    res.writeHead(503, { 'Content-Type': 'application/json' }); res.end('{"error":"unavailable"}')
+  })
+  try {
+    await writeFile(fixture.modelPath, `default: custom/base\nproviders:\n  custom:\n    providerType: openai-responses\n    baseUrl: ${loopback.baseUrl}\n    apiKey: synthetic-key\n    models: [base]\n`)
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
+    await page.click('[data-provider-add-models="custom"]')
+    await page.waitForSelector('[data-add-list-error]')
+    await page.type('[data-add-model-filter]', 'manual')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-add-model-row="manual"]')
+    assert(await page.$('[data-add-list-error]'), 'the listing error stays')
+    assert.equal(await page.$('[data-add-list-fallback]'), null, 'a typed ID is not a built-in model')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
     await loopback.close()
     await fixture.cleanup()
   }

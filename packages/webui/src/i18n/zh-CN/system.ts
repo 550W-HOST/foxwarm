@@ -66,6 +66,8 @@ const zh: Translation<typeof en> = {
   'system.sessions.state.llmFailed': '模型请求失败',
   'system.sessions.phase.normalTurn': '对话轮次',
   'system.sessions.phase.compaction': '上下文压缩',
+  'system.sessions.phase.externalRuntime': '外部运行时',
+  'system.sessions.phase.unknown': '未知',
   'system.sessions.inspector.model': '模型',
   'system.sessions.inspector.queue': '队列',
   'system.sessions.inspector.tool': '工具',

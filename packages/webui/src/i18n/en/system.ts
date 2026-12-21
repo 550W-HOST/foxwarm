@@ -65,6 +65,8 @@ export default {
   'system.sessions.state.llmFailed': 'Model request failed',
   'system.sessions.phase.normalTurn': 'Conversation turn',
   'system.sessions.phase.compaction': 'Context compaction',
+  'system.sessions.phase.externalRuntime': 'External runtime',
+  'system.sessions.phase.unknown': 'Unknown',
   'system.sessions.inspector.model': 'Model',
   'system.sessions.inspector.queue': 'Queue',
   'system.sessions.inspector.tool': 'Tool',

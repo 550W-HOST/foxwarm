@@ -50,13 +50,14 @@ test('the Session inspector names runtime states and phases, and shows unknown v
   await i18n.setLocalePreference('en')
   assert.equal(i18n.getRuntimeStateLabel('idle'), 'Idle')
   assert.equal(i18n.getRuntimeStateLabel('llm-failed'), 'Model request failed')
+  assert.deepEqual(['external-runtime', 'unknown'].map(i18n.getRuntimePhaseLabel), ['External runtime', 'Unknown'])
 
   await i18n.setLocalePreference('zh-CN')
   assert.deepEqual(
     ['requesting-model', 'running-tool', 'waiting', 'idle', 'llm-failed'].map(i18n.getRuntimeStateLabel),
     ['正在请求模型', '正在运行工具', '等待中', '空闲', '模型请求失败'],
   )
-  assert.equal(i18n.getRuntimePhaseLabel('normal-turn'), '对话轮次')
+  assert.deepEqual(['normal-turn', 'compaction', 'external-runtime', 'unknown'].map(i18n.getRuntimePhaseLabel), ['对话轮次', '上下文压缩', '外部运行时', '未知'])
   assert.equal(i18n.getRuntimeStateLabel('some-new-state'), 'some-new-state')
   assert.equal(i18n.getRuntimePhaseLabel('managed-step'), 'managed-step')
 })
