@@ -819,7 +819,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     void refreshNodeDirectory()
     return undefined
   }, [])
-  // Scoped clients have no list subscription and read their Nodes per Session.
+  // Members' list subscriptions don't carry Node notices; they read their Nodes per Session.
   useNodeDirectoryUpdates(!isMember())
 
   // While the first directory load keeps failing, master stays unknown and restored master tabs

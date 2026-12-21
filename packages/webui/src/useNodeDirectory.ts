@@ -52,26 +52,38 @@ export async function refreshNodeDirectory(signal?: AbortSignal, reportError = r
   }
 }
 
+// Prompted rereads: one at a time per page. A request while one runs rereads once more after it,
+// and requests within 200 ms share one read; each read lists every Provider.
+let promptedTimer: number | null = null
+let promptedRunning = false
+let promptedAgain = false
+
+/** Rereads the page directory soon, because something suggests a Node came or went. */
+export function requestNodeDirectoryRefresh() {
+  if (promptedRunning) { promptedAgain = true; return }
+  if (promptedTimer !== null) return
+  promptedTimer = window.setTimeout(() => {
+    promptedTimer = null
+    promptedRunning = true
+    void refreshNodeDirectory().finally(() => {
+      promptedRunning = false
+      if (promptedAgain) { promptedAgain = false; requestNodeDirectoryRefresh() }
+    })
+  }, 200)
+}
+
 /**
- * Rereads the page directory (debounced) on Main's `nodes-changed` notice, sent when a Node
- * connects, disconnects or its trust changes, and after a realtime reconnect. One caller per page.
+ * Rereads the page directory on Main's `nodes-changed` notice, sent when a Node connects,
+ * disconnects or its trust changes, and after a realtime reconnect. One caller per page.
  */
 export function useNodeDirectoryUpdates(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return undefined
-    let pending: number | null = null
-    const schedule = () => {
-      if (pending === null) pending = window.setTimeout(() => { pending = null; void refreshNodeDirectory() }, 200)
-    }
-    const unsubscribe = webUiRealtime.subscribeSessionList([], {
+    return webUiRealtime.subscribeSessionList([], {
       // Changes during a disconnect have no notice; reread once the subscription is in place.
-      onOpen: schedule,
-      onMessage: message => { if (message.type === 'nodes-changed') schedule() },
+      onOpen: requestNodeDirectoryRefresh,
+      onMessage: message => { if (message.type === 'nodes-changed') requestNodeDirectoryRefresh() },
     })
-    return () => {
-      if (pending !== null) window.clearTimeout(pending)
-      unsubscribe()
-    }
   }, [enabled])
 }
 

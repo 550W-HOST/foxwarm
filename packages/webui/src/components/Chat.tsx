@@ -47,6 +47,7 @@ import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, ref
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
+import { requestNodeDirectoryRefresh } from '../useNodeDirectory'
 import { SessionQuestionsContext, useSessionQuestions } from '../sessionQuestionsState'
 import { listenSessionDockRequests } from '../sessionDockRequests'
 import { QuestionCardRevealContext, QuestionDock } from './QuestionCard'
@@ -73,6 +74,8 @@ function getAsrStreamUrl() {
 }
 
 const NO_RUNNING_TOOL_CALLS: ReadonlySet<string> = new Set()
+// Tool results of a connected Node or a Provider Node that isn't there (Main's error texts).
+const NODE_UNAVAILABLE_RESULT = /Node is offline|Node is not available|Node '[^']*' is not available|Node disconnected/
 const ASR_CONTEXT_MAX_CHARS = 2400
 const ASR_CONTEXT_MAX_MESSAGES = 8
 const DEFAULT_VISIBLE_TIMELINE_MESSAGES = 100
@@ -255,13 +258,30 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     messages: activeMessages, continuousMessages, continuousHistoryReady, windowedHistory, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
     persistentMemorySnapshot, memorySize, streamingAssistantDraft, toolScriptProgress, toolCallActivity,
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
-    pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
+    pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
   } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
   const memberNode = useMemberNode(sessionId, isMember() && workbench && !noControls && canWork(sessionRecord?.agent) ? sessionRecord?.currentNode : null, sessionRecord?.cwd)
   const headerLaunch = !isMember() ? nodeLaunch : nodeLaunch && memberNode ? {
     ...nodeLaunch, resolveNode: () => memberNode.target, onRefresh: memberNode.refresh,
   } : undefined
   const historyMode = windowedHistory ? 'continuous' : sourceMode
+  // A remote Node's state can change without a notice (Providers have none): sending to it, and a
+  // tool that found it unavailable, reread the page's Node directory.
+  const watchesNode = !isMember() && !noControls && !!sessionRecord?.currentNode && sessionRecord.currentNode !== 'master'
+  const handleSend = useCallback(async (input: Parameters<typeof sendMessage>[0]) => {
+    try { return await sendMessage(input) } finally { if (watchesNode) requestNodeDirectoryRefresh() }
+  }, [sendMessage, watchesNode])
+  const nodeProblemSeqRef = useRef(0)
+  useEffect(() => {
+    if (!watchesNode) return
+    for (const message of activeMessages.slice(-6)) {
+      const seq = Number(message.__meta?.seq) || 0
+      if (message.role !== 'tool' || seq <= nodeProblemSeqRef.current) continue
+      if (!NODE_UNAVAILABLE_RESULT.test(JSON.stringify(message.parts ?? ''))) continue
+      nodeProblemSeqRef.current = seq
+      requestNodeDirectoryRefresh()
+    }
+  }, [activeMessages, watchesNode])
   // Plain presentation: after an interruption, one action asks for what is done so far, as an ordinary message.
   const askForResults = useCallback(() => { void handleSend({ text: t('status.plain.askForResultsMessage'), attachments: [] }) }, [handleSend, t])
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages

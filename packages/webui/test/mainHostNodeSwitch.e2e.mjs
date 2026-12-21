@@ -3,9 +3,9 @@
 // - The composer's Node picker and `/node` clear the cwd when the Node changes, so `pwd` runs in
 //   the new Node's default directory; selecting the same Node keeps it.
 // - Killing the current Node shows Offline in words in the header and the composer within seconds.
-// - Reconnect starts from the address the Node last connected with; another loopback address gets
-//   New nodes' notice.
-// - The header path and New session's More options set the working directory.
+// - Reconnect starts from New nodes' address and, for a loopback address, shows its notice.
+// - The header path and New session's More options set the working directory; a child starts on
+//   its parent's Node, and the dialog says so.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -55,7 +55,7 @@ async function startNode(node) {
   await mkdir(join(home, 'agents/main'), { recursive: true })
   // A restart reuses the token the Node was created with.
   if (!tokens.has(node)) tokens.set(node, (await host.api('POST', '/api/nodes/onboarding/create', { fallbackUrl: host.origin, nodeId: node })).body.authToken)
-  // A launch method makes the client report its launch facts, including the address it uses.
+  // A launch method makes the client report its launch facts, which Reconnect offers again.
   const client = spawn(process.execPath, [resolve('packages/cli-node/dist/client.js'), '--host', host.origin, '--no-local-trigger', '--id', node, '--auth-token', tokens.get(node), '--credentials-file', join(home, 'credentials.json')], {
     cwd: home, stdio: 'ignore', env: { ...process.env, FOXWARM_AGENTS_DIR: join(home, 'agents'), FOXWARM_NODE_LAUNCH_METHOD: 'bareMetal', FOXWARM_NODE_LAUNCH_DIR: home },
   })
@@ -167,7 +167,42 @@ test('killing the current Node shows Offline in words within seconds', async () 
   await page.waitForFunction(selector => !document.querySelector(`${selector} [data-session-header-node-status]`) && !document.querySelector('[data-node-picker-status]'), { timeout: 10000 }, header)
 })
 
-test('Reconnect starts from the address the Node last connected with', async () => {
+test('the page reads its Node directory once at a time, and again after sending to a remote Node', async () => {
+  // Slow directory reads: Node notices arriving meanwhile wait for the running read.
+  let inflight = 0, most = 0
+  const reads = []
+  const tracked = request => request.url().endsWith('/api/nodes') && request.method() === 'GET'
+  await page.setRequestInterception(true)
+  const onRequest = request => {
+    if (!tracked(request)) { void request.continue(); return }
+    inflight++; most = Math.max(most, inflight); reads.push(Date.now())
+    setTimeout(() => { void request.continue() }, 1500)
+  }
+  const onDone = request => { if (tracked(request)) inflight-- }
+  page.on('request', onRequest); page.on('requestfinished', onDone); page.on('requestfailed', onDone)
+  try {
+    const exited = once(clients.get('node-a'), 'exit'); clients.get('node-a').kill('SIGKILL'); await exited
+    await sleep(400)
+    await startNode('node-a')
+    await until(() => inflight === 0 && reads.length >= 2 && Date.now() - reads.at(-1) > 2000, 'directory reads settle', 20000)
+    assert.equal(most, 1, `${reads.length} reads, at most ${most} at once`)
+
+    // Sending reads the directory again, for Nodes that raise no notice.
+    await until(() => inflight === 0, 'idle')
+    const count = reads.length
+    scripts.set('send-read', [])
+    await page.click(`.foxwarm-chat-root[data-chat-session-id="${sessionId}"] .foxwarm-chat-composer-textarea`)
+    await page.keyboard.type('Ping KEY:send-read')
+    await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control')
+    await until(() => reads.length > count, 'a directory read after the send', 5000)
+  } finally {
+    page.off('request', onRequest); page.off('requestfinished', onDone); page.off('requestfailed', onDone)
+    await page.setRequestInterception(false)
+  }
+  await until(async () => !(await session()).busy, 'turn done')
+})
+
+test('Reconnect warns about a loopback address, as New nodes does', async () => {
   await page.evaluate(() => { location.hash = '#nodes' })
   await page.waitForSelector('[data-node-menu="node-a"]', { visible: true })
   await page.click('[data-node-menu="node-a"]')
@@ -175,11 +210,9 @@ test('Reconnect starts from the address the Node last connected with', async () 
   await page.click('[role="menu"] [data-context-menu-key="reconnect"]')
   const address = 'input[aria-label="Main server address"]'
   await page.waitForSelector(`[data-node-reconnect] ${address}`)
+  // Without a configured address it is the browser's, here a loopback one: another computer
+  // couldn't use it, even if this Node once connected with it.
   assert.equal(await page.$eval(address, input => input.value), host.origin)
-  assert.equal(await page.$('[data-node-reconnect] [data-node-address-notice]'), null, 'the address node-a reached Main with needs no warning')
-  // Any other loopback address gets New nodes' notice.
-  await page.$eval(address, input => input.select())
-  await page.keyboard.type('http://localhost:3999')
   await page.waitForSelector('[data-node-reconnect] [data-node-address-notice="loopback"]')
   await page.evaluate(() => document.querySelector('[data-node-address-notice]').scrollIntoView({ block: 'center' }))
   await shot('reconnect-desktop-en')
@@ -202,6 +235,32 @@ test('New session sets the working directory from More options', async () => {
   await page.waitForFunction(() => !document.querySelector('form[role="dialog"]'))
   const created = (await host.api('GET', '/api/sessions')).body.sessions.find(row => !before.has(row.id))
   assert.equal((await session(created.id)).cwd, host.root)
+  await openSession()
+})
+
+test('a new child starts on its parent’s Node, where the Agent’s directory does not apply', async () => {
+  // The Agent's directory belongs to its default Node, master; the parent is on node-b.
+  assert.equal((await host.api('PUT', '/api/agents/main', { defaultCwd: host.root })).status, 200)
+  assert.equal((await session()).currentNode, 'node-b')
+  await page.click(`[data-session-id="${sessionId}"]`, { button: 'right' })
+  await page.waitForSelector('[role="menu"] [data-context-menu-key="create-child"]')
+  await page.click('[role="menu"] [data-context-menu-key="create-child"]')
+  await page.waitForSelector('[data-creation-more-options]')
+  await page.click('[data-creation-more-options] summary')
+  await page.waitForSelector('[data-creation-cwd]', { visible: true })
+  assert.equal(await page.$eval('[data-creation-cwd]', input => input.value), '')
+  assert.equal(await page.$eval('[data-creation-cwd]', input => input.placeholder), 'Default directory on node-b')
+  // The Agent's directory typed by hand is a choice like any other and is sent.
+  await page.type('[data-creation-cwd]', host.root)
+  await shot('new-child-cwd-desktop-en')
+  const before = new Set((await host.api('GET', '/api/sessions')).body.sessions.map(row => row.id))
+  await page.click('form[role="dialog"] button[type="submit"]')
+  await page.waitForFunction(() => !document.querySelector('form[role="dialog"]'))
+  const created = (await host.api('GET', '/api/sessions')).body.sessions.find(row => !before.has(row.id))
+  const child = await session(created.id)
+  assert.equal(child.currentNode, 'node-b')
+  assert.equal(child.cwd, host.root)
+  assert.equal((await host.api('PUT', '/api/agents/main', { defaultCwd: null })).status, 200)
   await openSession()
 })
 
