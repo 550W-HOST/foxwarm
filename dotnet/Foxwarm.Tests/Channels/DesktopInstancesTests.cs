@@ -106,11 +106,11 @@ public sealed class DesktopInstancesTests
         {
             var instances = DesktopInstances.Load(root);
             Assert.True(instances.DesktopControl);
-            Assert.True(instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver())!.Enabled);
+            Assert.True(instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver()).Enabled);
             instances.SetDesktopControl(false);
             var loaded = DesktopInstances.Load(root);
             Assert.False(loaded.DesktopControl);
-            Assert.False(loaded.CreateDesktopTools(new DesktopToolsTests.FakeDriver())!.Enabled);
+            Assert.False(loaded.CreateDesktopTools(new DesktopToolsTests.FakeDriver()).Enabled);
             // Other changes keep it.
             loaded.Add(Lab);
             Assert.False(DesktopInstances.Load(root).DesktopControl);

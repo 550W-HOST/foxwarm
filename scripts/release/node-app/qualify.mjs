@@ -178,36 +178,39 @@ try {
     }
   })
 
-  if (capabilities.desktop)
-    await step('desktop tools: status, a screenshot, marks, a validated move and the Allow desktop control toggle', async () => {
-      const status = await peer.tool('desktop_status', {}, { programmatic: true })
-      assert.equal(status.type, 'tool_call_response', JSON.stringify(status))
-      evidence.desktopStatus = status.result
-      if (status.result.ready) {
-        const shot = await peer.tool('desktop_screenshot', {}, { programmatic: true })
-        assert.equal(shot.type, 'tool_call_response', JSON.stringify(shot).slice(0, 500))
-        const { frame, width, height, inlineData } = shot.result
-        const image = Buffer.from(inlineData.data, 'base64')
-        if (inlineData.mimeType === 'image/png') assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [width, height])
-        evidence.desktopScreenshot = { width, height, mimeType: inlineData.mimeType, bytes: image.length }
-        const marked = await peer.tool('desktop_annotate', { frame, marks: [{ type: 'circle', x: 50, y: 50 }] })
-        assert.equal(marked.result?.shown, 1, JSON.stringify(marked))
-        assert.equal((await peer.tool('desktop_annotate', { marks: [] })).result?.shown, 0)
-        const invalid = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: 1, y: 1 }, { type: 'type', text: 'a\nb' }] })
-        assert.equal(invalid.error?.code, 'invalid_arguments', JSON.stringify(invalid))
-        const moved = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: Math.floor(width / 2), y: Math.floor(height / 2) }] })
-        assert.equal(moved.result?.performed, 1, JSON.stringify(moved))
-      } else
-        assert(['no_interactive_desktop', 'disconnected', 'locked', 'secure_desktop'].includes(status.result.reason), JSON.stringify(status.result))
-      await driver.menuCommand('Allow desktop control')
-      const off = await peer.tool('desktop_status', {})
-      assert.equal(off.result.enabled, false)
-      assert.equal(off.result.reason, 'off')
-      assert.equal((await peer.tool('desktop_screenshot', {})).error?.code, 'desktop_off')
-      assert.equal((await peer.tool('desktop_annotate', { marks: [] })).error?.code, 'desktop_off')
-      await driver.menuCommand('Allow desktop control')
-      assert.equal((await peer.tool('desktop_status', {})).result.enabled, true)
-    })
+  await step('desktop tools: status, a screenshot, marks, a validated move and the Allow desktop control toggle', async () => {
+    const status = await peer.tool('desktop_status', {}, { programmatic: true })
+    assert.equal(status.type, 'tool_call_response', JSON.stringify(status))
+    evidence.desktopStatus = status.result
+    assert.equal(status.result.platform, windows ? 'windows' : 'macos')
+    const { ready, reason } = status.result
+    if (ready || (!windows && reason === 'accessibility_required')) {
+      const shot = await peer.tool('desktop_screenshot', {}, { programmatic: true })
+      assert.equal(shot.type, 'tool_call_response', JSON.stringify(shot).slice(0, 500))
+      const { frame, width, height, inlineData } = shot.result
+      const image = Buffer.from(inlineData.data, 'base64')
+      if (inlineData.mimeType === 'image/png') assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [width, height])
+      evidence.desktopScreenshot = { width, height, mimeType: inlineData.mimeType, bytes: image.length }
+      const marked = await peer.tool('desktop_annotate', { frame, marks: [{ type: 'circle', x: 50, y: 50 }] })
+      assert.equal(marked.result?.shown, 1, JSON.stringify(marked))
+      assert.equal((await peer.tool('desktop_annotate', { marks: [] })).result?.shown, 0)
+      const invalid = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: 1, y: 1 }, { type: 'type', text: 'a\nb' }] })
+      assert.equal(invalid.error?.code, 'invalid_arguments', JSON.stringify(invalid))
+      const moved = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: Math.floor(width / 2), y: Math.floor(height / 2) }] })
+      if (ready) assert.equal(moved.result?.performed, 1, JSON.stringify(moved))
+      else assert.equal(moved.error?.code, reason, JSON.stringify(moved))
+    } else if (!windows && ['screen_recording_required', 'screen_recording_and_accessibility_required'].includes(reason)) {
+      assert.equal((await peer.tool('desktop_screenshot', {})).error?.code, reason)
+    } else {
+      assert(['no_interactive_desktop', 'disconnected', 'locked', 'secure_desktop'].includes(reason), JSON.stringify(status.result))
+    }
+    await driver.menuCommand('Allow desktop control')
+    await until(async () => (await peer.tool('desktop_status', {})).result?.reason === 'off', 'desktop control off')
+    assert.equal((await peer.tool('desktop_screenshot', {})).error?.code, 'desktop_off')
+    assert.equal((await peer.tool('desktop_annotate', { marks: [] })).error?.code, 'desktop_off')
+    await driver.menuCommand('Allow desktop control')
+    await until(async () => (await peer.tool('desktop_status', {})).result?.enabled, 'desktop control on')
+  })
 
   await step('Pause: foreground exec moves to the background, the connection closes, new work waits', async () => {
     const marker = join(agent, 'paused-finished')

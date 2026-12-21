@@ -157,10 +157,10 @@ internal sealed unsafe class WindowsDesktop(Action<Action> post) : IDesktopDrive
 
     public bool CanPress(string key) => Named.ContainsKey(key) || Character(key) is not null;
 
-    public DesktopImage Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
+    public Task<DesktopImage> Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
     {
         var (pixels, stride) = Grab(monitor);
-        return WindowsImageEncoder.Encode(pixels, monitor.Width, monitor.Height, stride, width, height, maxBytes);
+        return Task.FromResult(WindowsImageEncoder.Encode(pixels, monitor.Width, monitor.Height, stride, width, height, maxBytes));
     }
 
     // The monitor's pixels as top-down 24-bit BGR rows.

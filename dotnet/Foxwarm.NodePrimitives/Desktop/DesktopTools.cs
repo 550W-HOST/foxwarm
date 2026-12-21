@@ -181,7 +181,7 @@ internal sealed class DesktopTools : INodeHostTools
                         "display '" + requested + "' doesn't exist; displays are " + string.Join(", ", displays.Select(candidate => candidate.Id)) + "."
                     );
             var (width, height) = DesktopImageSize.For(display.Width, display.Height);
-            var image = driver.Capture(display.Monitor, width, height, MaxImageBytes);
+            var image = await driver.Capture(display.Monitor, width, height, MaxImageBytes).WaitAsync(call.Token);
             call.Token.ThrowIfCancellationRequested();
             var frame = Remember(display, image.Width, image.Height);
             var result = new JsonObject
@@ -267,7 +267,7 @@ internal sealed class DesktopTools : INodeHostTools
         var pressedButtons = new List<DesktopButton>();
         try
         {
-            Ready();
+            Ready(input: true);
             CheckDisplay(frame);
             for (var index = 0; index < plans.Length; index++)
             {
@@ -287,11 +287,15 @@ internal sealed class DesktopTools : INodeHostTools
                         // character needs; releasing it again is harmless if it wasn't.
                         if (input.Kind == DesktopInputKind.KeyDown)
                             pressedKeys.Add(input.Key);
+                        var state = driver.Check();
+                        if (state != DesktopUnavailable.None)
+                            throw new HostToolException(Unavailable(state).Code, Message(state) + " " + Performed(index));
                         throw new HostToolException(
                             "input_blocked",
                             "This computer didn't accept the input of actions[" + index + "] (" + TypeName(actions[index]) + "). "
                                 + Performed(index)
-                                + " A window running as administrator may be in front, or a secure screen may be showing. Take a screenshot before trying again."
+                                + (driver.Platform == "windows" ? " A window running as administrator may be in front, or a secure screen may be showing." : "")
+                                + " Take a screenshot before trying again."
                         );
                     }
                     Track(input, pressedKeys, pressedButtons);
@@ -362,12 +366,12 @@ internal sealed class DesktopTools : INodeHostTools
         catch (Exception) { }
     }
 
-    private void Ready()
+    private void Ready(bool input = false)
     {
         if (!Enabled)
             throw Unavailable(DesktopUnavailable.Off);
         var state = driver.Check();
-        if (state != DesktopUnavailable.None)
+        if (state != DesktopUnavailable.None && (input || state != DesktopUnavailable.AccessibilityRequired))
             throw Unavailable(state);
     }
 
@@ -424,6 +428,9 @@ internal sealed class DesktopTools : INodeHostTools
             DesktopUnavailable.Disconnected => "disconnected",
             DesktopUnavailable.Locked => "locked",
             DesktopUnavailable.SecureDesktop => "secure_desktop",
+            DesktopUnavailable.ScreenRecordingRequired => "screen_recording_required",
+            DesktopUnavailable.AccessibilityRequired => "accessibility_required",
+            DesktopUnavailable.ScreenRecordingAndAccessibilityRequired => "screen_recording_and_accessibility_required",
             _ => "ready",
         };
 
@@ -438,17 +445,24 @@ internal sealed class DesktopTools : INodeHostTools
             DesktopUnavailable.Locked => "This computer is locked. Only the person at the computer can unlock it.",
             DesktopUnavailable.SecureDesktop =>
                 "This computer is showing a secure screen, such as an administrator prompt or the sign-in screen. Only the person at the computer can answer it.",
+            DesktopUnavailable.ScreenRecordingRequired =>
+                "Allow this app to record the screen in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen the app.",
+            DesktopUnavailable.AccessibilityRequired =>
+                "Allow this app in System Settings › Privacy & Security › Accessibility to send input. Screenshots and marks still work.",
+            DesktopUnavailable.ScreenRecordingAndAccessibilityRequired =>
+                "Allow this app in System Settings › Privacy & Security under both Screen & System Audio Recording and Accessibility, then reopen the app.",
             _ => "",
         };
 
-    private static HostToolException Unavailable(DesktopUnavailable state) =>
+    internal static HostToolException Unavailable(DesktopUnavailable state) =>
         new(
             state switch
             {
                 DesktopUnavailable.Off => "desktop_off",
                 DesktopUnavailable.Locked => "desktop_locked",
                 DesktopUnavailable.Disconnected => "desktop_disconnected",
-                DesktopUnavailable.SecureDesktop => "secure_desktop",
+                DesktopUnavailable.SecureDesktop or DesktopUnavailable.ScreenRecordingRequired
+                    or DesktopUnavailable.AccessibilityRequired or DesktopUnavailable.ScreenRecordingAndAccessibilityRequired => Reason(state),
                 _ => "desktop_unavailable",
             },
             Message(state)

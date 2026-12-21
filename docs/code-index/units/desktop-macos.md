@@ -28,7 +28,7 @@ In framed windows `DesktopFrame` injects the page `Notification` adapter into ev
 
 [2026-12-14] User decision: the menu bar has the standard macOS menus, and the page keeps first refusal ([D-webui-workbench-shortcuts](./webui-workbench.md#d-webui-workbench-shortcuts)). A focused WKWebView gets a key equivalent first: `WebViewImpl::performKeyEquivalent` sends it to the page, and WebKit passes it on to the menu bar (`NSApp sendEvent`) only when the page didn't handle it (no `preventDefault`). A menu item therefore never takes a key that the WebUI or Code handles, and its key equivalent acts only where the page leaves the key alone. `BuildMenuBar` builds:
 
-- **Foxwarm**: About Foxwarm, Open Foxwarm, Hide Foxwarm (Command-H), Hide Others (Option-Command-H), Show All, Quit Foxwarm (Command-Q).
+- **Foxwarm**: About Foxwarm, Open Foxwarm, Allow desktop control, Hide Foxwarm (Command-H), Hide Others (Option-Command-H), Show All, Quit Foxwarm (Command-Q).
 - **File**: New Window (Command-N, above), Close Tab (Command-W) and Close Window (Shift-Command-W). Close Tab in an instance window dispatches `foxwarm-close-tab` to its page, which closes the active workbench tab through the ordinary close path; an app window has no tabs, so Close Tab closes it. The WebUI closes the tab for Command-W itself, so the item acts for pages that leave the key alone; Code takes Command-W for its editors. Close Window is `performClose:`, the window's close button.
 - **Edit**: Undo, Redo (Shift-Command-Z), Cut, Copy, Paste and Select All, standard selectors through the responder chain.
 - **View**: Enter Full Screen (Control-Command-F), `toggleFullScreen:`, which AppKit retitles while in full screen.
@@ -37,7 +37,7 @@ In framed windows `DesktopFrame` injects the page `Notification` adapter into ev
 
 The mouse's back and forward buttons (3 and 4) over a visible instance or app web view are taken by a local event monitor (`SideButton`) and don't reach WebKit. On press the host delivers them to the page: `mousedown` and `mouseup` with that button number go to the element under the pointer, inside same-origin frames such as Code, and when neither is cancelled the window goes back or forward in its history, as in Chromium. Code cancels them for its editor history; elsewhere they move through the WebUI's tab route hashes.
 
-[2026-12-14] There is no macOS desktop driver, so local Main's `master` offers no desktop tools and the menus have no Allow desktop control ([D-desktop-local-desktop-tools](./node-app-desktop.md#d-desktop-local-desktop-tools)). `DesktopApplication` already passes `CreateDesktopTools(driver: null)` to each local Main start; the driver, when it exists, plugs in there.
+Local Main's `master` offers the [desktop tools](./node-app-desktop.md#d-desktop-local-desktop-tools). `DesktopApplication` creates one `DesktopTools` over the [shared macOS driver](./node-app-desktop.md#macos-driver) before building the menu, passes it to every local Main start and persists **Foxwarm › Allow desktop control** through `DesktopInstances`. These native tools are separate from the web page's display-capture policy.
 
 ## Build and qualification boundary
 

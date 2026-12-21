@@ -40,7 +40,7 @@ public sealed class DesktopToolsTests
             });
         }
 
-        public string Platform => "windows";
+        public string Platform { get; init; } = "windows";
 
         public DesktopUnavailable Check() => State;
 
@@ -50,11 +50,11 @@ public sealed class DesktopToolsTests
 
         public bool CanPress(string key) => DesktopKeys.NamedKeys.Contains(key) || key.Length == 1 && key[0] < 0x80;
 
-        public DesktopImage Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
+        public Task<DesktopImage> Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
         {
             lock (gate)
                 Captures.Add((monitor, width, height));
-            return new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height);
+            return Task.FromResult(new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height));
         }
 
         public bool Send(DesktopInput input)
@@ -150,6 +150,8 @@ public sealed class DesktopToolsTests
     [InlineData("/", "/")]
     [InlineData(" ", "space")]
     [InlineData("meta", "win")]
+    [InlineData("cmd", "win")]
+    [InlineData("option", "alt")]
     [InlineData("hyper", null)]
     [InlineData("\n", null)]
     [InlineData("", null)]
@@ -203,6 +205,48 @@ public sealed class DesktopToolsTests
         Assert.Null(status["displays"]);
         Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
         Assert.Empty(driver.Captures);
+    }
+
+    [Fact]
+    public async Task Mac_permissions_distinguish_guidance_from_input_and_report_each_missing_grant()
+    {
+        var driver = new FakeDriver { Platform = "macos" };
+        var tools = Tools(driver);
+        foreach (var (state, code) in new[]
+        {
+            (DesktopUnavailable.ScreenRecordingRequired, "screen_recording_required"),
+            (DesktopUnavailable.ScreenRecordingAndAccessibilityRequired, "screen_recording_and_accessibility_required"),
+        })
+        {
+            driver.State = state;
+            var status = await Call(tools, DesktopToolCopy.Status);
+            Assert.False((bool)status["ready"]!);
+            Assert.Equal(code, (string?)status["reason"]);
+            Assert.Equal(code, (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+        }
+        Assert.Empty(driver.Captures);
+        driver.State = DesktopUnavailable.AccessibilityRequired;
+        var unavailable = await Call(tools, DesktopToolCopy.Status);
+        Assert.False((bool)unavailable["ready"]!);
+        Assert.Equal("accessibility_required", (string?)unavailable["reason"]);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        await Call(tools, DesktopToolCopy.Annotate, new JsonObject
+        {
+            ["frame"] = frame,
+            ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 10, ["y"] = 10 }),
+        });
+        Assert.NotNull(driver.Visible);
+        var request = Action(frame,
+            new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("cmd", "s") },
+            new JsonObject { ["type"] = "double_click", ["x"] = 10, ["y"] = 10, ["modifiers"] = new JsonArray("option") });
+        Assert.Equal("accessibility_required", (await Fails(tools, DesktopToolCopy.Action, request)).Code);
+        Assert.Empty(driver.Events);
+        driver.State = DesktopUnavailable.None;
+        await Call(tools, DesktopToolCopy.Action, request);
+        Assert.Equal(DesktopInput.KeyDown("win"), driver.Events[0]);
+        Assert.Contains(DesktopInput.KeyDown("alt"), driver.Events);
+        Assert.Equal([1, 1, 2, 2], driver.Events.Where(input => input.Kind is DesktopInputKind.ButtonDown or DesktopInputKind.ButtonUp).Select(input => input.ClickCount));
+        tools.Enabled = false;
     }
 
     [Fact]

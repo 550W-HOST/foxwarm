@@ -208,9 +208,9 @@ internal static class DesktopActions
                 {
                     if (click > 0)
                         Wait(60);
-                    Add(DesktopInput.Down(action.Button));
+                    Add(DesktopInput.Down(action.Button) with { ClickCount = click + 1 });
                     Wait(30);
-                    Add(DesktopInput.Up(action.Button));
+                    Add(DesktopInput.Up(action.Button) with { ClickCount = click + 1 });
                 }
                 Release();
                 break;
@@ -300,13 +300,13 @@ internal static class DesktopActions
     private static IReadOnlyList<string> ModifierList(JsonNode? value, string label, Func<string, bool> canPress)
     {
         if (value is not JsonArray list || list.Count > DesktopKeys.Modifiers.Count)
-            throw new DesktopArgumentException(label + ".modifiers must be an array of ctrl, alt, shift or win.");
+            throw new DesktopArgumentException(label + ".modifiers must be an array of modifier keys.");
         var result = new List<string>();
         foreach (var entry in list)
         {
             var name = entry is JsonValue text && text.TryGetValue<string>(out var raw) ? DesktopKeys.Normalize(raw) : null;
             if (name is null || !DesktopKeys.IsModifier(name))
-                throw new DesktopArgumentException(label + ".modifiers must contain only ctrl, alt, shift or win.");
+                throw new DesktopArgumentException(label + ".modifiers must contain only ctrl, alt, shift, win, cmd or option.");
             if (!canPress(name))
                 throw new DesktopArgumentException(label + ": the key '" + name + "' isn't available on this computer.");
             if (result.Contains(name))

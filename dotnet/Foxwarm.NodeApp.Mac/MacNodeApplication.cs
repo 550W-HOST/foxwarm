@@ -2,6 +2,7 @@ using System.Net.NetworkInformation;
 using AppKit;
 using Foundation;
 using Foxwarm.CliNode;
+using Foxwarm.MacShell;
 using ObjCRuntime;
 
 namespace Foxwarm.NodeApp;
@@ -55,6 +56,7 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
                 log
             )
             {
+                Desktop = new MacDesktop(),
                 BaseEnvironment = BaseEnvironment,
                 Changed = () => NSApplication.SharedApplication.BeginInvokeOnMainThread(Refresh),
                 Notify = notice => NSApplication.SharedApplication.BeginInvokeOnMainThread(() => ShowNotice(notice.Text)),
@@ -260,6 +262,9 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
                 break;
             case NodeAppCommand.OpenFiles when connection is not null:
                 OpenFolder(connection.AgentsDirectory);
+                break;
+            case NodeAppCommand.DesktopControl:
+                controller.SetDesktopControl(controller.DesktopControl != true);
                 break;
             case NodeAppCommand.StartAtLogin:
                 await ToggleLoginStartAsync();

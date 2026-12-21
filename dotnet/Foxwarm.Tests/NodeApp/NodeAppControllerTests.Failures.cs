@@ -68,11 +68,11 @@ public sealed partial class NodeAppControllerTests
 
         public bool CanPress(string key) => true;
 
-        public DesktopImage Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
+        public Task<DesktopImage> Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
         {
             Capturing.Set();
             Release.Wait(TimeSpan.FromSeconds(10));
-            return new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height);
+            return Task.FromResult(new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height));
         }
 
         public bool Send(DesktopInput input) => true;

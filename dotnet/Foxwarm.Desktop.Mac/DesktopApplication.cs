@@ -1,5 +1,6 @@
 using AppKit;
 using Foundation;
+using Foxwarm.MacShell;
 using WebKit;
 
 namespace Foxwarm.Desktop;
@@ -39,7 +40,6 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
 
     public override void DidFinishLaunching(NSNotification notification)
     {
-        BuildMenuBar();
         WatchSideButtons();
         // A second start shows the main window, like Open Foxwarm.
         NSDistributedNotificationCenter.DefaultCenter.AddObserver(
@@ -60,7 +60,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
                 )
         );
         instances = DesktopInstances.Load(data);
-        desktop = instances.CreateDesktopTools(driver: null);
+        desktop = instances.CreateDesktopTools(new MacDesktop());
+        BuildMenuBar();
         var saved = instances.Windows;
         for (var index = 0; index < saved.Count; index++)
         {

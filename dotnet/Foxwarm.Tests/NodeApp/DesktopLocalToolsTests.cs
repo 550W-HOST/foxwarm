@@ -36,7 +36,7 @@ public sealed class DesktopLocalToolsTests
     {
         using var temp = new TempDirectory();
         var instances = DesktopInstances.Parse("{\"desktopControl\":false}");
-        var tools = instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver())!;
+        var tools = instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver());
         Assert.False(tools.Enabled);
         await using var host = await Host(temp, tools);
         var registry = host.Sessions.ToolRegistry;
@@ -90,7 +90,5 @@ public sealed class DesktopLocalToolsTests
         var unknown = await Assert.ThrowsAsync<InvalidDataException>(() =>
             registry.ResolveAsync("call_tool", new JsonObject { ["toolId"] = "node:master/" + DesktopToolCopy.Screenshot, ["args"] = new JsonObject() }, "master", default));
         Assert.Contains("Unknown tool", unknown.Message);
-        // A host without a desktop driver (macOS for now) supplies none.
-        Assert.Null(DesktopInstances.Parse("{}").CreateDesktopTools(null));
     }
 }
