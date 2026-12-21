@@ -91,6 +91,17 @@ test('Enter runs a whole slash command and applies a suggestion otherwise; /sess
     await until(async () => await composerText(page, 'main') === '/session list ', 'Enter applies the chosen suggestion')
     // The choice belonged to that edit: the same command typed again runs.
     await clearComposer(page)
+    // A choice that is never applied is dropped too once the text changes, even back to the same text.
+    await page.keyboard.type('/session list')
+    await keysAre('run')
+    await page.keyboard.press('ArrowDown')
+    await keysAre('apply')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.type('t')
+    await keysAre('run')
+    await page.keyboard.press('ArrowDown')
+    await keysAre('apply')
+    await clearComposer(page)
     await page.keyboard.type('/session list')
     await keysAre('run')
     await page.keyboard.press('Enter')
@@ -233,6 +244,16 @@ test('New topic in Simple mode does not reuse another empty Session that holds a
     const newTopic = await until(async () => { const id = await current(); return id && id !== next ? id : null }, '/session new opens a new topic')
     assert.notEqual(newTopic, drafty)
     assert.ok((await host.api('GET', '/api/sessions')).body.sessions.some(row => row.id === newTopic && !row.parentSessionId))
+
+    // A Session of another Agent is no topic: the topic stays and the reply names the Session.
+    assert.equal((await host.api('POST', '/api/agents', { agentId: 'second' })).status, 201)
+    await page.click('[data-simple-app] [contenteditable="true"]')
+    await page.keyboard.type('/session create second outside')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => /Created session \S*outside/.test(document.querySelector('[data-simple-app] .foxwarm-chat-root')?.textContent ?? ''))
+    await sleep(500)
+    assert.equal(await current(), newTopic, 'the topic stays')
+    assert.equal(await page.$('[data-child-view]'), null)
 
     // /fork --attach makes a child of the topic: it opens in the read-only child view and the
     // topic stays.

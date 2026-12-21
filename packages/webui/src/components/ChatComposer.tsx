@@ -460,6 +460,8 @@ const ChatComposer = memo(function ChatComposer({
   const suggestionChosen = !!ownChoice?.chosen
   const enterRunsCommand = !!slashCompletion && slashEnterRunsCommand(slashCompletion, slashCommandComplete, highlightedCommandIndex, suggestionChosen)
   const highlightSuggestion = useCallback((index: number, chosen: boolean) => setSlashChoice({ query: plainInput, index, chosen }), [plainInput])
+  // A choice lasts for one text: any edit (even back to the same text) drops it.
+  useEffect(() => { setSlashChoice(null) }, [plainInput])
 
   const showSlashCommandMenu = slashCompletion !== null && dismissedSlashQuery !== plainInput && (
     commandsLoading ||

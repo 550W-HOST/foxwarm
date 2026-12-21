@@ -212,7 +212,7 @@ interface ChatProps {
   /** Opens another Session as the Sidebar would; the header's parent link uses it. */
   onOpenSession?: (sessionId: string) => void
   /** A Session a command opened (`/session new`); without it Chat uses `onOpenSession`. */
-  onOpenCommandSession?: (sessionId: string, parentSessionId: string | null) => void
+  onOpenCommandSession?: (sessionId: string, parentSessionId: string | null, agentId: string | null) => void
   /** A known Session's display name, for the header's parent link. */
   resolveSessionName?: (sessionId: string) => string | null | undefined
   /** Code and terminal launch from the header's Node label. */
@@ -289,7 +289,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const sendFromComposer = useCallback(async (input: Parameters<typeof handleSend>[0]) => {
     const result = await handleSend(input)
     if (result.accepted && result.openSessionId) {
-      if (onOpenCommandSession) onOpenCommandSession(result.openSessionId, result.openParentSessionId ?? null)
+      if (onOpenCommandSession) onOpenCommandSession(result.openSessionId, result.openParentSessionId ?? null, result.openAgentId ?? null)
       else onOpenSession?.(result.openSessionId)
     }
     return result

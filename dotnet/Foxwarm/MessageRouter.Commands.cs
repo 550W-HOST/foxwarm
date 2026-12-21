@@ -106,10 +106,11 @@ internal sealed partial class MessageRouter
         if (opened is not null)
         {
             result["openSessionId"] = opened;
-            // Simple mode opens a top-level Session as a topic and a child in its read-only view.
-            result["openParentSessionId"] = SessionCatalog.Text(
-                runtime.Catalog.Get(opened)?["parentSessionId"]
-            );
+            // Simple mode opens a topic (a top-level Session of its Agent) as the topic and a
+            // child in its read-only view; it leaves other Sessions where they are.
+            var meta = runtime.Catalog.Get(opened);
+            result["openParentSessionId"] = SessionCatalog.Text(meta?["parentSessionId"]);
+            result["openAgentId"] = SessionCatalog.Text(meta?["agent"]);
         }
         return new(200, result);
     }

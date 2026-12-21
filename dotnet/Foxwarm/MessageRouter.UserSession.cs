@@ -140,7 +140,7 @@ internal sealed partial class MessageRouter
         var createdDto = created.BuildDto();
         await command.Reply(
             $"✅ Created session `{created.Id}` under agent `{created.Agent}`"
-                + (command.Opens ? " and opened it." : " and attached current channel.")
+                + (command.Opens ? "." : " and attached current channel.")
                 + $"\nModel: `{createdDto["modelKey"]}`\nEffort: {created.Metadata().Effort ?? "unset/default"}"
         );
     }
@@ -151,7 +151,7 @@ internal sealed partial class MessageRouter
         command.Attach(fresh);
         await command.Reply(
             command.Opens
-                ? $"✅ Created session `{fresh.Id}` and opened it."
+                ? $"✅ Created session `{fresh.Id}`."
                 : $"✅ Created and attached to new session `{fresh.Id}`"
         );
     }
@@ -399,9 +399,9 @@ internal sealed partial class MessageRouter
                 $"✅ Forked session `{owner.Id}` → `{child.Id}`"
                     + (message is null ? "" : "\nInitial message sent.")
                     + (
-                        !command.Flag("attach") ? ""
-                        : command.Opens ? "\nOpened the fork."
-                        : "\nThis conversation is now attached to the fork."
+                        command.Flag("attach") && !command.Opens
+                            ? "\nThis conversation is now attached to the fork."
+                            : ""
                     )
             );
         }

@@ -351,12 +351,17 @@ export default function SimpleApp() {
     if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, () => setMessageGone(Date.now()))
   }, [closeSearch, openTopic, topicId])
 
-  // A Session a command opened (`/session new`, `/fork --attach`): a top-level one becomes the
-  // topic, a child opens in the read-only view over the current topic.
-  const openCommandSession = useCallback((sessionId: string, parentSessionId: string | null) => {
-    if (parentSessionId) { setOpenChild({ id: sessionId, displayName: null }); return }
-    if (sessionId !== topicId) { openTopic(sessionId); setTopicName(null) }
-  }, [openTopic, topicId])
+  // A Session a command opened (`/session new`, `/fork --attach`): a topic (a top-level Session
+  // of the topics' Agent) becomes the topic, a child of this topic opens in the read-only view,
+  // and any other Session stays where it is (the command's reply names it).
+  const openCommandSession = useCallback((sessionId: string, parentSessionId: string | null, agentId: string | null) => {
+    if (parentSessionId) {
+      if (parentSessionId === topicId || subtree?.sessions.some(session => session.id === parentSessionId)) setOpenChild({ id: sessionId, displayName: null })
+      return
+    }
+    if (agentId !== (isMember() ? workAgents()[0] : TOPIC_AGENT) || sessionId === topicId) return
+    openTopic(sessionId); setTopicName(null)
+  }, [openTopic, subtree, topicId])
 
   const aboveInput = useMemo(() => (
     <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
