@@ -27,7 +27,7 @@ interface AgentCreationMenuProps {
   triggerLabel?: string
   triggerClassName?: string
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   creationRequest?: SessionCreationRequest | null
   onCreationRequestHandled?: () => void
   /**
@@ -68,6 +68,8 @@ export default function AgentCreationMenu({
   const [sessionAgent, setSessionAgent] = useState('')
   const [sessionId, setSessionId] = useState('')
   const [runtime, setRuntime] = useState<SessionRuntimeSelection>('foxwarm')
+  // Null until edited: the field then follows the selected Agent's default directory.
+  const [cwdDraft, setCwdDraft] = useState<string | null>(null)
   const [externalChoices, setExternalChoices] = useState<RuntimeChoice[]>(() => runtimeChoices(null))
   const selectedExternal = externalChoices.find(choice => choice.value === runtime)
   const runtimeUnavailable = runtime !== 'foxwarm' && selectedExternal?.available !== true
@@ -77,7 +79,7 @@ export default function AgentCreationMenu({
   // Unknown until checked; the dialog stays the default while an alternative runtime may exist.
   const [alternativeRuntime, setAlternativeRuntime] = useState<boolean | null>(null)
   const [creatingDirectly, setCreatingDirectly] = useState(false)
-  // Session ID and runtime are rarely changed; they wait behind More options.
+  // Session ID, runtime and working directory are rarely changed; they wait behind More options.
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const agentIdInputRef = useRef<HTMLInputElement>(null)
@@ -188,6 +190,7 @@ export default function AgentCreationMenu({
     setSessionAgent(request?.agent && agents.some(agent => agent.id === request.agent) ? request.agent : defaultAgent)
     setSessionId('')
     setRuntime('foxwarm')
+    setCwdDraft(null)
     setMoreOptionsOpen(false)
     setExternalChoices(runtimeChoices(null))
     setError('')
@@ -247,7 +250,9 @@ export default function AgentCreationMenu({
       if (mode === 'agent') {
         await onCreateAgent(agentId.trim(), agentSettingsChanges(agentSettings))
       } else {
-        await onCreateSession(sessionAgent, sessionId.trim() || undefined, runtime, parent?.sessionId)
+        // Only a directory other than the one the Session would start in is sent.
+        const cwd = cwdDraft?.trim() || ''
+        await onCreateSession(sessionAgent, sessionId.trim() || undefined, runtime, parent?.sessionId, cwd && cwd !== (startLocation?.cwd || '') ? cwd : undefined)
       }
       setMode(null)
     } catch (cause) {
@@ -260,6 +265,8 @@ export default function AgentCreationMenu({
   const selectedAgentDescription = mode === 'session' ? agents.find(agent => agent.id === sessionAgent)?.description?.trim() || '' : ''
   const selectedAgentFrozen = mode === 'session' && !!agents.find(agent => agent.id === sessionAgent)?.frozenForTransfer
   const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode, masterOffered) : null
+  // Without a start location the Session starts on master, if there is one.
+  const startNode = startLocation ? startLocation.node : masterOffered === false ? null : 'master'
 
   if (isMember() && agents.length === 0) return null
   return (
@@ -384,6 +391,10 @@ export default function AgentCreationMenu({
                     ...externalChoices.map(choice => ({ value: choice.value, label: choice.available ? choice.label : t('agentCreation.runtimeUnavailableOption', { name: choice.label }), disabled: !choice.available })),
                   ]} />
                 </label>
+                {startNode !== null && <label className="block text-sm font-medium text-fw-text-strong">
+                  {t('agentCreation.settings.cwd')}
+                  <input data-creation-cwd value={cwdDraft ?? (startLocation?.cwd || '')} onChange={event => setCwdDraft(event.target.value)} placeholder={t('agentCreation.sessionCwdPlaceholder', { node: nodeDisplayName(nodes, startNode) })} spellCheck={false} autoComplete="off" className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 font-mono text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" />
+                </label>}
                   </div>
                 </details>}
               </div>

@@ -48,6 +48,7 @@ const zh: Translation<typeof en> = {
   'agentCreation.settings.noDefaultNode': '无节点（默认）',
   'agentCreation.settings.offlineNode': '{node} · 离线',
   'agentCreation.settings.cwd': '工作目录',
+  'agentCreation.sessionCwdPlaceholder': '{node} 上的默认目录',
   'agentCreation.settings.cwdPlaceholder': '{node} 上的绝对路径',
   'agentCreation.settings.cwdHint': '现有会话保留当前目录。',
 }

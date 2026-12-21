@@ -34,7 +34,7 @@ interface SidebarProps {
   /** The Nodes menu: Code and terminals on each Node, approvals and running terminals. */
   nodesMenu: NodesMenuOptions
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   onToggleCollapsed: () => void
   isPeek?: boolean
   idleNotificationModes: Record<string, SessionIdleNotificationMode>

@@ -47,6 +47,7 @@ export default {
   'agentCreation.settings.noDefaultNode': 'No node (default)',
   'agentCreation.settings.offlineNode': '{node} · offline',
   'agentCreation.settings.cwd': 'Working directory',
+  'agentCreation.sessionCwdPlaceholder': 'Default directory on {node}',
   'agentCreation.settings.cwdPlaceholder': 'Absolute path on {node}',
   'agentCreation.settings.cwdHint': 'Existing sessions keep their current directory.',
 } as const

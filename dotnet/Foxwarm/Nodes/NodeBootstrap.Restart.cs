@@ -48,8 +48,22 @@ internal sealed partial class NodeBootstrap
             && version.All(c => c is > ' ' and < '\x7f')
         )
             result["version"] = version;
+        // The Main server address the client connects with: Reconnect's default address.
+        if (SessionWait.Text(input["mainUrl"]) is { Length: > 0 and <= 4096 } main)
+        {
+            var http = main.StartsWith("ws", StringComparison.OrdinalIgnoreCase) ? "http" + main[2..] : main;
+            try
+            {
+                result["mainUrl"] = NormalizeBaseUrl(http);
+            }
+            catch (InvalidDataException) { }
+        }
         return result;
     }
+
+    // The address an approved Node last registered with, if its client reports one.
+    internal static string? ReportedMainUrl(JsonObject record) =>
+        SessionWait.Text(LaunchInfo(record["launchInfo"])?["mainUrl"]);
 
     // Interactive and Docker launchers run from a directory; without one, the command runs in the
     // caller's current directory, as a new Node's command does.
@@ -58,6 +72,8 @@ internal sealed partial class NodeBootstrap
     internal JsonObject ExistingLaunch(JsonObject record, JsonObject body)
     {
         var reported = LaunchInfo(record["launchInfo"]);
+        // The address is the command's base URL, not a launcher field.
+        reported?.Remove("mainUrl");
         var stored = reported ?? new JsonObject
         {
             ["method"] = SessionWait.Text(record["nodeType"]) == "shell-node" ? "shell" : "bareMetal",

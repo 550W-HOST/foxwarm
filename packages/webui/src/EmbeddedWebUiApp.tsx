@@ -116,9 +116,9 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     openSession(data.sessionId)
   }
 
-  const createSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string) => {
+  const createSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string, cwd?: string) => {
     const response = await fetch(`${API_BASE_PATH}/sessions`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildSessionCreationBody(agentId, sessionId || '', runtime, parentSessionId)),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildSessionCreationBody(agentId, sessionId || '', runtime, parentSessionId, cwd)),
     })
     const data = await response.json().catch(() => ({}))
     if (!response.ok || typeof data.sessionId !== 'string') throw new Error(data.error || t('agentCreation.error.createSession'))

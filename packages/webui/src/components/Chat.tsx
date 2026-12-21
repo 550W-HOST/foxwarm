@@ -1145,6 +1145,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }, [mergeConfirmedSettings, sessionId])
 
+  const updateSessionCwd = useCallback(async (cwd: string) => {
+    const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/cwd`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cwd }),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data?.error || t('chat.header.cwdFailed'))
+    mergeConfirmedSettings({ cwd: typeof data.cwd === 'string' ? data.cwd : undefined })
+  }, [mergeConfirmedSettings, sessionId])
+
   const updateChildModel = useCallback(async (model: string | null) => {
     setModelBusy(true)
     setModelError(null)
@@ -2205,7 +2216,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
         compact={mobileUi}
         subtitle={webUiIdentityMode || mobileUi ? null : (
-          <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd || memberNode?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={headerLaunch} />
+          <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd || memberNode?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={headerLaunch}
+            // Editor workspaces and external runtimes keep the directory their runtime was given.
+            onChangeCwd={isMember() || noControls || !sessionRecord || isExternalRuntime(sessionRecord.runtime) || sessionRecord.currentNode?.startsWith('acp-workspace/') ? undefined : updateSessionCwd} />
         )}
         onBack={isMobile ? onBack : undefined}
         sticky

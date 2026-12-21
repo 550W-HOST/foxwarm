@@ -5,6 +5,7 @@ import { t } from './i18n/core'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews'
 import { recordDirectoryMasterNode } from './masterNode'
+import { webUiRealtime } from './realtime'
 
 // One directory per page. The workbench reads it on demand; Management and remote
 // Node pickers also refresh it while visible. Pending approvals and credentials stay separate.
@@ -49,6 +50,29 @@ export async function refreshNodeDirectory(signal?: AbortSignal, reportError = r
     }
     return null
   }
+}
+
+/**
+ * Rereads the page directory (debounced) on Main's `nodes-changed` notice, sent when a Node
+ * connects, disconnects or its trust changes, and after a realtime reconnect. One caller per page.
+ */
+export function useNodeDirectoryUpdates(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return undefined
+    let pending: number | null = null
+    const schedule = () => {
+      if (pending === null) pending = window.setTimeout(() => { pending = null; void refreshNodeDirectory() }, 200)
+    }
+    const unsubscribe = webUiRealtime.subscribeSessionList([], {
+      // Changes during a disconnect have no notice; reread once the subscription is in place.
+      onOpen: schedule,
+      onMessage: message => { if (message.type === 'nodes-changed') schedule() },
+    })
+    return () => {
+      if (pending !== null) window.clearTimeout(pending)
+      unsubscribe()
+    }
+  }, [enabled])
 }
 
 export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {}) {

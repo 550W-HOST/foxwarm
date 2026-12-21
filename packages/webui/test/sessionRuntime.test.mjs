@@ -55,4 +55,7 @@ test('only a reported context pair contributes occupancy, including zero', () =>
 test('creation sends an ACP runtime name as the runtime selection', () => {
   assert.deepEqual(buildSessionCreationBody('main', ' s ', 'agy'), { agentId: 'main', runtime: 'agy', sessionId: 's' })
   assert.deepEqual(buildSessionCreationBody('main', ''), { agentId: 'main' })
+  // A working directory is sent trimmed, and only when there is one.
+  assert.deepEqual(buildSessionCreationBody('main', '', 'foxwarm', undefined, ' /srv/app '), { agentId: 'main', cwd: '/srv/app' })
+  assert.deepEqual(buildSessionCreationBody('main', '', 'foxwarm', undefined, '  '), { agentId: 'main' })
 })

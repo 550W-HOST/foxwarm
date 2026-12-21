@@ -430,7 +430,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           {others.filter(item => othersOpen || item.id === selected.id).map(item => methodChoice(item, false))}
         </div>
         {target ? method === 'android' || method === 'browser' ? <p className="mt-4 text-sm" data-node-reconnect-unsupported>{t('nodeSetup.reconnect.unsupported')}</p>
-          : previous ? <NodeReconnectPanel key={selected.id} nodeId={target.id} method={selected} options={{ systemd: install, background }} onOptionsChange={next => { setInstall(next.systemd); setBackground(next.background) }} previous={previous} defaultInstallDirs={defaultInstallDirs} install={method === 'app' ? appInstall : undefined} onLockChange={setReconnectLocked} onNodesChanged={onNodesChanged} />
+          : previous ? <NodeReconnectPanel key={selected.id} nodeId={target.id} method={selected} options={{ systemd: install, background }} onOptionsChange={next => { setInstall(next.systemd); setBackground(next.background) }} previous={previous} defaultInstallDirs={defaultInstallDirs} install={method === 'app' ? appInstall : undefined} onLockChange={setReconnectLocked} onNodesChanged={onNodesChanged} listener={listener} onOpenConfig={openConfig} />
             : previousError ? <p role="alert" className="mt-4 text-sm text-fw-danger">{previousError}</p> : <p role="status" className="mt-4 text-xs text-fw-text-muted">{t('nodeSetup.loading')}</p>
         : <>
         {method === 'browser' ? <div className="mt-4 space-y-3 text-sm">

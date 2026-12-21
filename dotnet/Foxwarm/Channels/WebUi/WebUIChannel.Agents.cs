@@ -657,8 +657,14 @@ internal sealed partial class WebUIChannel
                                         or "sessionId"
                                         or "runtime"
                                         or "parentSessionId"
+                                        or "cwd"
                                     )
                             )
+                            || body.ContainsKey("cwd")
+                                && (
+                                    body["cwd"] is not JsonValue cwdValue
+                                    || !cwdValue.TryGetValue<string>(out _)
+                                )
                             || body.ContainsKey("parentSessionId")
                                 && (
                                     body["parentSessionId"] is not JsonValue parentValue
@@ -715,6 +721,10 @@ internal sealed partial class WebUIChannel
                                 null,
                                 runtime: runtimeSelection
                             );
+                        // New session's working directory, when it differs from the default the
+                        // Session started with; the same commit as the cwd route.
+                        if (SessionWait.Text(body["cwd"])?.Trim() is { Length: > 0 } cwd)
+                            await hosted.UpdateCwdAsync(cwd);
                     }
                     return Created(hosted.Id);
                 }

@@ -244,6 +244,9 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         // Proposals and review status reread through their routes: a proposal, run or review
         // setting changed. Reviews write nothing to their Session, so this is their only signal.
         void ProposalsChanged() => Deliver(new JsonObject { ["type"] = "proposals-changed" });
+        // The Node directory rereads when a Node connects, disconnects or its trust changes, so a
+        // Session's Node shows Offline at once instead of at the next poll.
+        void NodesChanged() => Deliver(new JsonObject { ["type"] = "nodes-changed" });
         runtime.Changed += Changed;
         runtime.TopologyChanged += Invalidated;
         runtime.Manager.Timers.Changed += TimersChanged;
@@ -251,6 +254,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         runtime.Manager.Usage.Changed += UsageChanged;
         runtime.Manager.Activity.Changed += ActivityChanged;
         runtime.Manager.Proposals.Changed += ProposalsChanged;
+        runtime.Manager.Nodes.Changed += NodesChanged;
         async Task Pump()
         {
             await foreach (var item in output.Reader.ReadAllAsync(lifetime.Token))
@@ -570,6 +574,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             runtime.Manager.Usage.Changed -= UsageChanged;
             runtime.Manager.Activity.Changed -= ActivityChanged;
             runtime.Manager.Proposals.Changed -= ProposalsChanged;
+            runtime.Manager.Nodes.Changed -= NodesChanged;
             lifetime.Cancel();
             lock (gate)
             {

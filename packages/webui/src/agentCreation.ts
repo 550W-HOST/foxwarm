@@ -143,8 +143,9 @@ export function validateSessionId(sessionId: string): string | null {
   return null
 }
 
-export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } {
-  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } = { agentId }
+export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string, cwd?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string; cwd?: string } {
+  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string; cwd?: string } = { agentId }
+  if (cwd?.trim()) body.cwd = cwd.trim()
   if (runtime !== 'foxwarm') body.runtime = runtime
   const trimmed = sessionId.trim()
   if (trimmed) body.sessionId = trimmed

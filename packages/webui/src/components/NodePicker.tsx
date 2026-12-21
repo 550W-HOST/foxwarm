@@ -191,6 +191,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
       >
         <TriggerIcon size={14} strokeWidth={2} className={`shrink-0 ${problem ? 'text-fw-warning' : remote ? 'text-fw-accent' : ''}`} aria-hidden="true" />
         {named && <span data-node-picker-name className="truncate">{currentNode}</span>}
+        {problem && <span data-node-picker-status className="shrink-0 font-medium text-fw-warning">{problem}</span>}
       </button>
       {open && createPortal(
         <div

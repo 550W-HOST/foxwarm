@@ -46,7 +46,7 @@ import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '
 import { codeTitle, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId } from './nodeTargets'
-import { refreshNodeDirectory, useNodeDirectoryState } from './useNodeDirectory'
+import { refreshNodeDirectory, useNodeDirectoryState, useNodeDirectoryUpdates } from './useNodeDirectory'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import { nodeTargetAllowed, setMasterNodeOffered, useMasterNodeOffered } from './masterNode'
 import type { TerminalListOptions } from './components/TerminalList'
@@ -819,6 +819,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     void refreshNodeDirectory()
     return undefined
   }, [])
+  // Scoped clients have no list subscription and read their Nodes per Session.
+  useNodeDirectoryUpdates(!isMember())
 
   // While the first directory load keeps failing, master stays unknown and restored master tabs
   // wait; retry until it answers.
@@ -1774,11 +1776,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     openChatTab(data.sessionId)
   }
 
-  const handleCreateSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string) => {
+  const handleCreateSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string, cwd?: string) => {
     const res = await fetch(`${API_BASE_PATH}/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(isMember() ? { agentId, parentSessionId } : buildSessionCreationBody(agentId, sessionId || '', runtime, parentSessionId)),
+      body: JSON.stringify(isMember() ? { agentId, parentSessionId } : buildSessionCreationBody(agentId, sessionId || '', runtime, parentSessionId, cwd)),
     })
     const data = await res.json().catch(() => ({}))
     // The Agent was frozen for a transfer after this page read it: New session then shows the freeze.
