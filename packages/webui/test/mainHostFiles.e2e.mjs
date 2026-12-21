@@ -169,6 +169,7 @@ PY`, timeout: 5 })
   const editOwner = await create()
   await writeFile(join(workRoot, 'edit-target.txt'), 'alpha\nbeta\ngamma\n')
   await writeFile(join(workRoot, 'span.txt'), 'before\r\nstart\r\nbody\r\nend\r\nafter')
+  await writeFile(join(workRoot, 'batch.txt'), 'title\nfirst\nlast\nopen\nmiddle\nclose')
   const editCalls = [
     [true, { filePath: 'edit-target.txt', oldText: 'alpha', newText: 'ALPHA' }],
     [true, { filePath: 'edit-target.txt', edits: [{ oldText: 'beta', newText: 'BETA' }, { oldText: 'gamma', newText: 'GAMMA' }] }],
@@ -176,6 +177,11 @@ PY`, timeout: 5 })
     [false, { filePath: 'edit-target.txt', oldText: 'absent-text', newText: 'x' }],
     [false, { filePath: 'edit-target.txt', edits: [{ oldText: 'BETA', newText: 'b' }, { oldText: 'absent-text', newText: 'x' }] }],
     [false, { apply_patch: '*** Begin Patch\n*** Update File: edit-missing.txt\n@@\n-a\n+b\n*** End Patch' }],
+    [true, { filePath: 'batch.txt', edits: [
+      { oldText: 'title', newText: 'heading' },
+      { oldText: 'open', oldTextEnd: 'close', newText: 'later' },
+      { oldText: 'first', oldTextEnd: 'last', newText: 'earlier' },
+    ] }],
     [false, { filePath: 'span.txt', oldText: 'start', oldTextEnd: 'missing', newText: 'attempt' }],
     [true, { filePath: 'span.txt', oldText: 'start', oldTextEnd: 'end', newText: 'short' }],
   ]
@@ -209,6 +215,18 @@ PY`, timeout: 5 })
     row.previousElementSibling.textContent, row.textContent, row.nextElementSibling.textContent,
     row.closest('.foxwarm-diff-preview').querySelector('.foxwarm-diff-added-line')?.textContent ?? null,
   ])), [['start', '⋯', 'missing', 'attempt'], ['start', '⋯ 3 lines total ⋯', 'end', 'short']])
+  // Receipts are in file order; split previews follow the order of the input edits.
+  const batch = await page.evaluateHandle(() => [...document.querySelectorAll('.foxwarm-tool-card')]
+    .find(card => card.querySelector('.foxwarm-tool-call-summary')?.textContent.includes('batch.txt')))
+  await batch.evaluate(card => card.querySelector('.foxwarm-tool-header').click())
+  await page.waitForFunction(card => card.querySelectorAll('.foxwarm-diff-preview').length === 3, {}, batch)
+  await batch.evaluate(card => card.querySelector('button[title="Split"]').click())
+  await page.waitForFunction(card => card.querySelectorAll('.foxwarm-diff-removed-header').length === 3, {}, batch)
+  assert.deepEqual(await batch.evaluate(card => [...card.querySelectorAll('.foxwarm-diff-preview')].map(diff => [
+    diff.querySelector('.foxwarm-diff-removed-header').parentElement.querySelector('.foxwarm-diff-span')?.textContent ?? null,
+    diff.querySelector('.foxwarm-diff-added-header').parentElement.querySelector('.foxwarm-diff-added-line').textContent,
+  ])), [[null, 'heading'], ['⋯ 3 lines total ⋯', 'later'], ['⋯ 2 lines total ⋯', 'earlier']])
+  await batch.dispose()
   const restartRef = ref(await invoke('write', { filePath: 'existing.txt', content: 'RESTART' }))
   await page.evaluate(id => { window.history.replaceState(null, '', '/?session=' + encodeURIComponent(id)); location.reload() }, flow)
   await page.waitForFunction(() => typeof window.foxwarmTest?.switchToSession === 'function')
