@@ -61,6 +61,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Allowlist | 允许列表 | Website |
 | Token (a credential) / pairing token | 令牌 / 配对令牌 | Website |
 | Token (model usage) | token | Website ("token 用量") |
+| Token counts (abbreviated) | K / M in every language, never 万: `272K`, `1.2M` | Coordinator decision, 2026-12-21 |
 | Credential | 凭据 | Website |
 | Usage | 用量 | Website |
 | Activity (System section) | 活动 | Proposed |
@@ -158,6 +159,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Ready / Exited (a terminal) | 就绪 / 已退出 | Proposed |
 | Web keyboard / Native keyboard (terminal) | 网页键盘 / 系统键盘 | Proposed |
 | Conversation tokens (the usage pie's total) | 对话 token | Proposed |
+| Model error | 模型错误 | Coordinator decision, 2026-12-21 |
+| Browser extension (the browser Node's extension) | 浏览器扩展 | Coordinator decision, 2026-12-21 |
+| Sidebar | 侧栏 | Coordinator decision, 2026-12-21; website |
 
 ## Style
 
@@ -168,4 +172,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 - Sentences (dialog text, errors, confirmations, explanatory tooltips) use full-width punctuation
   (`，。？：；`). Key-value tooltips use the full-width colon: `节点：gpu-1`.
 - Progress keeps the single ellipsis character: `正在加载…`.
+- A button or menu name in another product's UI is written as the user actually sees it there,
+  followed by an explanation in parentheses: the browser extension has only an English UI, so
+  `Connect（连接）`; Chinese Firefox shows Chinese, so `“此 Firefox”（This Firefox）` (coordinator
+  decision, 2026-12-21).
 - Chinese has no plural forms: a plural English message becomes one string with `{count}`.

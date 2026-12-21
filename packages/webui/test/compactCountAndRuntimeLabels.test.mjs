@@ -1,4 +1,4 @@
-// Token counts share one short form per language (K/M in English, 万 in Chinese) on every page,
+// Token counts share one short form (K/M) on every page and in every language,
 // and the Session inspector names runtime states and phases in the UI language.
 import assert from 'node:assert/strict'
 import { mkdtemp } from 'node:fs/promises'
@@ -34,7 +34,7 @@ await esbuild.build({
 })
 const i18n = await import(pathToFileURL(path.join(outdir, 'bundle.mjs')).href)
 
-test('token counts use one short form per language', async () => {
+test('token counts use K/M in every language', async () => {
   await i18n.setLocalePreference('en')
   assert.deepEqual([950, 12_345, 132_000, 1_234_567].map(i18n.formatCompactCount), ['950', '12.3K', '132K', '1.2M'])
   // Model capacities use the same form; an unset value keeps its dash.
@@ -42,8 +42,8 @@ test('token counts use one short form per language', async () => {
   assert.equal(i18n.formatTokenCount(0), '—')
 
   await i18n.setLocalePreference('zh-CN')
-  assert.deepEqual([950, 9_500, 33_000, 132_000].map(i18n.formatCompactCount), ['950', '9500', '3.3万', '13.2万'])
-  assert.equal(i18n.formatTokenCount(200_000), '20万')
+  assert.deepEqual([950, 9_500, 33_000, 1_234_567].map(i18n.formatCompactCount), ['950', '9.5K', '33K', '1.2M'])
+  assert.equal(i18n.formatTokenCount(200_000), '200K')
 })
 
 test('the Session inspector names runtime states and phases, and shows unknown values as received', async () => {

@@ -47,12 +47,15 @@ export function formatCount(value: number, options: Intl.NumberFormatOptions = {
   return cached('number', options, locale => new Intl.NumberFormat(locale, options)).format(value)
 }
 
+const COMPACT_COUNT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+
 /**
- * A token count or other large count in short form, the same on every page: 950, 12.3K, 1.2M in
- * English, 9500, 1.2万 in Chinese. Exact counts belong in tooltips and details.
+ * A token count or other large count in short form, the same on every page and in every language:
+ * 950, 12.3K, 1.2M, as model specs and prices write token counts. Exact counts belong in tooltips
+ * and details.
  */
 export function formatCompactCount(value: number): string {
-  return formatCount(value, { notation: 'compact', maximumFractionDigits: 1 })
+  return COMPACT_COUNT.format(value)
 }
 
 /** How long ago a past moment was, as lists show it: Now, 5m ago, 3h ago, 2d ago, then the date. */

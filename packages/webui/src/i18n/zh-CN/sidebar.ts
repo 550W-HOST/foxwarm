@@ -2,11 +2,11 @@ import type en from '../en/sidebar'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
-  'sidebar.collapse': '收起侧边栏',
-  'sidebar.collapseShortcut': '收起侧边栏（{shortcut}）',
-  'sidebar.pinOpen': '固定侧边栏',
-  'sidebar.expand': '展开侧边栏',
-  'sidebar.expandShortcut': '展开侧边栏（{shortcut}）',
+  'sidebar.collapse': '收起侧栏',
+  'sidebar.collapseShortcut': '收起侧栏（{shortcut}）',
+  'sidebar.pinOpen': '固定侧栏',
+  'sidebar.expand': '展开侧栏',
+  'sidebar.expandShortcut': '展开侧栏（{shortcut}）',
   'sidebar.switchInstance': '切换实例',
   'sidebar.nav.label': '工作区',
   'sidebar.nav.management': '管理',
@@ -38,7 +38,7 @@ const zh: Translation<typeof en> = {
   'sidebar.settings.help': '帮助',
   'sidebar.settings.signOutFailed': '无法退出登录，请重试。',
 
-  'sidebar.moveError.reorganize': '无法整理侧边栏。',
+  'sidebar.moveError.reorganize': '无法整理侧栏。',
   'sidebar.moveError.moveThere': '无法把这个会话移到那里。',
   'sidebar.moveError.move': '无法移动这个会话。',
   'sidebar.moveError.reason': '原因：{reason}',

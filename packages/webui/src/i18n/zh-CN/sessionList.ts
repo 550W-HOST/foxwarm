@@ -51,10 +51,10 @@ const zh: Translation<typeof en> = {
   'sessionList.questionHint': '{count} 个会话在等你回答',
 
   'sessionList.drop.root': '拖到这里移到顶层',
-  'sessionList.drop.rootHint': '会话仍留在侧边栏，只是不再有父会话。',
+  'sessionList.drop.rootHint': '会话仍留在侧栏，只是不再有父会话。',
   'sessionList.drop.child': '设为子会话',
   'sessionList.row.dragPinned': '置顶会话：可拖到窗格中打开；要更改父会话，请先取消置顶',
-  'sessionList.row.drag': '在侧边栏中拖动，或拖到窗格中打开',
+  'sessionList.row.drag': '在侧栏中拖动，或拖到窗格中打开',
   'sessionList.row.open': '打开「{name}」',
   'sessionList.row.moreOptions': '更多选项',
   'sessionList.row.moreOptionsFor': '{name} 的更多选项',

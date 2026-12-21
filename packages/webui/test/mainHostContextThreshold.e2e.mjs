@@ -125,7 +125,7 @@ try {
     await page.waitForFunction(() => !!window.foxwarmTest)
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
     await label('50%')
-    assert.equal((await legend()).note, '达到 100% 时自动压缩 · 上下文窗口 12万')
+    assert.equal((await legend()).note, '达到 100% 时自动压缩 · 上下文窗口 120K')
     await page.focus(button)
     await page.waitForSelector(`${chat} .foxwarm-context-scrollbar-tooltip`, { visible: true })
     await legendShot('上下文用量以自动压缩阈值为上限')

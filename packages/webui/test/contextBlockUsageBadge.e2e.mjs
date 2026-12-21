@@ -162,7 +162,7 @@ test('Conversation: expanded archive requests show process usage under the same 
   }
   const nestedToggles = await page.$$eval('.foxwarm-context-block-nested [data-conversation-usage-toggle]', toggles => toggles.map(toggle => toggle.textContent))
   assert.equal(nestedToggles.length, 1)
-  assert.match(nestedToggles[0], /21\.9万 token/)
+  assert.match(nestedToggles[0], /219(\.\d)?K token/)
   await page.click('.foxwarm-context-block-nested [data-conversation-usage-toggle]')
   await page.waitForSelector('[data-conversation-usage-details]')
   const details = await page.$eval('[data-conversation-usage-details]', panel => panel.textContent)
