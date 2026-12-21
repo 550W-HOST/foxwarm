@@ -218,6 +218,8 @@ public sealed class SessionTurnRunner
         Exception? escapingError = null;
         try
         {
+            // A previous processor can have lost its settlement save while the owner stayed hot.
+            await entry.SaveLane.RecoverThreadToolsAsync().ConfigureAwait(false);
             if (retry)
                 entry.WithState(state =>
                 {

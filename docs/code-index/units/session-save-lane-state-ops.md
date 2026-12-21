@@ -3,13 +3,16 @@
 Files: dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Cache.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Compact.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Cwd.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Retry.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Settings.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Selection.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Vector.cs
 
 Primary source: dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.cs
-Secondary files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Node.cs`
+Secondary files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Node.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.ParallelTools.cs`
 
 ## Purpose
 
 Provides narrow save-lane operations for fields that are still part of active Session authority: prompt-cache keys, compact wake records, cwd, retry notices, model/settings patches, compact threshold updates, and migration of historical Goal state during an owning save.
 
 ## Stable methods and callers
+
+- `BeginThreadToolsAsync` strictly saves the masked assistant and usage before dispatch. `pendingThreadTools` in Session authority holds at most one batch per thread, outside history. `FinishThreadToolsAsync` appends that assistant and the ordered tool results together and clears its pending entry in the same save. Execution holds no save-lane slot. Sequence numbers follow settlement order; a concurrent snapshot sees only complete pairs.
+- `RecoverThreadToolsAsync` closes each remaining batch with interrupted, effects-unknown results during cold admission or before a new processor starts on a hot owner. It never re-dispatches calls. A postcommit failure publishes the committed outcome under the same rules as any canonical append.
 
 - `AdoptEffectiveSelectionAsync` stages normal-attempt baseline metadata and any canonical settings notice together, publishing the committed outcome without rolling back postcommit failures. For leaves with [per-message effort](./model-configuration.md#per-message-effort) it appends the effort-change record in the same commit, also when the baseline is otherwise unchanged but differs from the recorded effort. Unchanged baselines do not write again; setters do not produce notices.
 - `AdoptRuntimePlacementAsync` is the external runtime counterpart: it stages `meta.lastRuntimeNode`/`lastRuntimeCwd` and, when either changed since the previous run, a placement-only settings notice in one commit ([ACP run protocol](./session-acp-runtime.md#run-protocol)). `ClearHistoryAsync` drops both from staged and live meta.
@@ -30,5 +33,7 @@ Existing prompt-cache keys are read without capturing history. Retry append/repl
 For `compactThresholdTokens`, the settings lane accepts null to clear or a finite positive number, then floors that supplied number before saving. Invalid supplied values fail before authority mutation. Callers retain their own normalization: the slash command already floors token/unit input, so `0.9` reaches settings as zero and is rejected without replacing a saved override. The threshold tool forwards positive numeric input unfloored; its `0.9` therefore still saves zero, whose effective threshold inherits the model default. Absent/nonpositive tool input remains inspection rather than a settings patch.
 
 ## Tests
+
+`ParallelToolCommitTests` checks overlapping batches, reopen and recovery, usage, Archive order and failed strict saves.
 
 `SessionCwdCommitTests`, `SessionNodeCommitTests`, `GoalPersistenceBoundaryTests`, and `CompactManualPruningTests` exercise persistent placement, legacy Goal migration and strict compact outcomes.

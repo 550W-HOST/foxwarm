@@ -274,7 +274,9 @@ internal sealed partial class SessionManager
             var owner = MakeSession(id, agent, store);
             owner.Registry.Add(id, snapshot);
             BindMutations(owner);
-            if (recoveringBusy || expired.Length > 0)
+            if (snapshot.AuthorityEnvelope.ContainsKey(SessionSaveLane.PendingTools))
+                await owner.Entry.SaveLane.RecoverThreadToolsAsync();
+            else if (recoveringBusy || expired.Length > 0)
                 await owner.Entry.SaveLane.SaveStrictAsync(token);
             else if (
                 SessionCatalog.Text(row["lastReplyExcerpt"]) is null
