@@ -74,7 +74,7 @@ Session IDs use ASCII letters, digits, `_` and `-`. Display names can be anythin
 
 In the WebUI, `/session new`, `/session create` and `/session fork --attach` open the new Session in a tab. In Simple mode the view switches to it only when it is a topic.
 
-To start a Session in a particular directory, choose the arrow next to **New session** (**+**) in the sidebar and fill in **Working directory** under **More options**. Left empty, the Session starts in its Node's default directory. To change it later, select the directory in the Session header. Switching the Session to another Node resets it to that Node's default directory.
+To start a Session in a particular directory, choose the arrow next to **New session** (**+**) in the sidebar and fill in **Working directory** under **More options**. The field starts with the Agent's default directory when the Agent has one; otherwise, left empty, the Session starts in its Node's default directory. To change it later, select the directory in the Session header. Switching the Session to another Node resets it to that Node's default directory.
 
 ## Choose an Agent or a Session
 
