@@ -3,9 +3,9 @@ import { inlineCodeFileHref } from '../inlineCodePaths'
 import { splitCommitMarkers, type CodeCommitTarget } from '../commitMarker'
 import { renderAssistantMarkdownSegmentsWithSanitizer, type FileLinkRenderer, type HtmlSanitizer, type MarkdownDecorator, type MarkdownRenderSegment } from './markdownRenderer'
 
-// A Session in the main Agent can have a single-component ID.
-// The shared search parser validates the full match, including range order and safe integers.
-const reference = /(?<![\w./-])(?:task_[0-9a-f]{12}|(?:(?<![\p{L}\p{N}@+])(?:sessionId=)?(?:[\w-]+\/)?[\p{L}\p{N}_.@+-]+[ \t]+)?msg#\d+(?:-\d+)?)(?![\w-])/giu
+// An unqualified word before msg# is prose. Only a copied prefix or an Agent/Session ID
+// identifies another Session. The shared search parser validates the sequence range.
+const reference = /(?<![\w./-])(?:task_[0-9a-f]{12}|(?:(?:sessionId=(?:[\w-]+\/)?|[\w-]+\/)[\p{L}\p{N}_.@+-]+[ \t]+)?msg#\d+(?:-\d+)?)(?![\w-])/giu
 const file = /(?<![\p{L}\p{N}_\-./\\@+])(?:[A-Za-z]:)?[\p{L}\p{N}_\-./\\@+]+:\d+(?:[-:]\d+)?(?![\w-])/gu
 const candidate = new RegExp(`${reference.source}|${file.source}`, 'giu')
 const exact = new RegExp(`^${reference.source}$`, 'iu')
@@ -86,7 +86,11 @@ export function renderBrief(text: string, baseline: string | undefined, referenc
         listDepth++
         const html = listitem.call(renderer, item)
         listDepth--
-        return mark(html, item.tokens.filter(token => token.type !== 'list').map(token => token.raw).join(' '))
+        const own = item.tokens.filter(token => token.type !== 'list')
+        const key = own.map(token => token.raw).join(' ')
+        if (own.length === item.tokens.length) return mark(html, key)
+        // A parent li also contains the child list. Mark only its leading content.
+        return changed(key) ? html.replace(/^(<li\b[^>]*>)([\s\S]*?)(?=<(?:ul|ol)\b)/, '$1<div data-brief-changed="">$2</div>') : html
       }
     }
     return splitCommitMarkers(source).map((part): Part => {

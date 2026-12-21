@@ -24,6 +24,12 @@ test('brief links use the copied and natural message forms, Task IDs and file li
   assert.doesNotMatch(render('See <a href="https://example.test">msg#1</a>.'), /data-brief-ref/)
 })
 
+test('prose before a bare message reference stays outside the link', () => {
+  const html = render('见 msg#12。用户的决定见 msg#95629。decided in msg#95629. Answer: q-1 msg#3.\n参考：sessionId=main msg#7-9 和 alpha/简报 msg#18。')
+  assert.deepEqual([...html.matchAll(/data-brief-ref="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, target, label]) => [target, label]),
+    ['msg#12', 'msg#95629', 'msg#95629', 'msg#3', 'sessionId=main msg#7-9', 'alpha/简报 msg#18'].map(value => [value, value]))
+})
+
 test('IDs inside links and fenced code, hashes, invalid ranges and ordinary text stay literal', () => {
   const raw = '[msg#8](https://example.test) [task_123456abcdef](https://example.test) q-c7cd4be3cd 0987abc 123456789 deadline msg#9-4 msg#0 task_123456abcdef0\n\n```\nmsg#5\n```'
   assert.doesNotMatch(render(raw), /data-brief-ref/)
@@ -44,6 +50,17 @@ test('block changes ignore moves, compare child bullets and table rows independe
   assert.equal(diff('One', 'One\n\nTwo').changes, 1)
   assert.equal(diff('One\n\nOne', 'One').changes, 1)
   assert.equal(diff(next, undefined).changes, 0)
+})
+
+test('a changed parent highlights only its own text above an unchanged nested list', () => {
+  for (const bullet of ['-', '1.']) {
+    const before = `- **Parent**\n  ${bullet} First\n  ${bullet} Second`
+    const result = renderBrief(before.replace('Parent', 'Revised'), before, true, undefined, html => html)
+    assert.equal(result.changes, 1)
+    const html = result.parts[0].rendered[0].html
+    assert.match(html, /<li><div data-brief-changed=""><strong>Revised<\/strong><\/div><[uo]l>/)
+    assert.equal((html.match(/data-brief-changed/g) ?? []).length, 1)
+  }
 })
 
 test('only standalone commit markers outside code are projected; simple readers omit work links', () => {
