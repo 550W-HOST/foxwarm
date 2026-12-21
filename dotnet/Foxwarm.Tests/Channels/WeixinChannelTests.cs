@@ -39,6 +39,12 @@ public sealed class WeixinChannelTests
             f.Owner.Entry.Snapshot().Queue.Count == 1
             && beta.Entry.Snapshot().Queue.Count == 1
             && peer.Sent("weixin-a").Length > 0
+            // The peer records the reply before the handler returns and commits the cursor.
+            && peer.Calls.Any(call =>
+                call.Key == "weixin-a"
+                && call.Path.EndsWith("/getupdates", StringComparison.Ordinal)
+                && SessionWait.Text(call.Body["get_updates_buf"]) == "cursor-1"
+            )
         );
         var item = f.Owner.Entry.Snapshot().Queue.Single();
         Assert.Equal("alice", item.Source!.SenderId);
@@ -90,15 +96,6 @@ public sealed class WeixinChannelTests
                 SessionWait.Text(call.Body["base_info"]!["channel_version"])
             );
         }
-        Assert.Contains(
-            peer.Calls,
-            call =>
-                call.Key == "weixin-a"
-                && call.Path.EndsWith("/getupdates", StringComparison.Ordinal)
-                && SessionWait
-                    .Text(call.Body["get_updates_buf"])
-                    ?.StartsWith("cursor-", StringComparison.Ordinal) == true
-        );
         await f.Configuration.SaveAppAsync(
             new JsonObject { ["channels"] = channels.DeepClone() }.ToJsonString()
         );
