@@ -94,7 +94,10 @@ internal sealed partial class SessionManager
         string id,
         CancellationToken token = default,
         bool clearCwd = true,
-        bool own = false
+        bool own = false,
+        // The user's `/node` command and the Chat Node picker: selecting the current Node again
+        // leaves the cwd alone; a real change clears it, as the model's selection does.
+        bool keepCwdWhenUnchanged = false
     )
     {
         await WaitForIdentityMutationAsync(owner.Id, token);
@@ -164,6 +167,8 @@ internal sealed partial class SessionManager
         token.ThrowIfCancellationRequested();
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Session owner changed before Node selection.");
+        if (keepCwdWhenUnchanged && CurrentNode(owner) == id)
+            clearCwd = false;
         var committed = await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own,
             condition: project is null ? null : Online);
         if (committed.Current != id)

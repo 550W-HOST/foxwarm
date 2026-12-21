@@ -22,10 +22,10 @@ Session conversation and [turn ownership](./messages-and-turns.md#which-boundary
 
 The canonical Node-capability set is deliberately narrow. A builtin cannot become a Node tool just because it touches files or has a parameter named `node`. An unavailable Node or unsupported capability fails at that target; it never silently executes on Main. See [placement and compound operations](../threads/tool-dispatch-node-execution.md) and [canonical target resolution](../threads/tool-dispatch-authorization.md#d-dispatch-resolved-target).
 
-### Two selection paths have different cwd behavior
+### Selecting another Node clears the cwd
 
 - Model-tool `node({ action: "select", nodeId })` validates the target, commits it to the current Session, and **clears the previous cwd**. Subsequent environment calls use the new Node's default until a cwd is established. Failed selection in an ordinary model batch skips unstarted later calls; completed effects remain. ToolScript has its ordinary explicit control flow instead of that model-batch skip rule.
-- The user `/node` command and administrator Chat Node picker retain the Session cwd. The picker commits only a confirmed exact-owner response, does not send a chat message or start a model turn, and keeps an unavailable current ID visible rather than substituting `master`.
+- [2026-12-21, user decision, replacing cwd retention] The user `/node` command and administrator Chat Node picker clear the cwd the same way when the Node really changes, so later calls start in the new Node's default directory; a path from one machine rarely means anything on another. Selecting the current Node again leaves the cwd alone (`SelectNodeAsync(keepCwdWhenUnchanged)`). (user, 2026-12-21) The picker commits only a confirmed exact-owner response, does not send a chat message or start a model turn, and keeps an unavailable current ID visible rather than substituting `master`. Editor workspace Sessions keep their own rule: load selects the project Node and project root again.
 
 [2026-11-10] Legacy isolation no longer restricts selection; a migrated Agent's generated layer denies `node` selection. The model cannot use selection to escape the binding; administrator/user controls retain their existing validation. These differences are owned by [selection prerequisites](../threads/tool-dispatch-authorization.md#d-dispatch-node-selection-batch-prerequisite) and the [Chat Node picker](../units/webui-chat-composer.md#d-composer-session-node-picker).
 

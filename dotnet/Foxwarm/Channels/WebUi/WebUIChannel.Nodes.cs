@@ -93,7 +93,7 @@ internal sealed partial class WebUIChannel
                         owner,
                         node,
                         request.HttpContext.RequestAborted,
-                        clearCwd: false
+                        keepCwdWhenUnchanged: true
                     );
                     return Results.Ok(new JsonObject { ["session"] = owner.BuildDto() });
                 }
