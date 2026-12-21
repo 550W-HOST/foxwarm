@@ -18,12 +18,24 @@ The **Foxwarm** menu also has **Model**, **Chat apps**, the color mode and the l
 
 ## Layout in Full mode
 
-- **Sidebar:** at the top, the gear button opens a menu with **Appearance settings…**, the color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**) and the Session list, grouped as a tree so child Sessions appear under their parents. On a narrow sidebar these buttons show only their icons.
+- **Sidebar:** at the top, the gear button opens a menu with **Appearance settings…**, the color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**; the arrow next to it opens the New session dialog) and the Session list, grouped as a tree so child Sessions appear under their parents. On a narrow sidebar these buttons show only their icons.
 - **Tabs:** Sessions and the Management Center open as tabs, which you can split to the right or below.
-- **Session header:** the Session name, and below it the Session ID, the current Node and the working directory. Select the Node to open Code or a new terminal in that directory. On the right are **Find** (search this conversation), the three [timeline view](#timeline-views) buttons and the Session options menu (☰).
+- **Session header:** the Session name, and below it the Session ID, the current Node and the working directory. Select the Node to open Code or a new terminal in that directory. When the Node is offline, the header says so next to it. Select the directory to change it; leave it empty to use the Node's default directory. On the right are **Find** (search this conversation), the three [timeline view](#timeline-views) buttons and the Session options menu (☰).
 - **Timeline:** the conversation, including the agent's tool calls and results.
-- **Message box:** **+** for attachments, the model and reasoning-effort picker, and the **Execution node** picker for the Session's current [Node](/docs/nodes/). Selecting a Node changes where the Session's tools run next, without sending a message.
+- **Message box:** **+** for attachments, the model and reasoning-effort picker, and the **Execution node** picker for the Session's current [Node](/docs/nodes/). Selecting a Node changes where the Session's tools run next, without sending a message, and sets the working directory to that Node's default directory. When the current Node is offline, the picker says so.
 - **Status bar:** **Terminal panel**, running and waiting Sessions, **Tasks**, token usage and estimated cost today and for this Session, and connected Nodes.
+
+## Message box and commands
+
+While the agent is working, the send button turns into Stop. If you type a new message meanwhile, Send comes back and a smaller Stop button sits beside it. Stop ends the current reply and stops waiting for running tools; a command that is already running carries on, and its result still reaches the Session.
+
+Type `/` to see the commands. The menu highlights a suggestion:
+
+- When what you typed is already a whole command and the highlight is on that command, <kbd>Enter</kbd> runs it.
+- <kbd>Tab</kbd> applies the highlighted suggestion. When the highlight is on a different suggestion, for example one you chose with <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Enter</kbd> applies it too.
+- <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.
+
+The line at the top of the menu shows what <kbd>Enter</kbd> will do. Commands that create a Session, such as `/session new`, `/session create` and `/session fork --attach`, open it in a new tab. In Simple mode the view switches to it only when it is a topic.
 
 ## Timeline views
 
@@ -35,11 +47,15 @@ Switch views with the three buttons in the Session header; each one shows its na
 | **Grouped** | Replies with consecutive tool calls grouped together. | A balance of outcome and process |
 | **Detailed** | Every tool call, its arguments and output, inline. | Reviewing exactly what the agent did |
 
+In the Conversation view, a reply started by a [timer](/docs/timers/) has a line **Timer · &lt;message&gt;** above its activity summary.
+
+Inline code in a reply that names a file, such as `src/cart.js:18`, becomes a link when Foxwarm can find the file. Select it to view the file at that line, open it in Code, download it or copy its path.
+
 The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, switches to full width and opens the Session panel.
 
 ## Long conversations
 
-When older parts of a Session are [compacted](/docs/history-search/), they appear as context blocks with a summary. Expand a block to read the summary; the original messages remain in the archive, and the agent can recall them.
+When older parts of a Session are [compacted](/docs/history-search/), the Detailed and Grouped views show them as context blocks at the top of the timeline. Expand a block to read its summary; the original messages remain in the archive, and the agent can recall them. The Conversation view doesn't show these blocks.
 
 Use **Find** in the header to search the current conversation, or **Search** in the sidebar to find Sessions across the instance. Searching inside messages there needs [semantic search](/docs/history-search/#enable-semantic-search).
 

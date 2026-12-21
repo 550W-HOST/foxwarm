@@ -18,6 +18,8 @@ two-line summary here. Only mention failures in detail.
 
 The agent creates the timer with its timer tools and can list, change or delete it later. Timers belong to a Session; each one is shown with its ID when listed.
 
+In the Conversation view, a reply that a timer started shows **Timer · &lt;message&gt;** above its activity summary, so you can tell it apart from replies to your own messages.
+
 In Full mode, **Management › Timers** lists the timers of every Session with their schedule and recent results, and can pause, edit or delete them.
 
 ## Commands

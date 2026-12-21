@@ -9,7 +9,7 @@ Agent memory is separate: it contains the instructions and knowledge you want to
 
 ## Compaction
 
-Automatic compaction reduces the active context as a conversation approaches the model's context limit. Older material is summarized into traceable blocks; the original archived messages remain available for recall. You can also request compaction with `/compact`.
+Automatic compaction reduces the active context as a conversation approaches the model's context limit. Older material is summarized into traceable blocks; the original archived messages remain available for recall. You can also request compaction with `/compact`. In the WebUI, the Detailed and Grouped [timeline views](/docs/webui/#timeline-views) show the blocks at the top of the timeline; the Conversation view doesn't show them.
 
 The defaults are usually a reasonable starting point. To change them, edit `state/config.yaml` and restart Foxwarm:
 

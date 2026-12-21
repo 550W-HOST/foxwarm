@@ -33,6 +33,8 @@ rules:
 - Within a rule, all conditions must match. `agent` and `session` select the **calling** Agent or Session; `tool` selects the concrete tool (`source: builtin`, `node` or `mcp`); `node` selects where it runs; `args` and `path` match arguments and file paths.
 - A call that matches no rule gets `defaultAction`. Calls from external MCP clients that match no rule are always denied.
 
+In the WebUI, edit these rules in **Management › Tool authorization**. Without any rules, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
+
 To restrict one Agent, list what it may do and finish with a deny for that Agent, as above. Ask the agent to load the `access-control` Skill for the complete matcher reference and safe update steps.
 
 ## Ask before a tool runs

@@ -49,7 +49,7 @@ The data directory Foxwarm is using has no `state/models.yaml` yet. Save a model
 
 ### Models saved fine, but chat fails. What should I check?
 
-Saving checks the configuration but does not call the provider. Check the provider type, base URL, exact model ID and API key, then send a short text-only message. Turn on hosted tools only after that works. Errors are logged under `state/logs/`.
+Saving checks the configuration but does not call the provider. When a reply fails, its notice names the cause, such as a rejected key, an unknown model, a service that can't be reached or a request too large for the model, and has an **Open model settings** button. Otherwise check the provider type, base URL, exact model ID and API key, then send a short text-only message. Turn on hosted tools only after that works. Errors are logged under `state/logs/`.
 
 ### Can different Sessions use different models?
 
@@ -59,7 +59,7 @@ Yes. Each Session has its own model and reasoning effort. In Full mode, change t
 
 ### What happens when a conversation gets very long?
 
-Foxwarm compacts it: older parts are summarized into blocks you can expand, and the original messages stay in the archive where the agent can recall them. You can also run `/compact` yourself. See [Long conversations](/docs/history-search/).
+Foxwarm compacts it: older parts are summarized into blocks, and the original messages stay in the archive where the agent can recall them. The Detailed and Grouped views show the blocks at the top of the timeline, where you can expand them. You can also run `/compact` yourself. See [Long conversations](/docs/history-search/).
 
 ### Does work survive a restart?
 
@@ -71,7 +71,7 @@ Put them in the Agent's memory files under `agents/<agent>/memory/`, or ask the 
 
 ### How do I stop an agent?
 
-Use the stop button in the WebUI or send `/stop`.
+Use the stop button in the WebUI or send `/stop`. Stop ends the current reply; a command that is already running carries on, and the agent gets its result later.
 
 ### How do I limit what an agent can do?
 

@@ -25,6 +25,8 @@ Nodes are managed in Full mode. If you use Simple mode, switch with **Switch to 
 
 The setup command contains a credential; keep it private. The approved Node receives its own credentials for later connections.
 
+To connect an approved Node again, for example after reinstalling it, choose **Reconnect…** in its row menu (**…**) in **Management › Nodes**. This is available for Nodes started with a setup command or the Foxwarm Node app. It opens New nodes for that Node, with the same **Reachable address** as above, and gives it a new credential under the same Node ID.
+
 You can do the same from a Session with commands: `/node bootstrap-info` prints the setup instructions, and `/node list` and `/node approve <pending-id> --node-id worker-one` approve the request.
 
 ### Client choices
@@ -53,7 +55,7 @@ Browser Node uses the same `browser_*` tools as a machine's headless browser (`b
 
 ## Select the execution Node
 
-In Full mode, the Node button in the message box (**Execution node**) shows the Session's current Node and switches it; the Node also appears next to the Session name in the header. An agent can switch its own Session's Node too, for example when you ask it to run something on another machine; the conversation shows the switch next to that step's activity, and the choice stays until it is changed again. The **Nodes** button at the top of the sidebar lists every Node with its status.
+In Full mode, the Node button in the message box (**Execution node**) shows the Session's current Node and switches it; the Node also appears next to the Session name in the header. An agent can switch its own Session's Node too, for example when you ask it to run something on another machine; the conversation shows the switch next to that step's activity, and the choice stays until it is changed again. When the current Node is offline, the header and the message box say so. The **Nodes** button at the top of the sidebar lists every Node with its status.
 
 To select an approved or provider-created Node for the current Session with a command:
 
@@ -67,7 +69,7 @@ To return to local execution:
 /node select master
 ```
 
-Tools that use the Session's current Node will execute there. A tool with an explicit Node argument can target a different permitted Node. An Agent's rules still decide which Nodes it may use; selecting a Node does not grant access to it. An Agent's default Node only sets where its new Sessions start.
+Switching to another Node, with the picker or `/node select`, also sets the Session's working directory to that Node's default directory, because a path on one machine rarely exists on another. Tools that use the Session's current Node will execute there. A tool with an explicit Node argument can target a different permitted Node. An Agent's rules still decide which Nodes it may use; selecting a Node does not grant access to it. An Agent's default Node only sets where its new Sessions start.
 
 `/node list` shows the local Node, approved clients, and pending pairings. Provider-created Nodes use the model-facing `node` tool for discovery and lifecycle operations; they are not pending clients to approve.
 
@@ -87,7 +89,7 @@ Executable providers use the [provider protocol](https://github.com/550W-HOST/fo
 
 ## Access and trust
 
-Node authentication identifies a client. [Tool rules](/docs/access-control/) decide which Agents may use it; with [Node trees](/docs/access-control/#node-trees), granting a Node also covers the Nodes created under it. Neither replaces the host's file permissions or network controls.
+Node authentication identifies a client. [Tool rules](/docs/access-control/) decide which Agents may use it; **Permissions…** in a Node's row menu in **Management › Nodes** opens them for that Node; with [Node trees](/docs/access-control/#node-trees), granting a Node also covers the Nodes created under it. Neither replaces the host's file permissions or network controls.
 
 Grant shell access only to environments suitable for the task.
 
