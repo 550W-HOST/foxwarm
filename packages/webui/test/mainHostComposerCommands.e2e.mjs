@@ -131,9 +131,16 @@ test('Enter runs a whole slash command and applies a suggestion otherwise; /sess
     assert.match(await page.$eval(composer('main'), node => node.innerText), /^\/session rename Trip\n/)
     await clearComposer(page)
     await page.keyboard.type('/session stat')
-    await page.keyboard.press('Tab')
-    await until(async () => await composerText(page, 'main') === '/session status ', 'Tab applies')
-    await clearComposer(page)
+    // Apply and select all in the same frame. A deferred caret move would undo the selection.
+    const selected = await page.evaluate(async () => {
+      const editor = document.activeElement
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      return getSelection().toString()
+    })
+    assert.equal(selected, '/session status ', 'Tab applies and preserves the next selection')
+    await page.keyboard.press('Backspace')
 
     // A required argument is still missing: Enter applies, as before.
     await page.keyboard.type('/session rename')

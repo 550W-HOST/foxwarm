@@ -482,13 +482,9 @@ const ChatComposer = memo(function ChatComposer({
     const nextValue = applySlashCommandSuggestion(slashCompletion, suggestion)
     const nextDraft = makePlainComposerDraft(nextValue)
     commitDraft(nextDraft)
-    editorRef.current?.replaceDraft(nextDraft)
+    editorRef.current?.replaceDraft(nextDraft, true)
     setSlashChoice(null)
     setDismissedSlashQuery(null)
-
-    requestAnimationFrame(() => {
-      editorRef.current?.focusEnd()
-    })
   }, [commitDraft, slashCompletion])
 
   const attachmentSegments = useMemo(

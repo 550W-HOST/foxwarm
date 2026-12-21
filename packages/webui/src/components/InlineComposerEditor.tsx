@@ -37,7 +37,6 @@ export type DraftEdit = (current: ComposerDraft) => { draft: ComposerDraft; care
 
 export interface InlineComposerEditorHandle {
   focus: () => void
-  focusEnd: () => void
   flushForSubmit: () => ComposerDraft
   insertAttachments: (files: File[], point?: { x: number; y: number }) => void
   openAttachment: (ref: string) => void
@@ -641,7 +640,6 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => viewRef.current?.focus(),
-    focusEnd,
     flushForSubmit,
     insertAttachments: (files, point) => {
       const view = viewRef.current

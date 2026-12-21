@@ -34,7 +34,7 @@ A rich chat composer component for the web UI that handles ordered ordinary text
 | `handleCommandKeyDown(e)` | ChatComposer | Keyboard bridge for send-on-enter/mod+enter and plain-draft slash navigation; Enter runs a whole command ([D-composer-slash-enter](#d-composer-slash-enter)) |
 | `isSlashCommandComplete(value, commands)` | chatShared.tsx | Whether slash text is a whole runnable command per the autocomplete tree |
 | `defaultSlashSuggestionIndex` / `slashEnterRunsCommand` | chatShared.tsx | Highlight after a text change, and whether Enter runs the text |
-| `handleSlashSelect(option)` | ~395 | Applies selected slash command suggestion into input |
+| `applySlashCommand(suggestion)` | ChatComposer | Replaces the draft and places the caret at its end synchronously, so a later selection or focus change survives the next frame |
 | `insertAttachments(files, point?)` | InlineComposerEditor.tsx | Inserts stable-ref attachment chips at the retained caret or explicit drop point |
 | Chat drop listener | ChatComposer.tsx | One listener on the Chat root takes every file drop on the Chat (composer at the drop point, elsewhere at the caret), once per drop, and shows the drag overlay |
 | `handleRecordToggle()` | ChatComposer.tsx | Starts/stops microphone capture and coordinates the streamed transcript |
