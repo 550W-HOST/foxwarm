@@ -7,6 +7,7 @@ import { createReadStream } from 'node:fs'
 import { mkdir, readFile, writeFile, readdir, readlink, stat, symlink, rm } from 'node:fs/promises'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import { createHostFixture, until } from '../../../packages/webui/test/mainHostFixture.mjs'
@@ -18,6 +19,7 @@ const archive = process.argv[process.argv.indexOf('--archive') + 1]
 assert(process.argv.includes('--archive') && archive, 'Supply the qualified complete native archive with --archive')
 assert.equal(process.platform + '/' + process.arch, 'linux/x64')
 await stat(archive)
+const archiveSha = createHash('sha256').update(await readFile(archive)).digest('hex')
 const quote = text => "'" + text.replaceAll("'", "'\"'\"'") + "'"
 const canonical = 'https://foxwarm.net/downloads/native-cli-node-latest-v3.tar.gz'
 const env = {}, f = await createHostFixture('native-onboarding', { env })
@@ -43,6 +45,8 @@ const model = createServer(async (request, response) => {
 })
 const assets = createServer((request, response) => {
   downloads.push(request.url)
+  // The channel's sidecar names the archive, so a rerun in the same install reuses its client.
+  if (request.url === '/downloads/native-cli-node-latest-v3.tar.gz.sha256') { response.end(archiveSha + '  native-cli-node-latest-v3.tar.gz\n'); return }
   if (request.url !== '/downloads/native-cli-node-latest-v3.tar.gz') { response.writeHead(404); response.end(); return }
   response.setHeader('content-type', 'application/gzip'); createReadStream(archive).pipe(response)
 })
@@ -85,19 +89,21 @@ async function execute(id, key, cwd) {
   }, 'ordinary exec through Main ' + key, 45000)
   const pair = state.history.flatMap(row => row.parts || []).find(part => part.functionResponse?.tool_use_id === key + '-exec')?.functionResponse?.response
   assert(pair && !pair.error, JSON.stringify(pair))
-  assert.equal(await readFile(join(cwd, key + '.txt'), 'utf8'), 'native')
-  assert(JSON.stringify(pair).includes(cwd), JSON.stringify(pair))
+  // The native client's default directory is its Agent directory under the launch directory.
+  const ran = String(pair.output).split('\n')[0]
+  assert(ran.startsWith(cwd), JSON.stringify(pair))
+  assert.equal(await readFile(join(ran, key + '.txt'), 'utf8'), 'native')
 }
 let clientEnv
 try {
   for (const server of [model, assets]) { server.listen(0, '127.0.0.1'); await once(server, 'listening') }
   await mkdir(bin)
   // A native client must not need node, npm, python or a dotnet host on PATH.
-  for (const name of ['bash', 'sh', 'tar', 'gzip', 'uname', 'hostname', 'mkdir', 'rm', 'sed', 'awk', 'cksum', 'cat', 'chmod', 'cp', 'sleep', 'nohup', 'env', 'pwd', 'stty']) {
+  for (const name of ['bash', 'sh', 'tar', 'gzip', 'uname', 'hostname', 'mkdir', 'rm', 'sed', 'awk', 'cksum', 'sha256sum', 'cat', 'mv', 'chmod', 'cp', 'sleep', 'nohup', 'env', 'pwd', 'stty']) {
     const { stdout } = await run('/bin/sh', ['-c', 'command -v ' + name])
     await symlink(stdout.trim(), join(bin, name))
   }
-  await writeFile(join(bin, 'curl'), `#!/bin/bash\nargs=()\nfor arg in "$@"; do\n  if [ "$arg" = ${quote(canonical)} ]; then arg=${quote('http://127.0.0.1:' + assets.address().port + '/downloads/native-cli-node-latest-v3.tar.gz')}; fi\n  args+=("$arg")\ndone\nexec /usr/bin/curl "\${args[@]}"\n`, { mode: 0o755 })
+  await writeFile(join(bin, 'curl'), `#!/bin/bash\nargs=()\nfor arg in "$@"; do\n  case "$arg" in ${quote(canonical)}|${quote(canonical + '.sha256')}) arg=${quote('http://127.0.0.1:' + assets.address().port + '/downloads/')}"\${arg##*/}" ;; esac\n  args+=("$arg")\ndone\nexec /usr/bin/curl "\${args[@]}"\n`, { mode: 0o755 })
   clientEnv = { ...testEnvironment.isolatedApplicationEnv(join(f.root, 'client-data')), PATH: bin, HOME: join(f.root, 'home') }
   delete clientEnv.FOXWARM_AGENTS_DIR; delete clientEnv.FOXWARM_AGENT_DIR
   await mkdir(clientEnv.HOME)
@@ -211,10 +217,15 @@ try {
 
   const disk = await readFile(join(f.data, 'state/nodes.json'), 'utf8')
   assert(!disk.includes(direct.authToken)); assert(!f.output.includes(direct.authToken))
-  assert(downloads.length >= 6); assert(downloads.every(path => path === '/downloads/native-cli-node-latest-v3.tar.gz'))
+  // Each launcher run reads the sidecar; the archive is downloaded once per install directory
+  // (direct, paired, interactive), and reruns in the direct install reuse its client.
+  const archives = downloads.filter(path => path === '/downloads/native-cli-node-latest-v3.tar.gz')
+  const sidecars = downloads.filter(path => path === '/downloads/native-cli-node-latest-v3.tar.gz.sha256')
+  assert.equal(archives.length, 3, downloads.join(' ')); assert.equal(sidecars.length, 6, downloads.join(' '))
+  assert.equal(archives.length + sidecars.length, downloads.length)
   assert.deepEqual(failures, [])
   await f.stop()
-  console.log(JSON.stringify({ results, nativeDownloads: downloads.length, domainValidation: 'owned fixture only; foxwarm.net not contacted' }, null, 2))
+  console.log(JSON.stringify({ results, nativeDownloads: archives.length, sidecarReads: sidecars.length, domainValidation: 'owned fixture only; foxwarm.net not contacted' }, null, 2))
 } catch (error) {
   console.error(f.output)
   for (const client of clients) console.error(client.output)
