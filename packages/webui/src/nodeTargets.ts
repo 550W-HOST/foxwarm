@@ -1,5 +1,14 @@
 import { t } from './i18n'
 
+// Main's tool errors for a connected Node or a Provider Node that isn't there. Tool results carry
+// them as text only, with no code.
+const NODE_UNAVAILABLE = /Node is offline|Node is (?:not available|unavailable)|Node '[^']*' is not available|Node disconnected|Node (?:exec|file) capability is unavailable/
+
+/** Whether a tool result says its Node is offline or unavailable. */
+export function reportsNodeUnavailable(result: string): boolean {
+  return NODE_UNAVAILABLE.test(result)
+}
+
 export type WebUiNodeTarget = {
   id: string
   type: string

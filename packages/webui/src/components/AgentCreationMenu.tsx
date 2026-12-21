@@ -253,7 +253,8 @@ export default function AgentCreationMenu({
       } else {
         // Only a directory other than the one the Session would start in is sent.
         const cwd = cwdDraft?.trim() || ''
-        await onCreateSession(sessionAgent, sessionId.trim() || undefined, runtime, parent?.sessionId, cwd && cwd !== (startLocation?.cwd || '') ? cwd : undefined)
+        // A Session that starts without a Node has no field, so no directory is sent for it.
+        await onCreateSession(sessionAgent, sessionId.trim() || undefined, runtime, parent?.sessionId, startNode !== null && cwd && cwd !== (startLocation?.cwd || '') ? cwd : undefined)
       }
       setMode(null)
     } catch (cause) {

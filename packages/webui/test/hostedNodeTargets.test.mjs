@@ -155,5 +155,8 @@ test("A child in its parent's Agent starts on the parent's Node, with the Agent 
   assert.deepEqual(childStartLocation({ id: 'a', defaultNode: 'gpu', defaultCwd: '/w', startingNode: 'gpu' }, 'gpu', null, false), { node: 'gpu', cwd: '/w' })
   // Hosted: a remote parent Node keeps the field available even without an Agent default.
   assert.deepEqual(childStartLocation({ id: 'a', startingNode: null }, 'box', null, false), { node: 'box', cwd: null })
-  assert.equal(childStartLocation({ id: 'a', startingNode: null }, null, null, false), null)
+  // A hosted parent without a Node (internal master) passes that on, even when the Agent has since
+  // got a default Node and directory: the child starts without a Node and gets no directory.
+  assert.deepEqual(childStartLocation({ id: 'a', defaultNode: 'sandbox/svc', defaultCwd: '/srv/project', startingNode: 'sandbox/svc' }, null, 'sandbox/svc', false), { node: null, cwd: null })
+  assert.deepEqual(childStartLocation({ id: 'a', startingNode: null }, null, null, false), { node: null, cwd: null })
 })

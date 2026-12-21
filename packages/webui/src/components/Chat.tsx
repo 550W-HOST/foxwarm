@@ -48,6 +48,7 @@ import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
 import { requestNodeDirectoryRefresh } from '../useNodeDirectory'
+import { reportsNodeUnavailable } from '../nodeTargets'
 import { SessionQuestionsContext, useSessionQuestions } from '../sessionQuestionsState'
 import { listenSessionDockRequests } from '../sessionDockRequests'
 import { QuestionCardRevealContext, QuestionDock } from './QuestionCard'
@@ -74,8 +75,6 @@ function getAsrStreamUrl() {
 }
 
 const NO_RUNNING_TOOL_CALLS: ReadonlySet<string> = new Set()
-// Tool results of a connected Node or a Provider Node that isn't there (Main's error texts).
-const NODE_UNAVAILABLE_RESULT = /Node is offline|Node is not available|Node '[^']*' is not available|Node disconnected/
 const ASR_CONTEXT_MAX_CHARS = 2400
 const ASR_CONTEXT_MAX_MESSAGES = 8
 const DEFAULT_VISIBLE_TIMELINE_MESSAGES = 100
@@ -277,7 +276,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     for (const message of activeMessages.slice(-6)) {
       const seq = Number(message.__meta?.seq) || 0
       if (message.role !== 'tool' || seq <= nodeProblemSeqRef.current) continue
-      if (!NODE_UNAVAILABLE_RESULT.test(JSON.stringify(message.parts ?? ''))) continue
+      if (!reportsNodeUnavailable(JSON.stringify(message.parts ?? ''))) continue
       nodeProblemSeqRef.current = seq
       requestNodeDirectoryRefresh()
     }
