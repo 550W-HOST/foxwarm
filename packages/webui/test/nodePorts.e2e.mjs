@@ -26,6 +26,10 @@ function resetState() {
   calls = []
   state = {
     discoverySupported: true,
+    published: [
+      { protocol: 'tcp', port: 25565, publicHost: 'ports.example.test', publicPort: 41421 },
+      { protocol: 'udp', port: 25565, publicHost: 'ports.example.test', publicPort: 41309 },
+    ],
     ports: [{ port: 5173, family: 'ipv4', processName: 'node' }, { port: 5173, family: 'ipv6' }, { port: 8000, family: 'ipv4', processName: 'python3' }],
     previews: [{ id: 'p8000aaaaa', node: 'build-box', port: 8000 }],
     grantOrigin: null,
@@ -38,22 +42,26 @@ async function buildFixtureBundle() {
     import React from 'react'
     import { createRoot } from 'react-dom/client'
     import SystemNodes from ${JSON.stringify(componentEntry)}
-    import { initializeThemeRuntime } from ${JSON.stringify(themeEntry)}
+    import { initializeThemeRuntime, setThemeSelection } from ${JSON.stringify(themeEntry)}
+    import { setLocalePreference } from './src/i18n'
+    import { parseWebUiNodeTargets } from './src/nodeTargets'
     initializeThemeRuntime()
     const params = new URLSearchParams(location.search)
+    setThemeSelection({ themeId: 'foxwarm.default', colorMode: params.get('mode') || 'light' })
     if (params.get('blockPopups')) window.open = () => null
     const node = (id, displayName, services, extra = {}) => ({ id, type: 'cli-node', displayName, online: true, services, protocolStatus: 'compatible', ...extra })
-    const nodes = [
+    const nodes = parseWebUiNodeTargets({ nodes: [
       { ...node('master', 'master', { 'vscode-fs': 1 }), type: 'master' },
       node('build-box', 'Build box', { 'vscode-fs': 1, 'port-tunnel': 1 }),
       node('mac-mini', 'Mac mini', { 'vscode-fs': 1, 'port-tunnel': 1 }),
       node('old-box', 'Old box', { 'vscode-fs': 1 }),
       node('gone-box', 'Gone box', { 'port-tunnel': 1 }, { online: false }),
-    ]
+      node('pool/game', 'Game server', { 'vscode-fs': 1 }, { type: 'container', portPublishing: true }),
+    ] })
     const support = { enabled: params.get('previews') !== 'off', master: params.get('master') !== 'off' }
-    createRoot(document.getElementById('root')).render(
+    setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(
       React.createElement('main', { className: 'min-h-screen bg-fw-canvas p-6 text-fw-text' },
-        React.createElement(SystemNodes, { nodes, previewSupport: support, sessions: [], sessionCounts: new Map(), phone: false, onNodesChanged: async () => {}, onShowSessions: () => {} })))
+        React.createElement(SystemNodes, { nodes, previewSupport: support, sessions: [], sessionCounts: new Map(), phone: innerWidth < 768, onNodesChanged: async () => {}, onShowSessions: () => {} }))))
   `
   const result = await build({
     absWorkingDir: packageRoot,
@@ -87,6 +95,12 @@ before(async () => {
     }
     if (url.pathname.startsWith('/api/')) calls.push({ method: request.method, path: url.pathname, ...(body ? { body: JSON.parse(body) } : {}) })
     if (url.pathname === '/api/nodes/onboarding/pending') return json(response, 200, { items: [], total: 0, offset: 0 })
+    const published = '/api/nodes/pool%2Fgame/published-ports'
+    if (url.pathname === published) return json(response, 200, { ports: state.published })
+    if (url.pathname === published + '/udp/25565' && request.method === 'DELETE') {
+      state.published = state.published.filter(item => item.protocol !== 'udp')
+      return json(response, 200, { removed: true })
+    }
     let match
     if ((match = url.pathname.match(/^\/api\/nodes\/([^/]+)\/ports$/))) {
       const node = decodeURIComponent(match[1])
@@ -147,6 +161,33 @@ async function openPorts(node = 'build-box') {
 
 const apiCalls = () => calls.filter(call => call.method && call.path !== '/api/nodes/onboarding/pending')
 const nextWindow = () => new Promise(resolve => browser.once('targetcreated', async target => resolve(await target.page())))
+
+test('Node details copy and unpublish a public address independently of private previews', async () => {
+  const toggle = '[data-system-node-id="pool/game"] button[aria-expanded]'
+  const udp = '[data-published-port="UDP 25565"]'
+  for (const [width, height, lang, mode] of [[1440, 900, 'en', 'light'], [390, 844, 'zh-CN', 'dark'], [390, 844, 'en', 'light'], [1440, 900, 'zh-CN', 'dark']]) {
+    await page.setViewport({ width, height, hasTouch: width < 768 })
+    await page.goto(`${origin}/?lang=${lang}&mode=${mode}&previews=off`)
+    await page.waitForSelector(toggle)
+    assert.equal(await page.$('[data-published-ports]'), null)
+    await page.click(toggle)
+    await page.waitForSelector(udp)
+    assert.match(await page.$eval(udp, row => row.textContent), /ports\.example\.test:41309/)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    if (width < 768) assert.ok(await page.$eval(`${udp} button`, button => button.offsetHeight >= 44 && button.offsetWidth >= 44))
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/published-${width}-${lang}-${mode}.png`, captureBeyondViewport: false })
+  }
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text } } }))
+  await page.click(`${udp} button`)
+  await page.waitForFunction(() => window.copied === 'ports.example.test:41309')
+  await page.click(`${udp} button:last-child`)
+  await page.waitForSelector('dialog[data-confirm-dialog][open]')
+  assert.equal(apiCalls().some(call => call.method === 'DELETE'), false)
+  await page.click('[data-confirm-dialog-confirm]')
+  await page.waitForSelector(udp, { hidden: true })
+  assert.deepEqual(apiCalls().filter(call => call.method === 'DELETE'), [{ method: 'DELETE', path: '/api/nodes/pool%2Fgame/published-ports/udp/25565' }])
+  assert.ok(await page.$('[data-published-port="TCP 25565"]'))
+})
 
 test('Ports appears only on Nodes that can serve previews', async () => {
   await load()

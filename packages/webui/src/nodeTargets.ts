@@ -17,6 +17,7 @@ export type WebUiNodeTarget = {
   availability?: 'ready' | 'offline' | 'unavailable' | 'error'
   lastSeenAt?: number
   services: Record<string, number>
+  portPublishing?: boolean
   credentialManaged?: boolean
   unavailable?: boolean
   /** Listed before the first directory load has settled: nothing is known about it yet. */
@@ -76,6 +77,7 @@ export function parseWebUiNodeTargets(payload: unknown): WebUiNodeTarget[] {
       ...(['ready', 'offline', 'unavailable', 'error'].includes(String(item.availability)) ? { availability: item.availability as WebUiNodeTarget['availability'] } : {}),
       ...(Number.isFinite(item.lastSeenAt) ? { lastSeenAt: Number(item.lastSeenAt) } : {}),
       services,
+      ...(item.portPublishing === true ? { portPublishing: true } : {}),
       ...(item.launch && typeof item.launch === 'object' && typeof (item.launch as Record<string, unknown>).method === 'string'
         ? { launch: {
             method: (item.launch as Record<string, string>).method,

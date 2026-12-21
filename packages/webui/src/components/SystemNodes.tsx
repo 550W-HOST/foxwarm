@@ -12,6 +12,7 @@ import { NodeTargetStatus } from './StatusBadge'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodeActionsModal from './NodeActionsModal'
 import NodePortsDialog from './NodePortsDialog'
+import PublishedPorts from './PublishedPorts'
 import { canPreviewNode, type NodePreviewSupport } from '../nodePreviews'
 import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
 import { nodeLaunchDefaultPath, type NodeLaunchContext } from '../nodeLaunch'
@@ -141,10 +142,11 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (
     <div className="flex flex-wrap items-center gap-1.5 py-1" data-node-details={node.id}>
-      {node.id !== node.displayName ? <span className="font-mono text-[11px] text-fw-text-muted">{node.id}</span> : null}
-      {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded bg-fw-surface-sunken px-2 py-0.5 font-mono text-[11px] text-fw-text-muted">{name} v{version}</span>)}
-      {node.lastSeenAt ? <span className="text-xs text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatEventTime(node.lastSeenAt) })}</span> : null}
-      {node.unavailable ? <span className="text-xs text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
+      {node.id !== node.displayName ? <span className="break-all font-mono text-fw-small text-fw-text-muted">{node.id}</span> : null}
+      {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded-fw-tag bg-fw-surface-sunken px-2 py-0.5 font-mono text-fw-caption text-fw-text-muted">{name} v{version}</span>)}
+      {node.lastSeenAt ? <span className="text-fw-small text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatEventTime(node.lastSeenAt) })}</span> : null}
+      {node.unavailable ? <span className="text-fw-small text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
+      {node.portPublishing ? <div className="min-w-0 basis-full"><PublishedPorts key={node.id} nodeId={node.id} narrow={narrow} /></div> : null}
     </div>
   ) : null
   // Folded rows are all known to be gone, so they leave out the status the fold row already states.
