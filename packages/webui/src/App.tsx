@@ -1,5 +1,6 @@
 import { isMember, canWork, workAgents, memberAgents, personalKey } from './memberAccess'
 import { t } from './i18n'
+import { LiveCallPanel } from './components/LiveCalls'
 import { useI18n } from './i18n/react'
 import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
@@ -2391,6 +2392,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             </ManagementRuntimeProvider>
           </TaskLinkContext.Provider>
         </SessionMessageNamesContext.Provider>
+        <LiveCallPanel focused={isMobile && showSessionList ? null : focusedChatSessionId} open={openChatTab} />
         {firstRunSecretNotice && (
           <div
             role="status"

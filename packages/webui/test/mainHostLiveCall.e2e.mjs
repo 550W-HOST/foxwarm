@@ -85,10 +85,24 @@ try {
   assert.equal(reports.filter(message => message.type === 'session.close').length, 1)
   release()
   await until(async () => (await history()).includes('After hangup.'), 'job survived hangup')
+  async function expectFrameError(error) {
+    const index = requests.length + 1
+    peer.respond = (_, i) => i === index
+      ? [{ type: 'function_call', name: 'ctl', call_id: 'frame-' + i, arguments: JSON.stringify({ command: 'live frame' }) }]
+      : finish()
+    assert.equal((await host.api('POST', route + '/message', { text: 'Capture a frame.' })).status, 202)
+    await until(() => requests.length >= index + 1, 'frame tool failure returned to the Session')
+    assert.match(JSON.stringify(requests.at(-1).input.at(-1)), error)
+  }
+  await expectFrameError(/no live call/i)
   const disconnected = connect()
   await disconnected.wait('ready')
   disconnected.send({ type: 'offer', sdp: 'another-offer' })
   await disconnected.wait('answer')
+  await expectFrameError(/not sharing a camera or screen/)
+  disconnected.send({ type: 'video', source: 'camera', generation: 1 })
+  await until(() => reports.some(event => event.content?.includes('camera')), 'camera active')
+  await expectFrameError(/Timed out capturing/)
   peer.send({ type: 'session.usage.updated', usage: { seconds: 14 } })
   peer.input(' Never submitted.', 300); peer.delegate('pending', 500)
   peer.close()

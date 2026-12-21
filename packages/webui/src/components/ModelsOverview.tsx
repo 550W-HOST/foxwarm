@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
+import { useLiveEntry } from './LiveCalls'
 import {
   extractHostDisplay,
   formatPricingCompact,
@@ -100,6 +101,7 @@ export default function ModelsOverview({
   platformModels = false,
 }: ModelsOverviewProps) {
   const { t } = useI18n()
+  const live = useLiveEntry()?.status
   const { protocolLabel, formatEffortRange, formatInputModalities, sourceLabel } = useModelFormatters()
 
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
@@ -491,6 +493,14 @@ export default function ModelsOverview({
           </button>
         </div>
       )}
+
+      {live && <section className="flex flex-wrap items-center gap-3 rounded-fw-lg border border-fw-border bg-fw-surface px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-fw-ui font-semibold text-fw-text-strong">{t('composer.live.dial')}</h3>
+          <p className="break-words text-fw-small text-fw-text-muted">{live.enabled ? `${live.model} · ${live.service}` : t('composer.live.configure')}</p>
+        </div>
+        <button type="button" className="fw-button" onClick={onOpenYaml}>{t('setup.models.openYaml')}</button>
+      </section>}
 
       {/* Providers card */}
       <div className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">

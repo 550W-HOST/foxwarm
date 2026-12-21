@@ -63,7 +63,8 @@ export async function createLiveFixture(options = {}) {
     default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl, models: ['wire'] } },
     live: { baseUrl, apiKey: 'synthetic-live-key' },
   }))
-  await appendFile(join(host.data, 'state/config.yaml'), `\nurl: ${host.origin}\naccess:\n  identities:\n    visitor: { token: synthetic-visitor, surfaces: {webui: {sessions: [main/*]}} }\n`)
+  if (options.prefix) options.publicRoot = host.origin + options.prefix + '/'
+  await appendFile(join(host.data, 'state/config.yaml'), `\nurl: ${host.origin}${options.prefix || ''}\naccess:\n  identities:\n    visitor: { token: synthetic-visitor, surfaces: {webui: {sessions: [main/*]}} }\n`)
   async function cleanup() {
     for (const socket of sockets.clients) socket.terminate()
     sockets.close(); api.close(); api.closeAllConnections()

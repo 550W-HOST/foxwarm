@@ -6,6 +6,7 @@ import FormDialog from './FormDialog'
 import { API_BASE_PATH } from '../config'
 import { formatEventTime, t, type PlainMessageKey } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { useLiveEntry } from './LiveCalls'
 import { useConfirm } from './ConfirmDialog'
 
 type Usage = { kind: 'provider' | 'channel' | 'mcp' | 'setting'; id: string }
@@ -171,15 +172,16 @@ export default function SecretsPanel({ refreshRequest = 0, headerActions }: {
   const [addNotice, setAddNotice] = useState<string | null>(null)
   const mounted = useRef(true)
   const valueRef = useRef<HTMLInputElement>(null)
+  const reloadLive = useLiveEntry()?.reload
   const refresh = useCallback(async () => {
     setLoading(true)
     try {
       const next = await request('')
-      if (mounted.current) { setData(next); setError(null) }
+      if (mounted.current) { setData(next); setError(null); reloadLive?.() }
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : t('secrets.error.load'))
     } finally { if (mounted.current) setLoading(false) }
-  }, [])
+  }, [reloadLive])
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }

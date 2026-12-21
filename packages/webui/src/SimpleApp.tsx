@@ -20,6 +20,7 @@ import { loadReminders } from './simpleReminders'
 import { useBackgroundWork, WORK_CHANGED_EVENT } from './simpleBackground'
 import type { TimerRow } from './systemTimers'
 import SimpleTopicPanel from './components/SimpleTopicPanel'
+import { LiveCallPanel } from './components/LiveCalls'
 import ChildConversationPanel from './components/ChildConversationPanel'
 import { progressCardName } from './components/ProgressCards'
 import { WebUiImageSessionContext } from './components/ImageParts'
@@ -453,6 +454,7 @@ export default function SimpleApp() {
 
   return (
     <PlainPresentationContext.Provider value={true}>
+    <LiveCallPanel focused={topicId} open={id => { closeDrawer(); openTopic(id); setTopicName(null) }} />
     <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas">
       {!isMobile && (sidebarCollapsed
         ? <SimpleSidebar variant="rail" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('rail')} />

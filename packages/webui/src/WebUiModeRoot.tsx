@@ -4,6 +4,7 @@ import { BootReadySignal } from './components/FoxLoaders'
 import { enableWebUiModeSwitch, loadWebUiMode, useWebUiMode } from './webUiMode'
 import { isMember } from './memberAccess'
 import { rememberBootRoot } from './bootRoot'
+import { LiveCallProvider } from './components/LiveCalls'
 
 const App = lazy(() => import('./App'))
 const SimpleApp = lazy(() => import('./SimpleApp'))
@@ -61,7 +62,7 @@ export default function WebUiModeRoot() {
 
   if (!resolved) return <Shell />
   return (
-    <>
+    <LiveCallProvider>
       <Suspense fallback={<Shell />}>
         {simple ? <SimpleApp /> : <App initialSetupPending={setupPending} />}
         <Mounted onMount={appReady} />
@@ -69,6 +70,6 @@ export default function WebUiModeRoot() {
       {/* Its own boundary: loading the screen must not hide the page under it. */}
       {mode.choicePending && <Suspense fallback={null}><ModeChoiceScreen /><Mounted onMount={choiceReady} /></Suspense>}
       {appMounted && (!mode.choicePending || choiceMounted) && <BootReadySignal />}
-    </>
+    </LiveCallProvider>
   )
 }

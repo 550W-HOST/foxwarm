@@ -84,6 +84,8 @@ The administrator composer uses the short “Message this session” desktop pla
 
 ## Integration
 
+- [Live calls](./live-calls.md#browser) use a separate phone action for configured administrators in native Sessions. The page-wide call excludes dictation across panes. Neither action submits an existing draft.
+
 - Consumed by the chat view, receiving session state, model configuration, and callbacks for sending messages, changing models, and streaming microphone transcription.
 - Relies on `chatShared` utilities for slash-command logic; editor height follows its content up to the editor's own 200px scroller and remains bounded by the existing composer measurement owner.
 - Model/effort changes propagate up through paired callbacks to the existing session model and child-model endpoints. Model refresh and settings navigation propagate through `onRefreshModels`/`onOpenModelSettings`; canonical navigation behavior is [D-webui-model-settings-navigation](../modules/webui.md#d-webui-model-settings-navigation).

@@ -2,6 +2,7 @@ import type en from '../en/systemUsage'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'systemUsage.purpose.live': '实时通话（费用估算）',
   'systemUsage.period': '用量时间段',
   'systemUsage.period.today': '今天',
   'systemUsage.period.week': '本周',

@@ -17,11 +17,12 @@ const hostedAppSchema = {
 }
 
 // With a platform catalog a tenant can set a context size before adding a provider.
+const { live, ...hostedModelProperties } = MODELS_CONFIG_SCHEMA.properties
 const hostedModelsSchema = {
   ...MODELS_CONFIG_SCHEMA,
   $id: 'https://foxwarm.dev/schemas/hosted-models-config.json',
   properties: {
-    ...MODELS_CONFIG_SCHEMA.properties,
+    ...hostedModelProperties,
     providers: { ...MODELS_CONFIG_SCHEMA.properties.providers, minProperties: 0 },
     models: { ...MODELS_CONFIG_SCHEMA.properties.models, minProperties: 0 },
     platformContextLimits: {

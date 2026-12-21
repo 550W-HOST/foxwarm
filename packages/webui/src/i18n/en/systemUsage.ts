@@ -1,6 +1,7 @@
 // System › Usage (SystemUsage, usageOverview.ts) and its Text redaction section
 // (SystemUsageRedaction, the failure reasons in textRedaction.ts).
 export default {
+  'systemUsage.purpose.live': 'Live calls (estimated cost)',
   'systemUsage.period': 'Usage period',
   'systemUsage.period.today': 'Today',
   'systemUsage.period.week': 'This week',

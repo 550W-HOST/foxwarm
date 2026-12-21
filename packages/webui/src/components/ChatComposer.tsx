@@ -1,11 +1,12 @@
 import { isMember } from '../memberAccess'
+import { useLiveEntry } from './LiveCalls'
 import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
 import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowUp, BellOff, ChevronUp, Hourglass, Mic, Paperclip, Plus, Square } from 'lucide-react'
+import { ArrowUp, BellOff, ChevronUp, Hourglass, Mic, Paperclip, Phone, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
@@ -200,6 +201,9 @@ const ChatComposer = memo(function ChatComposer({
   const [isRecordingAudio, setIsRecordingAudio] = useState(false)
   const [transcribingAudio, setTranscribingAudio] = useState(false)
   const [recordingLocked, setRecordingLocked] = useState(false)
+  const live = useLiveEntry()
+  const registerRecording = live?.registerRecording
+  useEffect(() => recordingLocked ? registerRecording?.() : undefined, [recordingLocked, registerRecording])
   const [transcribeError, setTranscribeError] = useState<string | null>(null)
   const [serverCommands, setAvailableCommands] = useState<SlashCommandOption[]>([])
   const { locale } = useI18n()
@@ -1164,12 +1168,19 @@ const ChatComposer = memo(function ChatComposer({
                 <button
                   type="button"
                   onClick={() => void handleRecordToggle()}
-                  disabled={transcribingAudio}
+                  disabled={transcribingAudio || live?.active}
                   className={`foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
                   title={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                   aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                 >
                   {isRecordingAudio ? <Square size={13} className="shrink-0" /> : <Mic size={13} className="shrink-0" />}
+                </button>
+              )}
+              {live?.status?.enabled && !webUiIdentityMode && !isExternalRuntime(sessionRuntime) && !live.active && (
+                <button type="button" data-live-dial disabled={unavailable || live.recording || recordingLocked}
+                  onClick={() => live.request(sessionId)} title={t('composer.live.dial')} aria-label={t('composer.live.dial')}
+                  className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
+                  <Phone size={16} />
                 </button>
               )}
             </div>

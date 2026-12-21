@@ -36,6 +36,12 @@ The optional top-level `models.yaml` key `live` contains a standalone `baseUrl` 
 
 `LiveUsage` replaces cumulative snapshots with final usage and settles once through the [journal](../threads/llm-request-journal.md) under purpose `live` and protocol `openai-live`. Usage detail holds seconds, estimated video duration from video on/off intervals, completeness and applicable per-minute rates. Only the official endpoint with complete usage has an estimated cost. Unknown rates or missing final usage are unpriced. The existing ledger groups and backfills these rows with null token counts. Backend work is accounted for separately.
 
+## Browser
+
+`packages/webui/src/useLiveCall.ts` owns one attempt's control socket, RTC peer, local devices, playback, timeout, preview and caption buffer. `packages/webui/src/components/LiveCalls.tsx` provides that hook above both standalone WebUI modes, below the authenticated entry. The composer and model settings read availability. Only the panel subscribes to changing call state. Changing panes collapses the panel; it keeps the original Session and provides a return action. A separate control stops delegated work. On phones the expanded controls, preview and captions use the shared bottom sheet.
+
+The first offer adds microphone audio, an `oai-events` data channel and, when H.264 is available, one send-only video transceiver. Camera and screen capture start only on explicit user gestures. Source replacement uses `replaceTrack`; failure keeps the previous source. A system-ended track clears both the video sender and the on-demand capture source. Microphone mute disables the local track. Hangup stops video and playout immediately, leaving only a disabled microphone until close or timeout. Page exit releases all devices. Neither a failed attempt nor a dropped connection starts a new billed call.
+
 ## Tests
 
-`LiveCallTests` exercises transcript boundaries and actual foreground tickets, `LiveUsageTests` covers settlement and file ledger backfill, and `packages/webui/test/mainHostLiveCall.e2e.mjs` drives a disposable Main with synthetic HTTP, sideband and Responses peers, including an actual image-producing tool call.
+`LiveCallTests` exercises transcript boundaries and actual foreground tickets, `LiveUsageTests` covers settlement and file ledger backfill, and `packages/webui/test/mainHostLiveCall.e2e.mjs` drives a disposable Main with synthetic HTTP, sideband and Responses peers, including an actual image-producing tool call. `mainHostLiveMedia.e2e.mjs` uses Chromium, two real WebRTC peers, simulated input devices and the same disposable Main under a deployment prefix.
