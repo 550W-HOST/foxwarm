@@ -283,6 +283,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [activeMessages, watchesNode])
   // Plain presentation: after an interruption, one action asks for what is done so far, as an ordinary message.
   const askForResults = useCallback(() => { void handleSend({ text: t('status.plain.askForResultsMessage'), attachments: [] }) }, [handleSend, t])
+  // `/session new` and other commands that attach the conversation to a Session open it.
+  const sendFromComposer = useCallback(async (input: Parameters<typeof handleSend>[0]) => {
+    const result = await handleSend(input)
+    if (result.accepted && result.openSessionId) onOpenSession?.(result.openSessionId)
+    return result
+  }, [handleSend, onOpenSession])
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
   useEffect(() => {
     if (!onLatestUserInput) return
@@ -2571,7 +2577,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onOpenModelSettings={onOpenModelSettings || (() => {})}
         sendKeyMode={sendKeyMode}
         onHeightChange={handleComposerHeightChange}
-        onSend={handleSend}
+        onSend={sendFromComposer}
         sendDeliveryChoices={!webUiIdentityMode && workbench}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}

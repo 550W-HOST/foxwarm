@@ -60,6 +60,7 @@ export default {
   'composer.commands.loadFailed': 'Failed to load commands',
   'composer.commands.title': 'Slash commands',
   'composer.commands.keys': '↑↓ select · Enter/Tab apply · Esc dismiss',
+  'composer.commands.keysRun': '↑↓ select · Tab apply · Enter run · Esc dismiss',
   'composer.commands.loading': 'Loading commands...',
   'composer.commands.noMatches': 'No matching commands.',
   'composer.commands.global': 'global',

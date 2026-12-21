@@ -112,6 +112,18 @@ public static class SessionContinuation
             );
     }
 
+    // The notice `/session fork` leaves in the Session it forked: the result of a user command,
+    // told to the model for its next turn, not input waiting for a reply.
+    private static readonly Regex ManualForkOpening = new(
+        "^<foxwarm-system kind=\"session-event\" event=\"manual-fork-created\"[\\s>]",
+        RegexOptions.ECMAScript
+    );
+
+    private static bool ManualForkNotice(JsonElement message) =>
+        SystemOnlyUserText(message) is [var text]
+        && ManualForkOpening.IsMatch(text)
+        && text.EndsWith("</foxwarm-system>", StringComparison.Ordinal);
+
     private static bool Transparent(JsonElement message) =>
         Flag(Property(Property(message, "__meta"), "temporary"), true)
         || Flag(Property(Property(message, "__meta"), "optimistic"), true)
@@ -119,8 +131,10 @@ public static class SessionContinuation
             && (
                 Flag(Property(message, "modelVisible"), false)
                 || Compact(message)
-                // Appended immediately before a provider request; the history before it decides.
+                // Appended immediately before a provider request, or recording a finished user
+                // command; the history before either decides.
                 || TaskReminder.IsRow(message)
+                || ManualForkNotice(message)
             );
 
     private static bool BareWait(JsonElement args)

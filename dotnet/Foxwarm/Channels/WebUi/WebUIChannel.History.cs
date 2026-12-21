@@ -205,9 +205,11 @@ internal sealed partial class WebUIChannel
                     hosted.RuntimeSnapshot()
                 );
                 result["session"]!["currentNode"] = hosted.PresentedNode(snapshot.AuthorityEnvelope);
-                result["session"]!["childPolicyChain"] = hosted
-                    .BuildDto()["childPolicyChain"]
-                    ?.DeepClone();
+                var dto = hosted.BuildDto();
+                result["session"]!["childPolicyChain"] = dto["childPolicyChain"]?.DeepClone();
+                // Chat replaces its Session record with this one, so the running-command count
+                // the realtime state carries must be here too, or it vanishes until the next change.
+                result["session"]!["runningExecs"] = dto["runningExecs"]?.DeepClone();
                 if (WebUiAccess.Request(request) is { } scoped)
                 {
                     scoped.Require(hosted.Id);

@@ -45,7 +45,8 @@ A rich chat composer component for the web UI that handles ordered ordinary text
 | `renderOptionRow` | ModelPicker.tsx | Renders a model or automatic-policy row in either column |
 | `ChatComposer(props)` | ~235–end | Main composer component with all input/send/attachment/audio logic |
 | `handleSend(e)` | ~310 | Form submit handler; sends text + attachments, clears state |
-| `handleCommandKeyDown(e)` | ChatComposer | Keyboard bridge for send-on-enter/mod+enter and plain-draft slash navigation |
+| `handleCommandKeyDown(e)` | ChatComposer | Keyboard bridge for send-on-enter/mod+enter and plain-draft slash navigation; Enter runs a whole command ([D-composer-slash-enter](#d-composer-slash-enter)) |
+| `isSlashCommandComplete(value, commands)` | chatShared.tsx | Whether slash text is a whole runnable command per the autocomplete tree |
 | `handleSlashSelect(option)` | ~395 | Applies selected slash command suggestion into input |
 | `insertAttachments(files, point?)` | InlineComposerEditor.tsx | Inserts stable-ref attachment chips at the retained caret or explicit drop point |
 | Chat drop listener | ChatComposer.tsx | One listener on the Chat root takes every file drop on the Chat (composer at the drop point, elsewhere at the caret), once per drop, and shows the drag overlay |
@@ -163,6 +164,10 @@ An explicit `childModelDefault` or `childEffortDefault` shows the child summary 
 
 [2026-08-12, updated 2026-09-27] The model selector is a fixed popup: 360px for current-only and 720px for independent current/child columns before viewport clamping. Compute fixed geometry before the portal becomes visible and use prevent-scroll filter focus rather than briefly mounting in body flow. On narrow viewports the child column stacks below current. Current and child summaries share one trigger button and hover/focus/hit region, while popup columns keep independent selection controls. True narrow/mobile filter controls retain 16px anti-zoom behavior. In the console component treatment, the focused model filter uses only the manifest-derived accent border/ring/glow rather than stacking the default blue focus treatment.
 
+### D-composer-slash-enter
+
+[2026-12-21, walkthrough fix] While the slash menu shows suggestions, Enter runs the text when it already is a whole command (`isSlashCommandComplete` over the `/api/commands` autocomplete tree): a known head, every word an exact command word, option or argument, an executable node (one with `usage`) reached, no required placeholder (`<term>`, not `[term]`) and no option value still missing. Otherwise, or once the user has moved the highlight with the arrow keys for the current text, Enter applies the highlighted suggestion; Tab always applies. Running uses the ordinary submit path and ignores the send-key mode, because a slash command is one line. The menu header's key hint follows (`↑↓ select · Tab apply · Enter run · Esc dismiss` when Enter runs). Ctrl/Cmd+Enter keeps sending as before. Example: `/session` + Enter completes to `/session `; `/session list` + Enter runs; `/session rename` + Enter still completes.
+
 ### D-composer-slash-overlay
 
 [2026-08-12] Slash-command suggestions are a viewport-bounded overlay anchored immediately above the composer form. They never participate in composer layout measurement, so opening, closing, or changing suggestion height cannot displace the timeline, change the reserved composer spacer, or detach bottom-follow.
@@ -191,6 +196,8 @@ An explicit `childModelDefault` or `childEffortDefault` shows the child summary 
 ### D-composer-running-action
 
 [2026-10-16] The send-button position owns Stop while a permitted Session is actively running and the draft has no non-whitespace text or attachments. Text, pasted text, attachments, or visible pending composition present Send instead. Stop reflushes and rechecks the live editor before invoking the existing stop command, so newly composed content is not accidentally discarded. Ordinary send shortcuts do not turn an empty draft into Stop. Missing-Session, recording, loading, and identity guards remain effective. Composition presence is presentation-only; interim IME text is not persisted.
+
+[2026-12-21, user decision] (user, 2026-12-21) While the Session runs and the draft holds content, Send keeps the send position and a small ghost Stop button (`data-composer-side-stop`, the same "Stop session" name) sits left of it, so Send no longer replaces Stop entirely. It invokes the same stop command and leaves the draft untouched. Stop's meaning is unchanged: it ends the current reply and the waits of foreground tools, not background commands ([Stop, Run queued, and Continue](../behaviors/execution-and-waiting.md#stop-run-queued-and-continue)). With an empty draft Stop stays in the send position as above.
 
 ### D-composer-send-delivery
 

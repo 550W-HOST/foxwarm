@@ -62,6 +62,7 @@ const zh: Translation<typeof en> = {
   'composer.commands.loadFailed': '无法加载命令',
   'composer.commands.title': '斜杠命令',
   'composer.commands.keys': '↑↓ 选择 · Enter/Tab 应用 · Esc 关闭',
+  'composer.commands.keysRun': '↑↓ 选择 · Tab 应用 · Enter 执行 · Esc 关闭',
   'composer.commands.loading': '正在加载命令…',
   'composer.commands.noMatches': '没有匹配的命令。',
   'composer.commands.global': '全局',

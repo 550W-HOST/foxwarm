@@ -20,6 +20,7 @@ import { isKnownCommand } from '../commandIngress'
 import { beginSubmission, finishSubmission, getSessionSendState, newClientMessageId, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
 import {
   applySlashCommandSuggestion,
+  isSlashCommandComplete,
   getSlashCommandCompletion,
   type SlashCommandOption,
   type SlashCommandSuggestion,
@@ -445,6 +446,15 @@ const ChatComposer = memo(function ChatComposer({
   )
   const slashCommandSuggestions = slashCompletion?.suggestions || []
   const slashCommandHints = slashCompletion?.hints || []
+  // A whole command runs on Enter; Tab, or Enter after choosing a suggestion with the arrow keys,
+  // applies the suggestion.
+  const slashCommandComplete = useMemo(
+    () => slashCompletion !== null && plainInput !== null && isSlashCommandComplete(plainInput, availableCommands),
+    [availableCommands, plainInput, slashCompletion],
+  )
+  const [arrowPickedQuery, setArrowPickedQuery] = useState<string | null>(null)
+  const suggestionPicked = arrowPickedQuery !== null && arrowPickedQuery === plainInput
+  const enterRunsCommand = slashCommandComplete && !suggestionPicked
 
   const showSlashCommandMenu = slashCompletion !== null && dismissedSlashQuery !== plainInput && (
     commandsLoading ||
@@ -493,6 +503,8 @@ const ChatComposer = memo(function ChatComposer({
   const mobileUi = useMobileChatViewport()
   const [pendingCompositionText, setPendingCompositionText] = useState(false)
   const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0
+  // With a draft the send position holds Send; Stop stays reachable as a small button beside it.
+  const showSideStop = !showStop && !!onStop && (sessionRunning || stopPending)
 
   // Reattaching the same name, type and size leaves the draft unchanged, so the file store's
   // own change count keeps availability current.
@@ -618,6 +630,7 @@ const ChatComposer = memo(function ChatComposer({
         e.preventDefault()
         if (slashCommandSuggestions.length > 0) {
           setHighlightedCommandIndex((current) => (current + 1) % slashCommandSuggestions.length)
+          setArrowPickedQuery(plainInput)
         }
         return true
       }
@@ -626,7 +639,14 @@ const ChatComposer = memo(function ChatComposer({
         e.preventDefault()
         if (slashCommandSuggestions.length > 0) {
           setHighlightedCommandIndex((current) => (current - 1 + slashCommandSuggestions.length) % slashCommandSuggestions.length)
+          setArrowPickedQuery(plainInput)
         }
+        return true
+      }
+
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && enterRunsCommand) {
+        e.preventDefault()
+        void handleSubmit()
         return true
       }
 
@@ -662,7 +682,7 @@ const ChatComposer = memo(function ChatComposer({
       return true
     }
     return false
-  }, [applySlashCommand, handleSubmit, highlightedCommandIndex, input, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
+  }, [applySlashCommand, enterRunsCommand, handleSubmit, highlightedCommandIndex, input, plainInput, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
@@ -1019,7 +1039,7 @@ const ChatComposer = memo(function ChatComposer({
             <div className="absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex max-h-[min(20rem,calc(100vh-1rem))] flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-canvas" data-slash-command-overlay="true">
             <div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2 text-xs font-medium text-fw-text-muted dark:border-fw-border dark:text-fw-text-muted">
               <span>{t('composer.commands.title')}</span>
-              <span className="text-[11px]">{t('composer.commands.keys')}</span>
+              <span className="text-fw-caption" data-slash-command-keys={enterRunsCommand ? 'run' : 'apply'}>{t(enterRunsCommand ? 'composer.commands.keysRun' : 'composer.commands.keys')}</span>
             </div>
             <div ref={slashMenuRef} className="min-h-0 flex-1 overflow-y-auto">
               {commandsLoading && (
@@ -1209,6 +1229,17 @@ const ChatComposer = memo(function ChatComposer({
               onChangeNode={onChangeNode}
             />}
           </div>
+          {showSideStop && <button
+            type="button"
+            data-composer-side-stop
+            onClick={() => { if (!recordingLockRef.current && !sessionMissing) onStop?.() }}
+            disabled={sessionMissing || recordingLocked || stopPending}
+            className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            aria-label={t('composer.stop')}
+            title={t('composer.stop')}
+          >
+            <Square size={12} fill="currentColor" />
+          </button>}
           {sendDeliveryChoices && !showStop && <button
             type="button"
             disabled={unavailable || recordingLocked || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}

@@ -1364,13 +1364,15 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       })])
     }
 
+    let openSessionId: string | undefined
     try {
-      await postReferencedMessage(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/message`, {
+      const posted = await postReferencedMessage(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/message`, {
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
           ...(held ? { delivery } : {}),
-      })
+      }) as { openSessionId?: unknown } | null
+      if (isSlashCommand && typeof posted?.openSessionId === 'string') openSessionId = posted.openSessionId
       if (!appendOptimistic && !isSlashCommand) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
         queueRefreshNeededRef.current = true
@@ -1407,7 +1409,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
 
     setLoading(false)
-    return { accepted: true }
+    return { accepted: true, ...(openSessionId ? { openSessionId } : {}) }
   }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
 

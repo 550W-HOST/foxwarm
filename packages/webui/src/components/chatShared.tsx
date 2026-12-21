@@ -835,6 +835,49 @@ export const getSlashCommandCompletion = (value: string, commands: SlashCommandO
   }
 }
 
+const isRestPlaceholder = (node: SlashCommandAutocompleteNode) => /\.\.\.[>\]]*$/.test(node.value)
+
+/**
+ * Whether the text already is a whole command the server can run: a known head, every typed word
+ * a command word, option or argument, an executable command reached, no required argument and
+ * no option value still missing. Enter then runs it instead of applying the highlighted
+ * suggestion. Words are matched exactly; anything unsure counts as not complete.
+ */
+export const isSlashCommandComplete = (value: string, commands: SlashCommandOption[]): boolean => {
+  if (!isSlashCommandValue(value)) return false
+  const tokens = value.trim().split(/\s+/).filter(Boolean)
+  const command = commands.find(item => item.name === tokens[0])
+  if (!command) return false
+  let executable = !!command.usage
+  let level = command.autocomplete?.children || []
+  let awaitingOptionValue = false
+  for (const token of tokens.slice(1)) {
+    if (awaitingOptionValue) { awaitingOptionValue = false; continue }
+    const literal = level.find(node => (node.kind ?? 'literal') === 'literal' && node.value === token)
+    if (literal?.value.startsWith('--')) {
+      awaitingOptionValue = (literal.children?.length ?? 0) > 0
+      continue
+    }
+    if (literal) {
+      executable ||= !!literal.usage
+      level = literal.children || []
+      continue
+    }
+    if (token.startsWith('--')) {
+      // `--name=value` gives an option and its value in one word.
+      const name = token.split('=')[0]
+      if (token.includes('=') && level.some(node => (node.kind ?? 'literal') === 'literal' && node.value === name)) continue
+      return false
+    }
+    const placeholder = level.find(node => node.kind === 'placeholder')
+    if (!placeholder) return false
+    if (isRestPlaceholder(placeholder)) return executable
+    level = placeholder.children || []
+  }
+  return executable && !awaitingOptionValue
+    && !level.some(node => node.kind === 'placeholder' && !node.value.startsWith('['))
+}
+
 export const applySlashCommandSuggestion = (completion: SlashCommandCompletion, suggestion: SlashCommandSuggestion): string => {
   const nextTokens = completion.trailingSpace
     ? [...completion.tokens, suggestion.insertValue]

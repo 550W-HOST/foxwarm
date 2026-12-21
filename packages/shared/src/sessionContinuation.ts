@@ -109,11 +109,26 @@ export function isTaskReminderMessage(message: ContinuationMessage): boolean {
   return /^<foxwarm-system kind="task-reminder"[ >]/.test(part.system) && part.system.endsWith('</foxwarm-system>');
 }
 
+/**
+ * The notice `/session fork` leaves in the Session it forked: the result of a user command, told
+ * to the model for its next turn, not input waiting for a reply.
+ */
+function isManualForkNotice(message: ContinuationMessage): boolean {
+  if (message.role !== 'user' || message.parts.length !== 1) return false;
+  const part = message.parts[0];
+  if (Object.keys(part).length !== 1 || typeof part.system !== 'string') return false;
+  const text = part.system.trim();
+  return /^<foxwarm-system kind="session-event" event="manual-fork-created"[\s>]/.test(text)
+    && text.endsWith('</foxwarm-system>');
+}
+
 function isTransparentMessage(message: ContinuationMessage): boolean {
   if (isTransientClientMessage(message)) return true;
   if (isLlmRetryNotice(message)) return false;
-  // A Task reminder is appended immediately before a provider request; the history before it decides.
-  return message.modelVisible === false || isCompactCompletedMessage(message) || isTaskReminderMessage(message);
+  // A Task reminder is appended immediately before a provider request, and a fork notice records a
+  // finished user command; the history before either decides.
+  return message.modelVisible === false || isCompactCompletedMessage(message) || isTaskReminderMessage(message)
+    || isManualForkNotice(message);
 }
 
 function hasSuccessfulResponse(response: ContinuationFunctionResponse): boolean {

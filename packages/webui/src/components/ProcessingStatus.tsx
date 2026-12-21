@@ -192,7 +192,7 @@ export const QueuedMessageStatus = memo(function QueuedMessageStatus({ count, al
     <div data-processing-queue-footer data-alignment={alignment} className={`mt-1.5 flex w-full min-w-0 ${alignment === 'right' ? 'justify-end' : 'justify-start'}`}>
       <div data-processing-queue-status role="status" className={`flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs leading-5 text-fw-text-muted ${isMobile ? 'max-w-full' : 'max-w-[80%]'} ${alignment === 'right' ? 'justify-end text-right' : 'justify-start text-left'}`}>
         <span>{t(plain ? 'status.plain.queued' : 'status.queued', { count })}</span>
-        {onRunQueued && <button type="button" disabled={disabled} onClick={onRunQueued} className={`${controlButtonClass} text-xs leading-5`}>{t(plain ? 'status.plain.runQueued' : 'status.runQueued')}</button>}
+        {onRunQueued && <button type="button" data-run-queued disabled={disabled} onClick={onRunQueued} title={t(plain ? 'status.plain.runQueuedHint' : 'status.runQueuedHint')} className={`${controlButtonClass} text-xs leading-5`}>{t(plain ? 'status.plain.runQueued' : 'status.runQueued')}</button>}
       </div>
     </div>
   )

@@ -128,4 +128,43 @@ public sealed class SessionContinuationOpeningTests
             ])
         );
     }
+
+    // `/session fork` leaves a notice in the Session it forked; the command finished.
+    private static JsonObject ForkNotice(string? message = null) =>
+        System(SessionBoundary.ManualForkNotice("main", "main/branch", message, TimeZoneInfo.Utc));
+
+    [Fact]
+    public void A_fork_notice_after_a_finished_answer_leaves_the_Session_complete()
+    {
+        Assert.False(SessionContinuation.IsIncomplete([UserText("go"), Reply(), ForkNotice()]));
+        Assert.False(
+            SessionContinuation.IsIncomplete([
+                UserText("go"),
+                Reply(),
+                ForkNotice("Try B."),
+                ForkNotice(),
+            ])
+        );
+        // Canonical append stamps seq into the opening tag.
+        var stamped = (string)ForkNotice()["parts"]![0]!["system"]!;
+        stamped = stamped.Replace(
+            " initialMessage=\"(none)\">",
+            " initialMessage=\"(none)\" seq=\"9\">"
+        );
+        Assert.False(SessionContinuation.IsIncomplete([UserText("go"), Reply(), System(stamped)]));
+    }
+
+    [Fact]
+    public void A_fork_notice_does_not_hide_an_interrupted_turn_or_later_input()
+    {
+        Assert.True(SessionContinuation.IsIncomplete([UserText("go"), ForkNotice()]));
+        Assert.True(
+            SessionContinuation.IsIncomplete([
+                UserText("go"),
+                Reply(),
+                ForkNotice(),
+                UserText("next"),
+            ])
+        );
+    }
 }

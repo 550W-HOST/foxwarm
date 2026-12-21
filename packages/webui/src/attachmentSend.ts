@@ -49,7 +49,7 @@ export async function postReferencedMessage(
   url: string,
   body: unknown,
   fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+): Promise<unknown> {
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -59,6 +59,7 @@ export async function postReferencedMessage(
     const data = await response.json().catch(() => null)
     throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined, typeof data?.error === 'string' && data.error ? data.error : undefined)
   }
+  return response.json().catch(() => null)
 }
 
 /** An attachment the server did not take; `detail` is the server's own error text, when it sent one. */

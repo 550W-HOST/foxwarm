@@ -126,7 +126,7 @@ Persisted prompt-cache keys follow the model-facing prefix, not session identity
 
 ### D-lifecycle-manual-fork-event
 
-A manual fork remains visible to the parent even with no child instruction. The parent notice is a durable session event; idle parents are not automatically triggered by the append, while busy parents queue it behind current work.
+A manual fork remains visible to the parent even with no child instruction. The parent notice is a durable session event; idle parents are not automatically triggered by the append, while busy parents queue it behind current work. [2026-12-21] The notice is not input awaiting a reply: [continuation](../units/shared-session-continuation.md) treats it as transparent, so forking an idle, finished parent does not offer Continue.
 
 ### D-lifecycle-creation-origin
 

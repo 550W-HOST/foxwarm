@@ -139,7 +139,9 @@ internal sealed partial class MessageRouter
         command.Attach(created);
         var createdDto = created.BuildDto();
         await command.Reply(
-            $"✅ Created session `{created.Id}` under agent `{created.Agent}` and attached current channel.\nModel: `{createdDto["modelKey"]}`\nEffort: {created.Metadata().Effort ?? "unset/default"}"
+            $"✅ Created session `{created.Id}` under agent `{created.Agent}`"
+                + (command.Opens ? " and opened it." : " and attached current channel.")
+                + $"\nModel: `{createdDto["modelKey"]}`\nEffort: {created.Metadata().Effort ?? "unset/default"}"
         );
     }
 
@@ -147,7 +149,11 @@ internal sealed partial class MessageRouter
     {
         var fresh = await runtime.Manager.CreateAsync();
         command.Attach(fresh);
-        await command.Reply($"✅ Created and attached to new session `{fresh.Id}`");
+        await command.Reply(
+            command.Opens
+                ? $"✅ Created session `{fresh.Id}` and opened it."
+                : $"✅ Created and attached to new session `{fresh.Id}`"
+        );
     }
 
     private async Task SessionMoveAsync(UserCommand command)
@@ -392,7 +398,11 @@ internal sealed partial class MessageRouter
             await command.Reply(
                 $"✅ Forked session `{owner.Id}` → `{child.Id}`"
                     + (message is null ? "" : "\nInitial message sent.")
-                    + (command.Flag("attach") ? "\nThis conversation is now attached to the fork." : "")
+                    + (
+                        !command.Flag("attach") ? ""
+                        : command.Opens ? "\nOpened the fork."
+                        : "\nThis conversation is now attached to the fork."
+                    )
             );
         }
         catch (UserCommandException)

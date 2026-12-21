@@ -28,6 +28,7 @@ import { saveWebUiMode } from './webUiMode'
 import { confirmDiscardModels } from './management/modelsDraft'
 import { chooseTopic, createTopic, fetchTopics, reusableTopic, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
+import { hasComposerDraft } from './composerDraft'
 import { useTopicActivity, type TopicNotice } from './topicActivity'
 import { PlainPresentationContext } from './plainPresentation'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
@@ -222,15 +223,17 @@ export default function SimpleApp() {
     setStartError(null)
     try {
       // A topic nobody has written in yet is reused, so the pen doesn't pile up empty "New
-      // conversation" entries; the composer takes focus either way.
-      const empty = reusableTopic((await fetchTopics(20, undefined, { empty: 'only' }).catch(() => [])).filter(row => !isMember() || row.agent === workAgents()[0]))
+      // conversation" entries; the composer takes focus either way. A draft belongs to its own
+      // Session, so another empty one holding a draft (typed in full mode, say) is not reused.
+      const empty = reusableTopic((await fetchTopics(20, undefined, { empty: 'only' }).catch(() => []))
+        .filter(row => (!isMember() || row.agent === workAgents()[0]) && (row.id === topicId || !hasComposerDraft(row.id))))
       openTopic(empty ?? await createTopic())
       setTopicName(null)
       window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
     }
     catch { setStartError(t('simple.newTopicFailed')) }
     finally { setCreating(false) }
-  }, [openTopic, t])
+  }, [openTopic, t, topicId])
 
   // A topic that couldn't start while conversations were paused starts once they resume, but only
   // after the first topic request found none and its own start isn't in flight: a quick Resume

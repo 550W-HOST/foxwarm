@@ -164,6 +164,15 @@ export function persistComposerDraft(sessionId: string, draft: ComposerDraft): v
   localStorage.removeItem(legacyKey)
 }
 
+/** Whether this browser keeps an unsent draft for the Session. */
+export function hasComposerDraft(sessionId: string): boolean {
+  try {
+    return serializeComposerDraft(loadComposerDraft(sessionId)).length > 0
+  } catch {
+    return false
+  }
+}
+
 export function clearComposerDraft(sessionId: string): void {
   localStorage.removeItem(`${STRUCTURED_DRAFT_PREFIX}${sessionId}`)
   localStorage.removeItem(`${LEGACY_DRAFT_PREFIX}${sessionId}`)

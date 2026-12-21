@@ -83,3 +83,19 @@ test('input or an event after the opening rows is still waiting for a reply', ()
   // Other boundary events are not an opening.
   assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ system: '<foxwarm-system kind="session-boundary" event="compact-started" />' }] }]), true);
 });
+
+// `/session fork` leaves a notice in the Session it forked; the command finished, nothing waits.
+const forkNotice: ContinuationMessage = { role: 'user', parts: [{ system: '<foxwarm-system kind="session-event" event="manual-fork-created" currentSessionId="main" childSessionId="main/branch" time="2026-12-21 06:41:00 +0800" initialMessage="(none)" seq="9">\nUser manually created fork child session `main/branch` from the current session `main`.\nInitial message: (none)\n</foxwarm-system>' }], __meta: { seq: 9 } };
+
+test('a fork notice after a finished answer leaves the Session complete', () => {
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, reply, forkNotice]), false);
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, reply, forkNotice, forkNotice]), false);
+  assert.equal(isSessionTurnIncomplete([forkNotice]), false);
+});
+
+test('a fork notice does not hide an interrupted turn or later input', () => {
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, forkNotice]), true);
+  assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, reply, forkNotice, { role: 'user', parts: [{ text: 'next' }] }]), true);
+  // Authored text that only mentions the notice is ordinary input.
+  assert.equal(isSessionTurnIncomplete([reply, { role: 'user', parts: [{ system: forkNotice.parts[0].system, text: 'and this' }] }]), true);
+});
