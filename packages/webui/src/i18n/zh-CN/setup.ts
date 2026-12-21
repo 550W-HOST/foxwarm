@@ -246,6 +246,7 @@ const setup: Translation<typeof en> = {
   'setup.models.add.tabAll': '全部',
   'setup.models.add.filterPlaceholder': '筛选或输入模型 ID',
   'setup.models.add.saveTypedModel': '点“保存并继续”会添加“{id}”并设为默认模型。',
+  'setup.models.add.includeTypedModel': '点“保存并继续”会同时添加“{id}”和已选模型。',
   'setup.models.add.addCustomModel': '添加“{id}”',
   'setup.models.add.noMatch': '没有匹配“{id}”的模型。按 Enter 或点“添加”，按输入的 ID 添加。',
   'setup.models.add.ctxFact': '{value} 上下文',

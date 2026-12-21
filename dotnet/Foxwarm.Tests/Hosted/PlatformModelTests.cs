@@ -141,6 +141,29 @@ public sealed class PlatformModelTests
     }
 
     [Fact]
+    public async Task A_retired_platform_default_falls_back_on_load_and_requires_a_new_choice_in_setup()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        await File.WriteAllTextAsync(key, "fixture");
+        var deployment = DeploymentConfiguration.Parse(Definition(key));
+        var paths = HostPaths.ForDataRoot(temp.Path);
+        var documents = new FileConfigDocuments(paths);
+        const string yaml = "default: shared/retired\nproviders: {}\n";
+        await documents.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(yaml), default);
+        var config = new ModelConfiguration(paths, new ConfigurationSources(
+            documents, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)
+        ) { Platform = deployment.Platform });
+
+        Assert.Equal("shared/chat", config.Capture().DefaultKey);
+        var preview = config.PreviewEffective(yaml);
+        Assert.Equal("shared/chat", (string?)preview["defaultKey"]);
+        Assert.Equal("shared/retired", (string?)preview["ignoredDefaultModel"]);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => config.SaveAsync(new() { ["yaml"] = yaml }));
+        Assert.Contains("shared/retired", error.Message);
+    }
+
+    [Fact]
     public async Task PlatformContextIsTenantLocalAndReachesAliasesRoutesAndCompaction()
     {
         using var temp = new TempDirectory();

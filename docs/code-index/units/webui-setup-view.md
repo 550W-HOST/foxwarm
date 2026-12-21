@@ -152,7 +152,7 @@ After the first save, App opens the Session named by the receipt's `firstSession
 
 ### D-setup-add-model-selection
 
-**(user, 2026-12-21)** On first run with neither a selection nor matching rows, **Save and continue** uses the typed ID as default. Show it in the hint, count and preview. Filtering or adding to an existing selection still requires a choice.
+**(user, 2026-12-21)** On first run, **Save and continue** includes a typed ID matching no rows alongside checked models, using it as default only when nothing is checked. The hint, count and preview reflect this. Matching text filters the list.
 
 [2026-12-17, usability fixes] The rows, the ticks and what is saved always come from one candidate set, so the add flow never adds a model the user can't see or didn't choose. A connection change (key, URL, API type) drops the listing and prunes the ticks to what is still offered without it (built-in models, typed IDs), not emptying them; a refresh of the same connection keeps the last successful listing until a new one succeeds, and a listing that arrives keeps IDs typed meanwhile. Add models ticks nothing itself. Listing checks the endpoint and key, not each model: Overview's **Test connection** keeps the listed IDs, bound to the connection it checked and to its request (a changed connection reads Not checked, a superseded response is dropped), and compares them with the provider's current models, warning (`notListed`; some lists are incomplete) about those it leaves out, except models with their own connection.
 

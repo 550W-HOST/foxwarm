@@ -705,7 +705,7 @@ test('Overview shows the effective default and lets the user clear Advisor after
   }
 })
 
-test('First run masks pasted key, preserves draft across YAML round trip and ignores Ctrl+S in wizard', async () => {
+test('First run preserves a pasted key across YAML, ignores Ctrl+S and saves a typed ID alongside recommendations', async () => {
   const fixture = await createHostFixture('setup-models-first-run-flow')
   try {
     await fixture.start()
@@ -763,13 +763,24 @@ test('First run masks pasted key, preserves draft across YAML round trip and ign
     )
 
     await page.click('[data-paste-continue]')
-    await page.waitForSelector('[data-add-confirm]')
+    await page.waitForSelector('[data-add-confirm]:enabled')
+    const readPreview = () => page.$eval('[data-add-yaml-preview]', node => node.innerText).then(text => YAML.parse(text))
+    const before = await readPreview()
+    const ids = doc => Object.values(doc.providers)[0].models.map(model => model.id || model)
+    assert.ok(ids(before).length > 0)
+    await page.type('[data-add-model-filter]', 'private-chat-2026')
+    const preview = await readPreview()
+    assert.deepEqual(ids(preview), [...ids(before), 'private-chat-2026'])
+    assert.equal(preview.default, before.default)
     await page.click('[data-add-confirm]')
 
     // First-run save transitions to mode choice.
     await page.waitForSelector('[data-mode-choice]', { timeout: 15000 })
     const savedYaml = await readFile(fixture.modelPath, 'utf8')
     assert(savedYaml.includes(`service: ${prefixService.id}`), 'first-run wrote minimal service shorthand')
+    const saved = YAML.parse(savedYaml)
+    assert.deepEqual(ids(saved), ids(preview))
+    assert.equal(saved.default, before.default)
     assert(savedYaml.includes('${secret:'), 'first-run stored pasted key as secret')
     assert(!savedYaml.includes(fakeKey), 'first-run did not write raw key into models.yaml')
   } catch (error) {

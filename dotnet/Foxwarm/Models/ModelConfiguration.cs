@@ -307,12 +307,14 @@ internal sealed partial class ModelConfiguration
         return next;
     }
 
-    private HostModels Validate(string raw, bool install = false)
+    private HostModels Validate(string raw, bool install = false, bool requireKnownDefault = false)
     {
         var document = ConfigurationYaml.Parse(raw, "models config", out var source);
         Platform?.RemoveCollisions(document, install);
         var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
-        if (install && next.IgnoredDefaultModel is { } missing)
+        // Only a Setup save edits the user's selection. Imports and key migrations may carry
+        // an existing file whose default has since retired.
+        if (requireKnownDefault && next.IgnoredDefaultModel is { } missing)
         {
             var mark = DefaultField(source)!.Start;
             throw new InvalidDataException(

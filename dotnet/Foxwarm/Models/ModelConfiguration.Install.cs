@@ -16,7 +16,8 @@ internal sealed partial class ModelConfiguration
                     Encoding.UTF8.GetBytes(
                         input.ContainsKey("yaml") ? JsString(input["yaml"]) : BuildForm(input)
                     )
-                )
+                ),
+            requireKnownDefault: true
         );
 
     internal Task<JsonObject> SaveAppAsync(string raw) =>
@@ -29,7 +30,8 @@ internal sealed partial class ModelConfiguration
         ToolAuthorizationAuthority? authorization = null,
         Func<CancellationToken, Task>? authorize = null,
         CancellationToken token = default,
-        bool webhooksLocked = false
+        bool webhooksLocked = false,
+        bool requireKnownDefault = false
     )
     {
         await mutation.WaitAsync(token);
@@ -63,7 +65,7 @@ internal sealed partial class ModelConfiguration
                 using (gate.Enter())
                 {
                     resolvedWhileLocked = false;
-                    next = Validate(raw, install: true);
+                    next = Validate(raw, install: true, requireKnownDefault: requireKnownDefault);
                     whileLocked = resolvedWhileLocked;
                 }
                 // First-run Setup ends with this save, so it must not install an unfinished key.

@@ -29,7 +29,7 @@ Concrete `textRedaction` inherits detector fields from models defaults, provider
 
 ### Session defaults
 
-**(user, 2026-12-21)** `InstallAsync` rejects an unknown `default` on raw and structured saves, naming its value and line. Any catalog key or alias works. Loading still falls back to the first entry so platform retirements leave other models usable. Overview warns via `ignoredDefaultModel` and shows the preview's `defaultKey`.
+**(user, 2026-12-21)** Only Setup saves (`SaveAsync`, raw YAML or structured) reject an unknown `default`, naming its value and line. Any catalog key or alias works. Other installations, including import and secret migration, accept existing files with retired defaults. Loading falls back to the first entry. Overview warns via `ignoredDefaultModel` and shows the preview's `defaultKey`.
 
 File and tenant YAML also support `advisor`, `defaultChildModel` (any configured key), and `defaultEffort` / `defaultChildEffort` ([levels](../threads/model-routing.md#d-model-routing-effort) including `none`). Missing child targets count as omitted; `ignoredDefaultChildModel` allows unrelated saves.
 

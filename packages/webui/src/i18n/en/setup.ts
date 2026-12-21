@@ -259,6 +259,7 @@ export default {
   'setup.models.add.tabAll': 'All',
   'setup.models.add.filterPlaceholder': 'Filter or enter a model ID',
   'setup.models.add.saveTypedModel': 'Save and continue will add “{id}” as the default model.',
+  'setup.models.add.includeTypedModel': 'Save and continue will add “{id}” along with the selected models.',
   'setup.models.add.addCustomModel': 'Add “{id}”',
   'setup.models.add.noMatch': 'No model matches “{id}”. Press Enter or choose Add to use this ID as typed.',
   'setup.models.add.ctxFact': '{value} context',

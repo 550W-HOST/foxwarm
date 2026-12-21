@@ -540,12 +540,11 @@ export default function AddProviderDialog({
     setModelFilter('')
   }
 
-  // First run can use a typed ID directly. Never turn a search for an existing row or a
-  // leftover filter beside checked models into an extra model on save.
+  // First run includes an unlisted ID alongside any checked recommendations. A search
+  // matching existing rows only filters them.
   const trimmedFilter = modelFilter.trim()
-  const typedDefault = mode === 'inline' && !selectedModelIds.length && !visibleCandidates.length
-    ? trimmedFilter : ''
-  const idsToSave = useMemo(() => typedDefault ? [typedDefault] : selectedModelIds, [selectedModelIds, typedDefault])
+  const typedId = mode === 'inline' && !visibleCandidates.length ? trimmedFilter : ''
+  const idsToSave = useMemo(() => typedId ? [...selectedModelIds, typedId] : selectedModelIds, [selectedModelIds, typedId])
 
   // D-setup-models-declared-limits: preserve provider-declared limits/imageInput whenever
   // they differ from the matched known row (including family-only or unknown models).
@@ -1160,8 +1159,8 @@ export default function AddProviderDialog({
             <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
               {visibleCandidates.length === 0 ? (
                 <div data-add-model-no-match className="break-words px-3.5 py-4 text-center text-fw-small text-fw-text-muted">
-                  {typedDefault
-                    ? t('setup.models.add.saveTypedModel', { id: typedDefault })
+                  {typedId
+                    ? t(selectedModelIds.length ? 'setup.models.add.includeTypedModel' : 'setup.models.add.saveTypedModel', { id: typedId })
                     : trimmedFilter && !exactFilterExists
                       ? t('setup.models.add.noMatch', { id: trimmedFilter })
                       : t('setup.models.add.filterPlaceholder')}
@@ -1340,7 +1339,7 @@ export default function AddProviderDialog({
       }
     >
       <span className="text-fw-small text-fw-text-muted">
-        {mode === 'inline' && trimmedFilter && !typedDefault && !selectedModelIds.length
+        {mode === 'inline' && trimmedFilter && !idsToSave.length
           ? t('setup.models.add.needModel')
           : t('setup.models.add.addsCount', { count: idsToSave.length })}
       </span>
