@@ -8,10 +8,10 @@ import type { TokenUsage } from './TokenUsageDetails'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import Select from './Select'
 import WaitReasonText from './WaitReasonText'
-import { getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
+import { getRuntimePhaseLabel, getRuntimeStateLabel, getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import { getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
-import { SYSTEM_INSPECTOR_HEADING_CLASS, UsagePie, formatBusyDuration, formatTokenCount, getStatusTone, renderMetaBadge } from './SystemShared'
-import { formatRelativeTime } from '../i18n'
+import { SYSTEM_INSPECTOR_HEADING_CLASS, UsagePie, formatBusyDuration, getStatusTone, renderMetaBadge } from './SystemShared'
+import { formatCompactCount, formatRelativeTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
 
@@ -156,8 +156,8 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
         <section>
           <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.inspector.runtime')}</h3>
           <dl className="mt-1">
-            <InspectorField label={t('system.sessions.inspector.state')} value={state} />
-            <InspectorField label={t('system.sessions.inspector.phase')} value={runtime?.active?.phase || '—'} />
+            <InspectorField label={t('system.sessions.inspector.state')} value={getRuntimeStateLabel(state)} />
+            <InspectorField label={t('system.sessions.inspector.phase')} value={runtime?.active?.phase ? getRuntimePhaseLabel(runtime.active.phase) : '—'} />
             <InspectorField label={t('system.sessions.inspector.model')} value={model || '—'} mono />
             <InspectorField label={t('system.sessions.inspector.queue')} value={String(queueLength)} />
             {tool ? <InspectorField label={t('system.sessions.inspector.tool')} value={`${tool.name}${typeof tool.index === 'number' && typeof tool.total === 'number' ? ` ${tool.index + 1}/${tool.total}` : ''}`} /> : null}
@@ -202,10 +202,10 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
           <dl className="mt-1">
             <InspectorField label={t('system.sessions.inspector.messages')} value={String(session.messageCount || 0)} />
             <InspectorField label={t('system.sessions.inspector.updated')} value={session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : t('system.sessions.inspector.noMessages')} />
-            <InspectorField label={t('system.sessions.inspector.tokens')} value={formatTokenCount(totalTokens)} />
+            <InspectorField label={t('system.sessions.inspector.tokens')} value={formatCompactCount(totalTokens)} />
             {tokenUsage.cost !== undefined ? <InspectorField label={t('system.sessions.inspector.cost')} value={formatUsdCost(tokenUsage.cost)} /> : null}
-            <InspectorField label={t('system.sessions.inspector.cached')} value={formatTokenCount(tokenUsage.cachedTokens)} />
-            <InspectorField label={t('system.sessions.inspector.inputOutput')} value={`${formatTokenCount(tokenUsage.inputTokens)} / ${formatTokenCount(tokenUsage.outputTokens)}`} />
+            <InspectorField label={t('system.sessions.inspector.cached')} value={formatCompactCount(tokenUsage.cachedTokens)} />
+            <InspectorField label={t('system.sessions.inspector.inputOutput')} value={`${formatCompactCount(tokenUsage.inputTokens)} / ${formatCompactCount(tokenUsage.outputTokens)}`} />
           </dl>
         </section>
 

@@ -27,7 +27,6 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 | `getMessageStableKey(msg, idx)` | ~28–34 | Produces a stable key from message metadata or index |
 | `getMessageViewportAnchorKey(message)` | `chatViewportState.ts` | Produces a context-block/seq/id/timestamp anchor key while excluding temporary/synthetic rows. |
 | `getUsageTotalTokens(usage)` | ~88 | Sums all token fields |
-| `formatTokenCount(count)` | ~92 | Formats a number as K/M shorthand |
 | `formatUsageTitle(usage, attribution, callCount)` | `ChatTimeline.tsx` | Builds the token/API tooltip without an inter-request field. |
 | `formatUsageTimes` | `ChatTimeline.tsx` | Derives stable local time/range text from persisted message metadata; model attribution comes from `formatUsageModels` in [timeline rows](./webui-timeline-rows.md). |
 | `formatUsageMessageSeq(seqs)` | `ChatTimeline.tsx` | Formats attributed model sequences as one message or an inclusive range, refusing incomplete attribution. |

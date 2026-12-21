@@ -47,6 +47,14 @@ export function formatCount(value: number, options: Intl.NumberFormatOptions = {
   return cached('number', options, locale => new Intl.NumberFormat(locale, options)).format(value)
 }
 
+/**
+ * A token count or other large count in short form, the same on every page: 950, 12.3K, 1.2M in
+ * English, 9500, 1.2万 in Chinese. Exact counts belong in tooltips and details.
+ */
+export function formatCompactCount(value: number): string {
+  return formatCount(value, { notation: 'compact', maximumFractionDigits: 1 })
+}
+
 /** How long ago a past moment was, as lists show it: Now, 5m ago, 3h ago, 2d ago, then the date. */
 export function formatRelativeTime(timestamp: number, now = Date.now()): string {
   if (!validTime(timestamp)) return ''

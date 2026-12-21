@@ -1078,8 +1078,9 @@ export default function AddProviderDialog({
             </div>
           )}
           {listError && (
-            <div className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
-              {listError}
+            <div data-add-list-error className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
+              <div>{listError}</div>
+              {candidates.length > 0 && <div className="mt-1">{t('setup.models.add.listFailedFallback')}</div>}
             </div>
           )}
           {!listedModels && !listing && selectedService && !selectedService.listModels && (

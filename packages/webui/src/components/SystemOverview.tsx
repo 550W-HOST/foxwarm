@@ -350,7 +350,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
           <section className="ov-card ov-hub" aria-label={t('systemOverview.models')}>
             <header data-ov-anchor="models">
               <b>{t('systemOverview.models')}</b>
-              <span className="ov-subtle">{t('systemOverview.models.keys', { count: routeCount })} · {t('systemOverview.models.providers', { count: providerCount })}</span>
+              <span className="ov-subtle">{t('systemOverview.models.count', { count: routeCount })} · {t('systemOverview.models.providers', { count: providerCount })}</span>
               {store.models.size ? <span className="ov-right ov-pill ov-tone-model">{t('systemOverview.inFlight', { count: store.models.size })}</span> : null}
             </header>
             {view.routes.routes.map(route => <div key={route.route.key} className="ov-mk" data-ov-anchor={'mk:' + route.route.key} data-live={route.inFlight > 0 || undefined}>

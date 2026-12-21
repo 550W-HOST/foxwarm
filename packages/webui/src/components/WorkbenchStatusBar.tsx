@@ -6,7 +6,7 @@ import { makeApiUrl } from '../config'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
 import { NodeStatusBadge, StatusBadge, TaskStatusBadge } from './StatusBadge'
-import TokenUsageDetails, { formatUsageNumber, type TokenUsage } from './TokenUsageDetails'
+import TokenUsageDetails, { type TokenUsage } from './TokenUsageDetails'
 import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
@@ -14,6 +14,7 @@ import { getSessionRuntimeSummary, getSessionWaitReason } from '../sessionRuntim
 import { statusBarWaiting, statusBarWaitingSummary } from '../statusBarWaiting'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import WaitReasonText from './WaitReasonText'
+import { formatCompactCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { sessionDisplayTitle } from '../sessionTitle'
 
@@ -224,7 +225,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => openSection(section, event.currentTarget),
   })
   const totalTokens = (usage: TokenUsage) => usage.cachedTokens + usage.inputTokens + usage.outputTokens
-  const usageValue = (usage?: TokenUsage) => usage ? formatUsageNumber(totalTokens(usage)) : '—'
+  const usageValue = (usage?: TokenUsage) => usage ? formatCompactCount(totalTokens(usage)) : '—'
   const row = (name: string, count: number) => <div className="flex items-center justify-between gap-4 py-0.5"><span className="text-fw-text-muted">{name}</span><span className="tabular-nums text-fw-text">{count}</span></div>
   return <>
     <footer data-workbench-status-bar className="foxwarm-status-bar" aria-label={t('workbench.status.label')}>

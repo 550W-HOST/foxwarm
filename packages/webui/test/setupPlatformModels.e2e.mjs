@@ -416,7 +416,7 @@ test('an exhausted budget, reserved names and the Chinese catalog', async () => 
     await page.$$eval('[data-platform-models] th', (cells) => cells.map((cell) => cell.textContent)),
     ['platformModels.model', 'platformModels.context', 'platformModels.input', 'platformModels.cached', 'platformModels.output'].map((key) => zh.text(key)),
   )
-  assert.equal(await text(page, '[data-platform-long-context]'), zh.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }))
+  assert.equal(await text(page, '[data-platform-long-context]'), zh.text('platformModels.longContext', { tokens: '27.2万', input: '$4.00', output: '$15.00' }))
   assert.ok(await page.$('[data-model-keys]'))
   // Reserved names concern the own models file.
   assert.equal(await page.$('[data-platform-collisions]'), null)

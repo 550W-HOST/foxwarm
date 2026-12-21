@@ -1,4 +1,4 @@
-import { t } from './i18n'
+import { formatCompactCount, t } from './i18n'
 import {
   Alias,
   Document,
@@ -497,15 +497,7 @@ export function maskApiKey(value: string | undefined | null): { kind: 'secret' |
 
 export function formatTokenCount(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '—'
-  if (value >= 1_000_000) {
-    const m = value / 1_000_000
-    return `${Number.isInteger(m) ? m : Number(m.toFixed(1))}M`
-  }
-  if (value >= 1_000) {
-    const k = value / 1_000
-    return `${Number.isInteger(k) ? k : Number(k.toFixed(1))}K`
-  }
-  return String(value)
+  return formatCompactCount(value)
 }
 
 export function formatMoney(value: number): string {

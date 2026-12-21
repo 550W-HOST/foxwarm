@@ -42,7 +42,7 @@ export default {
   'sidebar.moveError.move': 'Could not move that session.',
   'sidebar.moveError.reason': 'Reason: {reason}',
   'sidebar.moveError.unauthorized': 'WebUI is not authorized. Refresh the page or sign in again, then retry.',
-  'sidebar.moveError.noApi': 'this Foxwarm backend does not seem to have the sidebar move API loaded yet ({status}).',
+  'sidebar.moveError.noApi': 'this Foxwarm server doesn’t support moving sessions ({status}).',
   'sidebar.moveError.restartHint': 'Try restarting Foxwarm and refreshing the WebUI.',
   'sidebar.moveError.cycle': 'it would create a parent/child loop. A parent session cannot be placed under one of its own descendants.',
   'sidebar.moveError.self': 'a session cannot be assigned as a child of itself.',

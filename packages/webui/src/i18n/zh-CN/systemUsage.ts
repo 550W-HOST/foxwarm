@@ -48,7 +48,7 @@ const zh: Translation<typeof en> = {
   'systemUsage.tokensOnly': '仅 token',
   'systemUsage.unpricedOf': '{count} 个请求中有 {unpriced} 个没有价格',
   'systemUsage.column.requests': '请求',
-  'systemUsage.column.tokens': 'Token',
+  'systemUsage.column.tokens': 'token',
   'systemUsage.column.costShort': '费用',
   'systemUsage.column.share': '占比',
   'systemUsage.showTrees': '显示 {agent} 中的会话树',

@@ -1,11 +1,10 @@
 import { ShieldCheck } from 'lucide-react'
 import { USAGE_TABLE_FIRST_COLUMN as STICKY_FIRST } from './SystemShared'
-import { formatUsageNumber } from './TokenUsageDetails'
 import { usageGroupLabel, type UsageGroup, type UsageReport } from '../usageOverview'
 import {
   formatRedactionFailure, formatRedactionLabel, redactionFailureCount, type UsageRedaction,
 } from '../textRedaction'
-import { formatCount, formatDuration, t } from '../i18n'
+import { formatCompactCount, formatCount, formatDuration, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 
 // Average detection time, in the units of the usage details.
@@ -89,7 +88,7 @@ export default function SystemUsageRedaction({ report, groupingLabel }: { report
                 <tr key={`${group.kind}:${group.key ?? ''}`} className="border-b border-fw-border-muted last:border-0" data-usage-redaction-row={group.key ?? ''}>
                   <td className={`${STICKY_FIRST} truncate px-4 py-2 font-medium text-fw-text-strong`} title={group.key ?? undefined}>{usageGroupLabel(group)}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text">{formatCount(item.attempts)}</td>
-                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={labelTitle || undefined}>{formatUsageNumber(item.replacements)}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={labelTitle || undefined}>{formatCompactCount(item.replacements)}</td>
                   <td className="hidden whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text sm:table-cell" title={t('systemUsage.redaction.perRequest')}>{item.attempts ? formatDetection(averageDetection(item)) : '—'}</td>
                   <td className={`whitespace-nowrap py-2 pl-2 pr-4 text-right tabular-nums md:pl-4 ${groupFailures ? 'text-fw-warning' : 'text-fw-text-muted'}`} title={failureTitle || undefined}>{formatCount(groupFailures)}</td>
                 </tr>

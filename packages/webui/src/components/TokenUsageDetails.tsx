@@ -1,11 +1,9 @@
 import { formatUsdCost } from '../usageCost'
 import { ArrowDownLeft, ArrowUpRight, Database, Layers3 } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { formatCount } from '../i18n/format'
+import { formatCompactCount, formatCount } from '../i18n/format'
 
 export type TokenUsage = { cachedTokens: number; inputTokens: number; outputTokens: number; cost?: number }
-
-export const formatUsageNumber = (value: number) => formatCount(value, { notation: 'compact', maximumFractionDigits: 1 })
 
 export default function TokenUsageDetails({ usage, loaded = false, detailed = false }: {
   usage?: TokenUsage
@@ -27,7 +25,7 @@ export default function TokenUsageDetails({ usage, loaded = false, detailed = fa
     <div className="min-w-0" title={description}>
       <div className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-1.5 text-[10px] text-fw-text-muted"><Layers3 className="h-3 w-3" aria-hidden="true" />{label}</span>
-        <strong className={`${detailed ? 'text-lg' : 'text-sm'} font-semibold tabular-nums leading-none text-fw-text-strong`}>{usage ? formatUsageNumber(total) : '—'}</strong>
+        <strong className={`${detailed ? 'text-lg' : 'text-sm'} font-semibold tabular-nums leading-none text-fw-text-strong`}>{usage ? formatCompactCount(total) : '—'}</strong>
       </div>
       <div role="img" aria-label={description} className="mt-2 flex h-1 overflow-hidden rounded-full bg-fw-border-muted">
         {total > 0 ? parts.filter(part => part.value > 0).map(part => <span key={part.label} className={part.color} style={{ width: `${part.value / total * 100}%` }} />) : null}
@@ -40,7 +38,7 @@ export default function TokenUsageDetails({ usage, loaded = false, detailed = fa
         {parts.map(part => <div key={part.label} className="flex min-w-0 items-center gap-2 text-xs tabular-nums">
           <part.icon className={`h-3 w-3 shrink-0 ${part.ink}`} aria-hidden="true" />
           <span className="text-fw-text-muted">{part.label}</span>
-          <span className="ml-auto shrink-0 font-medium text-fw-text-strong">{formatUsageNumber(part.value)}</span>
+          <span className="ml-auto shrink-0 font-medium text-fw-text-strong">{formatCompactCount(part.value)}</span>
           <span className="w-14 shrink-0 text-right text-fw-text-muted">{total > 0 ? (part.value / total * 100).toFixed(1) : '0.0'}%</span>
         </div>)}
       </div> : null}

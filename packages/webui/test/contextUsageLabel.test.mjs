@@ -52,7 +52,7 @@ test('the percentage rounds down and reaches 100% only at the threshold', () => 
 
 test('a threshold capacity notes automatic compaction and the model window', () => {
   const native = render({ contextUsage: usage(51000, 170000), compaction: true, contextWindow: 200000 })
-  assert.equal(native.note, 'Auto-compacts at 100% · 200.0K context window')
+  assert.equal(native.note, 'Auto-compacts at 100% · 200K context window')
   assert.equal(native.free, 'left before compaction')
   assert.equal(render({ contextUsage: usage(51000, 170000), compaction: true }).note, 'Auto-compacts at 100%')
 })

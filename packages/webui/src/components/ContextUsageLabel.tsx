@@ -9,10 +9,10 @@ import {
 import type { Message } from './chatShared'
 import type { MemorySize } from './useChatConversationSync'
 import { useI18n } from '../i18n/react'
-import { formatCount } from '../i18n/format'
+import { formatCompactCount, formatCount } from '../i18n/format'
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value))
-const formatTooltipValue = (tokens: number, percentage: number) => `${(tokens / 1000).toFixed(1)}K (${percentage.toFixed(0)}%)`
+const formatTooltipValue = (tokens: number, percentage: number) => `${formatCompactCount(tokens)} (${percentage.toFixed(0)}%)`
 const legendLabels = {
   snapshot: 'contextScrollbar.legend.snapshot',
   system: 'contextScrollbar.legend.system',
@@ -57,7 +57,6 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
   }, [contextUsage, legendStats, reportedContext])
   // Rounded down: 100% only once usage has reached the capacity. The epsilon absorbs float error.
   const usagePercent = usedFraction === null ? null : Math.floor(usedFraction * 100 + 1e-9)
-  const formatTokens = (tokens: number) => `${formatCount(tokens / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}K`
 
   return (
     <div className="foxwarm-context-scrollbar-info">
@@ -82,13 +81,13 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
         </div>}
         {contextUsage?.estimated && <div className="mb-1 text-xs">{t('contextScrollbar.estimated')}</div>}
         {contextUsage && <>
-          <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatTokens(contextUsage.usedTokens), capacity: formatTokens(contextUsage.capacityTokens) })}</div>
+          <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatCompactCount(contextUsage.usedTokens), capacity: formatCompactCount(contextUsage.capacityTokens) })}</div>
           <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
             {reportedContext && <span className="bg-fw-accent" style={{ width: `${usedFraction! * 100}%` }} />}
             {tooltipLegendStats.map(stat => stat.percentage > 0 && <span key={stat.category} className={`foxwarm-context-scrollbar-category-${stat.category}`} style={{ width: `${stat.percentage}%` }} />)}
           </div>
           {measuresCompaction && <div className="foxwarm-context-scrollbar-usage-note" data-context-compaction-note>
-            {contextWindow ? t('contextScrollbar.compactsAtFullWindow', { window: formatTokens(contextWindow) }) : t('contextScrollbar.compactsAtFull')}
+            {contextWindow ? t('contextScrollbar.compactsAtFullWindow', { window: formatCompactCount(contextWindow) }) : t('contextScrollbar.compactsAtFull')}
           </div>}
         </>}
         {tooltipLegendStats.map(stat => (

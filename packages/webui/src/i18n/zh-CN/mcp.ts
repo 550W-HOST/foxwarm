@@ -51,7 +51,7 @@ const zh: Translation<typeof en> = {
   'mcp.form.addVariable': '添加变量',
   'mcp.form.url': 'URL',
   'mcp.form.token': 'Bearer 令牌',
-  'mcp.form.tokenHint': '作为 Authorization 请求头发送，除非下面的请求头另行设置。',
+  'mcp.form.tokenHint': '作为 Authorization 请求头发送；如果下方请求头里也设置了 Authorization，以那里的为准。',
   'mcp.form.headers': '请求头',
   'mcp.form.headerName': '请求头名称 {index}',
   'mcp.form.headerValue': '请求头的值 {index}',

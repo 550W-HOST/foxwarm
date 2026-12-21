@@ -147,7 +147,7 @@ The renderer's `codespan` hook asks the same file-link renderer as Markdown link
 
 ### D-webui-llm-error-card-classification
 
-[2026-10-08] Display-only LLM retry notices are presentation-classified only when a model message contains one text-only part and the persisted metadata field `__meta.noticeType` has the source-code literal value `llm-retry`. The card removes only the first-line `⚠️ LLM Error:` presentation prefix when present, keeps malformed retry text intact, and uses the prefix-free logical body-line count for the unified `LLM error ×N` tag. Ordinary assistant text that mentions `llm error`, user/quoted text, mixed model parts, and tool responses remain ordinary content. This is a WebUI projection only: canonical history and the backend message protocol are unchanged.
+[2026-10-08] Display-only LLM retry notices are presentation-classified only when a model message contains one text-only part and the persisted metadata field `__meta.noticeType` has the source-code literal value `llm-retry`. The card removes only the first-line `⚠️ LLM Error:` presentation prefix when present, keeps malformed retry text intact, and uses the prefix-free logical body-line count for the unified `Model error ×N` tag. Ordinary assistant text that mentions `llm error`, user/quoted text, mixed model parts, and tool responses remain ordinary content. This is a WebUI projection only: canonical history and the backend message protocol are unchanged.
 
 ### D-webui-session-field-links
 

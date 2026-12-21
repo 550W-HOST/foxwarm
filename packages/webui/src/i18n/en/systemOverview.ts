@@ -54,9 +54,9 @@ export default {
   'systemOverview.row.select': 'Show {session} in the trace',
 
   'systemOverview.models': 'Models',
-  'systemOverview.models.keys': { one: '{count} key', other: '{count} keys' },
+  'systemOverview.models.count': { one: '{count} model', other: '{count} models' },
   'systemOverview.models.providers': { one: '{count} provider', other: '{count} providers' },
-  'systemOverview.models.more': { one: '{count} more key', other: '{count} more keys' },
+  'systemOverview.models.more': { one: '{count} more model', other: '{count} more models' },
   'systemOverview.models.default': 'default',
   'systemOverview.models.cooling': 'cooling {time}',
   'systemOverview.inFlight': '{count} in flight',

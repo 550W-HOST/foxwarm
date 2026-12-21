@@ -56,9 +56,9 @@ const zh: Translation<typeof en> = {
   'systemOverview.row.select': '在追踪中显示 {session}',
 
   'systemOverview.models': '模型',
-  'systemOverview.models.keys': '{count} 个键',
+  'systemOverview.models.count': '{count} 个模型',
   'systemOverview.models.providers': '{count} 个 Provider',
-  'systemOverview.models.more': '还有 {count} 个键',
+  'systemOverview.models.more': '还有 {count} 个模型',
   'systemOverview.models.default': '默认',
   'systemOverview.models.cooling': '冷却 {time}',
   'systemOverview.inFlight': '{count} 个进行中',

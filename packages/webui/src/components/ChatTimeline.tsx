@@ -20,7 +20,7 @@ import { isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import PlainActivitySteps from './PlainActivitySteps'
 import { plainActivitySteps } from './plainActivity'
 import { t } from '../i18n/core'
-import { formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
+import { formatCompactCount, formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
@@ -157,12 +157,6 @@ const getUsageTotalTokens = (usage: NormalizedTokenUsage) => (
   usage.cachedTokens + usage.inputTokens + usage.outputTokens
 )
 
-const formatTokenCount = (count: number): string => {
-  if (count >= 1000000) return `${(count / 1000000).toFixed(count >= 10000000 ? 0 : 1)}M`
-  if (count >= 1000) return `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}K`
-  return String(count)
-}
-
 const formatUsageTitle = (usage: NormalizedTokenUsage, attribution: UsageAttribution, callCount?: number) => {
   const total = getUsageTotalTokens(usage)
   const api = summarizeDurationSamples(attribution.apiDurationsMs).totalMs
@@ -234,7 +228,7 @@ const ModelUsageRow = ({ label, value, tone, selectable = false }: { label: stri
   return (
     <span className={`flex items-baseline justify-between gap-1 ${colorClass}`}>
       <span className="text-[10px] uppercase tracking-wide opacity-80">{label}</span>
-      <span className={`text-[10px] font-semibold tabular-nums ${selectable ? USAGE_VALUE_CLASS : ''}`}>{formatTokenCount(value)}</span>
+      <span className={`text-[10px] font-semibold tabular-nums ${selectable ? USAGE_VALUE_CLASS : ''}`}>{formatCompactCount(value)}</span>
     </span>
   )
 }
@@ -1329,7 +1323,7 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
       {usage && <button ref={triggerRef} type="button" data-conversation-usage-toggle aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? panelId : undefined} aria-label={open ? t('timeline.process.hide') : t('timeline.process.show')}
         className={`ml-auto shrink-0 cursor-pointer whitespace-nowrap rounded px-2 py-1 text-right tabular-nums hover:bg-fw-hover focus-visible:outline focus-visible:outline-fw-focus-ring ${open ? 'bg-fw-hover text-fw-text-strong' : ''}`}
         onClick={event => { setFocusOnOpen(event.detail === 0); setOpen(value => !value) }}>
-        {missingRequests ? t('timeline.process.tokensPartial', { tokens: formatTokenCount(getUsageTotalTokens(usage)) }) : t('timeline.process.tokens', { tokens: formatTokenCount(getUsageTotalTokens(usage)) })}
+        {missingRequests ? t('timeline.process.tokensPartial', { tokens: formatCompactCount(getUsageTotalTokens(usage)) }) : t('timeline.process.tokens', { tokens: formatCompactCount(getUsageTotalTokens(usage)) })}
       </button>}
     </div>
     {usage && <TimelineUsagePopover open={open} triggerRef={triggerRef} onClose={close} prefer="below" id={panelId} label={t('timeline.process.usage')} focusOnOpen={focusOnOpen}

@@ -3,7 +3,7 @@ import { ExternalLink, ListFilter, X } from 'lucide-react'
 import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { useMobileChatViewport } from '../chatPreferences'
 import { formatUsdCost } from '../usageCost'
-import TokenUsageDetails, { formatUsageNumber } from './TokenUsageDetails'
+import TokenUsageDetails from './TokenUsageDetails'
 import SystemUsageRedaction from './SystemUsageRedaction'
 import PlatformBudget from './PlatformBudget'
 import { usePlatformBudget } from '../platformUsage'
@@ -14,7 +14,7 @@ import {
   usageGroupLabel, usageMetricValue, usageQuery, usageRange, usageRecordsBegin, usageSeries, usageTokens,
   type UsageGroup, type UsageGrouping, type UsageMetric, type UsagePeriod, type UsageReport,
 } from '../usageOverview'
-import { formatCount, formatDateTime } from '../i18n'
+import { formatCompactCount, formatCount, formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import SegmentedControl from './SegmentedControl'
 
@@ -41,7 +41,7 @@ function UsageChart({ report, unit, metric }: { report: UsageReport; unit: 'hour
   const series = useMemo(() => usageSeries(report, metric), [report, metric])
   const totals = report.buckets.map((_, index) => series.reduce((sum, item) => sum + item.values[index], 0))
   const max = Math.max(0, ...totals)
-  const format = (value: number) => metric === 'cost' ? formatUsdCost(value) : t('systemUsage.tokensValue', { tokens: formatUsageNumber(value) })
+  const format = (value: number) => metric === 'cost' ? formatUsdCost(value) : t('systemUsage.tokensValue', { tokens: formatCompactCount(value) })
   const labelEvery = Math.max(1, Math.ceil(report.buckets.length / (phone ? 6 : 12)))
   return (
     <div data-usage-chart>
@@ -235,7 +235,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                       {detail ? <div className="truncate text-[11px] text-fw-text-muted" title={detail}>{detail}</div> : null}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text">{formatCount(group.usage.requests)}</td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={t('systemUsage.tokensValue', { tokens: formatCount(usageTokens(group.usage)) })}>{formatUsageNumber(usageTokens(group.usage))}</td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={t('systemUsage.tokensValue', { tokens: formatCount(usageTokens(group.usage)) })}>{formatCompactCount(usageTokens(group.usage))}</td>
                     <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text-strong"><CostValue usage={group.usage} /></td>
                     <td className="hidden px-4 py-2 md:table-cell" data-usage-share>
                       <div className="flex items-center gap-2">

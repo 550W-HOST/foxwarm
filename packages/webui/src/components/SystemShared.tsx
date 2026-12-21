@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight } from 'lucide-react'
 import type { Session } from './SessionListCore'
-import UsageDetails, { formatUsageNumber as usageNumber, type TokenUsage } from './TokenUsageDetails'
+import UsageDetails, { type TokenUsage } from './TokenUsageDetails'
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
 import { listenForFocusIntoFrame, useAnchorBox } from './menuPositioning'
-import { formatDuration } from '../i18n'
+import { formatCompactCount, formatDuration } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { webUiRealtime } from '../realtime'
 
@@ -17,13 +17,6 @@ import { webUiRealtime } from '../realtime'
 export const USAGE_TABLE_FIRST_COLUMN = 'max-md:sticky max-md:left-0 max-md:z-[1] max-md:w-full max-md:min-w-[7rem] max-md:max-w-0 max-md:bg-fw-surface'
 
 export const formatBusyDuration = (startedAt?: number | null, now: number = Date.now()) => startedAt ? formatDuration(now - startedAt) : '—'
-
-export const formatTokenCount = (value: number | undefined) => {
-  const tokens = value || 0
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 1 : 2)}M`
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(tokens >= 100_000 ? 0 : 1)}K`
-  return String(tokens)
-}
 
 export const renderMetaBadge = (label: string, tone: 'default' | 'active' | 'warning' | 'muted' = 'default') => {
   const toneClasses = {
@@ -66,13 +59,13 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
   }, [open])
   return <>
     <button ref={trigger} type="button" aria-label={global ? t('system.usagePie.global') : loaded ? t('system.usagePie.loaded') : t('system.usagePie.label')} aria-haspopup="dialog" aria-expanded={open}
-      title={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: usageNumber(total) }) : t('system.usagePie.unavailable')}
+      title={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: formatCompactCount(total) }) : t('system.usagePie.unavailable')}
       onKeyDown={event => event.stopPropagation()}
       onClick={event => { event.stopPropagation(); setOpen(!open) }}
       className={`flex shrink-0 items-center rounded-lg transition-colors hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${global ? 'gap-3 px-3 py-1.5 text-left' : 'h-8 w-8 justify-center'}`}>
       <span aria-hidden="true" className={`${global ? 'h-8 w-8' : 'h-5 w-5'} shrink-0 rounded-full ring-1 ring-inset ring-fw-border/30`} style={{ background: total ? `conic-gradient(var(--foxwarm-color-text-subtle) 0% ${cached}%, var(--foxwarm-color-accent) ${cached}% ${inputEnd}%, var(--foxwarm-color-special) ${inputEnd}% 100%)` : 'var(--foxwarm-color-border)' }} />
       {global ? <>
-        <span className="flex flex-col gap-0.5"><span className="text-[10px] font-medium tracking-wide text-fw-text-muted">{t('system.usagePie.conversationTokens')}</span><strong className="text-lg font-semibold leading-none tabular-nums text-fw-text-strong">{usage ? usageNumber(total) : '—'}</strong></span>
+        <span className="flex flex-col gap-0.5"><span className="text-[10px] font-medium tracking-wide text-fw-text-muted">{t('system.usagePie.conversationTokens')}</span><strong className="text-lg font-semibold leading-none tabular-nums text-fw-text-strong">{usage ? formatCompactCount(total) : '—'}</strong></span>
         <ChevronRight aria-hidden="true" className={`ml-1 h-3.5 w-3.5 text-fw-text-muted transition-transform ${open ? '-rotate-90' : 'rotate-90'}`} />
       </> : null}
     </button>

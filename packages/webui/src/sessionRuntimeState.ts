@@ -1,5 +1,5 @@
 import { getRuntimeActivityText, getRuntimeStatusView } from './runtimeStatus'
-import { t } from './i18n'
+import { t, type PlainMessageKey } from './i18n'
 export type SessionRuntimeStateName = 'requesting-model' | 'running-tool' | 'waiting' | 'idle' | 'llm-failed'
 export type SessionRuntimeWaitingFor = 'question' | 'all-sessions' | 'any-session' | 'exec' | 'input' | 'fallback'
 
@@ -114,6 +114,28 @@ export function getSessionRuntimeStateName(session: RuntimeStateSessionLike): Se
     return session.runtimeState.state
   }
   return session.busy ? 'requesting-model' : 'idle'
+}
+
+const RUNTIME_STATE_LABELS = {
+  'requesting-model': 'system.sessions.state.requestingModel',
+  'running-tool': 'system.sessions.state.runningTool',
+  waiting: 'system.sessions.state.waiting',
+  idle: 'system.sessions.state.idle',
+  'llm-failed': 'system.sessions.state.llmFailed',
+} as const satisfies Record<SessionRuntimeStateName, PlainMessageKey>
+
+const RUNTIME_PHASE_LABELS: Readonly<Record<string, PlainMessageKey>> = {
+  'normal-turn': 'system.sessions.phase.normalTurn',
+  compaction: 'system.sessions.phase.compaction',
+}
+
+/** The Session inspector's name for a runtime state or turn phase; a value this WebUI doesn't name shows as received. */
+export function getRuntimeStateLabel(state: string): string {
+  return Object.hasOwn(RUNTIME_STATE_LABELS, state) ? t(RUNTIME_STATE_LABELS[state as SessionRuntimeStateName]) : state
+}
+
+export function getRuntimePhaseLabel(phase: string): string {
+  return Object.hasOwn(RUNTIME_PHASE_LABELS, phase) ? t(RUNTIME_PHASE_LABELS[phase]) : phase
 }
 
 export function getRuntimeStateSummary(runtimeState?: SessionRuntimeState | null, fallbackBusy = false): string {
