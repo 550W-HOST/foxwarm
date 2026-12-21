@@ -104,7 +104,13 @@ internal sealed partial class MessageRouter
         await HandleExternalCommandAsync(source, command, rawArgs, selectedId, id => opened = id);
         var result = new JsonObject { ["success"] = true };
         if (opened is not null)
+        {
             result["openSessionId"] = opened;
+            // Simple mode opens a top-level Session as a topic and a child in its read-only view.
+            result["openParentSessionId"] = SessionCatalog.Text(
+                runtime.Catalog.Get(opened)?["parentSessionId"]
+            );
+        }
         return new(200, result);
     }
 }

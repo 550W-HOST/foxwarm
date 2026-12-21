@@ -64,6 +64,9 @@ test('Enter runs a whole slash command and applies a suggestion otherwise; /sess
     await page.click(composer('main'))
     const overlay = '[data-chat-session-id="main"] [data-slash-command-overlay]'
     const keys = () => page.$eval(`${overlay} [data-slash-command-keys]`, node => node.dataset.slashCommandKeys)
+    const keysAre = value => page.waitForFunction((selector, value) => document.querySelector(selector)?.dataset.slashCommandKeys === value, {}, `${overlay} [data-slash-command-keys]`, value)
+    const highlighted = () => page.evaluate(selector => document.querySelector(selector)?.textContent ?? null, `${overlay} [data-active="true"] span`)
+    const highlightIs = value => page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent === value, {}, `${overlay} [data-active="true"] span`, value)
 
     // A noun alone still needs a verb: Enter applies the completion.
     await page.keyboard.type('/session')
@@ -86,6 +89,35 @@ test('Enter runs a whole slash command and applies a suggestion otherwise; /sess
     assert.equal(await keys(), 'apply')
     await page.keyboard.press('Enter')
     await until(async () => await composerText(page, 'main') === '/session list ', 'Enter applies the chosen suggestion')
+    // The choice belonged to that edit: the same command typed again runs.
+    await clearComposer(page)
+    await page.keyboard.type('/session list')
+    await keysAre('run')
+    await page.keyboard.press('Enter')
+    await until(async () => await composerText(page, 'main') === '', 'the retyped command runs')
+
+    // In the catalog's order clear-parent comes before clear, and compact-threshold before
+    // compact: the highlight follows the word typed, so Enter runs what is highlighted.
+    await page.keyboard.type('/session clear')
+    await highlightIs('clear')
+    await keysAre('run')
+    await page.keyboard.press('ArrowDown')
+    await keysAre('apply')
+    assert.notEqual(await highlighted(), 'clear')
+    await clearComposer(page)
+    await page.keyboard.type('/session compact')
+    await highlightIs('compact')
+    await keysAre('run')
+    await clearComposer(page)
+    // An unfinished option value is not a whole command.
+    await page.keyboard.type('/session list --scope c')
+    await keysAre('apply')
+    await clearComposer(page)
+    // Shift+Enter never runs: here it starts a new line, as without the menu.
+    await page.keyboard.type('/session rename Trip')
+    await page.keyboard.down('Shift'); await page.keyboard.press('Enter'); await page.keyboard.up('Shift')
+    await sleep(300)
+    assert.match(await page.$eval(composer('main'), node => node.innerText), /^\/session rename Trip\n/)
     await clearComposer(page)
     await page.keyboard.type('/session stat')
     await page.keyboard.press('Tab')
@@ -193,6 +225,23 @@ test('New topic in Simple mode does not reuse another empty Session that holds a
     assert.notEqual(next, drafty)
     assert.equal(await page.$eval('[data-simple-app] [contenteditable="true"]', node => node.textContent), '', 'no foreign draft in the new topic')
     assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).segments[0].text, 'composer_draft_v1_' + drafty), 'half-written thought', 'the draft stays with its Session')
+
+    // /session new opens the new Session as the topic.
+    await page.click('[data-simple-app] [contenteditable="true"]')
+    await page.keyboard.type('/session new')
+    await page.keyboard.press('Enter')
+    const newTopic = await until(async () => { const id = await current(); return id && id !== next ? id : null }, '/session new opens a new topic')
+    assert.notEqual(newTopic, drafty)
+    assert.ok((await host.api('GET', '/api/sessions')).body.sessions.some(row => row.id === newTopic && !row.parentSessionId))
+
+    // /fork --attach makes a child of the topic: it opens in the read-only child view and the
+    // topic stays.
+    await page.click('[data-simple-app] [contenteditable="true"]')
+    await page.keyboard.type('/fork --attach')
+    await page.keyboard.press('Enter')
+    const childId = await until(() => page.evaluate(() => document.querySelector('[data-child-view] [data-chat-session-id]')?.getAttribute('data-chat-session-id') ?? null), 'the fork opens in the child view')
+    assert.equal(await current(), newTopic)
+    assert.equal((await host.api('GET', '/api/sessions')).body.sessions.find(row => row.id === childId)?.parentSessionId, newTopic)
   } catch (error) {
     await host.retainDiagnostics()
     throw error

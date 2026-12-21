@@ -1364,15 +1364,16 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       })])
     }
 
-    let openSessionId: string | undefined
+    let opened: { openSessionId: string; openParentSessionId: string | null } | undefined
     try {
       const posted = await postReferencedMessage(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/message`, {
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
           ...(held ? { delivery } : {}),
-      }) as { openSessionId?: unknown } | null
-      if (isSlashCommand && typeof posted?.openSessionId === 'string') openSessionId = posted.openSessionId
+      }) as { openSessionId?: unknown; openParentSessionId?: unknown } | null
+      if (isSlashCommand && typeof posted?.openSessionId === 'string')
+        opened = { openSessionId: posted.openSessionId, openParentSessionId: typeof posted.openParentSessionId === 'string' ? posted.openParentSessionId : null }
       if (!appendOptimistic && !isSlashCommand) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
         queueRefreshNeededRef.current = true
@@ -1409,7 +1410,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
 
     setLoading(false)
-    return { accepted: true, ...(openSessionId ? { openSessionId } : {}) }
+    return { accepted: true, ...opened }
   }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
 

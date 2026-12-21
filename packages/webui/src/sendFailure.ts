@@ -14,8 +14,8 @@ export type SendFailure =
   /** The page reloaded while the send was in flight, and its message isn't in the loaded history. */
   | { kind: 'unconfirmed'; clientMessageId: string; detail?: undefined }
 
-/** `openSessionId`: a command such as `/session new` created or chose a Session the Chat should open. */
-export type SendResult = { accepted: true; openSessionId?: string } | { accepted: false; failure?: SendFailure }
+/** `openSessionId`: a command such as `/session new` created or chose a Session the Chat should open; `openParentSessionId` is its parent, null for a top-level one. */
+export type SendResult = { accepted: true; openSessionId?: string; openParentSessionId?: string | null } | { accepted: false; failure?: SendFailure }
 
 /** Fetch rejects with a TypeError when no response arrived: offline, DNS, a dropped connection. */
 export function classifySendError(error: unknown, clientMessageId?: string): SendFailure {

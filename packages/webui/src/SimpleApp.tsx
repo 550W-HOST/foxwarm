@@ -351,6 +351,13 @@ export default function SimpleApp() {
     if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, () => setMessageGone(Date.now()))
   }, [closeSearch, openTopic, topicId])
 
+  // A Session a command opened (`/session new`, `/fork --attach`): a top-level one becomes the
+  // topic, a child opens in the read-only view over the current topic.
+  const openCommandSession = useCallback((sessionId: string, parentSessionId: string | null) => {
+    if (parentSessionId) { setOpenChild({ id: sessionId, displayName: null }); return }
+    if (sessionId !== topicId) { openTopic(sessionId); setTopicName(null) }
+  }, [openTopic, topicId])
+
   const aboveInput = useMemo(() => (
     <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
   ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
@@ -451,7 +458,7 @@ export default function SimpleApp() {
             <Chat key={topicId} sessionId={topicId} webUiIdentityMode={!canWork(subtree?.root?.agent)} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
               showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={false}
-              onOpenModelSettings={() => openSettings('models')} />
+              onOpenModelSettings={() => openSettings('models')} onOpenCommandSession={openCommandSession} />
           </WebUiImageSessionContext.Provider>
         ) : !startError ? <div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div> : null}
       </main>

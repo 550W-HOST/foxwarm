@@ -102,6 +102,7 @@ export default {
   'composer.externalRuntime.thought': 'Reasoning',
   'composer.externalRuntime.total': 'Total',
   'composer.stop': 'Stop session',
+  'composer.stopShort': 'Stop',
   'composer.send': 'Send message',
   'composer.sendWithKey': 'Send ({key})',
   'composer.delivery.options': 'Send options',

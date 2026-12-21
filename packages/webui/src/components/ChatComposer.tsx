@@ -20,7 +20,9 @@ import { isKnownCommand } from '../commandIngress'
 import { beginSubmission, finishSubmission, getSessionSendState, newClientMessageId, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
 import {
   applySlashCommandSuggestion,
+  defaultSlashSuggestionIndex,
   isSlashCommandComplete,
+  slashEnterRunsCommand,
   getSlashCommandCompletion,
   type SlashCommandOption,
   type SlashCommandSuggestion,
@@ -213,7 +215,8 @@ const ChatComposer = memo(function ChatComposer({
   )
   const [commandsLoading, setCommandsLoading] = useState(false)
   const [commandsError, setCommandsError] = useState<string | null>(null)
-  const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(0)
+  // The highlight a user set (hover or arrow keys) for one exact text; any other text uses the default.
+  const [slashChoice, setSlashChoice] = useState<{ query: string | null; index: number; chosen: boolean } | null>(null)
   const [dismissedSlashQuery, setDismissedSlashQuery] = useState<string | null>(null)
 
   const editorRef = useRef<InlineComposerEditorHandle>(null)
@@ -446,15 +449,17 @@ const ChatComposer = memo(function ChatComposer({
   )
   const slashCommandSuggestions = slashCompletion?.suggestions || []
   const slashCommandHints = slashCompletion?.hints || []
-  // A whole command runs on Enter; Tab, or Enter after choosing a suggestion with the arrow keys,
-  // applies the suggestion.
+  // A whole command runs on Enter when what is highlighted is that command (or nothing); Tab, or
+  // Enter after choosing a suggestion with the arrow keys in this edit, applies the suggestion.
   const slashCommandComplete = useMemo(
     () => slashCompletion !== null && plainInput !== null && isSlashCommandComplete(plainInput, availableCommands),
     [availableCommands, plainInput, slashCompletion],
   )
-  const [arrowPickedQuery, setArrowPickedQuery] = useState<string | null>(null)
-  const suggestionPicked = arrowPickedQuery !== null && arrowPickedQuery === plainInput
-  const enterRunsCommand = slashCommandComplete && !suggestionPicked
+  const ownChoice = slashChoice && slashChoice.query === plainInput && slashChoice.index < slashCommandSuggestions.length ? slashChoice : null
+  const highlightedCommandIndex = ownChoice ? ownChoice.index : slashCompletion ? defaultSlashSuggestionIndex(slashCompletion, slashCommandComplete) : 0
+  const suggestionChosen = !!ownChoice?.chosen
+  const enterRunsCommand = !!slashCompletion && slashEnterRunsCommand(slashCompletion, slashCommandComplete, highlightedCommandIndex, suggestionChosen)
+  const highlightSuggestion = useCallback((index: number, chosen: boolean) => setSlashChoice({ query: plainInput, index, chosen }), [plainInput])
 
   const showSlashCommandMenu = slashCompletion !== null && dismissedSlashQuery !== plainInput && (
     commandsLoading ||
@@ -462,18 +467,6 @@ const ChatComposer = memo(function ChatComposer({
     slashCommandHints.length > 0 ||
     !!commandsError
   )
-
-  useEffect(() => {
-    if (!showSlashCommandMenu) {
-      setHighlightedCommandIndex(0)
-      return
-    }
-
-    setHighlightedCommandIndex((current) => {
-      if (slashCommandSuggestions.length === 0) return 0
-      return Math.min(current, slashCommandSuggestions.length - 1)
-    })
-  }, [showSlashCommandMenu, slashCommandSuggestions.length])
 
   useEffect(() => {
     if (!showSlashCommandMenu) return
@@ -488,7 +481,7 @@ const ChatComposer = memo(function ChatComposer({
     const nextDraft = makePlainComposerDraft(nextValue)
     commitDraft(nextDraft)
     editorRef.current?.replaceDraft(nextDraft)
-    setHighlightedCommandIndex(0)
+    setSlashChoice(null)
     setDismissedSlashQuery(null)
 
     requestAnimationFrame(() => {
@@ -629,8 +622,7 @@ const ChatComposer = memo(function ChatComposer({
       if (e.key === 'ArrowDown') {
         e.preventDefault()
         if (slashCommandSuggestions.length > 0) {
-          setHighlightedCommandIndex((current) => (current + 1) % slashCommandSuggestions.length)
-          setArrowPickedQuery(plainInput)
+          highlightSuggestion((highlightedCommandIndex + 1) % slashCommandSuggestions.length, true)
         }
         return true
       }
@@ -638,13 +630,12 @@ const ChatComposer = memo(function ChatComposer({
       if (e.key === 'ArrowUp') {
         e.preventDefault()
         if (slashCommandSuggestions.length > 0) {
-          setHighlightedCommandIndex((current) => (current - 1 + slashCommandSuggestions.length) % slashCommandSuggestions.length)
-          setArrowPickedQuery(plainInput)
+          highlightSuggestion(highlightedCommandIndex <= 0 ? slashCommandSuggestions.length - 1 : highlightedCommandIndex - 1, true)
         }
         return true
       }
 
-      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && enterRunsCommand) {
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && enterRunsCommand) {
         e.preventDefault()
         void handleSubmit()
         return true
@@ -653,7 +644,7 @@ const ChatComposer = memo(function ChatComposer({
       if ((e.key === 'Enter' || e.key === 'Tab') && !e.ctrlKey && !e.metaKey) {
         if (slashCommandSuggestions.length > 0) {
           e.preventDefault()
-          applySlashCommand(slashCommandSuggestions[highlightedCommandIndex])
+          applySlashCommand(slashCommandSuggestions[Math.max(highlightedCommandIndex, 0)])
           return true
         }
       }
@@ -682,7 +673,7 @@ const ChatComposer = memo(function ChatComposer({
       return true
     }
     return false
-  }, [applySlashCommand, enterRunsCommand, handleSubmit, highlightedCommandIndex, input, plainInput, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
+  }, [applySlashCommand, enterRunsCommand, handleSubmit, highlightSuggestion, highlightedCommandIndex, input, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
@@ -1062,7 +1053,7 @@ const ChatComposer = memo(function ChatComposer({
                       e.preventDefault()
                       applySlashCommand(command)
                     }}
-                    onMouseEnter={() => setHighlightedCommandIndex(index)}
+                    onMouseEnter={() => highlightSuggestion(index, suggestionChosen)}
                     className={`w-full border-b border-fw-border-muted px-3 py-2 text-left transition last:border-b-0 dark:border-fw-border-muted ${isActive ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : 'hover:bg-fw-hover dark:hover:bg-fw-hover/80'}`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -1234,11 +1225,11 @@ const ChatComposer = memo(function ChatComposer({
             data-composer-side-stop
             onClick={() => { if (!recordingLockRef.current && !sessionMissing) onStop?.() }}
             disabled={sessionMissing || recordingLocked || stopPending}
-            className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-fw-border-strong bg-fw-surface text-fw-text transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-fw-surface"
             aria-label={t('composer.stop')}
-            title={t('composer.stop')}
+            title={t('composer.stopShort')}
           >
-            <Square size={12} fill="currentColor" />
+            <Square size={11} fill="currentColor" />
           </button>}
           {sendDeliveryChoices && !showStop && <button
             type="button"

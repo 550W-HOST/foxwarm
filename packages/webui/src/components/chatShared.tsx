@@ -850,12 +850,23 @@ export const isSlashCommandComplete = (value: string, commands: SlashCommandOpti
   if (!command) return false
   let executable = !!command.usage
   let level = command.autocomplete?.children || []
-  let awaitingOptionValue = false
+  // An option that takes a value, waiting for it.
+  let pendingOption: SlashCommandAutocompleteNode | null = null
+  const isLiteral = (node: SlashCommandAutocompleteNode) => (node.kind ?? 'literal') === 'literal'
+  // A listed value must be given whole; a free value needs only to be there.
+  const fitsOption = (option: SlashCommandAutocompleteNode, value: string) => {
+    const values = (option.children || []).filter(isLiteral)
+    return values.length > 0 ? values.some(node => node.value === value) : value.length > 0
+  }
   for (const token of tokens.slice(1)) {
-    if (awaitingOptionValue) { awaitingOptionValue = false; continue }
-    const literal = level.find(node => (node.kind ?? 'literal') === 'literal' && node.value === token)
+    if (pendingOption) {
+      if (!fitsOption(pendingOption, token)) return false
+      pendingOption = null
+      continue
+    }
+    const literal = level.find(node => isLiteral(node) && node.value === token)
     if (literal?.value.startsWith('--')) {
-      awaitingOptionValue = (literal.children?.length ?? 0) > 0
+      if ((literal.children?.length ?? 0) > 0) pendingOption = literal
       continue
     }
     if (literal) {
@@ -865,8 +876,9 @@ export const isSlashCommandComplete = (value: string, commands: SlashCommandOpti
     }
     if (token.startsWith('--')) {
       // `--name=value` gives an option and its value in one word.
-      const name = token.split('=')[0]
-      if (token.includes('=') && level.some(node => (node.kind ?? 'literal') === 'literal' && node.value === name)) continue
+      const separator = token.indexOf('=')
+      const option = separator > 0 ? level.find(node => isLiteral(node) && node.value === token.slice(0, separator)) : undefined
+      if (option && fitsOption(option, token.slice(separator + 1))) continue
       return false
     }
     const placeholder = level.find(node => node.kind === 'placeholder')
@@ -874,8 +886,31 @@ export const isSlashCommandComplete = (value: string, commands: SlashCommandOpti
     if (isRestPlaceholder(placeholder)) return executable
     level = placeholder.children || []
   }
-  return executable && !awaitingOptionValue
+  return executable && !pendingOption
     && !level.some(node => node.kind === 'placeholder' && !node.value.startsWith('['))
+}
+
+/**
+ * The suggestion highlighted when the slash text changes: the one that is exactly the word being
+ * typed, so Enter runs what is highlighted; none after a whole command and a space, where Enter
+ * runs the command; otherwise the first.
+ */
+export const defaultSlashSuggestionIndex = (completion: SlashCommandCompletion, complete: boolean): number => {
+  if (completion.suggestions.length === 0) return 0
+  if (completion.trailingSpace) return complete ? -1 : 0
+  const exact = completion.suggestions.findIndex(item => item.insertValue === completion.tokens[completion.currentIndex])
+  return exact >= 0 ? exact : 0
+}
+
+/**
+ * Whether Enter runs the slash text rather than applying the highlighted suggestion: the text is a
+ * whole command, the user has not chosen a suggestion with the arrow keys, and nothing else is
+ * highlighted (no suggestion, or exactly the word already typed).
+ */
+export const slashEnterRunsCommand = (completion: SlashCommandCompletion, complete: boolean, highlightedIndex: number, chosen: boolean): boolean => {
+  if (!complete || chosen) return false
+  const highlighted = completion.suggestions[highlightedIndex]
+  return !highlighted || (!completion.trailingSpace && highlighted.insertValue === completion.tokens[completion.currentIndex])
 }
 
 export const applySlashCommandSuggestion = (completion: SlashCommandCompletion, suggestion: SlashCommandSuggestion): string => {

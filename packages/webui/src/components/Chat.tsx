@@ -211,6 +211,8 @@ interface ChatProps {
   onOpenModelSettings?: () => void
   /** Opens another Session as the Sidebar would; the header's parent link uses it. */
   onOpenSession?: (sessionId: string) => void
+  /** A Session a command opened (`/session new`); without it Chat uses `onOpenSession`. */
+  onOpenCommandSession?: (sessionId: string, parentSessionId: string | null) => void
   /** A known Session's display name, for the header's parent link. */
   resolveSessionName?: (sessionId: string) => string | null | undefined
   /** Code and terminal launch from the header's Node label. */
@@ -241,7 +243,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, onOpenCommandSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -286,9 +288,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // `/session new` and other commands that attach the conversation to a Session open it.
   const sendFromComposer = useCallback(async (input: Parameters<typeof handleSend>[0]) => {
     const result = await handleSend(input)
-    if (result.accepted && result.openSessionId) onOpenSession?.(result.openSessionId)
+    if (result.accepted && result.openSessionId) {
+      if (onOpenCommandSession) onOpenCommandSession(result.openSessionId, result.openParentSessionId ?? null)
+      else onOpenSession?.(result.openSessionId)
+    }
     return result
-  }, [handleSend, onOpenSession])
+  }, [handleSend, onOpenCommandSession, onOpenSession])
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
   useEffect(() => {
     if (!onLatestUserInput) return
