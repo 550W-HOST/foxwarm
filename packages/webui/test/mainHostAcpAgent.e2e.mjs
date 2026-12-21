@@ -338,7 +338,10 @@ try {
     const pid = await until(async () => Number(await readFile(join(cwd, 'command.pid'), 'utf8').catch(() => '')), 'command pid')
     bridge.kill('SIGKILL')
     await until(async () => {
-      const status = await readFile(`/proc/${pid}/stat`, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error })
+      const status = await readFile(`/proc/${pid}/stat`, 'utf8').catch(error => {
+        // Reaping before open gives ENOENT; reaping between open and read gives ESRCH.
+        if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error
+      })
       return !status || status.includes(') Z ')
     }, 'workspace command cleanup')
     await completed(await route(collision), 'Outcome unknown')
