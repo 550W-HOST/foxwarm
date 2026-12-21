@@ -27,6 +27,19 @@ public sealed class DesktopToolsTests
         internal int? RefuseAt { get; set; }
         internal Action<DesktopInput>? OnSend { get; set; }
 
+        internal DesktopAnnotations? Visible { get; private set; }
+        internal Action<Action> Post { get; set; } = run => run();
+        public DesktopOverlay Overlay { get; }
+
+        internal FakeDriver()
+        {
+            Overlay = new DesktopOverlay(run => Post(run), annotations =>
+            {
+                Visible = annotations;
+                return () => Visible = null;
+            });
+        }
+
         public string Platform => "windows";
 
         public DesktopUnavailable Check() => State;
@@ -214,6 +227,83 @@ public sealed class DesktopToolsTests
 
         Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d9" })).Code);
         Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["delayMs"] = 5000 })).Code);
+    }
+
+    [Fact]
+    public async Task Marks_use_the_screenshot_transform_and_share_one_click_through_layer()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var second = tools.Scope();
+        var shot = await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d2" });
+        var request = JsonNode.Parse("""
+            {"marks":[{"type":"circle","x":800.7,"y":450},
+                      {"type":"box","x":0,"y":0,"toX":1599,"toY":899},
+                      {"type":"arrow","x":10,"y":10,"toX":50,"toY":50},
+                      {"type":"text","x":50,"y":50,"text":"Save 🦊"}]}
+            """)!.AsObject();
+        request["frame"] = (string?)shot["frame"];
+        Assert.Equal("frame_expired", (await Fails(second, DesktopToolCopy.Annotate, request)).Code);
+        var receipt = await Call(tools, DesktopToolCopy.Annotate, request);
+        Assert.Equal(4, (int)receipt["shown"]!);
+        var layer = Assert.IsType<DesktopAnnotations>(driver.Visible);
+        Assert.Equal(driver.Displays[1], layer.Monitor);
+        Assert.Equal(new DesktopMark("circle", 960, 540), layer.Marks[0]);
+        Assert.Equal(new DesktopMark("box", 0, 0, 1919, 1079), layer.Marks[1]);
+        Assert.Equal(new DesktopMark("arrow", 12, 12, 60, 60), layer.Marks[2]);
+        Assert.Equal("Save 🦊", layer.Marks[3].Text);
+        Assert.Empty(driver.Sent);
+
+        var invalid = new[]
+        {
+            new JsonObject { ["type"] = "box", ["x"] = 1, ["y"] = 1, ["toX"] = 1, ["toY"] = 2 },
+            new JsonObject { ["type"] = "arrow", ["x"] = 1, ["y"] = 1, ["toX"] = 1.2, ["toY"] = 1 },
+            new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 900 },
+            new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2, ["text"] = "stray" },
+            new JsonObject { ["type"] = "text", ["x"] = 0, ["y"] = 0, ["text"] = "two\nlines" },
+            new JsonObject { ["type"] = "text", ["x"] = 0, ["y"] = 0, ["text"] = new string('x', 49) },
+        };
+        foreach (var item in invalid)
+        {
+            var bad = request.DeepClone().AsObject();
+            bad["marks"]!.AsArray().Add(item);
+            var error = await Fails(tools, DesktopToolCopy.Annotate, bad);
+            Assert.Equal("invalid_arguments", error.Code);
+            Assert.Contains("marks[4]", error.Message);
+            Assert.Same(layer, driver.Visible);
+        }
+        var replacement = request.DeepClone().AsObject();
+        replacement["marks"] = new JsonArray(request["marks"]![0]!.DeepClone());
+        await Call(tools, DesktopToolCopy.Annotate, replacement);
+        Assert.Single(driver.Visible!.Marks);
+        driver.Displays[1] = driver.Displays[1] with { Left = -2000 };
+        Assert.Equal("display_changed", (await Fails(tools, DesktopToolCopy.Annotate, request)).Code);
+        var clear = new JsonObject { ["marks"] = new JsonArray() };
+        Assert.Equal(0, (int)(await Call(second, DesktopToolCopy.Annotate, clear))["shown"]!);
+        Assert.Null(driver.Visible);
+    }
+
+    [Fact]
+    public async Task Turning_off_clears_visible_marks_and_cancels_a_pending_draw_on_the_UI_thread()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var request = new JsonObject
+        {
+            ["frame"] = (string?)(await Call(tools, DesktopToolCopy.Screenshot))["frame"],
+            ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2 }),
+        };
+        await Call(tools, DesktopToolCopy.Annotate, request);
+        Assert.NotNull(driver.Visible);
+        var queue = new Queue<Action>();
+        driver.Post = queue.Enqueue;
+        var pending = Call(tools, DesktopToolCopy.Annotate, request);
+        tools.Enabled = false;
+        queue.Dequeue()();
+        Assert.Equal("desktop_off", (await Assert.ThrowsAsync<HostToolException>(() => pending)).Code);
+        queue.Dequeue()();
+        Assert.Null(driver.Visible);
+        Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Annotate, request)).Code);
     }
 
     [Fact]
@@ -440,6 +530,7 @@ public sealed class DesktopToolsTests
         var names = registration["capabilities"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.ToString()).ToArray();
         Assert.Contains("desktop_status", names);
         Assert.Contains("desktop_action", names);
+        Assert.Contains("desktop_annotate", names);
         Assert.Contains("read", names);
 
         await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c1", ["tool"] = "desktop_screenshot", ["args"] = new JsonObject(), ["agentName"] = "main" });
@@ -589,12 +680,12 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
-    public void Definitions_are_stable_schemas_for_the_three_tools()
+    public void Definitions_are_stable_schemas_for_the_desktop_tools()
     {
         var tools = Tools(new FakeDriver());
         var definitions = tools.Definitions();
         Assert.Equal(
-            ["desktop_status", "desktop_screenshot", "desktop_action"],
+            ["desktop_status", "desktop_screenshot", "desktop_action", "desktop_annotate"],
             definitions.Select(definition => definition!["name"]!.ToString())
         );
         Assert.All(definitions, definition => Assert.Equal("object", definition!["parameters"]!["type"]!.ToString()));

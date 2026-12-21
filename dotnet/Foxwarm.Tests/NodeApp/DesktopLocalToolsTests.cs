@@ -11,7 +11,7 @@ namespace Foxwarm.Tests;
 // Main offers none.
 public sealed class DesktopLocalToolsTests
 {
-    private static readonly string[] Names = [DesktopToolCopy.Status, DesktopToolCopy.Screenshot, DesktopToolCopy.Action];
+    private static readonly string[] Names = [DesktopToolCopy.Status, DesktopToolCopy.Screenshot, DesktopToolCopy.Action, DesktopToolCopy.Annotate];
 
     private static async Task<MainHost> Host(TempDirectory temp, DesktopTools? tools)
     {
@@ -68,6 +68,11 @@ public sealed class DesktopLocalToolsTests
         var shot = (await Entry(host, DesktopToolCopy.Screenshot).Execute(null!, new JsonObject(), default))!;
         Assert.Equal("image/png", shot["mimeType"]!.ToString());
         Assert.NotNull(shot["inlineData"]);
+        var overlay = Entry(host, DesktopToolCopy.Annotate);
+        var mark = new JsonObject { ["type"] = "circle", ["x"] = 10, ["y"] = 20 };
+        var marked = await overlay.Execute(null!, new JsonObject { ["frame"] = shot["frame"]!.ToString(), ["marks"] = new JsonArray(mark) }, default);
+        Assert.Equal(1, (int)marked!["shown"]!);
+        await overlay.Execute(null!, new JsonObject { ["marks"] = new JsonArray() }, default);
         var invalid = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Entry(host, DesktopToolCopy.Action).Execute(null!, new JsonObject { ["frame"] = shot["frame"]!.ToString(), ["actions"] = new JsonArray() }, default));
         Assert.StartsWith("invalid_arguments: ", invalid.Message);

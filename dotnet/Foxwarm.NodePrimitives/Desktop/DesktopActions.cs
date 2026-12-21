@@ -286,7 +286,7 @@ internal static class DesktopActions
         return steps;
     }
 
-    private static (double X, double Y) Point(JsonObject item, string xName, string yName, DesktopFrame frame, string label)
+    internal static (double X, double Y) Point(JsonObject item, string xName, string yName, DesktopFrame frame, string label)
     {
         if (!Number(item[xName], out var x) || !Number(item[yName], out var y))
             throw new DesktopArgumentException(label + "." + xName + " and ." + yName + " are required numbers in screenshot pixels.");
@@ -337,7 +337,7 @@ internal static class DesktopActions
         return result;
     }
 
-    private static void CheckText(string text, string label)
+    internal static void CheckText(string text, string label)
     {
         for (var index = 0; index < text.Length; index++)
         {
@@ -353,7 +353,7 @@ internal static class DesktopActions
                 throw new DesktopArgumentException(label + ".text contains an unpaired surrogate at " + index + ".");
             if (char.IsControl(unit))
                 throw new DesktopArgumentException(
-                    label + ".text contains a control character (U+" + ((int)unit).ToString("X4") + "). Type lines separately and press Enter or Tab with keypress."
+                    label + ".text contains a control character (U+" + ((int)unit).ToString("X4") + ")."
                 );
         }
     }

@@ -3,7 +3,7 @@ using Foxwarm.Nodes;
 
 namespace Foxwarm.DesktopControl;
 
-// The desktop_status, desktop_screenshot and desktop_action Node tools over a platform
+// The desktop_* Node tools over a platform
 // driver. On by default like the rest of the app's access; the menu's toggle turns off only
 // these tools and stops a running action. Screenshots and input share one lane, so input
 // never interleaves; an action group is validated completely before its first input, and
@@ -84,13 +84,15 @@ internal sealed class DesktopTools : INodeHostTools
             }
             stopped?.Cancel();
             stopped?.Dispose();
+            if (!value)
+                driver.Overlay.Clear();
         }
     }
 
     public JsonArray Definitions() => DesktopToolCopy.Definitions();
 
     public bool Handles(string tool) =>
-        tool is DesktopToolCopy.Status or DesktopToolCopy.Screenshot or DesktopToolCopy.Action;
+        tool is DesktopToolCopy.Status or DesktopToolCopy.Screenshot or DesktopToolCopy.Action or DesktopToolCopy.Annotate;
 
     public async Task<JsonNode> Execute(string tool, JsonObject? args, CancellationToken token)
     {
@@ -102,6 +104,7 @@ internal sealed class DesktopTools : INodeHostTools
                 DesktopToolCopy.Status => Status(),
                 DesktopToolCopy.Screenshot => await Screenshot(args, token),
                 DesktopToolCopy.Action => await Act(args, token),
+                DesktopToolCopy.Annotate => await Annotate(args, token),
                 _ => throw new HostToolException("unknown_tool", "Unknown desktop tool " + tool),
             };
         }
@@ -205,21 +208,59 @@ internal sealed class DesktopTools : INodeHostTools
         }
     }
 
-    private async Task<JsonObject> Act(JsonObject args, CancellationToken token)
+    private DesktopFrame RequireFrame(JsonObject args)
     {
         if (!Enabled)
             throw Unavailable(DesktopUnavailable.Off);
         var id = args["frame"] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
         if (string.IsNullOrEmpty(id))
             throw new DesktopArgumentException("frame is required: the frame of a desktop_screenshot result.");
-        var frame = Find(id)
+        return Find(id)
             ?? throw new HostToolException(
                 "frame_expired",
                 "Screenshot frame '" + id + "' is unknown or too old. Take a new screenshot and use its frame."
             );
+    }
+
+    private void CheckDisplay(DesktopFrame frame)
+    {
+        if (!driver.Monitors().Contains(frame.Display.Monitor))
+            throw new HostToolException(
+                "display_changed",
+                "The display layout changed since screenshot " + frame.Id + ". Take a new screenshot."
+            );
+    }
+
+    private async Task<JsonObject> Annotate(JsonObject args, CancellationToken token)
+    {
+        using var call = Call(token);
+        if (args["marks"] is not JsonArray marks || marks.Count > DesktopAnnotations.MaxMarks)
+            throw new DesktopArgumentException("marks must be an array of at most " + DesktopAnnotations.MaxMarks + " marks.");
+        var frame = marks.Count == 0 ? null : RequireFrame(args);
+        var annotations = frame is null ? null : DesktopAnnotations.Parse(marks, frame);
+        await lane.WaitAsync(call.Token);
+        try
+        {
+            if (frame is not null)
+            {
+                Ready();
+                CheckDisplay(frame);
+            }
+            await driver.Overlay.Replace(annotations, call.Token);
+            return new JsonObject { ["shown"] = marks.Count };
+        }
+        finally
+        {
+            lane.Release();
+        }
+    }
+
+    private async Task<JsonObject> Act(JsonObject args, CancellationToken token)
+    {
+        using var call = Call(token);
+        var frame = RequireFrame(args);
         var actions = DesktopActions.Parse(args["actions"], frame, driver.CanPress);
         var plans = actions.Select(action => DesktopActions.Plan(action, frame)).ToArray();
-        using var call = Call(token);
         await lane.WaitAsync(call.Token);
         var performed = 0;
         var pressedKeys = new List<string>();
@@ -227,12 +268,7 @@ internal sealed class DesktopTools : INodeHostTools
         try
         {
             Ready();
-            var current = DesktopDisplays.Assign(driver.Monitors());
-            if (!current.Any(display => display.Monitor == frame.Display.Monitor))
-                throw new HostToolException(
-                    "display_changed",
-                    "The display layout changed since screenshot " + frame.Id + ". Take a new screenshot."
-                );
+            CheckDisplay(frame);
             for (var index = 0; index < plans.Length; index++)
             {
                 if (index > 0)

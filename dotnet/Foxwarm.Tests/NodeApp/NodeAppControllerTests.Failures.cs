@@ -58,6 +58,8 @@ public sealed partial class NodeAppControllerTests
 
         public string Platform => "windows";
 
+        public DesktopOverlay Overlay { get; } = new(run => run(), _ => () => { });
+
         public DesktopUnavailable Check() => DesktopUnavailable.None;
 
         public IReadOnlyList<DesktopMonitor> Monitors() => [new("DISPLAY1", 0, 0, 1920, 1080, true)];

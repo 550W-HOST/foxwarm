@@ -1,11 +1,11 @@
 ---
 name: desktop-control
-description: Observe and operate the desktop of a computer paired through the Foxwarm Node app, or of the computer running the Foxwarm Desktop app (desktop_status, desktop_screenshot, desktop_action) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
+description: Observe and operate the desktop of a computer paired through the Foxwarm Node app, or of the computer running the Foxwarm Desktop app (desktop_status, desktop_screenshot, desktop_action, desktop_annotate) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
 ---
 
 # Desktop control
 
-The Foxwarm Node app on a Windows computer offers three Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID. The Foxwarm Desktop app on Windows offers the same tools on its local instance's `master` Node, for the computer it runs on: there `<node>` is `master`.
+The Foxwarm Node app on a Windows computer offers four Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID. The Foxwarm Desktop app on Windows offers the same tools on its local instance's `master` Node, for the computer it runs on: there `<node>` is `master`.
 
 ## Find and check
 
@@ -32,6 +32,18 @@ Note its `frame`. Coordinates are pixels of that image (origin top left), whatev
     return view
 
 Keep `view` at the top level of what you return, so the image reaches you. If the screenshot fails after an action, the receipt still says what was performed; look again before acting again.
+
+## Point something out
+
+When the person wants guidance, take a screenshot and use its frame to mark where to click:
+
+    return call_tool("node:<node>/desktop_annotate", {
+        "frame": "f3a91c0",
+        "marks": [{"type": "circle", "x": 614, "y": 382},
+                  {"type": "text", "x": 650, "y": 367, "text": "Save"}],
+    })
+
+Tell the person what you marked. They can click through the marks. You can also outline a `box` or draw an `arrow` from (x, y) to (toX, toY). Each call replaces the marks; they disappear after 60 seconds. Clear them when done with `call_tool("node:<node>/desktop_annotate", {"marks": []})`.
 
 ## Working well
 

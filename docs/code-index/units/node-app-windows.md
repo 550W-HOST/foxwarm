@@ -29,7 +29,7 @@ The project targets plain `net10.0` with `SupportedOSPlatform("windows10.0.17763
 - **Wake and network**: `WM_POWERBROADCAST` resume and `NetworkChange.NetworkAddressChanged` call the controller's `NetworkChanged()`.
 - **Log**: `start` (with background, url and version), unhandled exceptions as `crash` with their stack, before the process ends.
 - **Shutdown**: `WM_QUERYENDSESSION` never vetoes; `WM_ENDSESSION` runs Quit for up to five seconds.
-- **Desktop tools**: `WindowsDesktop` (with `WindowsImageEncoder` and `WindowsDesktopNative`, in `Foxwarm.WindowsShell`, shared with the Desktop app) is the desktop driver: WTS session and input-desktop state, GDI capture with WIC scaling and encoding, `SendInput`. See [Desktop control tools](./node-app-desktop.md#windows-driver).
+- **Desktop tools**: `WindowsDesktop` (with `WindowsImageEncoder` and `WindowsDesktopNative`, in `Foxwarm.WindowsShell`, shared with the Desktop app) is the desktop driver: WTS session and input-desktop state, GDI capture with WIC scaling and encoding, `SendInput` and click-through annotations. See [Desktop control tools](./node-app-desktop.md#windows-driver).
 - **Language**: `GetUserDefaultUILanguage` through `LCIDToLocaleName` selects the shared strings (no .NET culture data needed).
 
 ## Installer
@@ -51,4 +51,4 @@ The project targets plain `net10.0` with `SupportedOSPlatform("windows10.0.17763
 
 Both platform drivers report a missing menu item with `Menu item not found: <name>`. The reconnect step tolerates that error for Retry now because backoff may already have reconnected; other menu commands still fail when their item is missing.
 
-On Windows a desktop step follows the core checks: `desktop_status`; when the runner's desktop is ready, a screenshot whose PNG size matches the reported size, a group refused before input and a validated move; then Allow desktop control off from the menu (status `off`, screenshot `desktop_off`) and on again. The full input path (Unicode text, clicks, scrolling, chords against a recording window through Main's `run_script`) is qualified on an interactive development desktop; see [Node app desktop tools](./node-app-desktop.md#validation).
+On Windows a desktop step follows the core checks: `desktop_status`; when the runner's desktop is ready, a screenshot whose PNG size matches the reported size, drawing and clearing a mark, a group refused before input and a validated move; then Allow desktop control off from the menu (status `off`, screenshot `desktop_off`) and on again. The full input path (Unicode text, clicks, scrolling, chords against a recording window through Main's `run_script`) is qualified on an interactive development desktop; see [Node app desktop tools](./node-app-desktop.md#validation).

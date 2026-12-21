@@ -75,6 +75,8 @@ internal interface IDesktopDriver
     // "windows" or "macos".
     string Platform { get; }
 
+    DesktopOverlay Overlay { get; }
+
     // The current state of the user's desktop; None when capture and input can work.
     DesktopUnavailable Check();
 

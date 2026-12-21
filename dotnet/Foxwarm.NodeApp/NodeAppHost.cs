@@ -58,7 +58,7 @@ internal sealed class NodeAppHost
                 Changed = () => Post(RequestRefresh),
                 Notify = notice => Post(() => tray?.Notify(notice.Title, notice.Text, WindowsTrayIcon.BalloonWarning)),
                 Updates = new NodeAppUpdateFeed(NodeAppPlatform.Windows, NodeAppVersion.Current),
-                Desktop = new WindowsDesktop(),
+                Desktop = new WindowsDesktop(Post),
             }
         );
     }
