@@ -7,7 +7,7 @@ export const landingZh = {
     title: 'Foxwarm — 从一台电脑，到你自己的 AI 云',
     description: 'Foxwarm 是开源的 AI Agent 平台：可以作为桌面应用在一台电脑上运行，可以部署在服务器上，连接你的电脑、手机、聊天软件和各种设备，也可以为团队或客户搭建多租户服务。'
   },
-  nav: { features: '工作方式', collaboration: '协作', devices: '设备', permissions: '权限' },
+  nav: { features: '工作方式', collaboration: '协作', devices: '设备', permissions: '权限', secrets: '密钥' },
   hero: {
     eyebrow: '开源 AI Agent 平台',
     title: ['从一台电脑，', '到你自己的 ', 'AI 云。'],
@@ -103,86 +103,22 @@ export const landingZh = {
   },
   team: {
     eyebrow: '多 Agent 协作',
-    title: '交给它一个项目，看看它如何完成。',
-    lede: '一个 Agent 负责协调，其他 Agent 分头设计、实现和测试。打开任意一个子会话，都能看到进展，也能随时追加要求。',
-    badge: '场景示意',
-    windowTitle: '深色模式',
-    request: '给这个项目加上深色模式，分别在 Windows、macOS 和 Linux 上验证，最后把结果发到项目群。',
-    requestFrom: '你 · WebUI',
-    progress: '项目进度',
-    pickLabel: '选择一个会话，查看它的记录',
-    play: '播放',
-    pause: '暂停',
-    replay: '重播',
-    status: { wait: '等待中', run: '进行中', done: '已完成' },
-    steer: { from: '你 · 手机', text: '顺便支持跟随系统主题。' },
-    rows: {
-      lead: {
-        name: '项目负责人',
-        where: 'Foxwarm 服务器',
-        log: [
-          '收到任务，拆成设计、实现、三平台测试和评审。',
-          '开了两个子会话：界面设计、前端实现。',
-          '收到手机上的新要求，转给了前端实现。',
-          '实现完成，开始在 Windows 和 macOS 上测试。',
-          '三个平台全部通过，交给评审 Agent。',
-          '把总结发到了「项目群」。'
-        ]
-      },
-      design: {
-        name: '界面设计',
-        where: '浏览器',
-        log: [
-          '在你共享的设计稿标签页里取色，整理深色配色。',
-          '配色和组件样式已交给前端实现。'
-        ]
-      },
-      frontend: {
-        name: '前端实现',
-        where: 'Linux 容器',
-        log: [
-          '开始实现深色主题。',
-          '负责人转来新要求：跟随系统主题。',
-          '实现完成，Linux 上的测试全部通过。'
-        ]
-      },
-      windows: {
-        name: 'Windows 测试',
-        where: 'Windows 电脑',
-        log: [
-          '安装新构建，在应用里逐页切换主题。',
-          '界面检查通过，附上了截图。'
-        ]
-      },
-      mac: {
-        name: 'macOS 测试',
-        where: 'Mac mini',
-        log: [
-          '拉取分支，运行构建和单元测试。',
-          'macOS 上全部通过。'
-        ]
-      },
-      review: {
-        name: '代码评审',
-        where: '评审 Agent',
-        log: [
-          '读取改动和三个平台的测试结果。',
-          '评审通过，另提了一处对比度建议。'
-        ]
-      }
-    },
-    summary: {
-      title: '已发到「项目群」',
-      items: ['实现完成', 'Windows 通过', 'macOS 通过', 'Linux 通过', '评审通过']
-    },
-    real: {
-      eyebrow: '真实界面',
-      title: '走进真实的工作区。',
-      body: '打开另一段真实录制：修复计费问题的子会话在 build-box 上跑测试，文档 Agent 同时撰写客户说明。展开左侧的会话树，可以分别查看两边的记录。',
+    title: '一个 Agent 协调，几个会话分头做。',
+    lede: '协调的 Agent 把任务拆成几部分，交给子会话去做，再汇总结果。每个子会话都是完整的会话，有自己的记录，重启后也还在。',
+    points: [
+      { title: '拆分任务', body: '协调的 Agent 给每个子会话写一份独立的说明。子会话可以只从这份说明开始，也可以带上当前对话的副本。' },
+      { title: '在合适的机器上运行', body: '子会话可以在别的节点上运行，比如到构建机上跑测试；也可以换一个模型，或者交给另一个有自己记忆和规则的 Agent。' },
+      { title: '随时查看，随时补充', body: '子会话列在发起它的会话下面。打开任意一个，就能看到它调用了哪些工具、做到了哪一步。直接给它发消息，它会按新要求调整。' },
+      { title: '用任务跟踪', body: '每件事由哪个会话负责、进展如何、结果是什么，都记在任务里。任务完成时，创建它的会话会收到结果。' },
+      { title: '做完告诉你', body: '子会话做完后向协调的会话汇报，协调的会话汇总后回复你。给会话开启「空闲时通知」，它做完时浏览器或桌面版会提醒你。' }
+    ],
+    shot: {
+      caption: '演示中的一个会话：一个子会话在 build-box 上修复计费问题，另一个交给文档 Agent 写客户说明，两份汇报都回到了这里。',
+      note: 'Foxwarm WebUI 截图 · 虚构项目 · 只读回放',
       link: '在演示中打开这个会话',
-      caption: 'Foxwarm WebUI 截图 · 虚构项目 · 只读回放',
       alt: '一个会话并行启动两个子会话：一个在 build-box 节点上，一个在单独的文档 Agent 下；等两者完成后汇总它们的汇报。'
-    }
+    },
+    docs: { label: '委派与协作', href: docs('delegation/') }
   },
   devices: {
     eyebrow: '设备与节点',
@@ -236,6 +172,39 @@ export const landingZh = {
     approval: { reason: '理由：生产服务器上的命令' },
     note: '工具规则决定能否发起调用。获准执行的命令能访问哪些文件和网络资源，由节点的操作系统和网络配置决定。',
     link: { label: '访问控制', href: docs('access-control/') }
+  },
+  secrets: {
+    eyebrow: '密钥与脱敏',
+    title: '密钥交给 Foxwarm 保管，不进对话。',
+    lede: 'API Key 和令牌加密保存在 Foxwarm 里，Agent 按名称使用，看不到值。万一值出现在输出里，也会被自动遮住。',
+    points: [
+      { title: '配置里只写名称', body: '在「管理 › 密钥」里保存 API Key 和令牌。模型、渠道和 MCP 的配置里写 `${secret:名称}`，不写明文。' },
+      { title: '命令通过环境变量使用', body: 'Agent 运行命令时，可以把密钥作为环境变量交给命令。值只进入这条命令的环境，不出现在对话里。' },
+      { title: '缺 key 时向你要', body: 'Agent 需要某个 key 时，可以请你填写。你在 WebUI 里输入，值直接存进密钥库，不经过对话。' },
+      { title: '出现时自动遮盖', body: '已知的密钥值，包括配置里的凭据和实例令牌，出现在工具输出、会话记录、发给模型的请求或日志里时，会被替换成 `[[FW_SECRET:名称]]`。这是防止意外泄露的保护，有意改写过的值识别不出来。' },
+      { title: '可选：发给模型前替换个人信息', body: '配置一个检测服务（`textRedaction.endpoint`）后，发给模型服务商的文本里检测到的邮箱、电话、地址等会换成占位符；模型的回复和工具参数里出现这些占位符时，再还原成原文。本地记录不变。这项功能默认关闭。' }
+    ],
+    sample: {
+      note: '示例中的数据都是虚构的。',
+      cards: [
+        {
+          title: '密钥遮盖', state: '始终开启', optional: false, mono: true,
+          rows: [
+            { kind: 'before', label: '命令打印出的原文', text: ['DEPLOY_TOKEN=', { mark: 'sk-demo-not-a-real-key-0000' }] },
+            { kind: 'after', label: 'Agent 和会话记录里看到的', text: ['DEPLOY_TOKEN=', { mark: '[[FW_SECRET:deploy-token]]' }] }
+          ]
+        },
+        {
+          title: '文本脱敏', state: '可选 · 默认关闭', optional: true, mono: false,
+          rows: [
+            { kind: 'before', label: '你的消息，本地记录保持原样', text: ['把合同发到 ', { mark: 'wang.fang@example.com' }, '，有问题打 ', { mark: '138 0000 0000' }, '。'] },
+            { kind: 'after', label: '发给模型服务商的', text: ['把合同发到 ', { mark: '[[PRIVATE_a07b…]]' }, '，有问题打 ', { mark: '[[PRIVATE_93d2…]]' }, '。'] },
+            { kind: 'restored', label: '模型回复里的占位符，还原后显示给你', text: ['好的，合同会发到 ', { mark: 'wang.fang@example.com' }, '。'] }
+          ]
+        }
+      ]
+    },
+    link: { label: '密钥与隐私', href: docs('secrets/') }
   },
   capabilities: {
     eyebrow: '平台能力',

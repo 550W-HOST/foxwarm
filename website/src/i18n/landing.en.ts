@@ -8,7 +8,7 @@ export const landingEn: LandingStrings = {
     title: 'Foxwarm — From your laptop to your own AI cloud',
     description: 'An open-source AI agent platform. Run agents on your computer, connect your devices to a server, or host a multi-tenant service for teams and customers.'
   },
-  nav: { features: 'How it works', collaboration: 'Teamwork', devices: 'Devices', permissions: 'Permissions' },
+  nav: { features: 'How it works', collaboration: 'Teamwork', devices: 'Devices', permissions: 'Permissions', secrets: 'Secrets' },
   hero: {
     eyebrow: 'Open-source AI agent platform',
     title: ['From your laptop ', 'to your own ', 'AI cloud.'],
@@ -89,62 +89,23 @@ export const landingEn: LandingStrings = {
     presets: ['Check a server remotely', 'Control a PC from your phone', 'Test on three platforms', 'Test each release automatically']
   },
   team: {
-    eyebrow: 'Multi-agent teamwork',
-    title: 'Give your agents a project. Watch them work.',
-    lede: 'One agent coordinates while others design, build and test. Open any child session to check progress or add a request along the way.',
-    badge: 'Illustration', windowTitle: 'Dark mode',
-    request: 'Add dark mode, test it on Windows, macOS and Linux, then send the results to the project chat.',
-    requestFrom: 'You · WebUI',
-    progress: 'Project progress',
-    pickLabel: 'Choose a session to see its activity',
-    play: 'Play', pause: 'Pause', replay: 'Replay',
-    status: { wait: 'Waiting', run: 'Running', done: 'Done' },
-    steer: { from: 'You · Phone', text: 'Let it follow the system theme, too.' },
-    rows: {
-      lead: {
-        name: 'Project lead', where: 'Foxwarm server',
-        log: [
-          'Split the work into design, implementation, tests and review.',
-          'Opened two child sessions for design and frontend work.',
-          'Passed your new request on to the frontend agent.',
-          'Implementation complete. Started Windows and macOS tests.',
-          'All three platforms passed. Sent the changes for review.',
-          'Posted a summary in the project chat.'
-        ]
-      },
-      design: {
-        name: 'UI design', where: 'Browser',
-        log: ['Sampled colors from the mockup in your shared tab.', 'Sent the dark palette and component styles to the frontend agent.']
-      },
-      frontend: {
-        name: 'Frontend', where: 'Linux container',
-        log: ['Started implementing the dark theme.', 'New request from the lead: follow the system theme.', 'Finished implementation. All Linux tests passed.']
-      },
-      windows: {
-        name: 'Windows QA', where: 'Windows PC',
-        log: ['Installed the new build and switched themes on each screen.', 'All visual checks passed. Attached screenshots.']
-      },
-      mac: {
-        name: 'macOS QA', where: 'Mac mini',
-        log: ['Checked out the branch, built the app and ran the unit tests.', 'All macOS tests passed.']
-      },
-      review: {
-        name: 'Code review', where: 'Review agent',
-        log: ['Read the diff and test reports from all three platforms.', 'Approved the change and suggested one contrast adjustment.']
-      }
-    },
-    summary: {
-      title: 'Sent to project chat',
-      items: ['Implemented', 'Windows passed', 'macOS passed', 'Linux passed', 'Reviewed']
-    },
-    real: {
-      eyebrow: 'Foxwarm WebUI',
-      title: 'Step inside a real workspace.',
-      body: 'In this recorded project, one child session tests a billing fix on build-box while a documentation agent writes the customer notice. Open the session tree to follow both threads.',
+    eyebrow: 'Multi-agent work',
+    title: 'One agent coordinates. Several sessions do the work.',
+    lede: 'The coordinating agent splits a task into parts, hands them to child sessions and pulls the results together. Each child is a full session with its own history, and it survives restarts.',
+    points: [
+      { title: 'Split the task', body: 'The coordinating agent writes a self-contained brief for each child session. A child can start from that brief alone or with a copy of the current conversation.' },
+      { title: 'Run on the right machine', body: 'A child session can run on another Node, for example to test on a build machine. It can also use a different model, or belong to another agent with its own memory and rules.' },
+      { title: 'Look in and add requests', body: 'Child sessions are listed under the session that started them. Open any one to see which tools it called and how far it has got. Send it a message and it adjusts to the new request.' },
+      { title: 'Track work with Tasks', body: 'A Task records which session owns a piece of work, its progress and its result. When a Task is completed, the session that created it receives the result.' },
+      { title: 'Hear when it’s done', body: 'Children report back to the coordinating session, which sums up and replies to you. Turn on Notify when idle for a session, and the browser or desktop app tells you when it finishes.' }
+    ],
+    shot: {
+      caption: 'A session from the demo: one child fixes a billing bug on build-box, another goes to a documentation agent to write the customer note, and both reports come back here.',
+      note: 'WebUI screenshot · Fictional project · Read-only replay',
       link: 'Open this session in the demo',
-      caption: 'WebUI screenshot · Fictional project · Read-only replay',
       alt: 'A parent session collects reports from the billing fix on build-box and a separate documentation agent.'
-    }
+    },
+    docs: { label: 'Delegate work', href: docs('delegation/') }
   },
   devices: {
     eyebrow: 'Devices and Nodes',
@@ -197,6 +158,39 @@ export const landingEn: LandingStrings = {
     approval: { reason: 'Reason: Command on the production server' },
     note: 'Tool rules govern which calls can run. The Node’s operating system and network settings determine which files and services an approved command can reach.',
     link: { label: 'Access control', href: docs('access-control/') }
+  },
+  secrets: {
+    eyebrow: 'Secrets and redaction',
+    title: 'Keep keys in Foxwarm, out of the conversation.',
+    lede: 'API keys and tokens are stored encrypted in Foxwarm. Agents use them by name and never see the values. If a value turns up in output anyway, it is masked.',
+    points: [
+      { title: 'Configuration holds only names', body: 'Save API keys and tokens in Management › Secrets. Model, channel and MCP settings refer to them as `${secret:NAME}` instead of holding the value.' },
+      { title: 'Commands get them as variables', body: 'When an agent runs a command, it can pass secrets to it as environment variables. The values reach only that command’s environment, not the conversation.' },
+      { title: 'Agents ask you for missing keys', body: 'When an agent needs a key it doesn’t have, it can ask you for it. You enter it in the WebUI and the value goes straight into the secret store, not into the conversation.' },
+      { title: 'Masked wherever they turn up', body: 'Known secret values, including credentials in configuration and the instance token, are replaced with `[[FW_SECRET:name]]` in tool output, session history, model requests and logs. This guards against accidental leaks; it won’t catch a value that was deliberately altered.' },
+      { title: 'Optional: hide personal data from the model', body: 'With a detection service configured (`textRedaction.endpoint`), email addresses, phone numbers, street addresses and similar details are replaced with placeholders before text goes to the model provider. Placeholders in the model’s reply and tool arguments are turned back into the original text. Your local history is unchanged. This is off by default.' }
+    ],
+    sample: {
+      note: 'All values in these examples are made up.',
+      cards: [
+        {
+          title: 'Secret masking', state: 'Always on', optional: false, mono: true,
+          rows: [
+            { kind: 'before', label: 'What the command printed', text: ['DEPLOY_TOKEN=', { mark: 'sk-demo-not-a-real-key-0000' }] },
+            { kind: 'after', label: 'What the agent and the history see', text: ['DEPLOY_TOKEN=', { mark: '[[FW_SECRET:deploy-token]]' }] }
+          ]
+        },
+        {
+          title: 'Text redaction', state: 'Optional · Off by default', optional: true, mono: false,
+          rows: [
+            { kind: 'before', label: 'Your message, kept as is in local history', text: ['Send the contract to ', { mark: 'wang.fang@example.com' }, ' and give them ', { mark: '+1 202 555 0142' }, ' for questions.'] },
+            { kind: 'after', label: 'What the model provider receives', text: ['Send the contract to ', { mark: '[[PRIVATE_a07b…]]' }, ' and give them ', { mark: '[[PRIVATE_93d2…]]' }, ' for questions.'] },
+            { kind: 'restored', label: 'Placeholders in the reply, restored before you see them', text: ['OK, the contract will go to ', { mark: 'wang.fang@example.com' }, '.'] }
+          ]
+        }
+      ]
+    },
+    link: { label: 'Secrets and privacy', href: docs('secrets/') }
   },
   capabilities: {
     eyebrow: 'Platform features',

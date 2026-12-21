@@ -1,0 +1,22 @@
+---
+import type { LandingStrings } from '../../i18n/landing.zh';
+interface Props { t: LandingStrings['secrets']['sample'] }
+const { t } = Astro.props;
+// Static before/after lines with fictional values; marked parts are the values that change.
+---
+<div class="masking">
+  {t.cards.map(card => (
+    <figure class:list={['mask-card', { mono: card.mono }]}>
+      <figcaption><strong>{card.title}</strong><span class:list={['mask-state', { optional: card.optional }]}>{card.state}</span></figcaption>
+      <dl>
+        {card.rows.map(row => (
+          <div class={`mask-row is-${row.kind}`}>
+            <dt>{row.label}</dt>
+            <dd>{row.text.map(part => typeof part === 'string' ? part : <mark>{part.mark}</mark>)}</dd>
+          </div>
+        ))}
+      </dl>
+    </figure>
+  ))}
+  <p class="mask-note">{t.note}</p>
+</div>

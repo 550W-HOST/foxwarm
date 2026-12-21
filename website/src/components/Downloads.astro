@@ -26,7 +26,7 @@ const desktopDownloads = [
 <section class="downloads" id="download" aria-labelledby="download-title">
   <div class="container">
     <header>
-      <p class="kicker"><span>07</span>{download.eyebrow}</p>
+      <p class="kicker">{download.eyebrow}</p>
       <h2 id="download-title">{download.title}</h2>
       <nav class="anchor-list" aria-label={download.eyebrow}>
         {guides.map((guide, index) => <a href={`#download-${anchors[index]}`}>{guide} ↓</a>)}
