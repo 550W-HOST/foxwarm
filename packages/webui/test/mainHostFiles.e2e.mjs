@@ -193,6 +193,8 @@ PY`, timeout: 5 })
   assert.equal(await readFile(join(workRoot, 'edit-target.txt'), 'utf8'), 'patched\nBETA\nGAMMA\n')
   assert.equal(await readFile(join(workRoot, 'span.txt'), 'utf8'), 'before\r\nshort\r\nafter')
   assert.deepEqual(editResults.at(-1), { output: 'Replaced lines 2–4 (3 lines).' })
+  // Keep all edit turns in the timeline's mounted window while checking every header.
+  await page.setViewport({ width: 1440, height: 1800 })
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), editOwner)
   await page.waitForFunction(last => document.body.textContent.includes(last), {}, 'FILE-DONE-' + taskCounter)
   await page.evaluate(() => document.querySelectorAll('[aria-label="Expand activity"]').forEach(button => button.click()))
