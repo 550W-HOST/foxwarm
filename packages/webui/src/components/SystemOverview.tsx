@@ -161,8 +161,10 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const [status, setStatus] = useState<WebUiRealtimeStatus>('connecting')
   const [now, setNow] = useState(() => Date.now())
   const [selected, setSelected] = useState<string | null>(null)
-  // The hovered or focused Session (`s:`) or Models row (`mk:`) whose relations are highlighted.
-  const [link, setLink] = useState<string | null>(null)
+  // The Session (`s:`) or Models row (`mk:`) under the mouse and the one with keyboard focus, whose
+  // relations are highlighted in that order before the followed Session's.
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [focused, setFocused] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [geometry, setGeometry] = useState<OverviewGeometry | null>(null)
@@ -233,8 +235,19 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, version, now, expanded])
 
-  // Rows and target cards related to the hovered or focused row, otherwise to the followed Session.
-  const linkKey = link ?? (selected ? 's:' + selected : null)
+  // Rows and target cards related to the hovered row, else the focused one, else the followed
+  // Session; only a row still on screen links. A row that leaves sends no leave or blur event, so
+  // a stale hover or focus is ignored, and a followed Session whose row left keeps its trace only.
+  const shownRows = useMemo(() => new Set([
+    ...view.groups.agents.flatMap(group => group.rows.map(item => 's:' + item.row.id)),
+    ...view.routes.routes.map(route => 'mk:' + route.route.key),
+  ]), [view])
+  const linkKey = [hovered, focused, selected ? 's:' + selected : null].find(key => key && shownRows.has(key)) ?? null
+  // Forget them, so that the row coming back later doesn't link again on its own.
+  useEffect(() => {
+    if (hovered && !shownRows.has(hovered)) setHovered(null)
+    if (focused && !shownRows.has(focused)) setFocused(null)
+  }, [shownRows, hovered, focused])
   const relations = useMemo(() => linkKey ? overviewRelations(store, linkKey.startsWith('mk:') ? { kind: 'route', key: linkKey.slice(3) } : { kind: 'session', id: linkKey.slice(2) }, now) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store, version, now, linkKey])
@@ -296,12 +309,12 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const related = (key: string) => relations ? relations.has(key) : undefined
   // Hover with a mouse or keyboard focus links a row; touch only selects.
   const linkHandlers = (key: string) => {
-    const leave = () => setLink(current => current === key ? null : current)
+    const clear = (current: string | null) => current === key ? null : current
     return {
-      onPointerEnter: (event: ReactPointerEvent) => { if (event.pointerType === 'mouse') setLink(key) },
-      onPointerLeave: leave,
-      onFocus: () => setLink(key),
-      onBlur: leave,
+      onPointerEnter: (event: ReactPointerEvent) => { if (event.pointerType === 'mouse') setHovered(key) },
+      onPointerLeave: () => setHovered(clear),
+      onFocus: () => setFocused(key),
+      onBlur: () => setFocused(clear),
     }
   }
 

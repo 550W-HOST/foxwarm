@@ -182,7 +182,7 @@ test('wires: only live flows and their fade; configured routes and idle targets 
 })
 
 test('a Session row relates to its model keys, their APIs and its Nodes; a model key to its APIs and Sessions', async () => {
-  const { OverviewStore, overviewRelations, wireRelated, overviewWires } = await load()
+  const { OverviewStore, overviewRelations, wireRelated, overviewWires, ROW_LINGER_MS } = await load()
   const store = new OverviewStore()
   store.apply(snapshot({
     sessions: [
@@ -204,6 +204,21 @@ test('a Session row relates to its model keys, their APIs and its Nodes; a model
   // A wire belongs to the highlight only when every row it joins does.
   const related = overviewRelations(store, { kind: 'route', key: 'pair' }, 1_000)
   assert.deepEqual(overviewWires(store, 1_000).map(wire => [wire.id, wireRelated(wire, related)]).sort(), [['sm|main/busy|fast', false], ['sr|ops/x', true]])
+
+  // Both go idle. While their rows linger they keep their configured key and their Node, both
+  // ways; the finished call and the background command no longer relate.
+  store.apply({ type: 'overview-delta', overviewId: 'ov', at: 1_100, events: [
+    { kind: 'model', phase: 'end', id: 1, outcome: 'ok', at: 1_100 },
+    { kind: 'tool', phase: 'end', id: 2, ok: true, at: 1_100 },
+  ], sessions: [{ id: 'main/busy', agent: 'main', active: false, model: 'fast', node: 'gpu' }, { id: 'ops/x', agent: 'ops', active: false, model: 'pair' }] }, 1_100)
+  const at = now => focus => [...overviewRelations(store, focus, now)].sort()
+  assert.deepEqual(at(1_200)({ kind: 'session', id: 'main/busy' }), ['api:p1', 'mk:fast', 'node:gpu', 's:main/busy'])
+  assert.deepEqual(at(1_200)({ kind: 'session', id: 'ops/x' }), ['api:p1', 'api:p2', 'mk:pair', 'node:master', 's:ops/x'])
+  assert.deepEqual(at(1_200)({ kind: 'route', key: 'fast' }), ['api:p1', 'mk:fast', 's:main/busy'])
+  // Once the linger is over, nothing relates to the Session any more.
+  const later = 1_100 + ROW_LINGER_MS + 1
+  assert.deepEqual(at(later)({ kind: 'session', id: 'main/busy' }), ['s:main/busy'])
+  assert.deepEqual(at(later)({ kind: 'route', key: 'fast' }), ['api:p1', 'mk:fast'])
 })
 
 test('target cards pulse when a request or call starts there and at a first output', async () => {

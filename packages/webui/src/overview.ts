@@ -561,6 +561,12 @@ export class OverviewStore {
     return [...rows.values()]
   }
 
+  /** A Session row that went idle and is still shown, as it was when it left the active set. */
+  lingeringRow(sessionId: string, now: number): OverviewRow | undefined {
+    const value = this.lingerRows.get(sessionId)
+    return value && value.until > now ? value.row : undefined
+  }
+
   lingerWires(now: number): WireSpec[] {
     return [...this.lingers.values()].filter(value => value.until > now)
   }
@@ -798,7 +804,8 @@ export type OverviewFocus = { kind: 'session'; id: string } | { kind: 'route'; k
  * the rows (`s:`, `mk:`) and target cards (`api:`, `node:`, `mcp:`). A Session relates to its model
  * keys (in flight, requested and configured) and the APIs behind them (the API a request went to,
  * otherwise the key's configured ones), the Node it is placed on, the Nodes its calls and background
- * commands run on and the MCP servers it calls. A model key relates to its configured APIs, the APIs
+ * commands run on and the MCP servers it calls; a row lingering after it went idle keeps its
+ * configured key and its Node. A model key relates to its configured APIs, the APIs
  * its requests went to and the Sessions requesting it or configured with it.
  */
 export function overviewRelations(store: OverviewStore, focus: OverviewFocus, now: number): Set<string> {
@@ -819,12 +826,13 @@ export function overviewRelations(store: OverviewStore, focus: OverviewFocus, no
   keys.add('s:' + id)
   const flights = [...store.models.values()].filter(flight => flight.sessionId === id)
   for (const flight of flights) { keys.add('mk:' + flight.route); keys.add('api:' + flight.provider) }
-  const row = store.rows.get(id)
-  for (const key of [row?.requestModel, row?.model]) if (key && !flights.some(flight => flight.route === key)) addRoute(key)
+  // A row in its linger keeps its configured key and its Node; its request and commands are over.
+  const active = store.rows.get(id), row = active ?? store.lingeringRow(id, now)
+  for (const key of [active?.requestModel, row?.model]) if (key && !flights.some(flight => flight.route === key)) addRoute(key)
   if (row) keys.add('node:' + (row.node || 'master'))
-  for (const node of Object.keys(row?.execNodes || {})) keys.add('node:' + node)
+  for (const node of Object.keys(active?.execNodes || {})) keys.add('node:' + node)
   const tools = [...store.tools.values()].filter(flight => flight.sessionId === id).map(flight => flight.tool)
-  if (row?.tool) tools.push(row.tool)
+  if (active?.tool) tools.push(active.tool)
   for (const tool of tools) { const key = toolTargetKey(tool); if (key !== 'builtin') keys.add(key) }
   return keys
 }

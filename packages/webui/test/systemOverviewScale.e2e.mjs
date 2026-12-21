@@ -259,6 +259,40 @@ test('hovering or focusing a row highlights its model keys, APIs and Nodes; at a
   await page.evaluate(() => document.activeElement.blur())
   await page.waitForSelector('[data-overview-trace="kestrel/push-triage"]')
   assert.deepEqual(await related(), ['api:relay', 'mk:astra', 's:kestrel/push-triage'])
+
+  // Hover comes before keyboard focus, and focus before the followed Session.
+  await page.focus('[data-ov-anchor="mk:opus"]')
+  await page.waitForSelector('[data-ov-target="api:anthropic"][data-related="true"]')
+  assert.deepEqual(await related(), ['api:anthropic', 'mk:opus', 's:harbor/node-fold'])
+  await page.hover('[data-overview-session="harbor/build-check"]')
+  await page.waitForSelector('[data-ov-target="node:build-02"][data-related="true"]')
+  await page.mouse.move(2, 2)
+  await page.waitForSelector('[data-ov-target="api:anthropic"][data-related="true"]')
+  assert.deepEqual(await related(), ['api:anthropic', 'mk:opus', 's:harbor/node-fold'], 'the focused row again, not the followed Session')
+  await page.evaluate(() => document.activeElement.blur())
+  await page.waitForSelector('[data-ov-target="api:relay"][data-related="true"]')
+
+  // A resynchronizing snapshot without some rows: the busy one, minus their Sessions.
+  const without = (...ids) => ({ ...snapshots.busy, sessions: busyRows.filter(row => !ids.includes(row.id)), inFlight: { ...busyFlights, models: busyFlights.models.filter(flight => !ids.includes(flight.sessionId)) } })
+  const emit = frame => page.evaluate(value => window.overviewEmit(value), frame)
+  // The followed Session's row leaves: its trace stays, and nothing recedes.
+  await emit(without('kestrel/push-triage'))
+  await page.waitForFunction(() => !document.querySelector('[data-overview-session="kestrel/push-triage"]'))
+  assert.ok(await page.$('[data-overview-trace="kestrel/push-triage"]'))
+  assert.equal(await page.$('[data-linked]'), null, 'no highlight without the followed row')
+  await page.click('[data-overview-trace-action="close"]')
+
+  // The hovered row leaves: no leave event comes, and nothing stays dimmed, also once it is back.
+  await page.hover('[data-overview-session="kestrel/parser-import"]')
+  await page.waitForSelector('[data-linked]')
+  await emit(without('kestrel/push-triage', 'kestrel/parser-import'))
+  await page.waitForFunction(() => !document.querySelector('[data-overview-session="kestrel/parser-import"]'))
+  await page.mouse.move(2, 2)
+  await page.waitForFunction(() => !document.querySelector('[data-linked]'))
+  await emit(snapshots.busy)
+  await page.waitForSelector('[data-overview-session="kestrel/parser-import"]')
+  await sleep(100)
+  assert.equal(await page.$('[data-linked]'), null, 'the row coming back does not link on its own')
 })
 
 test('nothing active, and Chinese copy, light and dark', async () => {
