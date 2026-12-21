@@ -214,12 +214,7 @@ internal static class NodeRoutes
                 var record = ApprovedRecord(id);
                 if (SessionWait.Text(record["nodeType"]) is not ("cli-node" or "shell-node"))
                     throw new InvalidDataException("This Node has no command-line launcher.");
-                // The address the Node last connected with reached this Main from its machine, so
-                // it comes before the configured and the browser's address.
-                var connected = NodeBootstrap.ReportedMainUrl(record);
-                var url = connected is not null && !body.ContainsKey("baseUrl")
-                    ? connected
-                    : NodeBootstrap.OnboardingBaseUrl(body, configuredBaseUrl);
+                var url = NodeBootstrap.OnboardingBaseUrl(body, configuredBaseUrl);
                 var launch = bootstrap.ExistingLaunch(record, body);
                 // Validate all command inputs before replacing the credential.
                 var result = bootstrap.ExistingCommand(url, id, launch);
@@ -237,8 +232,6 @@ internal static class NodeRoutes
                             token
                         );
                 }
-                if (connected is not null)
-                    result["connectedBaseUrl"] = connected;
                 return Task.FromResult(result);
             });
         app.MapGet("/api/nodes/{nodeId}/removal", (string nodeId) =>

@@ -91,15 +91,10 @@ internal sealed partial class NodeClient
         authToken = options.AuthToken;
     }
 
-    // Main offers the reported address as the default when this Node is reconnected.
     private JsonObject? LaunchInfo()
     {
         if (options.LaunchFacts is { } facts)
-        {
-            var reported = facts.ToJson();
-            reported["mainUrl"] = options.Host.TrimEnd('/');
-            return reported;
-        }
+            return facts.ToJson();
         var method = Environment.GetEnvironmentVariable("FOXWARM_NODE_LAUNCH_METHOD");
         if (string.IsNullOrEmpty(method))
             return null;
@@ -107,7 +102,6 @@ internal sealed partial class NodeClient
         {
             ["method"] = method,
             ["platform"] = NodeLaunchFacts.CurrentPlatform,
-            ["mainUrl"] = options.Host.TrimEnd('/'),
         };
         foreach (var (key, name) in new[]
         {

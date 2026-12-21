@@ -1100,8 +1100,7 @@ export class NodeClient {
   private launchInfo(): Record<string, string> | undefined {
     const method = process.env.FOXWARM_NODE_LAUNCH_METHOD;
     if (!method) return undefined;
-    // Main offers the reported address as the default when this Node is reconnected.
-    const result: Record<string, string> = { method, platform: process.platform, mainUrl: this.host.replace(/\/+$/, '') };
+    const result: Record<string, string> = { method, platform: process.platform };
     for (const [key, name] of Object.entries({ installDir: 'DIR', stateDir: 'STATE_DIR', sourceDir: 'SOURCE_DIR', composeFile: 'COMPOSE_FILE', envFile: 'ENV_FILE', mode: 'MODE', serviceScope: 'SERVICE_SCOPE' })) {
       const value = process.env[`FOXWARM_NODE_LAUNCH_${name}`];
       if (value) result[key] = value;

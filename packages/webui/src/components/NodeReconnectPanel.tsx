@@ -16,8 +16,6 @@ type Launch = Record<string, string>
 /** Main's answer for an existing Node's launcher: its stored facts, or a reissue with the replacement. */
 export type NodeLaunchCommand = {
   baseUrl: string
-  /** The address the Node last connected with, when its client reports one; it is `baseUrl` then. */
-  connectedBaseUrl?: string
   launchInfo: Launch
   requiresToken: boolean
   command?: string
@@ -193,8 +191,7 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
         <label className="text-xs font-medium">{t('nodeSetup.mainAddress')}<input aria-label={t('nodeSetup.mainAddress')} value={address} onChange={event => { setAddress(event.target.value); setSaved(''); setConfirm(false) }} className={fieldClass} /></label>
         {cli ? <label className="text-xs font-medium">{optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')}<input aria-label={optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')} value={fields.installDir || ''} placeholder={optionalDirectory ? t('nodeSetup.reconnect.currentDir') : undefined} onChange={event => edit('installDir', event.target.value)} className={fieldClass} /></label> : null}
       </div>
-      {/* The address the Node last connected with reaches Main from its computer; others get New nodes' notice. */}
-      {address !== previous.connectedBaseUrl ? <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { setAddress(next); setSaved(''); setConfirm(false) }} onOpenConfig={onOpenConfig} /> : null}
+      <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { setAddress(next); setSaved(''); setConfirm(false) }} onOpenConfig={onOpenConfig} />
       {systemd ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.systemd} onChange={event => setOption('systemd', event.target.checked)} />{t('nodeSetup.systemd')}</label> : null}
       {background ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.background} onChange={event => setOption('background', event.target.checked)} />{t('nodeSetup.background')}</label> : null}
       {launchMethod === 'bareMetalInstall' ? <label className="block text-xs font-medium">{t('nodeSetup.actions.serviceScope')}<Select aria-label={t('nodeSetup.actions.serviceScope')} className={fieldClass} value={fields.serviceScope || 'user'} onChange={value => edit('serviceScope', value)} options={SERVICE_SCOPES.map(([value, label]) => ({ value, label: t(label) }))} /></label> : null}

@@ -60,40 +60,6 @@ public sealed class NodeSetupDefaultsTests
         );
     }
 
-    [Fact]
-    public void ReconnectOffersTheAddressTheNodeLastConnectedWith()
-    {
-        var bootstrap = new NodeBootstrap(null!, PublicWebAddress.Capture(3001));
-        JsonObject Record(string? main) =>
-            new()
-            {
-                ["nodeType"] = "cli-node",
-                ["launchInfo"] = NodeBootstrap.LaunchInfo(
-                    new JsonObject
-                    {
-                        ["method"] = "bareMetal",
-                        ["installDir"] = "/srv/node",
-                        ["mainUrl"] = main,
-                    }
-                ),
-            };
-        Assert.Equal(
-            "http://192.168.1.20:3001/app",
-            NodeBootstrap.ReportedMainUrl(Record("http://192.168.1.20:3001/app/"))
-        );
-        // A WebSocket form maps to its HTTP address; an unusable one is no address.
-        Assert.Equal(
-            "https://foxwarm.example.com",
-            NodeBootstrap.ReportedMainUrl(Record("wss://foxwarm.example.com"))
-        );
-        Assert.Null(NodeBootstrap.ReportedMainUrl(Record("ftp://host")));
-        Assert.Null(NodeBootstrap.ReportedMainUrl(Record(null)));
-        // The address is the command's base URL, not a launcher field.
-        var launch = bootstrap.ExistingLaunch(Record("http://192.168.1.20:3001"), new JsonObject());
-        Assert.Null(launch["mainUrl"]);
-        Assert.Equal("/srv/node", launch["installDir"]!.GetValue<string>());
-    }
-
     [Theory]
     [InlineData("127.0.0.1", true)]
     [InlineData("::1", true)]
