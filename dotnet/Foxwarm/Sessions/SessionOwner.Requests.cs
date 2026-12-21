@@ -91,7 +91,7 @@ internal sealed partial class SessionOwner
             ExternalRuntimeState.RequireFoxwarm(this, "Model changes");
         var allowed = child
             ? new[] { "model", "clear", "childEffortDefault" }
-            : ["model", "clear", "effort"];
+            : ["model", "clear", "effort", "compactPrewarm"];
         if (patch.Count == 0 || patch.Any(pair => !allowed.Contains(pair.Key)))
             throw new InvalidDataException("Unsupported model settings.");
         var clear = patch["clear"]?.GetValue<bool>() == true;
@@ -105,8 +105,10 @@ internal sealed partial class SessionOwner
         var effortKey = child ? "childEffortDefault" : "effort";
         if (patch.ContainsKey(effortKey))
             normalized[effortKey] = patch[effortKey]?.DeepClone();
+        if (patch.TryGetPropertyValue("compactPrewarm", out var prewarm))
+            normalized["compactPrewarm"] = prewarm?.DeepClone();
         if (normalized.Count == 0)
-            throw new InvalidDataException("model and/or effort is required.");
+            throw new InvalidDataException("A model setting is required.");
         await Entry.SaveLane.CommitSettingsAsync(normalized, models);
         var status = BuildDto();
         status["success"] = true;

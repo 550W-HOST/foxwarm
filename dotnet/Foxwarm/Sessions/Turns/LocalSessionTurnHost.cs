@@ -216,7 +216,12 @@ public sealed partial class LocalSessionTurnHost
                         );
                     var calls = ExtractFunctionCalls(assistant);
                     if (Fast?.Parallel == true && (calls.Count == 0 || calls.Any(NeedsForegroundAnchor)))
-                        await Fast.StopAsync();
+                    {
+                        if (tools is SessionToolExecutor compactExecutor && calls.Any(call => ForegroundTarget(call).Name == "compact_session"))
+                            await Fast.DrainForCompactionAsync(compactExecutor.Hosted.Compactor);
+                        else
+                            await Fast.StopAsync();
+                    }
                     var paired = Fast?.Parallel == true;
                     var usage = result.Usage ?? assistant["__meta"]?["usage"] as JsonObject;
                     JsonObject batchAssistant;
@@ -610,7 +615,7 @@ public sealed partial class LocalSessionTurnHost
         {
             if (Fast?.Parallel == true && tools is SessionToolExecutor executor
                 && executor.Hosted.Compactor.NeedsThresholdMaintenance(result))
-                await Fast.StopAsync();
+                await Fast.DrainForCompactionAsync(executor.Hosted.Compactor);
             await beforeContinuation(
                     result,
                     safe => AppendQueuedInputsAtSafePointAsync(safe),

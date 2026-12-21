@@ -61,6 +61,15 @@ internal static class SessionModelSettings
         return result;
     }
 
+    internal const string BusyPrewarmWarning =
+        "Prewarming during a turn is unavailable because background compaction is off for this model.";
+
+    internal static bool IsPrewarmMode(JsonNode? value) =>
+        SessionWait.Text(value) is "off" or "busy" or "always";
+
+    internal static string EffectivePrewarm(string? setting, ConcreteHostModel model, bool fast) =>
+        setting ?? (fast && model.CompactPrewarm == "off" ? "busy" : model.CompactPrewarm);
+
     internal static double EffectiveThreshold(JsonObject envelope, HostModels models)
     {
         var raw = SessionWait.Number(envelope["compactThresholdTokens"]);

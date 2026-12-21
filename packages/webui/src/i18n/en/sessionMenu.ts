@@ -20,6 +20,13 @@ export default {
   'sessionMenu.fullWidth': 'Full width',
   'sessionMenu.showUsage': 'Show usage badges',
   'sessionMenu.advanced': 'Advanced',
+  'sessionMenu.prewarm': 'Compaction prewarm',
+  'sessionMenu.prewarm.default': 'Auto',
+  'sessionMenu.prewarm.off': 'Off',
+  'sessionMenu.prewarm.busy': 'Busy',
+  'sessionMenu.prewarm.always': 'Always',
+  'sessionMenu.prewarm.error': 'Couldn’t update compaction prewarm.',
+  'sessionMenu.prewarm.warning': 'Prewarming during a turn is unavailable because background compaction is off for this model.',
   'sessionMenu.showMetadata': 'Show user message metadata',
   'sessionMenu.debugInfo': 'Debug info',
 } as const

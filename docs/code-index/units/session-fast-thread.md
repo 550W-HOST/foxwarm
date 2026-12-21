@@ -22,7 +22,7 @@ Each request reads a committed immutable history root. A parallel assistant reco
 
 An ordinary end-turn, wait or handoff first settles the fast run, so the terminal exchange stays last for Continue detection. Other parallel batches lack an assistant sequence until settlement; their deliveries omit `deliverySeq` and cross-Session links, and channels may receive introductory text only when tools finish.
 
-Optional background [compaction](./session-compaction.md) can plan concurrently. Applying a ready plan waits for the fast run to end. Threshold maintenance and ordinary commands needing a canonical assistant anchor (including in-context compaction and forks) first stop and settle the run. Both threads use the same authoritative queue and history after a safe point; only the ordinary owner switches roots.
+While the fast thread runs, [compaction prewarm](../threads/compaction-lifecycle.md#d-context-compact-prewarm) defaults to at least `busy` on the ordinary model unless overridden for the Session. `fast start` warns if it raises the default on a route with background compaction disabled. Optional background [compaction](./session-compaction.md) can plan concurrently. Applying a ready plan waits for the fast run to end. Threshold maintenance and ordinary commands needing a canonical assistant anchor (including in-context compaction and forks) first stop and settle the run. Both threads use the same authoritative queue and history after a safe point; only the ordinary owner switches roots.
 
 ## Model and tool boundaries
 

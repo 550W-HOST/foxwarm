@@ -6,13 +6,15 @@ namespace Foxwarm.Sessions;
 
 public sealed partial class LocalSessionTurnHost
 {
+    private static (string Name, JsonObject Args) ForegroundTarget(JsonObject call) => ToolActivity.Target(
+        SessionWait.Text(call["name"]) ?? "", call["args"] as JsonObject ?? new JsonObject()
+    );
+
     // These operations refer to the calling assistant's canonical seq or change the history
     // root. Drain the other writer first, then use the established foreground batch path.
     private static bool NeedsForegroundAnchor(JsonObject call)
     {
-        var (name, args) = ToolActivity.Target(
-            SessionWait.Text(call["name"]) ?? "", call["args"] as JsonObject ?? new JsonObject()
-        );
+        var (name, args) = ForegroundTarget(call);
         return name is "submit_compact_plan" or "compact_session" or "ask_user" or "wait"
             || name is "task" or "create_child_session" or "send_to_session"
                 && SessionWait.Text(args["currentSessionTurnAction"]) is "end_turn" or "wait"

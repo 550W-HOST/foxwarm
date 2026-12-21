@@ -956,8 +956,8 @@
     },
     {
       "path": "session model",
-      "summary": "Show or switch the model and effort of this Session or a descendant Session.",
-      "help": "A change applies from the Session's next model request, including later requests of a turn already in progress, and starts a new prompt cache. On a model with perMessageEffort, an effort-only change keeps the prompt cache, and the provider may apply it only from the Session's next input rather than within a running tool loop.",
+      "summary": "Show or change the model, effort and compaction prewarm for this Session or a descendant.",
+      "help": "Model and effort changes apply from the next request, even during a turn, and start a new prompt cache. With perMessageEffort, an effort-only change keeps the cache and may apply from the next input. Changing prewarm alone keeps the cache.",
       "ingress": [
         "model",
         "user"
@@ -975,7 +975,7 @@
           "name": "model",
           "type": "string",
           "kind": "positional",
-          "help": "Configured model key; default returns to the default model. Omit to show the current model and the configured models."
+          "help": "Configured model key; default returns to the default model. Omit all settings to inspect the current selection and available models."
         },
         {
           "name": "sessionId",
@@ -991,11 +991,20 @@
           "type": "string",
           "kind": "flag",
           "help": "Effort level; default or unset clears it."
+        },
+        {
+          "name": "compactPrewarm",
+          "type": "enum",
+          "values": ["off", "busy", "always", "default"],
+          "kind": "flag",
+          "help": "Prewarm the next request’s prefix after compaction: off, busy (during a turn), always (also when idle), or default (follow the model, at least busy while a fast thread runs). Each prewarm is a billed request.",
+          "ingress": ["model"]
         }
       ],
       "copy": {
         "user": {
           "summary": "Show or switch the model and effort of this conversation's Session.",
+          "help": "A change applies from the Session's next model request, including later requests of a turn already in progress, and starts a new prompt cache. On a model with perMessageEffort, an effort-only change keeps the prompt cache, and the provider may apply it only from the Session's next input rather than within a running tool loop.",
           "params": {
             "model": "Model key or a unique part of it; default returns to the default model. Omit to show the current model."
           }

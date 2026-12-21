@@ -53,6 +53,48 @@ public sealed class FastThreadTests
             Encoding.UTF8.GetBytes("data: " + response.ToJsonString() + "\n\n"));
     }
 
+    [Theory]
+    [InlineData("off", null, false, "busy", true)]
+    [InlineData("off", null, true, "busy", false)]
+    [InlineData("always", null, false, "always", false)]
+    [InlineData("always", "off", false, "off", false)]
+    [InlineData("off", "always", false, "always", false)]
+    public async Task Fast_start_only_warns_when_it_enables_prewarm_on_an_inline_route(
+        string model, string? setting, bool background, string effective, bool warning)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var run = await Run.Create(async (r, fast, step, stream) =>
+        {
+            if (fast)
+                await release.Task;
+            else if (step == 1)
+                await Answer(stream, Fast("start", "start --task check"));
+            else
+            {
+                Assert.Equal(effective, (string?)r.Owner.BuildDto()["effectiveCompactPrewarm"]);
+                var result = r.Rows.Single(row => (string?)row["parts"]?[0]?["functionResponse"]?["tool_use_id"] == "start")
+                    ["parts"]![0]!["functionResponse"]!["response"]!.AsObject();
+                Assert.Equal(warning, result.ContainsKey("warning"));
+                await Answer(stream, Final());
+            }
+        });
+        try
+        {
+            var config = run.F.Manager.Models.Resolve("a").Configuration;
+            config["compactPrewarm"] = model;
+            config["asyncCompact"] = background;
+            if (setting is not null)
+                await run.Owner.UpdateSettingsAsync(new JsonObject { ["compactPrewarm"] = setting }, false);
+            await run.Process();
+            Assert.Equal(setting ?? model, (string?)run.Owner.BuildDto()["effectiveCompactPrewarm"]);
+            Assert.Equal(setting, run.Owner.Metadata().CompactPrewarm);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
     private sealed class Run : IAsyncDisposable
     {
         internal ScriptFixture F = null!;

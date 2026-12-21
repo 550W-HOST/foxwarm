@@ -14,7 +14,7 @@ internal sealed class FastThreadTurn(
     CancellationToken shutdown
 )
 {
-    private FastThreadRun? current;
+    private volatile FastThreadRun? current;
     private CancellationTokenSource? stop;
     private Task? worker;
     private long inputVersion;
@@ -22,8 +22,30 @@ internal sealed class FastThreadTurn(
 
     internal bool Parallel => current is not null;
 
-    internal void BeginRequest(SessionState state) => inputVersion =
-        state.Queue.Any(FastThreadRun.ImmediateInput) ? -1 : state.HumanInputVersion;
+    internal bool Running => current is { Finished: false, Paused: false };
+
+    // A maintenance fence stops the other writer before the plan can start. Retain
+    // that fact only for the compaction initiated by this ordinary response.
+    private bool drainedForCompaction;
+
+    internal Task DrainForCompactionAsync(SessionCompactor compactor)
+    {
+        drainedForCompaction = Running && !compactor.MarkActiveFastDrain();
+        return StopAsync();
+    }
+
+    internal bool TakeFastDrain()
+    {
+        var drained = drainedForCompaction;
+        drainedForCompaction = false;
+        return drained;
+    }
+
+    internal void BeginRequest(SessionState state)
+    {
+        drainedForCompaction = false;
+        inputVersion = state.Queue.Any(FastThreadRun.ImmediateInput) ? -1 : state.HumanInputVersion;
+    }
 
     internal async Task<JsonObject> CommandAsync(JsonObject args)
     {

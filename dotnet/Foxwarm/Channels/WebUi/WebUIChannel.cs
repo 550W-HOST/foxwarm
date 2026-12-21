@@ -996,10 +996,12 @@ internal sealed partial class WebUIChannel(
     {
         var allowed = child
             ? new[] { "model", "childModelDefault", "clear", "effort", "childEffortDefault" }
-            : ["model", "clear", "effort"];
+            : ["model", "clear", "effort", "compactPrewarm"];
         if (body.Any(pair => !allowed.Contains(pair.Key)))
             throw new InvalidDataException("Unsupported model settings.");
         var patch = new JsonObject();
+        if (body.TryGetPropertyValue("compactPrewarm", out var prewarm))
+            patch["compactPrewarm"] = prewarm?.DeepClone();
         var modelKey =
             child && body.ContainsKey("childModelDefault") ? "childModelDefault" : "model";
         if (body.ContainsKey(modelKey))

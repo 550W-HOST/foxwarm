@@ -79,6 +79,9 @@ type ChatSessionRecord = {
   effectiveChildModelKey?: string
   effort?: string | null
   effectiveEffort?: string
+  compactPrewarm?: 'off' | 'busy' | 'always' | null
+  effectiveCompactPrewarm?: 'off' | 'busy' | 'always'
+  asyncCompact?: boolean
   effortAllowed?: string[]
   effortDefault?: string | null
   childEffortDefault?: string | null
@@ -190,6 +193,7 @@ type ConfirmedSessionSettings = Partial<Pick<ChatSessionRecord,
   | 'model' | 'modelKey' | 'defaultModelKey'
   | 'childModelDefault' | 'childModelPolicySource' | 'childPolicyChain' | 'effectiveChildModelKey'
   | 'effort' | 'effectiveEffort' | 'effortAllowed' | 'effortDefault'
+  | 'compactPrewarm' | 'effectiveCompactPrewarm' | 'asyncCompact'
   | 'childEffortDefault' | 'effectiveChildEffort' | 'childEffortAllowed' | 'childModelEffortDefault'
   | 'effectiveCompactThresholdTokens'
 >>

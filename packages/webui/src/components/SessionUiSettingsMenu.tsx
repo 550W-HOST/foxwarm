@@ -16,10 +16,19 @@ import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
 
 type SendKeyMode = 'modEnter' | 'enter'
+type PrewarmMode = 'off' | 'busy' | 'always'
+
+interface PrewarmSetting {
+  value: PrewarmMode | null
+  effective: PrewarmMode
+  background: boolean
+  change: (value: PrewarmMode | null) => Promise<void>
+}
 
 interface SessionUiSettingsMenuProps {
   mobile?: boolean
   session?: SharedSession
+  prewarm?: PrewarmSetting
   onFind?: () => void
   onOpenCode?: () => void
   onOpenTerminal?: () => void
@@ -44,6 +53,38 @@ interface SessionUiSettingsMenuProps {
   briefUnread?: boolean
 }
 
+function PrewarmControl({ setting }: { setting: PrewarmSetting }) {
+  const { t } = useI18n()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const names = {
+    default: t('sessionMenu.prewarm.default'), off: t('sessionMenu.prewarm.off'),
+    busy: t('sessionMenu.prewarm.busy'), always: t('sessionMenu.prewarm.always'),
+  }
+  const change = async (mode: PrewarmMode | 'default') => {
+    const value = mode === 'default' ? null : mode
+    if (value === setting.value || saving) return
+    setError(null)
+    setSaving(true)
+    try { await setting.change(value) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : t('sessionMenu.prewarm.error')) }
+    finally { setSaving(false) }
+  }
+  return (
+    <fieldset disabled={saving} data-session-prewarm className="min-w-0 pb-2">
+      <legend className="px-2 py-1.5 text-fw-control text-fw-text">
+        {t('sessionMenu.prewarm')}
+        {setting.value === null && <span className="text-fw-text-muted"> · {names[setting.effective]}</span>}
+      </legend>
+      <SegmentedControl label={t('sessionMenu.prewarm')} value={setting.value ?? 'default'} onChange={change}
+        attribute="data-compact-prewarm" fill className="[&>button]:px-1"
+        options={(['default', 'off', 'busy', 'always'] as const).map(value => ({ value, label: names[value] }))} />
+      {!setting.background && setting.effective !== 'off' && <p role="status" data-prewarm-warning className="mt-1 px-2 text-fw-small text-fw-warning">{t('sessionMenu.prewarm.warning')}</p>}
+      {error && <p role="alert" className="mt-1 px-2 text-fw-small text-fw-danger">{error}</p>}
+    </fieldset>
+  )
+}
+
 const TIMELINE_VIEW_LABELS = {
   detailed: 'sessionMenu.view.detailed', grouped: 'sessionMenu.view.grouped', conversation: 'sessionMenu.view.conversation',
 } as const
@@ -51,6 +92,7 @@ const TIMELINE_VIEW_LABELS = {
 export default function SessionUiSettingsMenu({
   mobile = false,
   session,
+  prewarm,
   onFind,
   onOpenCode,
   onOpenTerminal,
@@ -282,6 +324,7 @@ export default function SessionUiSettingsMenu({
             <summary className="cursor-pointer select-none text-xs font-medium text-fw-text-muted hover:text-fw-text">{t('sessionMenu.advanced')}</summary>
             <div className="mt-2 space-y-1">
               {mobile && usageSwitch}
+              {prewarm && <PrewarmControl key={session?.id} setting={prewarm} />}
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>

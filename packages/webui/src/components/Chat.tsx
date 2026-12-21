@@ -1148,6 +1148,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
   }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
+  const updateCompactPrewarm = useCallback(async (compactPrewarm: 'off' | 'busy' | 'always' | null) => {
+    const res = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/model`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ compactPrewarm }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || t('sessionMenu.prewarm.error'))
+    mergeConfirmedSettings({ compactPrewarm: data.compactPrewarm, effectiveCompactPrewarm: data.effectiveCompactPrewarm, asyncCompact: data.asyncCompact })
+  }, [mergeConfirmedSettings, sessionId, t])
+
   const updateSessionModel = useCallback(async (model: string | null) => {
     setModelBusy(true)
     setModelError(null)
@@ -2322,6 +2331,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             )}
             <SessionUiSettingsMenu
               mobile={mobileUi}
+              prewarm={!noControls && sessionRecord?.effectiveCompactPrewarm && !isExternalRuntime(sessionRecord.runtime) ? {
+                value: sessionRecord.compactPrewarm ?? null, effective: sessionRecord.effectiveCompactPrewarm,
+                background: sessionRecord.asyncCompact !== false, change: updateCompactPrewarm,
+              } : undefined}
               session={sessionRecord ? { id: sessionRecord.id, agent: sessionRecord.agent, aliases: sessionRecord.aliases, displayName: sessionDisplayName || sessionRecord.displayName } : undefined}
               onFind={() => activateSearch()}
               onOpenCode={memberNode?.target.services['vscode-fs'] ? () => headerLaunch?.onOpenCode(memberNode.target.id, memberNode.cwd) : onOpenCode}

@@ -36,6 +36,62 @@ async function openSession(page, id) {
   await page.waitForFunction(selector => document.querySelector(selector)?.checkVisibility(), {}, SUBTITLE(id))
 }
 
+test('compaction prewarm follows the Session across switches and warns only for inline compaction', async () => {
+  const fixture = await createHostFixture('session-prewarm')
+  try {
+    const config = JSON.parse(MODELS)
+    config.providers.local.models = [{ id: 'wire', asyncCompact: false }, { id: 'background', asyncCompact: true }]
+    await writeFile(fixture.modelPath, JSON.stringify(config))
+    await fixture.start()
+    await createFamily(fixture)
+    const page = await fixture.openApp()
+    const menu = '[data-session-ui-settings-menu]'
+    const choice = value => `${menu} [data-compact-prewarm="${value}"]`
+    const open = async (id, selected, label = 'Open session options') => {
+      await page.evaluate(sessionId => window.foxwarmTest.switchToSession(sessionId), id)
+      const trigger = `[data-chat-session-id="${id}"] button[aria-label="${label}"]`
+      await page.waitForSelector(trigger, { visible: true })
+      await page.click(trigger)
+      await page.waitForSelector(`${menu} [data-session-ui-advanced] summary`, { visible: true })
+      await page.click(`${menu} [data-session-ui-advanced] summary`)
+      await page.waitForSelector(`${choice(selected)}[aria-pressed="true"]`, { visible: true })
+    }
+    const change = async (mode, warning) => {
+      await page.click(choice(mode))
+      await page.waitForSelector(`${choice(mode)}[aria-pressed="true"]`)
+      assert.equal(!!await page.$(`${menu} [data-prewarm-warning]`), warning)
+    }
+    await page.setViewport({ width: 1440, height: 900 })
+    await open('header-parent', 'default')
+    await change('busy', true)
+    await shot(page, 'prewarm-menu-en-light')
+    await page.keyboard.press('Escape')
+    await open('header-parent_child', 'default')
+    await change('off', false)
+    await page.keyboard.press('Escape')
+    await open('header-parent', 'busy')
+    await change('always', true)
+    const changed = await fixture.api('POST', '/api/sessions/header-parent/model', { model: 'local/background' })
+    assert.equal(changed.body.compactPrewarm, 'always')
+    await page.waitForSelector(`${menu} [data-prewarm-warning]`, { hidden: true })
+    await change('busy', false)
+    await page.evaluate(selection => {
+      localStorage.setItem('foxwarm_locale_v1', 'zh-CN')
+      localStorage.setItem('foxwarm_theme_selection_v3', selection)
+    }, theme('dark'))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForFunction(() => !!window.foxwarmTest?.switchToSession)
+    await open('header-parent_child', 'off', '打开会话选项')
+    await change('always', true)
+    await page.$eval(`${menu} [data-session-prewarm]`, element => element.scrollIntoView({ block: 'center' }))
+    await shot(page, 'prewarm-menu-zh-dark-phone')
+    await change('default', false)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('the Chat header links a child to its parent and offers its Node actions', async () => {
   const fixture = await createHostFixture('chat-header')
   try {

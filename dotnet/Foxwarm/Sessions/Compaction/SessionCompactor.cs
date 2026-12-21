@@ -60,6 +60,7 @@ internal sealed partial class SessionCompactor
         internal JsonObject? Retry;
         internal bool PruneTools;
         internal bool BypassBusyPrewarm;
+        internal volatile bool DrainedFastThread;
         internal Prewarm? Warming;
         internal bool Committed,
             Applying,
@@ -298,7 +299,7 @@ internal sealed partial class SessionCompactor
         using var admission = hosted.Entry.AdmitMutation();
         var catalog = models.Capture();
         var snapshot = hosted.Entry.Snapshot();
-        var background = SupportsBackground(snapshot, catalog);
+        var background = SupportsBackground(SessionWait.Text(snapshot.AuthorityEnvelope["model"]), catalog);
         lock (gate)
         {
             if (active is not null)
@@ -329,6 +330,8 @@ internal sealed partial class SessionCompactor
                     !background,
                     idle ? "idle" : "manual"
                 );
+                if (started is not null && sourceTurn == hosted.Entry)
+                    started.DrainedFastThread = sourceTurn.FastThread?.TakeFastDrain() == true;
                 if (started is not null && idleDue is not null)
                 {
                     started.PruneTools = true;
@@ -467,11 +470,12 @@ internal sealed partial class SessionCompactor
         )
             return false;
         var snapshot = hosted.Entry.Snapshot();
-        var background = SupportsBackground(snapshot, catalog);
+        var background = SupportsBackground(SessionWait.Text(snapshot.AuthorityEnvelope["model"]), catalog);
         var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
         if (run is null)
             return false;
         run.BypassBusyPrewarm = required;
+        run.DrainedFastThread = hosted.Entry.FastThread?.TakeFastDrain() == true;
         var handedOff = false;
         try
         {
@@ -640,12 +644,8 @@ internal sealed partial class SessionCompactor
             history
         );
 
-    private static bool SupportsBackground(SessionSnapshot snapshot, HostModels catalog) =>
-        !ModelRoutingFingerprint.False(
-            catalog.Resolve(SessionWait.Text(snapshot.AuthorityEnvelope["model"])).Configuration[
-                "asyncCompact"
-            ]
-        );
+    private static bool SupportsBackground(string? model, HostModels catalog) =>
+        !ModelRoutingFingerprint.False(catalog.Resolve(model).Configuration["asyncCompact"]);
 
     internal static bool Ordinary(QueueItem item) => item.Type != QueueItemType.CompactCommit;
 

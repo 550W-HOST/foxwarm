@@ -23,6 +23,36 @@ internal sealed partial class SessionCompactor
         }
     }
 
+    // Threshold maintenance may encounter an existing plan. Attach the drain to
+    // that plan before stopping the worker; otherwise the caller hands it to the new one.
+    internal bool MarkActiveFastDrain()
+    {
+        lock (gate)
+        {
+            if (active is null)
+                return false;
+            active.DrainedFastThread = true;
+            return true;
+        }
+    }
+
+    internal sealed record PrewarmPolicy(string Mode, bool Background, bool FastDefault);
+
+    // The route decides whether planning can run in the background. Only its next
+    // concrete leaf supplies the model default. Previewing it does not advance failover.
+    internal PrewarmPolicy PrewarmSettings(HostModels catalog, SessionMetadata meta)
+    {
+        var cacheKey = hosted.Entry.WithState(state =>
+            SessionWait.Text(state.AuthorityEnvelope["promptCacheKey"]) ?? meta.Id);
+        var leaf = requests.ResolveConcrete(catalog, meta.Model, cacheKey);
+        var fast = hosted.Entry.FastThread?.Running == true;
+        return new(
+            SessionModelSettings.EffectivePrewarm(meta.CompactPrewarm, leaf, fast),
+            SupportsBackground(meta.Model, catalog),
+            fast && meta.CompactPrewarm is null && leaf.CompactPrewarm == "off"
+        );
+    }
+
     private readonly ConcurrentDictionary<Prewarm, Task> prewarms = new();
     internal bool Prewarming => !prewarms.IsEmpty;
 
@@ -46,7 +76,11 @@ internal sealed partial class SessionCompactor
             if (catalog.All.Count == 0)
                 return;
             var leaf = requests.ResolveConcrete(catalog, snapshot);
-            if (leaf.CompactPrewarm != "always" && !(pending is not null && leaf.CompactPrewarm == "busy"))
+            var mode = SessionModelSettings.EffectivePrewarm(
+                SessionWait.Text(snapshot.AuthorityEnvelope["compactPrewarm"]), leaf,
+                entry.FastThread?.Running == true || pending?.DrainedFastThread == true
+            );
+            if (mode != "always" && !(pending is not null && mode == "busy"))
                 return;
             Prewarm? warm;
             lock (gate)

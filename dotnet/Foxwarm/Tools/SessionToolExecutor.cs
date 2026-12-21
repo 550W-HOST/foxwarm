@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Foxwarm.Models;
 using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Telemetry;
@@ -39,16 +40,21 @@ internal sealed partial class SessionToolExecutor(
     internal SessionToolExecutor ForFastThread(FastThreadRun run) =>
         new(workspace, hosted, sessions, registry) { FastRun = run };
 
-    private Task<JsonObject> ExecuteFastAsync(JsonObject args)
+    private async Task<JsonObject> ExecuteFastAsync(JsonObject args)
     {
         if (FastRun is { } run && SessionWait.Text(args["action"]) == "stop")
         {
             run.Finished = true;
-            return Task.FromResult(new JsonObject { ["stopped"] = true });
+            return new JsonObject { ["stopped"] = true };
         }
         if (Programmatic || hosted.Entry.FastThread is not { } control || unattended || ExternalRun is not null)
             throw new InvalidOperationException("Use ctl fast directly in the ordinary model turn.");
-        return control.CommandAsync(args);
+        var result = await control.CommandAsync(args);
+        if (SessionWait.Text(args["action"]) == "start"
+            && hosted.Compactor.PrewarmSettings(sessions.Models.Capture(), hosted.Metadata())
+                is { FastDefault: true, Background: false })
+            result["warning"] = SessionModelSettings.BusyPrewarmWarning;
+        return result;
     }
 
     // A dispatch gate for detached read-only work (proposal reviews): calls whose resolved

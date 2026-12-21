@@ -14,7 +14,7 @@ public sealed partial class SessionSaveLane
                 var snapshot = state.Snapshot();
                 if (
                     ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
-                    && patch.Any(p => p.Key is "model" or "effort" or "compactThresholdTokens")
+                    && patch.Any(p => p.Key is "model" or "effort" or "compactThresholdTokens" or "compactPrewarm")
                 )
                     throw new InvalidOperationException(
                         "Model and context settings are managed by "
@@ -27,6 +27,12 @@ public sealed partial class SessionSaveLane
                     : new JsonObject();
                 if (patch["acpSelection"] is JsonObject acp)
                     desired["acpSelection"] = AcpSessionOptions.Change(envelope, acp);
+                if (patch.TryGetPropertyValue("compactPrewarm", out var prewarm))
+                {
+                    if (prewarm is not null && !SessionModelSettings.IsPrewarmMode(prewarm))
+                        throw new InvalidDataException("compactPrewarm must be off, busy, always or null.");
+                    desired["compactPrewarm"] = prewarm?.DeepClone();
+                }
                 if (patch.ContainsKey("compactThresholdTokens"))
                 {
                     var supplied = patch["compactThresholdTokens"];

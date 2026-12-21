@@ -60,6 +60,7 @@ internal sealed partial class SessionManager
                 "verbose",
                 "briefPath",
                 "compactThresholdTokens",
+                "compactPrewarm",
             }
         )
             SessionCatalog.Copy(snapshot.AuthorityEnvelope, raw, key);
@@ -212,6 +213,7 @@ internal sealed partial class SessionManager
             T(row["childModelDefault"]),
             T(row["childEffortDefault"]),
             SessionCatalog.Number(row["compactThresholdTokens"]),
+            T(row["compactPrewarm"]),
             Cost: SessionCatalog.Number(row["stats"]?["totalCost"]),
             LlmFailed: SessionCatalog.Flag(row["meta"]?["llmFailed"]),
             Runtime: T(row["runtime"]) ?? "foxwarm",
@@ -288,6 +290,7 @@ internal sealed partial class SessionManager
             ["childModelDefault"] = meta.ChildModel,
             ["childEffortDefault"] = meta.ChildEffort,
             ["compactThresholdTokens"] = meta.CompactThreshold,
+            ["compactPrewarm"] = meta.CompactPrewarm,
             ["meta"] = new JsonObject
             {
                 ["lastMessageTime"] = meta.LastMessageTime,
@@ -314,6 +317,8 @@ internal sealed partial class SessionManager
             projected.Remove("effort");
         if (meta.ChildEffort is null)
             projected.Remove("childEffortDefault");
+        if (meta.CompactPrewarm is null)
+            projected.Remove("compactPrewarm");
         projected = SessionCatalog
             .Project(projected)
             .AlsoRuntimeFlags(owner.ToolActive, owner.Compacting);
@@ -372,6 +377,7 @@ internal sealed partial class SessionManager
                 "effort",
                 "childModelDefault",
                 "childEffortDefault",
+                "compactPrewarm",
                 "currentNode",
                 "cwd",
                 "lastReplyExcerpt",

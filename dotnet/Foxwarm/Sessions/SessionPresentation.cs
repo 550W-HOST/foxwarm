@@ -45,6 +45,7 @@ internal static class SessionPresentation
                     ? catalog.Canonical(meta.Model)
                     : catalog.DefaultKey,
             ["defaultModelKey"] = catalog.DefaultKey,
+            ["compactPrewarm"] = meta.CompactPrewarm,
             ["effort"] = meta.Effort,
             ["effectiveEffort"] = effort,
             ["effortAllowed"] = new JsonArray(

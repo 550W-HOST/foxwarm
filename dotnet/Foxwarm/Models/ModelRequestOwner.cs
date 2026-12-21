@@ -70,9 +70,13 @@ internal sealed class ModelRequestOwner(
         return new(catalog, routeKey, rawEffort, route, request);
     }
 
-    internal ConcreteHostModel ResolveConcrete(HostModels catalog, SessionSnapshot snapshot)
+    internal ConcreteHostModel ResolveConcrete(HostModels catalog, SessionSnapshot snapshot) =>
+        ResolveConcrete(catalog, SessionWait.Text(snapshot.AuthorityEnvelope["model"]),
+            SessionWait.Text(snapshot.AuthorityEnvelope["promptCacheKey"]) ?? snapshot.Id);
+
+    internal ConcreteHostModel ResolveConcrete(HostModels catalog, string? key, string cacheKey)
     {
-        var route = catalog.Resolve(SessionWait.Text(snapshot.AuthorityEnvelope["model"]));
+        var route = catalog.Resolve(key);
         if (!route.IsVirtual)
             return route;
         var request = routing.Preview(route.Key, route);
@@ -80,11 +84,7 @@ internal sealed class ModelRequestOwner(
             request.Strategy == "failover" && Redacts(catalog, request.Targets[0])
                 ? target => Redacts(catalog, target)
                 : null;
-        var selection = routing.Select(
-            request,
-            SessionWait.Text(snapshot.AuthorityEnvelope["promptCacheKey"]) ?? snapshot.Id,
-            eligible
-        );
+        var selection = routing.Select(request, cacheKey, eligible);
         return catalog.Resolve(selection.TargetKey);
     }
 

@@ -10,7 +10,7 @@ internal sealed partial class SessionManager
     // settings of the target.
     private async Task<JsonObject> SessionModelAsync(SessionOwner source, JsonObject args)
     {
-        Keys(args, ["sessionId", "model", "effort"], []);
+        Keys(args, ["sessionId", "model", "effort", "compactPrewarm"], []);
         using var ownerUse = await UseRequiredAsync(OptionalString(args, "sessionId") ?? source.Id);
         var owner = ownerUse.Owner;
         if (owner.Id != source.Id && !IsDescendantSession(owner.Id, source.Id))
@@ -37,6 +37,8 @@ internal sealed partial class SessionManager
                 ? null
                 : JsonValue.Create(effort);
         }
+        if (args.TryGetPropertyValue("compactPrewarm", out var prewarm))
+            patch["compactPrewarm"] = SessionWait.Text(prewarm) == "default" ? null : prewarm?.DeepClone();
         if (patch.Count > 0)
             await owner.Entry.SaveLane.CommitSettingsAsync(patch, models);
         var dto = owner.BuildDto();
@@ -57,6 +59,14 @@ internal sealed partial class SessionManager
                     .ToArray()
             ),
         };
+        if (dto["effectiveCompactPrewarm"] is { } effective)
+        {
+            result["compactPrewarm"] = dto["compactPrewarm"]?.DeepClone();
+            result["effectiveCompactPrewarm"] = effective.DeepClone();
+            if (patch.ContainsKey("compactPrewarm") && (bool?)dto["asyncCompact"] == false
+                && SessionWait.Text(effective) != "off")
+                result["warning"] = SessionModelSettings.BusyPrewarmWarning;
+        }
         if (patch.Count == 0)
             result["models"] = new JsonArray(
                 catalog

@@ -434,6 +434,10 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         // compaction threshold that would present the Session as native.
         if (ExternalRuntimeState.IsExternalKind(SessionCatalog.Text(source["runtime"])))
             result.Remove("effectiveCompactThresholdTokens");
+        else
+            foreach (var field in new[] { "compactPrewarm", "effectiveCompactPrewarm", "asyncCompact" })
+                if (source.ContainsKey(field))
+                    result[field] = source[field]?.DeepClone();
         var id = SessionCatalog.Text(source["id"]);
         var row = id is null ? null : runtime.Catalog.Get(id);
         result["aliases"] = row?["aliases"]?.DeepClone() ?? new JsonArray();

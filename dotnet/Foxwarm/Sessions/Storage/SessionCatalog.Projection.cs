@@ -137,6 +137,7 @@ internal sealed partial class SessionCatalog
                 "briefPath",
                 "childModelDefault",
                 "childEffortDefault",
+                "compactPrewarm",
                 "lastReplyExcerpt",
             }
         )
@@ -145,6 +146,8 @@ internal sealed partial class SessionCatalog
         foreach (var key in new[] { "effort", "childEffortDefault" })
             if (raw.ContainsKey(key) && !Efforts.Contains(Text(raw[key]), StringComparer.Ordinal))
                 throw new InvalidDataException($"Session '{id}' has invalid {key}.");
+        if (raw.ContainsKey("compactPrewarm") && !Models.SessionModelSettings.IsPrewarmMode(raw["compactPrewarm"]))
+            throw new InvalidDataException($"Session '{id}' has invalid compactPrewarm.");
         foreach (var key in new[] { "archived", "pinned", "busy", "stopping", "verbose" })
             if (
                 raw[key] is not null
@@ -251,6 +254,7 @@ internal sealed partial class SessionCatalog
                 "briefPath",
                 "childModelDefault",
                 "childEffortDefault",
+                "compactPrewarm",
                 "vectorIndexPosition",
                 "archived",
                 "pinned",
