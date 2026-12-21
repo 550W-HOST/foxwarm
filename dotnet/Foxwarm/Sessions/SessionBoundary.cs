@@ -126,6 +126,7 @@ internal static class SessionBoundary
         if (
             envelope["childHandoffState"] is JsonObject state
             && SessionWait.Text(message["role"]) == "model"
+            && SessionWait.Text(message["__meta"]?["thread"]) != "fast"
             && (message["parts"] as JsonArray ?? [])
                 .OfType<JsonObject>()
                 .Any(part => part["functionCall"] is not null)

@@ -115,6 +115,7 @@ internal static class ActivityKinds
                 "stop_session",
                 "create_agent",
                 "review_session",
+                "fast_thread",
             ]
         ),
         new("tasks", null, ["task"]),

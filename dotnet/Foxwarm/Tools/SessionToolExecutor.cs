@@ -34,6 +34,22 @@ internal sealed partial class SessionToolExecutor(
         ?? (workspace is WorkspaceTools ? sessions.IdentityWorkspace(hosted) : null);
 
     internal ExternalRuntimeRun? ExternalRun { get; set; }
+    private FastThreadRun? FastRun { get; init; }
+
+    internal SessionToolExecutor ForFastThread(FastThreadRun run) =>
+        new(workspace, hosted, sessions, registry) { FastRun = run };
+
+    private Task<JsonObject> ExecuteFastAsync(JsonObject args)
+    {
+        if (FastRun is { } run && SessionWait.Text(args["action"]) == "stop")
+        {
+            run.Finished = true;
+            return Task.FromResult(new JsonObject { ["stopped"] = true });
+        }
+        if (Programmatic || hosted.Entry.FastThread is not { } control || unattended || ExternalRun is not null)
+            throw new InvalidOperationException("Use ctl fast directly in the ordinary model turn.");
+        return control.CommandAsync(args);
+    }
 
     // A dispatch gate for detached read-only work (proposal reviews): calls whose resolved
     // capability it doesn't admit, and calls that would ask for approval, get its fixed
@@ -303,7 +319,7 @@ internal sealed partial class SessionToolExecutor(
     {
         object? lease = null;
         JsonObject? scriptMarker = null;
-        if (!Programmatic && !unattended)
+        if (!Programmatic && !unattended && FastRun is null)
         {
             var details = ToolRuntime(pending.Resolved);
             details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending" };
@@ -536,6 +552,7 @@ internal sealed partial class SessionToolExecutor(
                 token,
                 hosted
             );
+            FastRun?.RequireAllowed(resolved);
             target = TargetRecord(resolved);
             try
             {
@@ -1037,6 +1054,7 @@ internal sealed partial class SessionToolExecutor(
                 resolved = resolved with { Command = command };
             if (DispatchGate is { } dispatchGate && !dispatchGate.Admits(resolved))
                 return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
+            FastRun?.RequireAllowed(resolved);
             if (invocation.Value is { } targeted)
                 targeted.Target = TargetRecord(resolved);
             FoxwarmTraces.SetToolTarget(
@@ -1113,13 +1131,15 @@ internal sealed partial class SessionToolExecutor(
                 hosted.Registry.Runner.AssertCanContinue();
             if (grantExecution is not null)
                 await grantExecution.RequireAsync(cancellationToken);
+            // A user correction may have arrived while resolving the Node or awaiting approval.
+            FastRun?.RequireAllowed(resolved);
             BroadcastVerboseToolStart(functionCall);
             dispatched = true;
             span?.SetTag("foxwarm.tool.started", true);
             if (ToolApprovalScope.Current is { } approvalScope)
                 approvalScope.Dispatched = true;
             var runtimeLease =
-                Programmatic || unattended ? null : hosted.BeginTool(ToolRuntime(resolved));
+                Programmatic || unattended || FastRun is not null ? null : hosted.BeginTool(ToolRuntime(resolved));
             if (runtimeLease is not null && !redactedBatch && hosted.LiveCall is not null
                 && ToolActivity.CaptionSummary(resolved.Name, resolved.Args) is { } summary)
                 hosted.Entry.Foreground.Progress(summary);
@@ -1644,6 +1664,7 @@ internal sealed partial class SessionToolExecutor(
         handlers["stop_session"] = (owner, args, token) =>
             ArchiveControlTools.StopAsync(owner.Manager, owner.Hosted, args, token);
         handlers["wait"] = (owner, args, _) => owner.ExecuteWaitAsync(args);
+        handlers["fast_thread"] = (owner, args, _) => owner.ExecuteFastAsync(args);
         handlers["ask_user"] = (owner, args, _) => owner.ExecuteAskUserAsync(args);
         handlers["submit_compact_plan"] = (owner, args, token) =>
             owner.SubmitCompactPlanAsync(args, token);

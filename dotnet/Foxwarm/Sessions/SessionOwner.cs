@@ -28,6 +28,8 @@ internal sealed partial class SessionOwner
     );
 
     internal ToolModelSelection? ToolModel { get; set; }
+    // Flows only through the fast batch's authorization, nested calls and dispatch.
+    internal AsyncLocal<ToolModelSelection?> FastToolModel { get; } = new();
 
     private sealed record OwnerIdentity(string Id, string Agent);
 

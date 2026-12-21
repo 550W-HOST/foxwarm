@@ -13,6 +13,7 @@ public sealed partial class LocalSessionTurnHost
     private readonly ISessionAuthorityStore store;
     private readonly IChatService chat;
     private readonly ITurnToolExecutor tools;
+    private FastThreadTurn? Fast => entry.FastThread;
     private readonly int maxToolIterations;
     private readonly Func<long> clock;
     private readonly Func<string?>? parentSessionResolver;
@@ -132,6 +133,9 @@ public sealed partial class LocalSessionTurnHost
                 && entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
             )
                 return await external(this, registered.Token).ConfigureAwait(false);
+            if (tools is SessionToolExecutor && chat is RequestChatService { SessionChat: { } service })
+                entry.FastThread = new(entry, service,
+                    (run, token) => RunFastAsync(run, token, providerShutdown), registered.Token, providerShutdown);
             for (var iteration = 0; iteration < maxToolIterations; iteration++)
             {
                 AssertCanContinue();
@@ -143,7 +147,11 @@ public sealed partial class LocalSessionTurnHost
                 // No-wake input arriving from here on is read by this request's successor.
                 entry.WithState(state => state.RequestToken = new object());
                 entry.StructuredProgress?.Invoke(new("llm-start"));
-                var history = entry.WithState(state => state.History.Snapshot());
+                var history = entry.WithState(state =>
+                {
+                    Fast?.BeginRequest(state);
+                    return state.History.Snapshot();
+                });
                 var steering = new SessionSteering(this, entry, maxToolIterations - iteration - 1);
                 entry.Steering = steering;
                 // Shutdown interrupts the provider and its retry delay, never the tool batch
@@ -206,14 +214,25 @@ public sealed partial class LocalSessionTurnHost
                         throw new InvalidOperationException(
                             "Chat result assistant message must be a canonical model message."
                         );
-                    var appended = await AppendHistoryMessageStrictAsync(
-                            assistant,
-                            result.Usage ?? assistant["__meta"]?["usage"] as JsonObject
-                        )
-                        .ConfigureAwait(false);
-                    result.FinalizeHistory(appended, entry.RecordBestEffortFailure);
-                    if (entry.AssistantCommitted is { } present)
-                        await present(appended[^1]);
+                    var calls = ExtractFunctionCalls(assistant);
+                    if (Fast?.Parallel == true && (calls.Count == 0 || calls.Any(NeedsForegroundAnchor)))
+                        await Fast.StopAsync();
+                    var paired = Fast?.Parallel == true;
+                    var usage = result.Usage ?? assistant["__meta"]?["usage"] as JsonObject;
+                    JsonObject batchAssistant;
+                    if (paired)
+                    {
+                        await BeginParallelAsync("ordinary", assistant, usage, history, null);
+                        batchAssistant = assistant;
+                    }
+                    else
+                    {
+                        var appended = await AppendHistoryMessageStrictAsync(assistant, usage);
+                        result.FinalizeHistory(appended, entry.RecordBestEffortFailure);
+                        batchAssistant = appended[^1];
+                        if (entry.AssistantCommitted is { } present)
+                            await present(batchAssistant);
+                    }
                     if (result.TruncatedStopReason is string stopReason)
                     {
                         try
@@ -247,7 +266,6 @@ public sealed partial class LocalSessionTurnHost
                         }
                     }
 
-                    var calls = ExtractFunctionCalls(assistant);
                     if (calls.Count == 0)
                     {
                         if (result.ContinueTurn)
@@ -294,7 +312,7 @@ public sealed partial class LocalSessionTurnHost
                         )
                     );
                     if (tools is SessionToolExecutor batchTools)
-                        batchTools.BeginBatch(appended[^1], result);
+                        batchTools.BeginBatch(batchAssistant, result);
                     var toolParts = await ExecuteToolBatchAsync(
                             ToolCallControls.Plan(calls),
                             registered.Token
@@ -332,8 +350,9 @@ public sealed partial class LocalSessionTurnHost
                         };
                     StampInitiator(toolParts);
                     var toolMessage = new JsonObject { ["role"] = "tool", ["parts"] = toolParts };
-                    var canonicalTools = await AppendHistoryMessageStrictAsync(toolMessage)
-                        .ConfigureAwait(false);
+                    var canonicalTools = paired
+                        ? await FinishParallelAsync("ordinary", assistant, toolMessage, result)
+                        : await AppendHistoryMessageStrictAsync(toolMessage);
                     entry.StructuredProgress?.Invoke(
                         new(
                             "tool-calls-finish",
@@ -378,6 +397,8 @@ public sealed partial class LocalSessionTurnHost
                                 && compactTools.BatchCompacted,
                         };
                     AssertCanContinue();
+                    if (Fast is not null)
+                        await Fast.AfterCommitAsync();
                     // Only the committed batch can tell us whether a wait or end-turn took
                     // effect. Once it continues, the input and maintenance safe points are
                     // already preparation for the next request.
@@ -410,10 +431,19 @@ public sealed partial class LocalSessionTurnHost
         {
             entry.Steering = null;
             entry.ProviderContinuationPending = false;
-            if (handle is not null)
-                entry.ClearCancellation(handle);
-            else
-                requestCts.Dispose();
+            try
+            {
+                if (Fast is not null)
+                    await Fast.StopAsync();
+            }
+            finally
+            {
+                entry.FastThread = null;
+                if (handle is not null)
+                    entry.ClearCancellation(handle);
+                else
+                    requestCts.Dispose();
+            }
         }
     }
 
@@ -576,6 +606,9 @@ public sealed partial class LocalSessionTurnHost
             return;
         if (beforeContinuation is not null)
         {
+            if (Fast?.Parallel == true && tools is SessionToolExecutor executor
+                && executor.Hosted.Compactor.NeedsThresholdMaintenance(result))
+                await Fast.StopAsync();
             await beforeContinuation(
                     result,
                     safe => AppendQueuedInputsAtSafePointAsync(safe),

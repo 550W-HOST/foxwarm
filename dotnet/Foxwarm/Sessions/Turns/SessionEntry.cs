@@ -473,6 +473,7 @@ public sealed class SessionEntry
     }
 
     internal volatile SessionSteering? Steering;
+    internal FastThreadTurn? FastThread { get; set; }
 
     internal void InvokeQueuedCommitted(
         SessionSnapshot snapshot,

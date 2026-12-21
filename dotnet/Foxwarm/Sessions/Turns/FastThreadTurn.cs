@@ -1,0 +1,156 @@
+using System.Text.Json.Nodes;
+using Foxwarm.Models;
+using Foxwarm.Tools;
+
+namespace Foxwarm.Sessions;
+
+// The ordinary loop owns the current run. A new plan becomes runnable only when the
+// containing ordinary tool response (including its task and restrictions) is durable.
+internal sealed class FastThreadTurn(
+    SessionEntry entry,
+    SessionChatService chat,
+    Func<FastThreadRun, CancellationToken, Task> execute,
+    CancellationToken turn,
+    CancellationToken shutdown
+)
+{
+    private FastThreadRun? current;
+    private CancellationTokenSource? stop;
+    private Task? worker;
+    private long inputVersion;
+    private int revision;
+
+    internal bool Parallel => current is not null;
+
+    internal void BeginRequest(SessionState state) => inputVersion =
+        state.Queue.Any(FastThreadRun.ImmediateInput) ? -1 : state.HumanInputVersion;
+
+    internal async Task<JsonObject> CommandAsync(JsonObject args)
+    {
+        var action = SessionWait.Text(args["action"]);
+        if (action == "stop")
+        {
+            await StopAsync();
+            return new JsonObject { ["stopped"] = true };
+        }
+        var task = SessionWait.Text(args["task"]);
+        if ((action == "start" || args.ContainsKey("task")) && string.IsNullOrWhiteSpace(task))
+            throw new ArgumentException("Provide a nonempty fast thread task.");
+        if (args.ContainsKey("observe") && args["noObserve"]?.GetValue<bool>() == true)
+            throw new ArgumentException("Choose either --observe or --no-observe.");
+        var observation = args["observe"] as JsonObject;
+        if (args.ContainsKey("observe") && (string.IsNullOrWhiteSpace(SessionWait.Text(observation?["name"]))
+            || observation?["args"] is not JsonObject))
+            throw new ArgumentException("An observation requires a tool name and an args object.");
+        IFastThreadExecutor executor;
+        IReadOnlySet<string>? allowed;
+        if (action == "start")
+        {
+            if (current is not null && worker?.IsCompleted != true)
+                throw new InvalidOperationException("A fast thread is already running. Update or stop it first.");
+            executor = chat.FastThread(SessionWait.Text(args["model"]), SessionWait.Text(args["effort"]) ?? "none");
+            allowed = SessionWait.Text(args["tools"])
+                ?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .ToHashSet(StringComparer.Ordinal);
+        }
+        else if (action == "update")
+        {
+            if (current is null || current.Finished)
+                throw new InvalidOperationException("There is no fast thread to update.");
+            executor = current.Executor;
+            allowed = current.Allowed;
+            if (!args.ContainsKey("observe") && args["noObserve"]?.GetValue<bool>() != true)
+                observation = current.Observation;
+        }
+        else
+            throw new ArgumentException("Unknown fast thread action.");
+        await StopAsync();
+        current = new(entry, executor, allowed, observation, ++revision, inputVersion);
+        return new JsonObject
+        {
+            ["thread"] = "fast",
+            ["revision"] = revision,
+            ["paused"] = current.Paused,
+            ["task"] = task,
+        };
+    }
+
+    internal async Task AfterCommitAsync()
+    {
+        if (worker?.IsCompleted == true)
+        {
+            await worker;
+            if (current!.Finished)
+                await StopAsync();
+        }
+        if (current is null || worker is not null || current.Paused)
+            return;
+        stop = CancellationTokenSource.CreateLinkedTokenSource(turn);
+        worker = execute(current, stop.Token);
+    }
+
+    internal async Task StopAsync()
+    {
+        if (current is not null)
+            current.Finished = true;
+        // Closing provider admission cancels requests immediately. Already dispatched
+        // tools use the same grace period and lifecycle cancellation as the ordinary batch.
+        if (!shutdown.IsCancellationRequested)
+            stop?.Cancel();
+        try
+        {
+            if (worker is not null)
+                await worker;
+        }
+        finally
+        {
+            stop?.Dispose();
+            stop = null;
+            worker = null;
+            current = null;
+        }
+    }
+}
+
+internal sealed class FastThreadRun(
+    SessionEntry entry,
+    IFastThreadExecutor executor,
+    IReadOnlySet<string>? allowed,
+    JsonObject? observation,
+    int revision,
+    long inputVersion
+)
+{
+    internal IFastThreadExecutor Executor => executor;
+    internal IReadOnlySet<string>? Allowed => allowed;
+    internal JsonObject? Observation => observation;
+    internal int Revision => revision;
+    internal volatile bool Finished;
+    internal bool Paused => entry.WithState(state => state.HumanInputVersion != inputVersion
+        || state.Queue.Any(ImmediateInput));
+
+    internal static bool ImmediateInput(QueueItem item) =>
+        item is { Type: QueueItemType.User, Delivery: QueueDelivery.Now, Trigger: true };
+
+    internal void RequireAllowed(ResolvedTool call)
+    {
+        if (Finished || Paused)
+            throw new InvalidOperationException("The fast thread has stopped or paused. This call was not started.");
+        var args = call.Args;
+        var name = call.Name;
+        if (call.Source == "builtin" && name == "fast_thread" && SessionWait.Text(args["action"]) == "stop")
+            return;
+        if (allowed is not null && !allowed.Contains(name)
+            || call.Source == "builtin" && (
+                name is "wait" or "ask_user" or "submit_compact_plan" or "fast_thread" or "stop_session"
+                    or "compact_session" or "move_session" or "delete_session" or "refresh_session_snapshot"
+                    or "set_session_model" or "set_session_child_model" or "set_session_brief"
+                    or "set_session_compact_threshold"
+                || name == "session" && SessionWait.Text(args["action"]) is not ("list" or "status")
+                || name == "node" && SessionWait.Text(args["action"])?.Trim().Equals("select", StringComparison.OrdinalIgnoreCase) == true
+                || name == "create_child_session" && args["fork"]?.ToString() == "true"
+                || SessionWait.Text(args["currentSessionTurnAction"]) is "end_turn" or "wait"
+            ))
+            throw new InvalidOperationException($"The fast thread can't run {name}; ask the ordinary thread.");
+    }
+}

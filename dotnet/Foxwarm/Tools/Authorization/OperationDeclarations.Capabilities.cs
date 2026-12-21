@@ -211,6 +211,15 @@ internal static partial class OperationDeclarations
             ]
         ),
         Declare("builtin:ctl", [], []) with { FrontEnd = "resolves to the target capability" },
+        Declare(
+            "builtin:fast_thread",
+            [
+                SelfBranch("start", "start", "starts a fast thread beside the caller's own turn"),
+                SelfBranch("update", "update", "updates the fast thread of the caller's own turn"),
+                SelfBranch("stop", "stop", "stops the fast thread of the caller's own turn"),
+            ],
+            [Primary(), Nested("each fast thread tool call under its own gate")]
+        ),
         // Communication and Sessions.
         Declare(
             "builtin:ask_user",

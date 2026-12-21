@@ -772,6 +772,10 @@ internal sealed partial class SessionCompactor
     // null means no completed job; false means an unapplied job; true means a commit.
     public async Task<bool?> ApplyCompletedAsync(bool propagateFailure = false)
     {
+        // The ordinary owner drains the second writer before required maintenance.
+        // Leave an optional ready plan in place until both writers have settled.
+        if (hosted.Entry.FastThread?.Parallel == true)
+            return null;
         CompactRun? run;
         lock (gate)
         {

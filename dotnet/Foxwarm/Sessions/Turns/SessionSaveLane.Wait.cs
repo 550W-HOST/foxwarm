@@ -248,6 +248,8 @@ public sealed partial class SessionSaveLane
             void Publish(SessionState state)
             {
                 PublishMeta(state.Meta, prepared.Snapshot.Meta);
+                if (prepared.Items.Any(FastThreadRun.ImmediateInput))
+                    state.HumanInputVersion++;
                 // A turn that went idle while this strict save ran released only the input it saw.
                 state.Queue.AddRange(
                     prepared.Items.Select(item =>
@@ -533,6 +535,8 @@ public sealed partial class SessionSaveLane
                 {
                     if (original is not null)
                         original.Withdrawn = true;
+                    if (replacement is not null && FastThreadRun.ImmediateInput(replacement))
+                        state.HumanInputVersion++;
                     // A turn that went idle while the save ran released only what it saw.
                     if (replacement is { Held: true } && IdleForHeldInput(state, state.Meta))
                     {

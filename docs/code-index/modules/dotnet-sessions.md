@@ -24,6 +24,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Session manager tasks, timers, and ToolScript launch](../units/session-manager-services.md)
 - [Session runtime, owner, and turn runner](../units/session-turns.md)
 - [Live calls](../units/live-calls.md) — one WebRTC call with client delegation to the exact owner.
+- [Parallel fast thread within a Session turn](../units/session-fast-thread.md)
 - [Automatic Session titles](../units/session-auto-title.md)
 - [Memory and skill proposals](../units/proposals.md)
 - [Read-only Session upgrade inspection](../units/session-upgrade-inspection.md)

@@ -112,6 +112,10 @@
       "copy": {
         "user": "Review, accept and reject proposed memory and skill changes."
       }
+    },
+    {
+      "name": "fast",
+      "summary": "Run a fast thread beside your turn: a second model loop on this Session's history, for quick repeated steps while you plan and check."
     }
   ],
   "commands": [
@@ -4956,6 +4960,112 @@
             "off"
           ],
           "help": "Run fact promotion weekly. Needs --review on."
+        }
+      ]
+    },
+    {
+      "path": "fast start",
+      "summary": "Start a fast thread for this turn.",
+      "help": "It shares this Session's history and tools and works alongside you; its tool calls and results appear in history as it goes. Check its results, and update or stop it as needed. It ends when your turn ends.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "fast_thread",
+        "fixed": {
+          "action": "start"
+        }
+      },
+      "params": [
+        {
+          "name": "task",
+          "type": "string",
+          "kind": "flag",
+          "required": true,
+          "help": "What to do, when to stop and what to report."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "kind": "flag",
+          "help": "A configured model key; defaults to yours."
+        },
+        {
+          "name": "effort",
+          "type": "string",
+          "kind": "flag",
+          "help": "Defaults to none."
+        },
+        {
+          "name": "tools",
+          "type": "string",
+          "kind": "flag",
+          "help": "Tool names it may call; defaults to all ordinary tools. Session controls stay with you. Provider-hosted tools such as web search stay available."
+        },
+        {
+          "name": "observe",
+          "type": "object",
+          "kind": "flag",
+          "help": "A fixed tool call {\"name\", \"args\"} run after each of its tool batches, with the result added to history, for example a screenshot or run_script with a fixed script."
+        }
+      ]
+    },
+    {
+      "path": "fast update",
+      "summary": "Replace the fast thread's task or automatic observation.",
+      "help": "New user input pauses it; run this, with no options to keep the current task, to let it continue.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "fast_thread",
+        "fixed": {
+          "action": "update"
+        }
+      },
+      "params": [
+        {
+          "name": "task",
+          "type": "string",
+          "kind": "flag",
+          "help": "What to do, when to stop and what to report."
+        },
+        {
+          "name": "observe",
+          "type": "object",
+          "kind": "flag",
+          "help": "A fixed tool call {\"name\", \"args\"} run after each of its tool batches, with the result added to history, for example a screenshot or run_script with a fixed script."
+        },
+        {
+          "name": "noObserve",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Turn automatic observation off."
+        }
+      ]
+    },
+    {
+      "path": "fast stop",
+      "summary": "Stop the fast thread; your turn continues.",
+      "help": "The fast thread runs this itself when it is done or blocked, with its result as the reason.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "fast_thread",
+        "fixed": {
+          "action": "stop"
+        }
+      },
+      "params": [
+        {
+          "name": "reason",
+          "type": "string",
+          "kind": "flag",
+          "help": "Why it stopped: the result, or what blocked it."
         }
       ]
     }

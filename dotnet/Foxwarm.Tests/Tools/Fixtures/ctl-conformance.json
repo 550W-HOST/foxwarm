@@ -63,6 +63,13 @@
     { "command": "skill run advisor --help", "descriptor": null },
     { "command": "session archive", "descriptor": { "toolId": "builtin:session", "args": { "action": "archive" } } },
     { "command": "session archive --session-id team/exec_advice", "descriptor": { "toolId": "builtin:session", "args": { "action": "archive", "sessionId": "team/exec_advice" } } },
-    { "command": "session unarchive team/exec_advice", "descriptor": { "toolId": "builtin:session", "args": { "action": "unarchive", "sessionId": "team/exec_advice" } } }
+    { "command": "session unarchive team/exec_advice", "descriptor": { "toolId": "builtin:session", "args": { "action": "unarchive", "sessionId": "team/exec_advice" } } },
+    { "command": "fast start --task 'Check the build' --model quick --effort high --tools read,exec,run_script --observe @obs", "values": { "obs": { "name": "run_script", "args": { "code": "return 1" } } }, "descriptor": { "toolId": "builtin:fast_thread", "args": { "action": "start", "task": "Check the build", "model": "quick", "effort": "high", "tools": "read,exec,run_script", "observe": { "name": "run_script", "args": { "code": "return 1" } } } } },
+    { "command": "fast start --task 'Summarize the diff'", "descriptor": { "toolId": "builtin:fast_thread", "args": { "action": "start", "task": "Summarize the diff" } } },
+    { "command": "fast update --task 'Verify the fix' --no-observe", "descriptor": { "toolId": "builtin:fast_thread", "args": { "action": "update", "task": "Verify the fix", "noObserve": true } } },
+    { "command": "fast update --observe @obs", "values": { "obs": { "name": "browser_screenshot", "args": {} } }, "descriptor": { "toolId": "builtin:fast_thread", "args": { "action": "update", "observe": { "name": "browser_screenshot", "args": {} } } } },
+    { "command": "fast update", "descriptor": { "toolId": "builtin:fast_thread", "args": { "action": "update" } } },
+    { "command": "fast stop --reason 'Build failed'", "descriptor": { "toolId": "builtin:fast_thread", "args": { "action": "stop", "reason": "Build failed" } } },
+    { "command": "fast stop", "descriptor": { "toolId": "builtin:fast_thread", "args": { "action": "stop" } } }
   ]
 }

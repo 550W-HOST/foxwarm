@@ -7,6 +7,8 @@ namespace Foxwarm.Models;
 // completed calls through onCallCompleted, with the owner still responsible for settlement.
 internal interface IFastThreadExecutor
 {
+    SessionOwner.ToolModelSelection? ToolModel { get; }
+
     Task<ChatResult> RequestAsync(
         SessionSnapshot snapshot,
         int iteration,
@@ -45,7 +47,9 @@ internal sealed partial class SessionChatService
     private sealed class FastRequests(SessionChatService chat, string model, string effort)
         : IFastThreadExecutor
     {
-        public Task<ChatResult> RequestAsync(
+        public SessionOwner.ToolModelSelection? ToolModel { get; private set; }
+
+        public async Task<ChatResult> RequestAsync(
             SessionSnapshot snapshot,
             int iteration,
             CancellationToken token,
@@ -54,26 +58,40 @@ internal sealed partial class SessionChatService
         {
             if (onCallCompleted is not null)
                 throw new NotSupportedException("Fast threads execute complete responses only.");
-            return chat.RequestFastAsync(snapshot, model, effort, iteration, token);
+            var catalog = chat.ModelCatalog();
+            if (!catalog.Contains(model))
+                throw new ModelPreparationException($"Unknown fast thread model: {model}.");
+            try
+            {
+                return await chat.RequestFastAsync(snapshot, catalog, model, effort, iteration,
+                    leaf => ToolModel = new(catalog, leaf, model), token);
+            }
+            catch (Exception error) when (error is not (OperationCanceledException or ModelRequestException or ModelPreparationException))
+            {
+                throw new ModelPreparationException(
+                    ConfiguredModelRequests.SafeError(error, ToolModel?.Model ?? catalog.Resolve(model)), error);
+            }
         }
     }
 
+    private HostModels ModelCatalog() => models.Capture();
+
     private Task<ChatResult> RequestFastAsync(
         SessionSnapshot snapshot,
+        HostModels catalog,
         string key,
         string effort,
         int iteration,
+        Action<ConcreteHostModel> selected,
         CancellationToken token
     )
     {
-        var catalog = models.Capture();
-        if (!catalog.Contains(key))
-            throw new ModelPreparationException($"Unknown fast thread model: {key}.");
         var ordinary = EffectiveRequestSelection.Read(snapshot.Meta["lastEffectiveRequest"]);
         var baseline = ordinary?.ModelId == catalog.Resolve(key).Key ? ordinary.Effort : effort;
         var envelope = snapshot.AuthorityEnvelope;
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken cancellation)
         {
+            selected(leaf);
             RequireResponses(leaf);
             if (!leaf.AllowedEfforts.Contains(effort))
                 throw new ModelPreparationException($"Model {leaf.Key} does not support effort {effort}.");

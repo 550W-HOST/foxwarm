@@ -125,6 +125,9 @@ public sealed class SessionState
     // Runtime-only identity of the current model request, renewed at busy claim and before each
     // request and cleared at release; it tells whether queued input reached the next request.
     internal object? RequestToken { get; set; }
+    // Immediate human admissions invalidate dispatch by an older fast-thread plan, even
+    // after the ordinary loop has consumed the input. Only an explicit update resumes it.
+    internal long HumanInputVersion { get; set; }
     public JsonObject Meta { get; } = new();
     public long NextMessageSeq { get; internal set; } = 1;
     public long HistoryVersion { get; internal set; }

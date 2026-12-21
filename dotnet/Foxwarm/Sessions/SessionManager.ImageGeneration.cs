@@ -9,6 +9,8 @@ internal sealed partial class SessionManager
 {
     private SessionOwner.ToolModelSelection? ImageGenerationModel(SessionOwner owner)
     {
+        if (owner.FastToolModel.Value is { } fast)
+            return fast;
         var catalog = models.Capture();
         var selected = catalog.Select(owner.Entry.Snapshot());
         if (

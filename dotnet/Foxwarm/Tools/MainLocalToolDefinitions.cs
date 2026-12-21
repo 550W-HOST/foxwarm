@@ -164,5 +164,48 @@ internal static class MainLocalToolDefinitions
                 "List Agents with their Session counts, memory metadata, inheritance and rule summary. The list shows your own Agent and the Agents your tool policy may let you use.",
                 Parameters(new JsonObject())
             ),
+            Tool(
+                "fast_thread",
+                "Run a fast thread beside your turn: a second model loop on this Session's history, for quick repeated steps while you plan and check.",
+                Parameters(
+                    new JsonObject
+                    {
+                        ["action"] = new JsonObject
+                        {
+                            ["type"] = "string",
+                            ["enum"] = new JsonArray("start", "update", "stop"),
+                        },
+                        ["task"] = String("What to do, when to stop and what to report."),
+                        ["model"] = String("A configured model key; defaults to yours."),
+                        ["effort"] = String("Defaults to none."),
+                        ["tools"] = String(
+                            "Tool names it may call; defaults to all ordinary tools. Session controls stay with you. Provider-hosted tools such as web search stay available."
+                        ),
+                        ["observe"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["description"] =
+                                "A fixed tool call {\"name\", \"args\"} run after each of its tool batches, with the result added to history, for example a screenshot or run_script with a fixed script.",
+                            ["properties"] = new JsonObject
+                            {
+                                ["name"] = new JsonObject { ["type"] = "string" },
+                                ["args"] = new JsonObject
+                                {
+                                    ["type"] = "object",
+                                    ["additionalProperties"] = true,
+                                },
+                            },
+                            ["required"] = new JsonArray("name", "args"),
+                        },
+                        ["noObserve"] = new JsonObject
+                        {
+                            ["type"] = "boolean",
+                            ["description"] = "Turn automatic observation off.",
+                        },
+                        ["reason"] = String("Why it stopped: the result, or what blocked it."),
+                    },
+                    "action"
+                )
+            ),
         ];
 }
