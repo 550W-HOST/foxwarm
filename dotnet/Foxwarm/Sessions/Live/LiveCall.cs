@@ -179,6 +179,8 @@ internal sealed partial class LiveCall : IDisposable
                             return;
                         }
                         break;
+                    case "error" when SessionWait.Text(message["error"]?["client_event_id"]) is { Length: > 0 }:
+                        break; // The peer rejected one append. Never retry it or redial.
                     case "error":
                         failure = "upstream";
                         return;

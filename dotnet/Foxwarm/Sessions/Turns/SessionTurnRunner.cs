@@ -322,7 +322,7 @@ public sealed class SessionTurnRunner
                     turnSelected = true;
                 }
                 var turnId = Guid.NewGuid().ToString();
-                foreground.Start(turnId);
+                foreground.Start(turnId, ordinary: batch is not null);
                 using var span = registry.Traces?.StartRun(sessionId, turnId);
                 try
                 {

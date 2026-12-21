@@ -7,8 +7,8 @@ import { until } from './mainHostFixture.mjs'
 
 const { host, peer, offers, requests, reports, connections, failures, route, cleanup } = await createLiveFixture()
 const url = host.origin.replace('http:', 'ws:') + route + '/live'
-function connect(token = host.token) {
-  const socket = new WebSocket(url, { headers: { authorization: 'Bearer ' + token } })
+function connect(token = host.token, endpoint = url) {
+  const socket = new WebSocket(endpoint, { headers: { authorization: 'Bearer ' + token } })
   const events = []
   socket.on('message', raw => events.push(JSON.parse(raw)))
   return {
@@ -61,6 +61,11 @@ try {
   assert.equal(JSON.stringify(requests[0].input), JSON.stringify(requests[1].input.slice(0, requests[0].input.length)))
   assert.match(JSON.stringify(requests[1].input), /input_image/)
   assert.equal(reports.filter(event => event.type === 'session.commentary.append').length, 1)
+  assert(reports.every(event => event.delegation_id === 'first'))
+  call.send({ type: 'video', source: 'camera', generation: 2 })
+  const camera = await until(() => reports.find(event => event.content?.includes('camera')), 'camera active')
+  assert.equal(camera.delegation_id, 'first')
+  peer.send({ type: 'error', error: { code: 'invalid_value', client_event_id: camera.event_id } })
   const history = async () => JSON.stringify((await host.api('GET', route + '/history')).body)
   assert.match(await history(), /capture#1/)
   assert.doesNotMatch(await history(), /casual|discarded-audio|synthetic-offer|opaque|synthetic-live-key/)
@@ -101,14 +106,21 @@ try {
   await disconnected.wait('answer')
   await expectFrameError(/not sharing a camera or screen/)
   disconnected.send({ type: 'video', source: 'camera', generation: 1 })
-  await until(() => reports.some(event => event.content?.includes('camera')), 'camera active')
   await expectFrameError(/Timed out capturing/)
+  assert.equal(reports.filter(event => event.content?.includes('camera')).length, 1)
   peer.send({ type: 'session.usage.updated', usage: { seconds: 14 } })
   peer.input(' Never submitted.', 300); peer.delegate('pending', 500)
   peer.close()
   const [code] = await once(disconnected.socket, 'close')
   assert.equal(disconnected.events.at(-1)?.code, 'sideband', JSON.stringify({ code, events: disconnected.events }))
   assert.doesNotMatch(await history(), /Never submitted/)
+  const another = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'fatal' })).body.sessionId
+  const fatal = connect(host.token, host.origin.replace('http:', 'ws:') + '/api/sessions/' + encodeURIComponent(another) + '/live')
+  await fatal.wait('ready')
+  fatal.send({ type: 'offer', sdp: 'synthetic-offer' })
+  await fatal.wait('answer')
+  peer.send({ type: 'error', error: { code: 'server_error' } })
+  assert.equal((await fatal.wait('error')).code, 'upstream')
   assert.deepEqual(failures, [])
   assert.doesNotMatch(host.output, /synthetic-live-key|synthetic-offer|discarded-audio/)
   await host.stop()

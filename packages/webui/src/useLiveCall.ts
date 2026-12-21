@@ -5,7 +5,7 @@ export type Source = 'camera' | 'screen'
 type Facing = 'user' | 'environment'
 type Caption = { speaker: 'user' | 'assistant'; text: string; end: number }
 type Problem = 'composer.live.network' | 'composer.live.micLost' | 'composer.live.micDenied' | 'composer.live.videoError'
-  | 'composer.live.busy' | 'composer.live.createError' | 'composer.live.serviceError'
+  | 'composer.live.cameraLost' | 'composer.live.busy' | 'composer.live.createError' | 'composer.live.serviceError'
 export type CallState = {
   session: string
   phase: 'permission' | 'connecting' | 'connected' | 'closing' | 'ended' | 'error'
@@ -25,15 +25,15 @@ export type CallState = {
 
 function gather(peer: RTCPeerConnection) {
   if (peer.iceGatheringState === 'complete') return Promise.resolve()
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<void>(resolve => {
     function finish() {
-      if (peer.iceGatheringState !== 'complete') return
       clearTimeout(timer)
-      peer.removeEventListener('icegatheringstatechange', finish)
+      peer.removeEventListener('icegatheringstatechange', changed)
       resolve()
     }
-    const timer = window.setTimeout(() => { peer.removeEventListener('icegatheringstatechange', finish); reject() }, 8000)
-    peer.addEventListener('icegatheringstatechange', finish)
+    function changed() { if (peer.iceGatheringState === 'complete') finish() }
+    const timer = window.setTimeout(finish, 8000)
+    peer.addEventListener('icegatheringstatechange', changed)
   })
 }
 
@@ -138,7 +138,10 @@ function connect(session: string, update: React.Dispatch<React.SetStateAction<Ca
       }
       await rtc.setLocalDescription(await rtc.createOffer())
       await gather(rtc)
-      if (!closing) send({ type: 'offer', sdp: rtc.localDescription!.sdp })
+      if (closing) return
+      const sdp = rtc.localDescription?.sdp
+      if (!sdp || !/^a=candidate:/m.test(sdp)) { hangup('composer.live.network'); return }
+      send({ type: 'offer', sdp })
     } catch { hangup('composer.live.network') }
   }
   function changed(source?: Source, facing?: Facing) {
@@ -148,7 +151,7 @@ function connect(session: string, update: React.Dispatch<React.SetStateAction<Ca
     patch({ source, preview, facing, problem: undefined })
     send({ type: 'video', source: source ?? null, generation: ++generation })
   }
-  async function setVideo(source?: Source, facing: Facing = 'user') {
+  async function setVideo(source?: Source, flipTo?: Facing) {
     if (closing || !tx || switching) return
     switching = true
     patch({ switching: true, problem: undefined })
@@ -160,16 +163,33 @@ function connect(session: string, update: React.Dispatch<React.SetStateAction<Ca
         await tx.sender.replaceTrack(null)
         return
       }
-      // getDisplayMedia must be invoked in the original button gesture.
-      const stream = await (source === 'screen'
-        ? navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-        : navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing } }, audio: false }))
+      const camera = (facingMode: ConstrainDOMString) =>
+        navigator.mediaDevices.getUserMedia({ video: { facingMode }, audio: false })
+      let stream: MediaStream, facing: Facing = flipTo ?? 'user', restored = false
+      if (source === 'screen') {
+        // getDisplayMedia must be invoked in the original button gesture.
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+      } else if (flipTo) {
+        // Phones may only open one camera at a time.
+        track?.stop(); track = undefined
+        changed()
+        try { stream = await camera({ exact: flipTo }) }
+        catch {
+          if (closing) return
+          facing = flipTo === 'user' ? 'environment' : 'user'
+          stream = await camera({ ideal: facing })
+          restored = true
+        }
+      } else stream = await camera({ ideal: facing })
       next = stream.getVideoTracks()[0]
-      if (closing || !stream.active) { next.stop(); return }
+      if (closing) { next.stop(); return }
+      if (!stream.active) throw new Error('Inactive capture')
       await tx.sender.replaceTrack(next)
       if (closing) { next.stop(); return }
       track?.stop(); track = next
-      changed(source, facing)
+      const actual = next.getSettings().facingMode
+      changed(source, actual === 'user' || actual === 'environment' ? actual : facing)
+      if (restored) patch({ problem: 'composer.live.videoError' })
       const ended = () => {
         if (closing || track !== next) return
         track = undefined
@@ -180,7 +200,11 @@ function connect(session: string, update: React.Dispatch<React.SetStateAction<Ca
       if (track.readyState === 'ended') ended()
     } catch (error) {
       next?.stop()
-      if (!closing && !(source === 'screen' && error instanceof DOMException && error.name === 'NotAllowedError'))
+      if (closing) return
+      if (flipTo) {
+        await tx.sender.replaceTrack(null).catch(() => {})
+        patch({ problem: 'composer.live.cameraLost' })
+      } else if (!(source === 'screen' && error instanceof DOMException && error.name === 'NotAllowedError'))
         patch({ problem: 'composer.live.videoError' })
     } finally {
       switching = false

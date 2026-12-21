@@ -64,13 +64,15 @@ public sealed class LiveCallTests
         internal readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly ConcurrentQueue<ForegroundEvent> Events = new();
 
-        internal Run()
+        internal Run(bool laterSegment = false)
         {
             Registry = new(new InMemorySessionAuthorityStore(), Chat);
             Entry = Registry.Add("s");
             Work = new(Entry, Registry, InputSender.Administrator(), null, () => { }, default, text => text);
             Entry.Foreground.Changed += Events.Enqueue;
             Entry.ProcessorReleased = () => Finished.TrySetResult();
+            if (laterSegment)
+                Chat.EnqueueResult("earlier work");
             Chat.EnqueuePlan(async token =>
             {
                 await Release.Task.WaitAsync(token);
@@ -110,8 +112,6 @@ public sealed class LiveCallTests
         run.Work.Submit(new("second", "check nine"), false);
         await run.WaitForAdmission();
         run.Read();
-        if (other)
-            Assert.Null(run.Work.Stop("stop").Ticket);
         run.Release.SetResult();
         await run.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var report = Assert.Single(run.Read(), item => item.Speak);
@@ -119,7 +119,62 @@ public sealed class LiveCallTests
         Assert.Equal(other ? "The result is in chat." : "combined answer", report.Text);
         Assert.Equal(2, run.Chat.Calls.Count);
         Assert.Contains("check nine", run.Chat.Calls[1].History.Last().ToJsonString());
-        Assert.Null(run.Work.Stop("old").Ticket);
+        Assert.Null(run.Work.Stop("old").Completion);
+    }
+
+    [Fact]
+    public async Task Stop_withdraws_unsent_call_inputs_and_leaves_busy_chat_running()
+    {
+        var run = new Run();
+        await run.Registry.Ingress.EnqueueAsync("s", QueueItem.UserText("ordinary work"));
+        await run.Chat.FirstCallStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        run.Work.Submit(new("one", "check seven"), false);
+        run.Work.Submit(new("two", "check nine"), false);
+        await run.Entry.SaveLane.SaveStrictAsync();
+        Assert.Equal(2, run.Entry.Snapshot().Queue.Count);
+        Assert.Equal(ForegroundEnding.Cancelled, await run.Work.Stop("stop").Completion!);
+        Assert.Empty(run.Entry.Snapshot().Queue);
+        Assert.True(run.Entry.Snapshot().Busy);
+        Assert.Equal("stopped", run.Work.Progress(1)!.State);
+        run.Release.SetResult();
+        await run.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(run.Chat.Calls);
+        Assert.DoesNotContain(run.Read(), item => item.Speak);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Later_segment_can_only_be_stopped_when_all_inputs_belong_to_the_call(bool mixed)
+    {
+        var run = new Run(laterSegment: true);
+        var later = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+        run.Registry.OnTurnCompleted = async (_, _) =>
+        {
+            if (++count != 1) return;
+            run.Work.Submit(new("next", "check nine"), false);
+            if (mixed)
+                await run.Registry.Ingress.EnqueueAsync("s", QueueItem.UserText("ordinary work"));
+            await run.Entry.SaveLane.SaveStrictAsync();
+        };
+        run.Entry.Foreground.Changed += value =>
+        {
+            if (value.Kind == ForegroundEventKind.Committed && count == 1)
+                later.TrySetResult();
+        };
+        run.Work.Submit(new("first", "check seven"), false);
+        await later.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        run.Read();
+        var outcome = await run.Work.Stop("stop").Completion!.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(mixed ? ForegroundEnding.Busy : ForegroundEnding.Cancelled, outcome);
+        Assert.Equal(mixed ? "unavailable" : "stopped", run.Work.Progress(1)!.State);
+        run.Release.SetResult();
+        await run.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (mixed)
+            Assert.Equal("The result is in chat.", Assert.Single(run.Read(), item => item.Speak).Text);
+        else
+            Assert.DoesNotContain(run.Read(), item => item.Speak);
     }
 
     [Fact]
@@ -132,7 +187,7 @@ public sealed class LiveCallTests
         run.Work.Submit(new("first", "look it up"), false);
         await queued.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var (_, ticket) = run.Work.Stop("stop");
-        Assert.Equal(ForegroundEnding.Cancelled, (await ticket!.Completion.WaitAsync(TimeSpan.FromSeconds(5))).Ending);
+        Assert.Equal(ForegroundEnding.Cancelled, await ticket!.WaitAsync(TimeSpan.FromSeconds(5)));
         release.SetResult();
         var denied = run.Registry.Ingress.SubmitUser("s", "denied", "live", null, null,
             () => throw new OperationCanceledException(), default, queueIfBusy: true);
@@ -162,8 +217,24 @@ public sealed class LiveCallTests
         Assert.Equal("early answer", Assert.Single(run.Read()).Text);
     }
 
+    [Theory]
+    [InlineData(QueueDelivery.Now)]
+    [InlineData(QueueDelivery.WhenIdle)]
+    public async Task Stopping_a_call_keeps_other_queued_work_runnable(QueueDelivery delivery)
+    {
+        var run = new Run();
+        run.Work.Submit(new("first", "look it up"), false);
+        await run.Chat.FirstCallStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await run.Registry.Ingress.EnqueueAsync("s", QueueItem.UserText("other work"), delivery);
+        Assert.Equal(ForegroundEnding.Cancelled,
+            await run.Work.Stop(null).Completion!.WaitAsync(TimeSpan.FromSeconds(5)));
+        await run.Chat.FirstCallCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, run.Chat.Calls.Count);
+        Assert.Contains("other work", run.Chat.Calls[1].History.Last().ToJsonString());
+    }
+
     [Fact]
-    public async Task Stop_uses_only_this_calls_ticket_and_reports_after_owner_settlement()
+    public async Task Stop_reports_once_after_owner_settlement()
     {
         var run = new Run();
         run.Work.Submit(new("first", "look it up"), false);
@@ -172,10 +243,11 @@ public sealed class LiveCallTests
         var (ack, ticket) = run.Work.Stop("stop");
         Assert.False(ack.Speak);
         Assert.Equal(ForegroundEnding.Cancelled,
-            (await ticket!.Completion.WaitAsync(TimeSpan.FromSeconds(5))).Ending);
-        var result = Assert.Single(run.Read(), item => item.Speak);
+            await ticket!.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.DoesNotContain(run.Read(), item => item.Speak);
+        var result = Assert.IsType<LiveReport>(run.Work.Progress(1));
         Assert.Equal("stop", result.Id);
         Assert.Equal("stopped", result.State);
-        Assert.Null(run.Work.Stop("duplicate").Ticket);
+        Assert.Null(run.Work.Stop("duplicate").Completion);
     }
 }

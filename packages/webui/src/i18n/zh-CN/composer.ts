@@ -25,6 +25,7 @@ const zh: Translation<typeof en> = {
   'composer.live.camera': '开启摄像头',
   'composer.live.cameraOff': '关闭摄像头',
   'composer.live.flip': '切换前后摄像头',
+  'composer.live.cameraLost': '无法重新打开摄像头，已切回语音通话。',
   'composer.live.screen': '共享屏幕',
   'composer.live.screenOff': '停止共享',
   'composer.live.play': '播放声音',

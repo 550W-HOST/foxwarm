@@ -106,11 +106,15 @@ internal sealed class SessionForeground(SessionEntry entry)
     private ForegroundEnding? ending;
     private bool requestFailed;
     private string? finalText;
+    private readonly List<QueueItem> segmentInputs = [];
+    private bool observedFromStart;
+    private TaskCompletionSource<ForegroundEnding>? delegatedStop;
+    internal bool StoppingDelegatedWork => entry.WithState(_ => delegatedStop is not null);
 
     internal event Action<ForegroundEvent>? Changed;
     internal string? TurnId => turnId;
     internal bool ScopedStop =>
-        entry.WithState(_ => ticket is { Claimed: true, CancelRequested: true });
+        entry.WithState(_ => delegatedStop is not null || ticket is { Claimed: true, CancelRequested: true });
 
     internal ForegroundTicket Submit(
         SessionRegistry registry,
@@ -168,8 +172,7 @@ internal sealed class SessionForeground(SessionEntry entry)
                 {
                     if (queueIfBusy)
                     {
-                        // Join ordinary input at the same admission point. This submission
-                        // observes its own input but never gains Stop over the busy turn.
+                        // Join ordinary input without claiming the busy processor's ticket.
                         queued = true;
                         return;
                     }
@@ -311,7 +314,7 @@ internal sealed class SessionForeground(SessionEntry entry)
         var result = ForegroundEnding.Cancelled;
         try
         {
-            await entry.SaveLane.WithdrawForegroundAsync(submission.Input).ConfigureAwait(false);
+            await entry.SaveLane.WithdrawForegroundAsync([submission.Input]).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -329,8 +332,51 @@ internal sealed class SessionForeground(SessionEntry entry)
             registry.Trigger(entry.State.Id);
     }
 
-    internal void Start(string id)
+    // Match actual queue identities at the owner, not a possibly lagging observation of
+    // the turn. An ordinary retry has no new initiator and cannot belong to a call.
+    internal async Task<ForegroundEnding> StopDelegatedAsync(
+        HashSet<ForegroundInput> inputs, CancellationToken revoked
+    )
     {
+        var result = ForegroundEnding.Busy;
+        CancellationHandle? handle = null;
+        Task<ForegroundEnding>? completion = null;
+        try
+        {
+            await entry.SaveLane.WithdrawForegroundAsync(inputs, (state, removed) =>
+            {
+                if (removed)
+                    result = ForegroundEnding.Cancelled;
+                if (revoked.IsCancellationRequested || !entry.IdentityAvailable || entry.Retired
+                    || turnId is null || ending is not null || state.Stopping)
+                    return;
+                var current = segmentInputs.Where(i => !i.Withdrawn).ToArray();
+                var own = current.Count(i => i.ForegroundInput is { } input && inputs.Contains(input));
+                if (own == 0)
+                    return;
+                if (!observedFromStart || own != current.Length)
+                {
+                    result = ForegroundEnding.Busy;
+                    return;
+                }
+                delegatedStop = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                completion = delegatedStop.Task;
+                handle = entry.BeginStop();
+            }).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            entry.RecordBackgroundProcessorFailure(error);
+            result = ForegroundEnding.Failed;
+        }
+        using (handle)
+            handle?.Cancel();
+        return completion is null ? result : await completion.ConfigureAwait(false);
+    }
+
+    internal void Start(string id, bool ordinary)
+    {
+        entry.WithState(_ => observedFromStart = ordinary && Changed is not null);
         lock (feed)
         {
             turnId = id;
@@ -347,6 +393,8 @@ internal sealed class SessionForeground(SessionEntry entry)
     {
         if (Changed is null)
             return;
+        if (kind is ForegroundEventKind.Selected or ForegroundEventKind.SentToModel)
+            entry.WithState(_ => segmentInputs.AddRange(items));
         var index = 0;
         foreach (var item in items)
         {
@@ -459,6 +507,9 @@ internal sealed class SessionForeground(SessionEntry entry)
             ending = null;
             var text = finalText;
             finalText = null;
+            segmentInputs.Clear();
+            delegatedStop?.TrySetResult(result);
+            delegatedStop = null;
             return (id, current, result, modelFailure, text);
         });
         if (current is not null || id is not null && Changed is not null)

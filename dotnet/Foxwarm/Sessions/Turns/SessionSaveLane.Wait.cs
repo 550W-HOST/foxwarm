@@ -551,14 +551,39 @@ public sealed partial class SessionSaveLane
         return Enum.Parse<QueuedInputChange>(result ?? nameof(QueuedInputChange.Missing));
     }
 
-    // A foreground reservation fences processor claims until this exact removal settles.
-    // Keep any admission-time wait or question transition, just like ordinary queue edits.
-    internal async Task WithdrawForegroundAsync(ForegroundInput input)
+    // The same lane orders withdrawals with steering sends and canonical input commits.
+    // A drain may already have selected an item, so mark it withdrawn only on publication.
+    internal async Task WithdrawForegroundAsync(
+        HashSet<ForegroundInput> inputs,
+        Action<SessionState, bool>? settled = null
+    )
     {
         using var admission = entry.AdmitMutation();
-        await MutateQueueAsync((_, _, queue) =>
-            queue.RemoveAll(item => ReferenceEquals(item.ForegroundInput, input)) > 0
-                ? "withdrawn" : null).ConfigureAwait(false);
+        var removed = new List<QueueItem>();
+        await MutateQueueAsync(
+            (state, _, queue) =>
+            {
+                queue.RemoveAll(item =>
+                {
+                    if (item.SentToModel || item.ForegroundInput is not { } input || !inputs.Contains(input))
+                        return false;
+                    removed.Add(item);
+                    return true;
+                });
+                if (removed.Count == 0)
+                {
+                    settled?.Invoke(state, false);
+                    return null;
+                }
+                return "withdrawn";
+            },
+            state =>
+            {
+                foreach (var item in removed)
+                    item.Withdrawn = true;
+                settled?.Invoke(state, true);
+            }
+        ).ConfigureAwait(false);
     }
 
     // Question records share the strict wait/queue lane so ask, answer and close stay ordered.

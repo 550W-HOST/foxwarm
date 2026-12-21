@@ -10,6 +10,11 @@ function installDevices() {
   RTCRtpSender.getCapabilities = kind => window.noVideo && kind === 'video' ? { codecs: [] } : capabilities(kind)
   window.RTCPeerConnection = class extends Native {
     constructor(config) { super(config); window.local = this }
+    get iceGatheringState() { return window.stalled ? 'gathering' : super.iceGatheringState }
+    get localDescription() {
+      const description = super.localDescription
+      return description && window.noCandidates ? { sdp: description.sdp.replace(/^a=candidate:.*$/gm, '') } : description
+    }
   }
   const audio = () => {
     const ctx = new AudioContext(), dst = ctx.createMediaStreamDestination(), tone = ctx.createOscillator()
@@ -29,7 +34,13 @@ function installDevices() {
     captures.push(track); return stream
   }
   navigator.mediaDevices.getUserMedia = async constraints => {
-    if (constraints.video) return picture('camera')
+    if (constraints.video) {
+      if (captures.some(t => t.readyState === 'live')) throw new DOMException('Device busy', 'NotReadableError')
+      const facing = constraints.video.facingMode
+      ;(window.cameraRequests ??= []).push(facing.exact ?? facing.ideal)
+      if (window.failCamera > 0) { window.failCamera--; throw new DOMException('Camera lost', 'NotReadableError') }
+      return picture('camera')
+    }
     if (window.deny) throw new DOMException('Denied', 'NotAllowedError')
     const stream = audio(); window.mic = stream.getAudioTracks()[0]; return stream
   }
@@ -68,7 +79,7 @@ try {
   const screenshot = name => process.env.FOXWARM_E2E_SCREENSHOT_DIR && page.screenshot({ path: join(process.env.FOXWARM_E2E_SCREENSHOT_DIR, name + '.png'), captureBeyondViewport: false })
   const wait = selector => page.waitForSelector(selector, { visible: true })
   const press = async selector => { await wait(selector); await page.click(selector) }
-  const dial = async () => { await press('[data-live-dial]'); await press('[data-confirm-dialog-confirm]') }
+  const dial = async () => { await page.locator('[data-live-dial]:enabled').click(); await press('[data-confirm-dialog-confirm]') }
   const connected = '[data-live-state=connected]'
   const go = id => page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
   await go(sessionId)
@@ -76,8 +87,14 @@ try {
   await page.evaluate(() => { window.deny = true })
   await dial(); await wait('[data-live-state=error]')
   assert.equal(offers.length, 0)
-  await page.evaluate(() => { window.deny = false })
+  await page.evaluate(() => { window.deny = false; window.noCandidates = true })
+  await dial(); await wait('[data-live-state=error]')
+  assert.equal(offers.length, 0)
+  // Gathering never reports completion; the browser must still use the host candidates.
+  await page.evaluate(() => { window.noCandidates = false; window.stalled = true })
   await dial(); await wait(connected)
+  assert.match(offers[0].transport.sdp, /^a=candidate:/m)
+  await page.evaluate(() => { window.stalled = false })
   await page.waitForFunction(async () => await receiving(remote, 'audio') && await receiving(local, 'audio'))
   assert.match(await page.$eval('.cm-content[contenteditable=true]', e => e.textContent), /Preserve this draft/)
   assert.equal(await page.evaluate(() => captures.length), 0)
@@ -130,6 +147,20 @@ try {
   assert(await page.$('[data-bottom-sheet] [data-live-mic]'))
   await page.evaluate(() => Promise.all(document.querySelector('[data-bottom-sheet]').getAnimations({ subtree: true }).map(a => a.finished)))
   await screenshot('live-phone')
+  const flip = '[data-bottom-sheet] button[aria-label="Flip camera"]'
+  await press('[data-live-camera]'); await wait(flip)
+  await press(flip); await wait(`${flip}:enabled`)
+  assert.deepEqual(await page.evaluate(() => cameraRequests.slice(-2)), ['user', 'environment'])
+  await page.evaluate(() => { window.failCamera = 1 })
+  await press(flip); await wait(`${flip}:enabled`)
+  assert.deepEqual(await page.evaluate(() => cameraRequests.slice(-2)), ['user', 'environment'])
+  assert.equal(await page.evaluate(() => captures.at(-1).readyState), 'live')
+  await page.evaluate(() => { window.failCamera = 2 })
+  await press(flip); await wait('[data-live-camera]:enabled')
+  assert.deepEqual(await page.evaluate(() => cameraRequests.slice(-2)), ['user', 'environment'])
+  assert.match(await page.$eval(`${connected} [role=status]`, el => el.innerText), /audio only/)
+  assert(await page.evaluate(() => mic.readyState === 'live' && captures.every(t => t.readyState === 'ended')
+    && local.getSenders().every(s => s.track?.kind !== 'video')))
   await press('[data-live-hangup]'); await wait('[data-live-state=ended]')
   assert(await page.evaluate(() => mic.readyState === 'ended' && local.connectionState === 'closed'))
   await press('[data-live-state=ended] button[title]')

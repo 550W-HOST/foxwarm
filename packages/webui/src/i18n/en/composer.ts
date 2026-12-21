@@ -23,6 +23,7 @@ export default {
   'composer.live.camera': 'Turn on camera',
   'composer.live.cameraOff': 'Turn off camera',
   'composer.live.flip': 'Flip camera',
+  'composer.live.cameraLost': 'Could not reopen the camera. The call will continue with audio only.',
   'composer.live.screen': 'Share screen',
   'composer.live.screenOff': 'Stop sharing',
   'composer.live.play': 'Play audio',

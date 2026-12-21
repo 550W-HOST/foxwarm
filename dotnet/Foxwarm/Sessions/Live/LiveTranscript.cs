@@ -18,11 +18,15 @@ internal sealed partial class LiveTranscript
     private bool truncated;
     private bool late;
     private long lastInput;
+    internal string? LatestId { get; private set; }
 
     internal void Delegate(string id, int offset, long now)
     {
         if (delegations.Add(id))
+        {
+            LatestId = id;
             pending.Enqueue(new(id, offset, now));
+        }
     }
 
     internal void Output(int start)

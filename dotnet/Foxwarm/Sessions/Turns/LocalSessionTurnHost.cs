@@ -706,7 +706,10 @@ public sealed partial class LocalSessionTurnHost
             DeferredQueueInput.Mark(state.Queue);
             // Stopped input is not read by the request that was running.
             state.RequestToken = null;
-            return state.Queue.ToArray();
+            // A call may stop its segment, but cannot consume unrelated waiting work.
+            return entry.Foreground.StoppingDelegatedWork
+                ? state.Queue.Where(item => item.SentToModel).ToArray()
+                : state.Queue.ToArray();
         });
         foreach (var item in items.Where(item => item.Type != QueueItemType.CompactCommit))
             SessionIngress.EnsureSupportedForRunner(item);
@@ -718,6 +721,8 @@ public sealed partial class LocalSessionTurnHost
             .ConfigureAwait(false);
         NoteInitiator(appended);
         releaseForeground?.Invoke();
+        if (entry.Foreground.StoppingDelegatedWork && entry.WithState(state => state.Queue.Any(i => i.Held)))
+            await entry.SaveLane.ReleaseHeldAsync().ConfigureAwait(false);
         if (entry.TurnStopped is { } stopped)
             await stopped();
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);

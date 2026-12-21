@@ -6,8 +6,8 @@ namespace Foxwarm.Sessions;
 
 internal sealed record LiveReport(string? Id, string State, string? Text = null, bool Speak = false);
 
-// Single consumer on the call's event loop. Only an exclusive ticket acquired at idle
-// carries cancellation authority. Later inputs can join that segment or start another.
+// Single consumer on the call's event loop. The owner checks the exact input identities
+// again on Stop, including queued corrections which moved to another segment.
 internal sealed class LiveWork(
     SessionEntry entry,
     SessionRegistry registry,
@@ -29,7 +29,7 @@ internal sealed class LiveWork(
     private long lastProgress;
     private string? progress;
     private string? announced;
-    private (ForegroundTicket Ticket, string? Id)? stopping;
+    private (Task<ForegroundEnding> Completion, string? Id, HashSet<ForegroundInput> Inputs)? stopping;
 
     internal LiveReport Submit(LiveTranscript.Request request, bool video)
     {
@@ -45,16 +45,16 @@ internal sealed class LiveWork(
         return new(request.Id, "received", "The Session received the request.");
     }
 
-    internal (LiveReport Report, ForegroundTicket? Ticket) Stop(string? id)
+    internal (LiveReport Report, Task<ForegroundEnding>? Completion) Stop(string? id)
     {
         requireCurrent();
-        var ticket = jobs.Values.Select(job => job.Ticket).FirstOrDefault(t => !t.Completion.IsCompleted);
-        if (ticket is null || stopping is not null)
+        if (jobs.Count == 0 || stopping is not null)
             return (new(id, "unavailable", "The Session could not stop this work from the call.", true), null);
-        ticket.Cancel();
-        stopping = (ticket, id);
+        var inputs = jobs.Values.Select(job => job.Ticket.Input).ToHashSet();
+        var completion = entry.Foreground.StopDelegatedAsync(inputs, revoked);
+        stopping = (completion, id, inputs);
         progress = null;
-        return (new(id, "stopping", "The Session received the stop request."), ticket);
+        return (new(id, "stopping", "The Session received the stop request."), completion);
     }
 
     internal LiveReport? Observe(ForegroundEvent value, long now)
@@ -102,12 +102,7 @@ internal sealed class LiveWork(
                 break;
             case ForegroundEventKind.Ended when value.End is { } end:
                 if (end.Ending == ForegroundEnding.Queued)
-                {
-                    if (stopping is not { } queued || queued.Ticket.InputId != end.InputId)
-                        return null;
-                    stopping = null;
-                    return new(queued.Id, "unavailable", "The Session could not stop this work from the call.", true);
-                }
+                    return null;
                 Job? finished = null;
                 if (end.InputId is { } id)
                     jobs.Remove(id, out finished);
@@ -120,14 +115,9 @@ internal sealed class LiveWork(
                         jobs.Remove(key);
                     committed.Clear();
                 }
-                if (stopping is { } stop && end.InputId == stop.Ticket.InputId)
-                {
-                    stopping = null;
-                    return end.Ending == ForegroundEnding.Cancelled
-                        ? new(stop.Id, "stopped", "The Session stopped the work you delegated.", true)
-                        : new(stop.Id, "unavailable", "The Session could not confirm the stop.", true);
-                }
-                if (finished is null || finished != latest)
+                if (finished is null || finished != latest
+                    || stopping is { } pending && pending.Inputs.Contains(finished.Ticket.Input)
+                        && end.Ending is ForegroundEnding.Cancelled or ForegroundEnding.NotStarted)
                     break;
                 return End(finished.Id, end);
         }
@@ -139,6 +129,21 @@ internal sealed class LiveWork(
 
     internal LiveReport? Progress(long now)
     {
+        if (stopping is { Completion.IsCompletedSuccessfully: true } stop)
+        {
+            stopping = null;
+            if (stop.Completion.Result == ForegroundEnding.Cancelled)
+            {
+                foreach (var input in stop.Inputs)
+                    jobs.Remove(input.Id);
+                if (selected is not null && stop.Inputs.Contains(selected.Ticket.Input))
+                    selected = null;
+                return new(stop.Id, "stopped", "The Session stopped the work you delegated.", true);
+            }
+            return stop.Completion.Result == ForegroundEnding.Busy
+                ? new(stop.Id, "unavailable", "The Session could not stop this work from the call.", true)
+                : new(stop.Id, "unavailable", "The Session could not confirm the stop.", true);
+        }
         if (selected is null || selected != latest || stopping is not null || progress is null
             || progress == announced || now - started < 5000 || now - lastProgress < 10000)
             return null;

@@ -87,6 +87,9 @@ internal sealed partial class LiveCall
     private Task AppendAsync(string? id, string text, bool speak)
     {
         RequireCurrent();
+        id ??= transcript.LatestId;
+        if (id is null)
+            return Task.CompletedTask;
         return LiveWire.SendAsync(upstream, new JsonObject
         {
             ["type"] = speak ? "session.commentary.append" : "session.thinking.append",
@@ -96,19 +99,22 @@ internal sealed partial class LiveCall
 
     private LiveReport Stop(string? id, string? words)
     {
-        var (report, ticket) = work.Stop(id);
+        var (report, completion) = work.Stop(id);
         // The stop was requested while attached. Its display receipt outlives hangup.
-        _ = RecordStopAsync(ticket, words);
+        _ = RecordStopAsync(completion, words);
         return report;
     }
 
-    private async Task RecordStopAsync(ForegroundTicket? ticket, string? words)
+    private async Task RecordStopAsync(Task<ForegroundEnding>? completion, string? words)
     {
         try
         {
-            var outcome = ticket is null ? "Stop unavailable for this work."
-                : (await ticket.Completion).Ending == ForegroundEnding.Cancelled
-                    ? "Stopped." : "Stop not confirmed.";
+            var outcome = (completion is null ? ForegroundEnding.Busy : await completion) switch
+            {
+                ForegroundEnding.Busy => "Stop unavailable for this work.",
+                ForegroundEnding.Cancelled => "Stopped.",
+                _ => "Stop not confirmed.",
+            };
             using var mutation = sessions.AdmitCurrentOwner(owner);
             if (mutation is null || owner.Id != sessionId)
                 return;
