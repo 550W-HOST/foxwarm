@@ -393,7 +393,7 @@ public sealed class PlatformModelTests
         var key = Path.Combine(temp.Path, "platform-key");
         File.WriteAllText(key, "upstream-key");
         var platform = DeploymentConfiguration.Parse(Definition(key)).Platform!;
-        var catalog = HostModels.Parse(new JsonObject(), new(), platform: platform);
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = new JsonObject() }, new(), platform: platform);
         var now = DateTimeOffset.UtcNow;
         catalog.PlatformBudget = new(now, 1m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
         using var http = new HttpClient(new PricingUpstream([]));

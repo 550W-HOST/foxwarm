@@ -11,11 +11,12 @@ public sealed partial class RequestPrefixTests
     private static async Task<SessionOwner> PrewarmSession(SessionManager manager)
     {
         var owner = await manager.CreateNamedAsync("main", "prewarm", null, null);
+        // Turn explicitly starts and awaits the processor. An ingress-triggered second
+        // processor can win the claim and leave Turn awaiting the losing no-op instead.
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         for (var i = 0; i < 8; i++)
             await Append(owner, Text($"source {i} " + new string('a', 2500), i % 2 == 0 ? "user" : "model"));
         await Append(owner, Text("retained row"));
-        owner.Registry.TriggerOverride = _ => owner.StartProcessing();
         return owner;
     }
 
@@ -114,7 +115,6 @@ public sealed partial class RequestPrefixTests
         });
         await using var manager = await CreateManager(temp.Path, peer.BaseUri, background: background, prewarm: mode);
         var owner = await PrewarmSession(manager);
-        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         await Turn(owner);
         await owner.Compactor.DrainAsync().WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
@@ -173,7 +173,7 @@ public sealed partial class RequestPrefixTests
     public async Task Threshold_continuations_preserve_busy_and_idle_prewarm(string mode, int tokens)
     {
         using var temp = new TempDirectory();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource();
         var planning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releasePlan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var continued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -231,6 +231,7 @@ public sealed partial class RequestPrefixTests
         });
         await using var manager = await CreateManager(temp.Path, peer.BaseUri, background: true, prewarm: mode);
         var owner = await PrewarmSession(manager);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var turn = Turn(owner);
         try
         {
@@ -288,6 +289,8 @@ public sealed partial class RequestPrefixTests
                 releaseWarm.TrySetResult();
             }
             await owner.Compactor.DrainAsync().WaitAsync(timeout.Token);
+            // An idle plan wakes its own processor, which can outlive the commit.
+            await owner.DrainForegroundAsync().WaitAsync(timeout.Token);
             await Turn(owner);
             AssertWarmPrefix(warm, next!);
             if (mode == "busy")
