@@ -85,6 +85,31 @@ internal static class SessionSettingsDefinitions
   },
   {
     "type": "function",
+    "name": "set_session_brief",
+    "description": "Show, set or clear the file the WebUI shows as this Session's brief.",
+    "strict": false,
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File in this Agent's folder, relative or $fw_agentdir/..., ending in .md and outside memory/. It may not exist yet. Omit to show the current binding."
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Remove the binding. The file stays."
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "This Session or a descendant. Defaults to this Session."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "type": "function",
     "name": "set_session_compact_threshold",
     "description": "Inspect or change the context-token threshold that triggers automatic compaction for a session. Without an override, the threshold follows the active model's context window.",
     "strict": false,

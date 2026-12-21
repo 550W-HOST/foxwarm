@@ -267,6 +267,8 @@ internal sealed partial class SessionManager
                         false
                     );
                 }
+                case "set_session_brief":
+                    return (await SessionBriefAsync(source, args, semanticCaller.Value ?? default), false);
                 case "set_session_model":
                     return (await SessionModelAsync(source, args), false);
                 case "set_session_child_model":

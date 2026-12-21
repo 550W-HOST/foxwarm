@@ -1,7 +1,7 @@
 import { isMember } from '../memberAccess'
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Code2, Menu, MoreVertical, Search, Share2, SquareTerminal } from 'lucide-react'
+import { Code2, Menu, MoreVertical, NotebookText, Search, Share2, SquareTerminal } from 'lucide-react'
 import { useAccountSpace } from '../cloudSpace'
 import MemberAccessDialog, { type Notice, type SharedSession } from './MemberAccessDialog'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
@@ -40,6 +40,7 @@ interface SessionUiSettingsMenuProps {
   onOpenDebugInfo?: () => void
   sessionPanelOpen?: boolean
   onToggleSessionPanel?: () => void
+  onOpenBrief?: () => void
 }
 
 const TIMELINE_VIEW_LABELS = {
@@ -69,6 +70,7 @@ export default function SessionUiSettingsMenu({
   onOpenDebugInfo,
   sessionPanelOpen = false,
   onToggleSessionPanel,
+  onOpenBrief,
 }: SessionUiSettingsMenuProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -193,8 +195,9 @@ export default function SessionUiSettingsMenu({
   // One panel body for both placements: a popover under the button, a bottom sheet on a phone.
   const body = (
     <>
-          {(mobile || canShare) && <div className="border-b border-fw-border p-2">
+          {(mobile || canShare || onOpenBrief) && <div className="border-b border-fw-border p-2">
             {[
+              {key: 'brief', label: t('sessionPanel.brief'), icon: NotebookText, action: onOpenBrief},
               {key: 'find', label: t('chat.header.find'), icon: Search, action: mobile ? onFind : undefined},
               {key: 'share', label: t('members.share.action'), icon: Share2, action: canShare ? () => setSharing(true) : undefined},
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},

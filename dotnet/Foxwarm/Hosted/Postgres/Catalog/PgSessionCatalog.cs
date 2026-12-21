@@ -305,6 +305,12 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
+    public JsonObject[] BriefRows()
+    {
+        using (ReadGate())
+            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE metadata_json::json->>'briefPath' IS NOT NULL")).ToArray();
+    }
+
     public JsonObject[] QuestionRows(int limit)
     {
         using (ReadGate())
@@ -801,6 +807,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             }
         return result;
     }
+
+    public Task<PresentationChange> SetBriefAsync(string id, string path, JsonObject stamp) =>
+        CommitPresentationAsync(() => SessionCatalogRules.SetBrief(this, id, path, stamp));
 
     public PresentationChange SetLastChannel(string id, JsonObject channel) =>
         CommitPresentation(() => SessionCatalogRules.SetLastChannel(this, id, channel));

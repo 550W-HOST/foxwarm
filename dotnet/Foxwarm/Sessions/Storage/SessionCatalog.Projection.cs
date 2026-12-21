@@ -134,6 +134,7 @@ internal sealed partial class SessionCatalog
                 "cwd",
                 "model",
                 "effort",
+                "briefPath",
                 "childModelDefault",
                 "childEffortDefault",
                 "lastReplyExcerpt",
@@ -247,6 +248,7 @@ internal sealed partial class SessionCatalog
                 "cwd",
                 "model",
                 "effort",
+                "briefPath",
                 "childModelDefault",
                 "childEffortDefault",
                 "vectorIndexPosition",
@@ -259,6 +261,7 @@ internal sealed partial class SessionCatalog
             }
         )
             Copy(raw, result, key);
+        Copy(raw, result, "brief");
         if (Text(raw["lastReplyExcerpt"]) is { Length: > 0 } lastReplyExcerpt)
             result["lastReplyExcerpt"] = lastReplyExcerpt;
         if (raw["stats"] is JsonObject stats)
@@ -345,6 +348,8 @@ internal sealed partial class SessionCatalog
             authority.Remove(key);
             Copy(main, authority, key);
         }
+        if (Text(authority["briefPath"]) is { } path && path == Text(main["briefPath"]))
+            Copy(main, authority, "brief");
         if (!authority.ContainsKey("lastReplyExcerpt"))
             Copy(main, authority, "lastReplyExcerpt");
         if (authority["meta"] is not JsonObject meta)

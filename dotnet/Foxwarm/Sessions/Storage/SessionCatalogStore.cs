@@ -39,6 +39,7 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject? Get(string id);
     JsonObject[] GetMany(IEnumerable<string> requested);
     JsonObject[] List(int limit = int.MaxValue, int offset = 0);
+    JsonObject[] BriefRows();
     JsonObject[] QuestionRows(int limit);
     // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
     // busy, nothing queued), false for all others.
@@ -152,6 +153,8 @@ internal interface ISessionCatalogStore : IDisposable
             PublishAuthority(authority, allowInsert);
             return true;
         });
+
+    Task<PresentationChange> SetBriefAsync(string id, string path, JsonObject stamp);
 
     Task<PresentationChange> SetLastChannelAsync(string id, JsonObject channel) =>
         Completed(() => SetLastChannel(id, channel));

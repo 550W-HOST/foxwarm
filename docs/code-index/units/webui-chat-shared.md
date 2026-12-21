@@ -10,6 +10,7 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 ## Key Exports
 
 - `formatToolLabel` — generates human-readable labels for current tool calls based on name and args, including unified `call_tool` source descriptors
+- GFM bare URLs stop at full-width punctuation such as `（）「」，。` so adjacent prose stays outside the link. Explicit Markdown destinations and angle-bracket links retain their delimiters. Only [brief readers](./session-brief.md) request the additional pre-sanitization renderer decorators for work references.
 - `renderMarkdown` — converts markdown text to sanitized HTML, with KaTeX math support for `\(...\)` and `\[...\]` only
 - `renderMarkdownSegments` / `renderMarkdownSegmentsWithSanitizer` — render the same complete lexer result as stable top-level ordinary HTML segments
 - `renderMarkdownWithSanitizer` — testable markdown renderer variant that accepts an injected sanitizer

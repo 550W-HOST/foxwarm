@@ -103,6 +103,17 @@ internal static class SessionCatalogRules
         }
     }
 
+    internal static (JsonObject Result, JsonObject[] Rows) SetBrief(
+        ICatalogRowView view, string id, string path, JsonObject stamp
+    )
+    {
+        var row = view.Get(id);
+        if (row is null || Text(row["briefPath"]) != path || JsonNode.DeepEquals(row["brief"], stamp))
+            return (new(), []);
+        row["brief"] = stamp.DeepClone();
+        return (new(), [row]);
+    }
+
     internal static (JsonObject Result, JsonObject[] Rows) SetLastChannel(
         ICatalogRowView view,
         string id,

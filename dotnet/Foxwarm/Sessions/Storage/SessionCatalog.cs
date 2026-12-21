@@ -227,6 +227,12 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 .ToArray();
     }
 
+    public JsonObject[] BriefRows()
+    {
+        lock (gate)
+            return Rows($"SELECT {Columns} FROM session_catalog WHERE json_extract(metadata_json,'$.briefPath') IS NOT NULL").ToArray();
+    }
+
     /// <summary>Rows with open questions, most recent first, through the partial presence index.</summary>
     public JsonObject[] QuestionRows(int limit)
     {
@@ -237,6 +243,9 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 )
                 .ToArray();
     }
+
+    public Task<PresentationChange> SetBriefAsync(string id, string path, JsonObject stamp) =>
+        Task.FromResult(CommitPresentation(() => SessionCatalogRules.SetBrief(this, id, path, stamp)));
 
     public JsonObject Resolve(string requested)
     {

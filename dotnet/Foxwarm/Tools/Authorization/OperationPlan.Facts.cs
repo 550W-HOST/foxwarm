@@ -18,6 +18,7 @@ internal sealed partial record OperationPlan
         "refresh_session_snapshot",
         "set_session_model",
         "set_session_child_model",
+        "set_session_brief",
         "set_session_compact_threshold",
         "move_session",
     };

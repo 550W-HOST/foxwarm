@@ -1231,6 +1231,55 @@
       }
     },
     {
+      "path": "session brief",
+      "summary": "Show, set or clear the file the WebUI shows as this Session's brief.",
+      "help": "A brief is a Markdown page in this Agent's folder that the WebUI shows beside the conversation for people to read: the current state of the work, kept up to date, not a log. Bind it once, then write it with the ordinary write and edit tools; when the Session isn't on master, call `node:@agent/write` and `node:@agent/edit` from ToolScript. The WebUI reads the file directly; it isn't added to model requests.\n\nKeep a brief only when the user asks for one or Agent memory says to. Update it when the state changes: a decision is needed or made, work is dispatched, finished or merged, something is deployed. Don't update it every turn. Rewrite stale parts rather than appending, and use edit for small changes. Start with what needs the user, then work in progress, things to look at, versions and open items. Keep it to about one screen. Leave out a title and an update time: the WebUI shows the Session name and when the file changed. Task IDs and `<session-id> msg#<n>` references become links; for a commit, put a `<foxwarm-commit node=\"…\" path=\"…\" id=\"…\" />` marker on its own line.\n\nA child or forked Session doesn't inherit the binding.",
+      "ingress": [
+        "model",
+        "user"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "set_session_brief"
+      },
+      "params": [
+        {
+          "name": "path",
+          "type": "string",
+          "kind": "positional",
+          "help": "File in this Agent's folder, relative or $fw_agentdir/..., ending in .md and outside memory/. It may not exist yet. Omit to show the current binding.",
+          "ingress": [
+            "model"
+          ]
+        },
+        {
+          "name": "clear",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Remove the binding. The file stays."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "This Session or a descendant. Defaults to this Session."
+        }
+      ],
+      "user": {
+        "handler": "session-brief",
+        "session": "optional"
+      },
+      "copy": {
+        "user": {
+          "summary": "Show or clear a session’s brief binding.",
+          "help": "Show the file the agent keeps as a brief, or use --clear to stop showing it.",
+          "params": {
+            "sessionId": "Session to inspect or clear. Defaults to this conversation’s session."
+          }
+        }
+      }
+    },
+    {
       "path": "session compact-threshold",
       "summary": "Show or change the automatic compaction threshold.",
       "help": "Without an override, the threshold follows the active model's context window.",

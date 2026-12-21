@@ -731,6 +731,9 @@ internal sealed partial class SessionToolExecutor(
                     current.Approval,
                     current.Target
                 );
+                if (current.Resolved is { Source: "node", Name: "write" or "edit" }
+                    && result.ResolvedPaths is { Count: > 0 } written)
+                    await sessions.BriefFilesChangedAsync(hosted.Agent, written);
                 traces?.CompleteTool(
                     span,
                     result,
@@ -1662,6 +1665,7 @@ internal sealed partial class SessionToolExecutor(
                 "view_session",
                 "set_session_model",
                 "set_session_child_model",
+                "set_session_brief",
                 "set_session_compact_threshold",
                 "compact_session",
             }

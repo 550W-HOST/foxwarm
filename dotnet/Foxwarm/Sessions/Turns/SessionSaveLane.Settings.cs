@@ -44,6 +44,8 @@ public sealed partial class SessionSaveLane
                         ? null
                         : JsonValue.Create(Math.Floor(threshold.Value));
                 }
+                if (patch.ContainsKey("briefPath"))
+                    desired["briefPath"] = patch["briefPath"]?.DeepClone();
                 if (patch.ContainsKey("verbose"))
                 {
                     if (patch["verbose"] is not JsonValue flag || !flag.TryGetValue<bool>(out _))

@@ -403,6 +403,14 @@ internal sealed partial class SessionManager
                 ownedAgentCreation!.Release();
             identityMoveGate.Release();
         }
+        if (briefFiles.TryRemove(old, out var previousBrief)
+            && SessionWait.Text(Catalog.Get(owner.Id)?["briefPath"]) is { } briefPath)
+        {
+            WatchBrief(owner.Id, owner.Agent, briefPath);
+            await RefreshBriefAsync(owner.Id);
+            if (previousBrief.Agent != owner.Agent)
+                result["brief"] = $"The brief binding {briefPath} now refers to {owner.Agent}'s folder; copy the file there or bind another one.";
+        }
         return await FinishMoveParentAsync(owner, result, previousParent, parentProvided, parent);
     }
 

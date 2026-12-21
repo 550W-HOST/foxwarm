@@ -53,8 +53,8 @@ internal sealed partial class SessionManager
         };
     }
 
-    // The read that admits a systemPromptFiles reference of a new Session of an Agent: a master
-    // file, or a file of that Agent's folder in the store.
+    // The read that admits a selected prompt file or brief: a master file, or a file of
+    // that Agent's folder in the store.
     internal (ResolvedTool Read, WorkspaceTools Files) PromptFileRead(string callerAgent, string targetAgent, string reference)
     {
         if (agents.PhysicalFolders)

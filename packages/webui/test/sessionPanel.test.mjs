@@ -39,8 +39,8 @@ test('the panel floats once the panes would keep less than 640 px', () => {
 })
 
 test('the stored preference is read defensively and the width clamped', () => {
-  assert.deepEqual(parseSessionPanelPreference(null), { open: false, width: 340, collapsed: {}, showFinished: false, filesTree: false })
-  assert.deepEqual(parseSessionPanelPreference('{"open":true,"width":9999,"collapsed":{"children":true,"files":true,"other":true},"showFinished":true,"filesTree":true}'), { open: true, width: 480, collapsed: { children: true, files: true }, showFinished: true, filesTree: true })
+  assert.deepEqual(parseSessionPanelPreference(null), { open: false, width: 340, collapsed: {}, showFinished: false, filesTree: false, briefExpanded: false })
+  assert.deepEqual(parseSessionPanelPreference('{"open":true,"width":9999,"collapsed":{"children":true,"brief":true,"files":true,"other":true},"showFinished":true,"filesTree":true,"briefExpanded":true}'), { open: true, width: 480, collapsed: { children: true, brief: true, files: true }, showFinished: true, filesTree: true, briefExpanded: true })
   assert.equal(parseSessionPanelPreference('not json').open, false)
 })
 

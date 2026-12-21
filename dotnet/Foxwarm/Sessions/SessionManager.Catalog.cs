@@ -58,6 +58,7 @@ internal sealed partial class SessionManager
                 "vectorIndexPosition",
                 "stats",
                 "verbose",
+                "briefPath",
                 "compactThresholdTokens",
             }
         )
@@ -216,6 +217,7 @@ internal sealed partial class SessionManager
             Runtime: T(row["runtime"]) ?? "foxwarm",
             ExternalRuntime: row["externalRuntime"]?.DeepClone() as JsonObject,
             Questions: SessionCatalog.QuestionProjection(row["meta"]?["questions"]),
+            Brief: row["brief"] as JsonObject,
             LastReplyExcerpt: T(row["lastReplyExcerpt"])
         );
     }
@@ -241,6 +243,7 @@ internal sealed partial class SessionManager
             DisplayName = SessionCatalog.Text(main["displayName"]),
             Archived = SessionCatalog.Flag(main["archived"]),
             Pinned = SessionCatalog.Flag(main["pinned"]),
+            Brief = main["brief"] as JsonObject,
             LastReplyExcerpt =
                 value.LastReplyExcerpt
                 ?? (
@@ -327,7 +330,10 @@ internal sealed partial class SessionManager
             projected["_runningExecNodes"] = nodes;
         }
         if (persisted is not null)
+        {
+            SessionCatalog.Copy(persisted, projected, "briefPath");
             SessionCatalog.OverlayMain(projected, persisted);
+        }
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
             projected["lastReplyExcerpt"] = lastReplyExcerpt;
         else

@@ -4,7 +4,7 @@ import type { CodeLinkBase } from '../codeFileLinks'
 import { handleMarkdownLinkClick } from './chatShared'
 import { codeFileLinkRenderer, handleRenderedCodeLinkClick, type CodeLinkActivate } from './CodeFileLink'
 import MarkdownHtmlSegment from './MarkdownHtmlSegment'
-import { configureMarkdownImages, renderCachedAssistantMarkdownSegments } from './markdownRenderer'
+import { configureMarkdownImages, renderCachedAssistantMarkdownSegments, type MarkdownRenderSegment } from './markdownRenderer'
 import { makeApiUrl } from '../config'
 import { decorateCodeBlocks, handleCodeCopyClick } from './markdownCodeBlocks'
 import SpecialBlock, { MermaidDiagram } from './SpecialBlock'
@@ -23,13 +23,13 @@ export function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElemen
  * Assistant Markdown: the sanitized renderer with math, Mermaid, artifacts and Code file links.
  * With `onCodeLink`, file links resolve against `linkBase` and open the file-link menu.
  */
-export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink }: { text: string; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate }) {
+export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink, rendered }: { text: string; rendered?: readonly MarkdownRenderSegment[]; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate }) {
   // File links need the app's Code handler; without one, links keep their ordinary rendering.
   const fileLinks = !!onCodeLink
   const masterOffered = useMasterNodeOffered()
   // A revisit reuses this browser context's sanitized output for the same complete inputs.
-  const segments = useMemo(() => renderCachedAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations,
-    fileLinks ? { key: JSON.stringify([linkBase ?? null, masterOffered]), render: codeFileLinkRenderer(linkBase, masterOffered) } : undefined), [text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered])
+  const segments = useMemo(() => rendered ?? renderCachedAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations,
+    fileLinks ? { key: JSON.stringify([linkBase ?? null, masterOffered]), render: codeFileLinkRenderer(linkBase, masterOffered) } : undefined), [rendered, text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered])
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (handleCodeCopyClick(event)) return
     if (!handleRenderedCodeLinkClick(event, onCodeLink)) handleMarkdownLinkClick(event)

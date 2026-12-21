@@ -2,6 +2,17 @@ import type en from '../en/sessionPanel'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'sessionPanel.brief': '简报',
+  'sessionPanel.showBrief': '显示会话面板（简报有更新）',
+  'sessionPanel.showShortcutBrief': '显示会话面板（{shortcut}）· 简报有更新',
+  'brief.updated': '{age}前更新',
+  'brief.updatedNow': '刚刚更新',
+  'brief.showFull': '展开全文',
+  'brief.showLess': '收起',
+  'brief.openInCode': '在 Code 中打开',
+  'brief.tooLarge': '简报太大（{size}），无法在这里显示。',
+  'brief.notText': '简报不是文本文件，无法显示。',
+  'brief.unavailable': '无法加载简报',
   'sessionPanel.label': '会话面板：{name}',
   'sessionPanel.show': '显示会话面板',
   'sessionPanel.hide': '隐藏会话面板',

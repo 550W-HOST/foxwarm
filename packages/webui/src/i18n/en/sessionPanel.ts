@@ -1,5 +1,16 @@
 // The Session panel: the optional right side bar that follows the context Session.
 export default {
+  'sessionPanel.brief': 'Brief',
+  'sessionPanel.showBrief': 'Show session panel (brief updated)',
+  'sessionPanel.showShortcutBrief': 'Show session panel ({shortcut}) · Brief updated',
+  'brief.updated': 'Updated {age} ago',
+  'brief.updatedNow': 'Updated just now',
+  'brief.showFull': 'Show full brief',
+  'brief.showLess': 'Show less',
+  'brief.openInCode': 'Open in Code',
+  'brief.tooLarge': 'This brief is too large to show here ({size}).',
+  'brief.notText': 'This brief isn’t a text file.',
+  'brief.unavailable': 'Couldn’t load the brief',
   'sessionPanel.label': 'Session panel: {name}',
   'sessionPanel.show': 'Show session panel',
   'sessionPanel.hide': 'Hide session panel',

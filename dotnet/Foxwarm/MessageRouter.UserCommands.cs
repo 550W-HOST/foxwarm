@@ -239,6 +239,7 @@ internal sealed partial class MessageRouter
             "session-verbose" => SessionVerboseAsync(command),
             "session-index" => SessionIndexAsync(command),
             "session-refresh" => SessionRefreshAsync(command),
+            "session-brief" => SessionBriefAsync(command),
             "session-compact-threshold" => SessionCompactThresholdAsync(command),
             "session-compact" => SessionCompactAsync(command),
             "history-search" => HistorySearchAsync(command),

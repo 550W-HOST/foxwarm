@@ -44,6 +44,7 @@ import { useI18n } from '../i18n/react'
 import { sessionDisplayTitle } from '../sessionTitle'
 import { usePlainPresentation } from '../plainPresentation'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
+import { hasBrief } from '../sessionBrief'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
@@ -2331,6 +2332,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onOpenDebugInfo={isMember() ? undefined : handleOpenDebugInfo}
               sessionPanelOpen={sessionPanelOpen}
               onToggleSessionPanel={onToggleSessionPanel}
+              onOpenBrief={onToggleSessionPanel && hasBrief(sessionRecord?.brief) ? () => { if (!sessionPanelOpen) onToggleSessionPanel() } : undefined}
             />
           </>
         )}

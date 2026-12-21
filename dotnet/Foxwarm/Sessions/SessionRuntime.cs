@@ -53,7 +53,8 @@ internal sealed record SessionMetadata(
     JsonObject? ExternalRuntime = null,
     JsonObject? Questions = null,
     string? LastReplyExcerpt = null,
-    bool PreserveCatalogReplyExcerpt = false
+    bool PreserveCatalogReplyExcerpt = false,
+    JsonObject? Brief = null
 );
 
 /// <summary>Session-semantic in-process API. Channels receive cloned projections, never mutable owners.</summary>

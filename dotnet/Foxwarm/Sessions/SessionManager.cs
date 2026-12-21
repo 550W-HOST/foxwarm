@@ -647,6 +647,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     "Catalog Session binding is unsupported or its Agent is missing."
                 );
         }
+        foreach (var row in Catalog.BriefRows())
+            WatchBrief(SessionWait.Text(row["id"])!, SessionWait.Text(row["agent"])!, SessionWait.Text(row["briefPath"])!);
         phases?.Mark("catalog");
         await executor.RegisterRecordsAsync(id => Catalog.Get(id) is not null);
         phases?.Mark("execRecords");
@@ -900,6 +902,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     internal void NotifyCreated(SessionOwner owner)
     {
+        var wasBusy = false;
         owner.ChangedProjection = (value, row) =>
         {
             if (!IsCurrentOwner(owner))
@@ -917,6 +920,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
                             waitTimeouts.Transition(owner.Id, meta.Wait ?? SessionCatalog.WaitProjection(row?["meta"]?["wait"]));
                         waitLiveness.Transition(owner.Id, meta);
                     }
+                    var ended = wasBusy && !meta.Busy;
+                    wasBusy = meta.Busy;
+                    if (ended && briefFiles.ContainsKey(owner.Id))
+                        _ = Task.Run(() => RefreshBriefAsync(owner.Id));
                     ObserveChannelTurn(owner, meta);
                 }
                 Overview.SessionChanged(owner.Id);

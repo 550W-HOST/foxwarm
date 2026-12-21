@@ -23,13 +23,15 @@ import { fetchSessionFilesPage, panelPath, useSessionFiles, useSessionTasks, typ
 import type { SendKeyMode } from '../chatPreferences'
 import { formatAge } from '../i18n/format'
 import { useI18n } from '../i18n/react'
+import { hasBrief, useBriefDocument, useBriefUnread, type BriefStamp } from '../sessionBrief'
+import { BriefAge, BriefBody, type BriefActions } from './SessionBrief'
 
 /** Closes a floating panel once it has opened a Chat, so the Chat isn't left underneath it. */
 const AfterNavigateContext = createContext<() => void>(() => {})
 
 const sessionName = (session: SubtreeSession | undefined, fallback: string) => session ? progressCardName(session, fallback) : fallback
 
-function Section({ id, title, count, action, children }: { id: SessionPanelSection; title: string; count: number | null; action?: ReactNode; children: ReactNode }) {
+function Section({ id, title, count, action, unread, children }: { unread?: boolean; id: SessionPanelSection; title: string; count: number | null; action?: ReactNode; children: ReactNode }) {
   const [preference, update] = useSessionPanelPreference()
   const collapsed = preference.collapsed[id] === true
   return (
@@ -40,6 +42,7 @@ function Section({ id, title, count, action, children }: { id: SessionPanelSecti
           className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
           {collapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
           <span className="truncate">{title}</span>
+          {collapsed && unread && <span className="h-2 w-2 rounded-full bg-fw-accent" />}
           {count !== null && <span className="ml-0.5 font-medium normal-case tracking-normal text-fw-text-subtle">{count}</span>}
         </button>
         {!collapsed && action}
@@ -319,7 +322,20 @@ function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (sessio
   )
 }
 
+function BriefSection({ id, stamp, ...actions }: BriefActions & { id: string; stamp: BriefStamp }) {
+  const { t } = useI18n()
+  const brief = useBriefDocument(id, stamp)
+  const unread = useBriefUnread(id, brief)
+  if (!brief || !hasBrief(brief)) return null
+  return <Section id="brief" title={t('sessionPanel.brief')} count={null} unread={unread} action={<BriefAge time={brief.updatedAt} />}>
+    <BriefBody id={id} brief={brief} compact {...actions} />
+  </Section>
+}
+
 export interface SessionPanelProps {
+  brief?: BriefStamp
+  cwd?: string | null
+  onOpenMessage: NonNullable<BriefActions['onOpenMessage']>
   /** The context Session the panel follows (its canonical ID). */
   sessionId: string
   title: string
@@ -335,7 +351,7 @@ export interface SessionPanelProps {
   onClose: () => void
 }
 
-export default function SessionPanel({ sessionId, title, currentNode, agent, sendKeyMode, onOpenSession, onOpenTask, onOpenCodeFile, resolveSession, onClose }: SessionPanelProps) {
+export default function SessionPanel({ sessionId, title, currentNode, agent, brief, cwd, onOpenMessage, sendKeyMode, onOpenSession, onOpenTask, onOpenCodeFile, resolveSession, onClose }: SessionPanelProps) {
   const [preference, updatePreference] = useSessionPanelPreference()
   const { t } = useI18n()
   const { subtree, reload } = useSessionSubtree(sessionId)
@@ -406,6 +422,8 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, sen
             </div>
           </Section>
         )}
+        {brief && <BriefSection id={sessionId} stamp={brief} currentNode={currentNode} cwd={cwd} onOpenCodeFile={openFile}
+          onOpenTask={id => { onOpenTask(id); afterNavigate() }} onOpenMessage={(id, seq, ref) => { onOpenMessage(id, seq, ref); afterNavigate() }} />}
         <Section id="children" title={t('sessionPanel.children')} count={subtree ? subtree.total : 0}>
           {subtree ? <ChildRows subtree={subtree} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>

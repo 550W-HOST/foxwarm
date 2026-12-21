@@ -343,6 +343,11 @@ internal static partial class OperationDeclarations
         Control("refresh_session_snapshot", "snapshot"),
         Control("set_session_model", "settings"),
         Control("set_session_child_model", "settings"),
+        Declare(
+            "builtin:set_session_brief",
+            [Call(Op("session.control", "targetSession=target-session", "with.change==settings"))],
+            [Primary(), Sub("brief-read", "node:read", "read of the file being bound", "arg:path")]
+        ),
         Control("set_session_compact_threshold", "settings"),
         // A review reads the Session's history in a detached job of that Session; reviewing
         // another Session needs the caller's view of it.

@@ -47,6 +47,8 @@ Every registered builtin that is not natively declared has a specific command (u
 
 The `proposals` noun (user and model ingress since 2026-12-07; [D-proposals-v1](./proposals.md#d-proposals-v1)) targets the builtin `proposals` with a fixed `action`; `session review` targets `review_session`. Each has model copy (`copy.model`) while the user copy is unchanged. `proposals settings` stays user-only, `proposals facts`' `--agent-name` is user-only, and `session stop`'s `--review` is available to both. The decision and family rules are in [Model access](./proposals.md#model-access).
 
+[`session brief`](./session-brief.md) shares one registry entry between model and user ingress. The positional file path is model-only. Both can inspect or clear the binding.
+
 ## Grammar
 
 `CtlLexer` tokenizes POSIX-style: single quotes, double quotes with `\"` and `\\`, backslash escapes outside quotes, no expansion. Unquoted

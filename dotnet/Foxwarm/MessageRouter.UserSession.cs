@@ -533,6 +533,21 @@ internal sealed partial class MessageRouter
         }
     }
 
+    private async Task SessionBriefAsync(UserCommand command)
+    {
+        var owner = await command.TargetAsync();
+        if (command.Flag("clear"))
+        {
+            await runtime.Manager.ClearBriefAsync(owner);
+            await command.Reply("Brief binding cleared.");
+            return;
+        }
+        var brief = await runtime.Manager.ReadBriefAsync(owner.Id, CancellationToken.None);
+        await command.Reply(SessionWait.Text(brief["path"]) is { } path
+            ? $"Brief: `{path}` ({brief["state"]})"
+            : "This session has no brief.");
+    }
+
     private async Task SessionCompactThresholdAsync(UserCommand command)
     {
         var owner = await command.TargetAsync();

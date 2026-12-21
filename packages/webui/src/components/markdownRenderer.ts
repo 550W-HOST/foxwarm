@@ -1,7 +1,7 @@
 import { parseArtifactMarker, type ArtifactReference } from '../../../shared/src/artifacts/marker'
 import DOMPurify from 'dompurify'
 import katex from 'katex'
-import { Marked } from 'marked'
+import { Marked, Tokenizer } from 'marked'
 import type { Token, Tokens, TokenizerAndRendererExtension } from 'marked'
 import { prepareWebSearchCitations, type CitationLexeme, type CitationRenderOptions } from './webSearchCitations'
 import { inlineCodeFileHref } from '../inlineCodePaths'
@@ -274,9 +274,22 @@ const citationExtension: TokenizerAndRendererExtension = {
   renderer(token) { return token.html as string },
 }
 
+// GFM bare URLs have no closing delimiter, so end them at full-width punctuation
+// instead of letting Marked's URL pattern swallow following prose like （…）, 「…」 or 。
+const FULL_WIDTH_PUNCTUATION = /[（）「」『』《》【】，。；：！？、…—～·“”‘’]/
+const autolinkTokenizer = {
+  url(this: Tokenizer, src: string) {
+    const token = Tokenizer.prototype.url.call(this, src)
+    if (!token) return undefined
+    const end = token.raw.search(FULL_WIDTH_PUNCTUATION)
+    return end < 0 ? token : Tokenizer.prototype.url.call(this, token.raw.slice(0, end))
+  },
+}
+
 const markdown = new Marked({
   breaks: true,
   gfm: true,
+  tokenizer: autolinkTokenizer,
   extensions: [citationExtension, artifactReferenceExtension, displayMathBlockExtension, displayMathPrefixExtension, displayMathExtension, inlineMathExtension],
 })
 
@@ -309,7 +322,7 @@ if (purifier.isSupported) {
   })
 }
 
-const sanitizeHtml = (html: string, allowTableScrollWrapper = false): string => {
+const sanitizeHtml = (html: string, allowTableScrollWrapper = false, localLinks = false): string => {
   return purifier.sanitize(html, {
     FORBID_TAGS: ['video', 'audio', 'iframe', 'embed', 'object', 'script', 'style'],
     FORBID_ATTR: ['xlink:href', 'action', 'formaction'],
@@ -321,7 +334,7 @@ const sanitizeHtml = (html: string, allowTableScrollWrapper = false): string => 
     ],
     ALLOWED_ATTR: ['class', 'href', 'target', 'rel', 'src', 'alt', 'loading', 'title', 'role'],
     ALLOW_UNKNOWN_PROTOCOLS: false,
-    ALLOWED_URI_REGEXP: /^(?:https?|mailto|tel):/i,
+    ALLOWED_URI_REGEXP: localLinks ? /^(?:#|(?:https?|mailto|tel):)/i : /^(?:https?|mailto|tel):/i,
   })
 }
 
@@ -349,7 +362,9 @@ const replaceMathPlaceholders = (html: string, placeholders: MathPlaceholder[]):
   return placeholders.reduce((current, placeholder) => current.split(placeholder.marker).join(placeholder.html), html)
 }
 
-const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTables = false, fileLink?: FileLinkRenderer): string => {
+export type MarkdownDecorator = (renderer: InstanceType<typeof markdown.Renderer>, inLink: () => boolean) => void
+
+const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTables = false, fileLink?: FileLinkRenderer, decorate?: MarkdownDecorator): string => {
   const previousContext = activeMathRenderContext
   const context: MathRenderContext = {
     markerPrefix: createMathMarkerPrefix(),
@@ -366,19 +381,19 @@ const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTab
       return `<div class="foxwarm-markdown-table-scroll">${renderTable.call(this, token)}</div>`
     }
   }
-  if (fileLink) {
+  let linkDepth = 0
+  if (fileLink || decorate) {
     const anchor = (resolved: { href: string; attributes: Record<string, string> }, inner: string) => {
       const attributes = Object.entries(resolved.attributes)
         .map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join('')
       return `<a href="${escapeHtml(resolved.href)}" class="foxwarm-code-link"${attributes}>${inner}</a>`
     }
     // Inline code inside a link keeps that link's target rather than nesting another.
-    let linkDepth = 0
     const renderLink = renderer.link
     renderer.link = function (token) {
       linkDepth++
       try {
-        const resolved = fileLink(token.href)
+        const resolved = fileLink?.(token.href)
         if (resolved === undefined) return renderLink.call(this, token)
         const inner = this.parser.parseInline(token.tokens)
         if (resolved === null) return inner
@@ -393,11 +408,12 @@ const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTab
     renderer.codespan = function (token) {
       const code = renderCodespan.call(this, token)
       const href = linkDepth === 0 ? inlineCodeFileHref(token.text) : null
-      const resolved = href ? fileLink(href) : null
+      const resolved = href ? fileLink?.(href) : null
       return resolved ? anchor(resolved, code) : code
     }
   }
 
+  decorate?.(renderer, () => linkDepth > 0)
   activeMathRenderContext = context
   let html = ''
   try {
@@ -479,6 +495,7 @@ export const renderAssistantMarkdownSegmentsWithSanitizer = (
   artifacts?: { enabled: boolean; streaming?: boolean },
   citations: CitationRenderOptions | false = {},
   fileLink?: FileLinkRenderer,
+  decorate?: MarkdownDecorator,
 ): MarkdownRenderSegment[] => {
   const segments: MarkdownRenderSegment[] = []
 
@@ -503,7 +520,8 @@ export const renderAssistantMarkdownSegmentsWithSanitizer = (
       continue
     }
     const wrapTables = tokenContainsTable(token)
-    const html = renderMarkdownTokens([token], sanitizer ?? sanitizeAssistantHtml, wrapTables, fileLink)
+    const clean = sanitizer ?? (decorate ? (value: string) => sanitizeHtml(value, true, true) : sanitizeAssistantHtml)
+    const html = renderMarkdownTokens([token], clean, wrapTables, fileLink, decorate)
     if (html) segments.push({ kind: 'html', tokenIndex, html })
   }
   return segments
@@ -522,7 +540,7 @@ export const renderAssistantMarkdownSegments = (text: string, artifacts?: { enab
  */
 export const ASSISTANT_MARKDOWN_CACHE_LIMITS = Object.freeze({ entries: 400, bytes: 8 * 1024 * 1024, entryBytes: 512 * 1024 })
 // Change with the renderer, its extensions or the assistant sanitizer allowlists.
-const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-2'
+const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-3'
 const assistantMarkdownCache = new Map<string, { segments: readonly MarkdownRenderSegment[]; bytes: number }>()
 const assistantMarkdownCacheStats = { bytes: 0, hits: 0, misses: 0 }
 

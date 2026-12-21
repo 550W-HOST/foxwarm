@@ -68,6 +68,7 @@ internal static partial class OperationDeclarations
             "builtin:session#primary",
             "builtin:set_session_model#primary",
             "builtin:set_session_child_model#primary",
+            "builtin:set_session_brief#primary",
             "builtin:set_session_compact_threshold#primary",
             "builtin:compact_session#primary"
         ),
@@ -93,6 +94,7 @@ internal static partial class OperationDeclarations
         ),
         Site(Auth, "SetAgentRulesAsync", 1, Tool, "builtin:set_agent_rules#primary"),
         Site("Sessions/SessionManager.AgentExport.cs", "ExportAgentAsync", 1, Tool, "builtin:export_agent#publish"),
+        Site("Sessions/SessionManager.Briefs.cs", "SessionBriefAsync", 1, Tool, "builtin:set_session_brief#brief-read"),
         Site(Auth, "AuthorizePromptFilesAsync", 1, Tool, "builtin:create_session#prompt-file-read"),
         Site(Auth, "InstallConfigAsync", 1, Tool, "builtin:set_config#primary", "builtin:set_config#install"),
         Site(Auth, "InstallConfigAsync", 2, Tool, "builtin:set_config#candidate-read"),

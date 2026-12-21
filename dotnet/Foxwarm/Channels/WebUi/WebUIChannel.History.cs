@@ -142,6 +142,26 @@ internal sealed partial class WebUIChannel
             }
         );
         app.MapGet(
+            "/api/sessions/{id}/brief",
+            async (HttpRequest request) =>
+            {
+                if (RouteIdentity(request) is not { } routeId)
+                    return Results.NotFound();
+                var scoped = WebUiAccess.Request(request);
+                var id = await runtime.Catalog.QueryAsync(() =>
+                    scoped?.Bind(routeId) ?? SessionCatalog.Text(runtime.Catalog.Resolve(routeId)["sessionId"]));
+                if (id is null)
+                    return Results.NotFound();
+                var brief = await sessions.ReadBriefAsync(id, request.HttpContext.RequestAborted, includeCodeTarget: scoped is null);
+                if (scoped is not null)
+                {
+                    scoped.Require(routeId);
+                    brief.Remove("path");
+                }
+                return Results.Json(brief);
+            }
+        );
+        app.MapGet(
             "/api/sessions/{id}/history",
             async (string id, HttpRequest request) =>
             {

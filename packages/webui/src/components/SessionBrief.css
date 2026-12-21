@@ -1,0 +1,10 @@
+/* Compact reading inside the Session panel. Full readers use reply typography. */
+.foxwarm-brief a.foxwarm-brief-ref { color: var(--foxwarm-color-accent); text-decoration: none; }
+.foxwarm-brief a.foxwarm-brief-ref:hover { text-decoration: underline; }
+.foxwarm-brief-compact .foxwarm-markdown { font-size: 13px; line-height: 1.55; }
+.foxwarm-brief-compact .foxwarm-markdown :is(h1, h2, h3) { font-size: 13px; font-weight: 600; margin: 14px 0 4px; }
+.foxwarm-brief-compact .foxwarm-markdown :is(h1, h2, h3):first-child { margin-top: 2px; }
+.foxwarm-brief-compact .foxwarm-markdown :is(ul, ol) { padding-left: 1.1em; margin: 4px 0; }
+.foxwarm-brief-compact .foxwarm-markdown p { margin: 4px 0; }
+.foxwarm-brief-compact .foxwarm-markdown table { font-size: 12px; margin: 4px 0; }
+.foxwarm-brief-compact .foxwarm-markdown :is(th, td) { padding: 3px 6px; }

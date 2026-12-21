@@ -34,6 +34,7 @@ import { isGeneratedSessionName, sessionDisplayTitle } from '../sessionTitle'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 
 export interface Session {
+  brief?: import('../sessionBrief').BriefStamp
   id: string
   agent?: string
   messageCount: number

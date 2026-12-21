@@ -46,6 +46,7 @@ const HISTORY_BOOTSTRAP_TAIL_LENGTH = CHAT_BOOTSTRAP_TAIL_LENGTH
 type ArchivePageDirection = 'initial' | 'earlier' | 'later' | 'latest' | 'around'
 
 type ChatSessionRecord = {
+  brief?: import('../sessionBrief').BriefStamp
   id: string
   agent?: string
   messageCount?: number

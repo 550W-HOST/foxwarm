@@ -200,6 +200,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                     or "/api/webui/stream"
                     or "/api/sessions/{id}/artifacts/{artifactId}/{revision}"
                     or "/api/sessions/{id}/artifacts/{artifactId}/{revision}/resources/{resource}"
+                    or "/api/sessions/{id}/brief"
                     or "/api/sessions/{id}/history"
                     or "/api/sessions/{id}/history/continuous"
                     or "/api/sessions/{id}/history/turns"
@@ -423,6 +424,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "childModelEffortDefault",
                 "effectiveCompactThresholdTokens",
                 "questions",
+                "brief",
                 "textRedaction",
             }
         )

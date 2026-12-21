@@ -28,6 +28,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Read-only Session upgrade inspection](../units/session-upgrade-inspection.md)
 - [Storage context and store interfaces](../units/storage-context.md)
 - [Persistent Session authority store](../units/session-authority-store.md)
+- [Session brief](../units/session-brief.md) — optional Agent-authored Markdown, binding, change detection and scoped readers.
 - [Session authority JSON and atomic file writes](../units/session-authority-json.md)
 - [Session catalog schema, bootstrap, and migration](../units/session-catalog-schema.md)
 - [Session catalog projections and indexed queries](../units/session-catalog-projection.md)

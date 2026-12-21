@@ -65,6 +65,8 @@ internal static class SessionPresentation
             result["textRedaction"] = true;
         if (meta.Questions is { } questions)
             result["questions"] = questions.DeepClone();
+        if (meta.Brief is { } brief)
+            result["brief"] = brief.DeepClone();
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
             result["lastReplyExcerpt"] = lastReplyExcerpt;
         var policyModel = ExternalRuntimeState.IsExternalKind(meta.Runtime)

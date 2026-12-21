@@ -315,6 +315,13 @@ internal sealed partial class SessionManager
             }
             checks.Add(new(obligation.Id, request, ObligationFiles(owner, request, files), obligation.Optional));
         }
+        if (resolved is { Source: "builtin", Name: "set_session_brief" }
+            && facts.SessionTarget is { } target
+            && SessionWait.Text(resolved.Args["path"]) is { } path)
+        {
+            var read = PromptFileRead(owner.Agent, target.Agent, AgentFolderPaths.StorePath(path));
+            checks.Add(new("brief-read", read.Read, read.Files));
+        }
         checks.AddRange(PromptFileChecks(owner, resolved));
         checks.AddRange(ConfigReadChecks(owner, resolved));
         checks.AddRange(ProposalChecks(owner, resolved));

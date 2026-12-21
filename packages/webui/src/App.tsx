@@ -60,6 +60,7 @@ import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import { useDragAccessibility } from './components/dragAccessibility'
+import { useBriefUnread } from './sessionBrief'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
@@ -555,6 +556,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // State, not a ref: the panel measures the row after it attaches, which follows the panel's own effects.
   const [sessionPanelRow, setSessionPanelRow] = useState<HTMLDivElement | null>(null)
   const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
+  const briefUnread = useBriefUnread(sessionPanelSessionId, currentContextSessionRecord?.brief)
   // Set after closeWorkbenchTab: closes the focused pane's active tab through the ordinary path.
   const closeActiveTabRef = useRef<() => void>(() => {})
   // Global search (D-webui-global-search): the palette while open, and where focus returns.
@@ -2538,6 +2540,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             <SessionPanelFrame row={sessionPanelRow} width={sessionPanel.width} onWidthChange={width => updateSessionPanel({ width })} onClose={() => updateSessionPanel({ open: false })}>
               <SessionPanel key={sessionPanelSessionId} sessionId={sessionPanelSessionId} title={sessionDisplayTitle(currentContextSessionRecord ?? { id: sessionPanelSessionId })}
                 currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
+                brief={currentContextSessionRecord?.brief} cwd={currentContextSessionRecord?.cwd} onOpenMessage={openSessionAtMessage}
                 sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
                 onOpenCodeFile={(_filePath, lines, target) => {
                   if (target?.nodeId === AGENT_FILES_WORKSPACE) {
@@ -2561,7 +2564,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             terminalNotice={!statusTerminalTab && noTerminalNode ? t('workbench.terminal.noNode') : undefined}
             currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
             currentSession={focusedActiveTab?.type === 'chat' ? currentContextSessionRecord : undefined}
-            onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}
+            onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open} briefUnread={briefUnread}
           />
         )}
       </div>
