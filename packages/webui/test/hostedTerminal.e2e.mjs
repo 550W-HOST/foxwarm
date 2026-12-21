@@ -103,8 +103,8 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     await page.waitForSelector(INPUT, { hidden: true })
     await page.click('[data-status-running]')
     await page.waitForSelector('[data-system-overview][data-overview-ready]')
-    assert.equal(await page.$('[data-ov-anchor="node:master"]'), null)
-    assert.doesNotMatch(await page.$eval('[data-ov-anchor="nodes"]', el => el.parentElement.textContent), /master/i)
+    assert.equal(await page.$('[data-ov-target="node:master"]'), null)
+    assert.doesNotMatch(await page.$$eval('[data-ov-target^="node:"], [data-ov-idle="node"]', nodes => nodes.map(node => node.textContent).join(' ')), /master/i)
 
     // The reported state: terminal tabs for master kept from an earlier layout, one still creating
     // its terminal and one attached to a master terminal by ID, from a layout that named no Node.
