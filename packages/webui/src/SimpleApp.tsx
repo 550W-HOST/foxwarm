@@ -1,6 +1,10 @@
 import { isMember, canWork, workAgents } from './memberAccess'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, LayoutPanelLeft, Menu, SquarePen, X } from 'lucide-react'
+import { ChevronRight, LayoutPanelLeft, Menu, NotebookText, SquarePen, X } from 'lucide-react'
+import { BriefReader } from './components/SessionBrief'
+import { codeFileHref, type OpenCodeFileHandler } from './components/CodeFileLink'
+import { hasBrief, useBriefUnread } from './sessionBrief'
+import { loadMasterNodeOffered } from './masterNode'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { requestMessageReveal, type MessageHit } from './globalSearch'
 import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
@@ -35,6 +39,10 @@ import { useSessionIdleNotifications, type SessionIdleNotificationSession } from
 import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
 
 const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
+
+const openBriefFile: OpenCodeFileHandler = (_label, lines, target) => {
+  if (target) window.open(codeFileHref({ kind: 'openFile', nodeId: target.nodeId, path: target.resolvedPath, ...lines }), '_blank', 'noopener,noreferrer')
+}
 
 /** The Agent whose top-level Sessions are the topics. */
 const TOPIC_AGENT = 'main'
@@ -157,7 +165,14 @@ export default function SimpleApp() {
   const [topicName, setTopicName] = useState<string | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
-  const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
+  const [detail, setDetail] = useState<SubtreeSession | 'brief' | null>(null)
+  const openChild = detail === 'brief' ? null : detail
+  const [fileLinksReady, setFileLinksReady] = useState(false)
+  useEffect(() => {
+    if (detail === 'brief' && !isMember() && !fileLinksReady) {
+      void loadMasterNodeOffered().then(offered => setFileLinksReady(offered !== null))
+    }
+  }, [detail, fileLinksReady])
   const [setupNonce, setSetupNonce] = useState(0)
   const [setupSection, setSetupSection] = useState<{ section: ManagementSection; focus?: ManagementFocusTarget }>({ section: 'models' })
   const [setupRequest, setSetupRequest] = useState<ManagementNavigationRequest | null>(null)
@@ -183,6 +198,8 @@ export default function SimpleApp() {
   // Setup edits the browser name and icon only once the saved values are known.
   const [brandingLoaded, setBrandingLoaded] = useState(false)
   const { subtree, reload } = useSessionSubtree(topicId)
+  const brief = subtree?.root?.brief
+  const briefUnread = useBriefUnread(topicId, brief)
   const { topics, loaded: topicsLoaded, topicMarks, attention, notice, dismissNotice, reload: reloadTopics } = useTopicActivity(topicId)
   const background = useBackgroundWork(topics, topicId, subtree)
   // After a Stop, the open topic and the topics' activity are read again at once.
@@ -205,14 +222,14 @@ export default function SimpleApp() {
   }, [topicId])
   const noteUserInput = useCallback((at: number) => updateCardMemory(memory => at > memory.since ? { ...memory, since: at } : memory), [updateCardMemory])
   const openCard = useCallback((session: SubtreeSession) => {
-    setOpenChild(session)
+    setDetail(session)
     const state = progressState(session)
     if (state === 'failed' || state === 'stopped') updateCardMemory(memory => ({ ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? 0 } }))
   }, [updateCardMemory])
 
   const openTopic = useCallback((sessionId: string) => {
     setTopicId(sessionId)
-    setOpenChild(null)
+    setDetail(null)
     storeTopic(sessionId)
   }, [])
 
@@ -289,7 +306,7 @@ export default function SimpleApp() {
   // A card's view follows the card: it closes when that work leaves the topic.
   // The open view follows its work's latest state, also beyond the subtree's first page.
   const child = openChild ? subtree?.sessions.find(session => session.id === openChild.id) ?? background.find(item => item.session.id === openChild.id)?.session ?? openChild : null
-  const closeChild = useCallback(() => setOpenChild(null), [])
+  const closeDetail = useCallback(() => setDetail(null), [])
 
   const switchToFull = useCallback(async () => {
     // Full mode opens on this conversation.
@@ -346,8 +363,8 @@ export default function SimpleApp() {
     setMessageGone(0)
     const topic = hit.topicId || hit.sessionId
     if (topic !== topicId) { openTopic(topic); setTopicName(hit.topicName || null) }
-    if (hit.sessionId === topic) setOpenChild(null)
-    else setOpenChild({ id: hit.sessionId, displayName: hit.displayName ?? null })
+    if (hit.sessionId === topic) setDetail(null)
+    else setDetail({ id: hit.sessionId, displayName: hit.displayName ?? null })
     if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, () => setMessageGone(Date.now()))
   }, [closeSearch, openTopic, topicId])
 
@@ -356,7 +373,7 @@ export default function SimpleApp() {
   // and any other Session stays where it is (the command's reply names it).
   const openCommandSession = useCallback((sessionId: string, parentSessionId: string | null, agentId: string | null) => {
     if (parentSessionId) {
-      if (parentSessionId === topicId || subtree?.sessions.some(session => session.id === parentSessionId)) setOpenChild({ id: sessionId, displayName: null })
+      if (parentSessionId === topicId || subtree?.sessions.some(session => session.id === parentSessionId)) setDetail({ id: sessionId, displayName: null })
       return
     }
     if (agentId !== (isMember() ? workAgents()[0] : TOPIC_AGENT) || sessionId === topicId) return
@@ -383,10 +400,10 @@ export default function SimpleApp() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), [])
   useEffect(() => { if (!isMobile) setDrawerOpen(false) }, [isMobile])
 
-  // Phone: while the drawer, a background-work view or Settings is open, one history entry is
+  // Phone: while the drawer, topic detail or Settings is open, one history entry is
   // ours, so Back closes the topmost of them instead of leaving the page; closing them otherwise
   // gives the entry back. Going from one to another (the drawer to a view) keeps the entry.
-  const overlayOpen = isMobile && (drawerOpen || !!child || setupNonce > 0)
+  const overlayOpen = isMobile && (drawerOpen || !!detail || setupNonce > 0)
   const [historyTick, setHistoryTick] = useState(0)
   // Giving the entry back is not the user's Back: its popstate closes nothing (for example when a
   // wider window ends the phone layout while Settings or a view stays open).
@@ -396,15 +413,15 @@ export default function SimpleApp() {
     if (overlayOpen && !ours) window.history.pushState({ ...(window.history.state ?? {}), [OVERLAY_STATE]: true }, '')
     else if (!overlayOpen && ours) { reclaiming.current = true; window.history.back() }
   }, [overlayOpen, historyTick])
-  const overlays = useRef({ setup: false, child: false, drawer: false })
-  useEffect(() => { overlays.current = { setup: setupNonce > 0, child: !!child, drawer: drawerOpen } }, [setupNonce, child, drawerOpen])
+  const overlays = useRef({ setup: false, detail: false, drawer: false })
+  useEffect(() => { overlays.current = { setup: setupNonce > 0, detail: !!detail, drawer: drawerOpen } }, [setupNonce, detail, drawerOpen])
   useEffect(() => {
     const onPop = () => {
       if (reclaiming.current) { reclaiming.current = false; return }
       if (window.history.state?.[OVERLAY_STATE] === true) return
       const open = overlays.current
       if (open.setup) { if (confirmDiscardModels()) setSetupNonce(0) }
-      else if (open.child) setOpenChild(null)
+      else if (open.detail) setDetail(null)
       else if (open.drawer) setDrawerOpen(false)
       // Whatever is still open takes a new entry.
       setHistoryTick(value => value + 1)
@@ -416,7 +433,7 @@ export default function SimpleApp() {
 
   const openBackground = useCallback((item: { session: SubtreeSession; topicId: string; topicName: string | null }) => {
     if (item.topicId !== topicId) { openTopic(item.topicId); setTopicName(item.topicName) }
-    setOpenChild(item.session)
+    setDetail(item.session)
   }, [openTopic, topicId])
 
   const sidebarProps = {
@@ -449,6 +466,11 @@ export default function SimpleApp() {
           {attention > 0 && <span data-simple-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-canvas" />}
         </button>}
         <h1 data-simple-topic-title className={`min-w-0 flex-1 truncate py-1 text-[15px] font-semibold text-fw-text-strong ${isMobile ? '' : 'px-2'}`} title={title}>{title}</h1>
+        {hasBrief(brief) && <button type="button" data-simple-brief onClick={() => setDetail('brief')} aria-expanded={detail === 'brief'}
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-medium text-fw-text-strong hover:bg-fw-hover">
+          <NotebookText size={16} aria-hidden="true" />{t('sessionPanel.brief')}
+          {briefUnread && <span data-simple-brief-dot className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
+        </button>}
         {isMobile && <button type="button" data-simple-new-topic disabled={!canCreate || creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
           <SquarePen className="h-4 w-4" aria-hidden="true" />
@@ -473,9 +495,11 @@ export default function SimpleApp() {
           <SimpleSidebar variant="drawer" {...sidebarProps} onToggle={closeDrawer} account={accountCard('panel')} />
         </SimpleDrawer>
       )}
+      {topicId && detail === 'brief' && <BriefReader key={topicId} id={topicId} stamp={brief} title={title} side={!isMobile} onClose={closeDetail}
+        currentNode={subtree?.root?.currentNode} cwd={subtree?.root?.cwd} onOpenCodeFile={fileLinksReady ? openBriefFile : undefined} />}
       {child && (
         <ChildConversationPanel session={child} name={progressCardName(child, t('simple.background.untitled'))} state={progressState(child)} stateLabel={t(STATE_KEYS[progressState(child)])}
-          isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} />
+          isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeDetail} />
       )}
       {!!messageGone && <div role="status" data-simple-message-gone
         className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
@@ -486,7 +510,7 @@ export default function SimpleApp() {
       </div>}
       {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
       {searchOpen && <PageCatalog.Provider value={pageCatalog}><GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)} onOpenedPage={() => closeSearch(false)}
-        onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setOpenChild(null) }}
+        onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null) }}
         onOpenHit={openHit} /></PageCatalog.Provider>}
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">

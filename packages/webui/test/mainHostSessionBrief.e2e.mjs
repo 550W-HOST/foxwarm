@@ -3,13 +3,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { appendFile, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
 import { revealed } from './globalSearchHelpers.mjs'
 import { screenshotDir } from './screenshots.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { catalog } from './i18nCatalog.mjs'
 
 const shots = screenshotDir(import.meta.url)
 const panel = '[data-session-panel-section="brief"]'
@@ -20,8 +21,8 @@ const desktop = { width: 1440, height: 900 }
 const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
 const shot = async (page, name) => {
   if (!shots) return
-  await page.mouse.move(2, 2)
-  await sleep(page.viewport().isMobile ? 1100 : 400)
+  if (!page.viewport().isMobile) await page.mouse.move(2, 2)
+  await sleep(500)
   await page.screenshot({ path: join(shots, name + '.jpg'), quality: 90, captureBeyondViewport: false })
 }
 
@@ -96,6 +97,7 @@ async function openAs(fixture, browser, token, viewport = desktop, locale = 'en'
   await page.setViewport(viewport)
   await page.evaluateOnNewDocument((locale, mode) => {
     localStorage.setItem('foxwarm_locale_v1', locale)
+    localStorage.setItem('foxwarm_simple_topic_v1', 'release')
     localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode }))
   }, locale, mode)
   await page.goto(fixture.origin + '/#tab/chat:release')
@@ -208,11 +210,16 @@ test('a bound brief follows writes, has personal read marks and opens in the all
     for (const [locale, mode] of [['zh-CN', 'dark'], ['en', 'light']]) {
       const phone = await openAs(fixture, browser, fixture.token, mobile, locale, mode)
       await openMenu(phone)
+      const labels = await catalog('sessionPanel', locale)
+      assert.ok((await phone.$eval('[data-session-action="brief"]', row => row.textContent)).startsWith(labels.text('sessionPanel.brief')))
       await shot(phone, `phone-${locale}-${mode}-menu`)
-      await phone.click('[data-session-action="brief"]')
+      await phone.tap('[data-session-action="brief"]')
       await phone.waitForSelector('[data-brief-sheet] [data-brief-body]')
       assert.equal(await phone.$('[data-session-menu-brief-dot]'), null)
       await shot(phone, `phone-${locale}-${mode}-sheet`)
+      assert.equal((await phone.$$('[data-bottom-sheet]')).length, 1)
+      await phone.tap('[data-brief-sheet] button')
+      await phone.waitForSelector('[data-bottom-sheet]', { hidden: true })
       await phone.browserContext().close()
     }
     const dark = await openAs(fixture, browser, fixture.token, desktop, 'zh-CN', 'dark')
@@ -226,6 +233,30 @@ test('a bound brief follows writes, has personal read marks and opens in the all
     await dark.waitForSelector('[data-brief-below]')
     await shot(dark, 'desktop-zh-dark-panel')
     await dark.browserContext().close()
+
+    assert.equal((await api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
+    for (const [viewport, locale, mode] of [[desktop, 'zh-CN', 'light'], [mobile, 'en', 'dark']]) {
+      const simple = await openAs(fixture, browser, fixture.token, viewport, locale, mode)
+      const name = `simple-${viewport.isMobile ? 'phone' : 'desktop'}-${locale}-${mode}`
+      await simple.waitForSelector('[data-simple-brief-dot]')
+      await shot(simple, `${name}-header`)
+      await simple.click('[data-simple-brief]')
+      const reader = viewport.isMobile ? '[data-brief-sheet]' : '[data-brief-side]'
+      await simple.waitForSelector(`${reader} .foxwarm-code-link`)
+      assert.equal(await simple.$('[data-simple-brief-dot]'), null)
+      assert.equal(await simple.$('[data-brief-ref]'), null)
+      assert.match(await simple.$eval('[data-brief-body]', body => body.textContent), /sessionId=release msg#1/)
+      await shot(simple, `${name}-reader`)
+      if (viewport.isMobile) await simple.evaluate(() => history.back())
+      else await simple.keyboard.press('Escape')
+      await simple.waitForSelector(reader, { hidden: true })
+      await simple.waitForSelector('[data-simple-brief]')
+      await simple.browserContext().close()
+    }
+    await page.bringToFront()
+    await page.evaluate(() => window.foxwarmTest.sendMessage('/session brief --clear'))
+    await until(async () => (await api('GET', '/api/sessions/release/brief')).body.state === 'unbound', 'the user cleared the binding')
+    assert.equal(await readFile(target.resolvedPath, 'utf8'), draft(state.task))
     await fixture.stop()
   } catch (error) {
     if (page) await shot(page, 'failure').catch(() => {})

@@ -206,7 +206,7 @@ export default function SessionUiSettingsMenu({
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
               className="flex min-h-fw-menu-item w-full items-center gap-3 rounded-fw-control px-3 text-left text-fw-control text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}
-                {key === 'brief' && briefUnread && <span className="ml-auto h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('brief.unread')}</span></span>}
+                {key === 'brief' && briefUnread && <span className="ml-auto h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
               </button>)}
           </div>}
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
@@ -315,7 +315,7 @@ export default function SessionUiSettingsMenu({
         onClick={() => setOpen(current => !current)}
         className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
         title={t('sessionMenu.title')}
-        aria-label={t(mobile && briefUnread ? 'brief.menuUnread' : 'sessionMenu.open')}
+        aria-label={t(mobile && briefUnread ? 'sessionPanel.brief.menuUnread' : 'sessionMenu.open')}
         aria-expanded={open}
       >
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}

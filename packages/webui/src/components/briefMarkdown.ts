@@ -11,7 +11,7 @@ const candidate = new RegExp(`${reference.source}|${file.source}`, 'giu')
 const exact = new RegExp(`^${reference.source}$`, 'iu')
 
 /** Runs on Marked's leaf text, before sanitization. Links and fenced code stay opaque. */
-export const briefReferences: MarkdownDecorator = (renderer, inLink) => {
+function briefReferences(renderer: Parameters<MarkdownDecorator>[0], inLink: () => boolean, work: boolean, files: boolean) {
   const text = renderer.text.bind(renderer)
   const code = renderer.codespan.bind(renderer)
   const rawHtml = renderer.html.bind(renderer)
@@ -26,7 +26,7 @@ export const briefReferences: MarkdownDecorator = (renderer, inLink) => {
     if (rawLink || inLink() || token.type !== 'text' || token.tokens || token.escaped) return text(token)
     const plain = (value: string) => text({ ...token, text: value, raw: value })
     let result = '', offset = 0
-    for (const match of token.text.matchAll(candidate)) {
+    for (const match of token.text.matchAll(work && files ? candidate : work ? reference : file)) {
       const value = match[0]
       const ref = parseSearchReference(value)
       const href = inlineCodeFileHref(value)
@@ -37,6 +37,7 @@ export const briefReferences: MarkdownDecorator = (renderer, inLink) => {
     }
     return offset ? result + plain(token.text.slice(offset)) : text(token)
   }
+  if (!work) return
   renderer.codespan = token => {
     const html = code(token)
     if (rawLink || inLink() || !exact.test(token.text) || !parseSearchReference(token.text)) return html
@@ -70,7 +71,7 @@ export function renderBrief(text: string, baseline: string | undefined, referenc
       return false
     }
     const decorate: MarkdownDecorator = (renderer, inLink) => {
-      if (references) briefReferences(renderer, inLink)
+      if (references || fileLink) briefReferences(renderer, inLink, references, !!fileLink)
       if (!compare) return
       const mark = (html: string, key: string) => changed(key) ? html.replace(/^<(\w+)/, '<$1 data-brief-changed=""') : html
       const { paragraph, heading, tablerow, listitem } = renderer

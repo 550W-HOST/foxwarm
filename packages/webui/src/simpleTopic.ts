@@ -27,6 +27,8 @@ export interface SubtreeSession {
   /** The Session presentation's last reply excerpt and Node, which the Session panel shows. */
   lastReplyExcerpt?: string | null
   currentNode?: string
+  cwd?: string | null
+  brief?: import('./sessionBrief').BriefStamp
   questions?: SessionQuestionsProjection
   task?: SubtreeTask
 }

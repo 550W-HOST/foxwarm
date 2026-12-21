@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronUp, Copy, GitCommit, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import { formatAge } from '../i18n/format'
@@ -34,12 +35,12 @@ export function BriefAge({ time }: { time?: number }) {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
-  return time ? <span className="shrink-0 text-fw-small text-fw-text-subtle">{now - time < 60_000 ? t('brief.updatedNow') : t('brief.updated', { age: formatAge(time, now) })}</span> : null
+  return time ? <span className="shrink-0 text-fw-small text-fw-text-subtle">{now - time < 60_000 ? t('sessionPanel.brief.updatedNow') : t('sessionPanel.brief.updated', { age: formatAge(time, now) })}</span> : null
 }
 
 export function BriefCodeButton({ brief, onOpen }: { brief: BriefDocument; onOpen?: OpenCodeFileHandler }) {
   const { t } = useI18n()
-  return brief.path && brief.codeTarget && onOpen ? <button type="button" className="fw-button fw-button-secondary fw-button-compact shrink-0" onClick={() => onOpen(brief.path!, undefined, brief.codeTarget)}>{t('brief.openInCode')}</button> : null
+  return brief.path && brief.codeTarget && onOpen ? <button type="button" className="fw-button fw-button-secondary fw-button-compact shrink-0" onClick={() => onOpen(brief.path!, undefined, brief.codeTarget)}>{t('sessionPanel.brief.openInCode')}</button> : null
 }
 
 function BriefCommit({ target, onOpen }: { target: CodeCommitTarget; onOpen?: OpenCodeCommitHandler }) {
@@ -56,8 +57,8 @@ function BriefCommit({ target, onOpen }: { target: CodeCommitTarget; onOpen?: Op
       className="inline-flex items-center gap-1 rounded-fw-sm font-mono text-fw-small text-fw-accent hover:underline"><GitCommit size={15} />{target.commitId.slice(0, 12)}</button>
     {error && <span role="alert" className="ml-2 text-fw-small text-fw-danger">{error}</span>}
     {anchor && <ContextMenu open anchor={anchor} trigger={anchor} preferredPlacement="bottom-start" title={target.commitId.slice(0, 12)} onClose={() => setAnchor(null)} entries={[
-      { key: 'open', label: t('brief.viewCommit'), icon: <GitCommit size={15} />, onSelect: () => void act(() => onOpen(target)) },
-      { key: 'copy', label: t('brief.copyCommit'), icon: <Copy size={15} />, onSelect: () => void act(() => copyTextToClipboard(target.commitId)) },
+      { key: 'open', label: t('sessionPanel.brief.viewCommit'), icon: <GitCommit size={15} />, onSelect: () => void act(() => onOpen(target)) },
+      { key: 'copy', label: t('sessionPanel.brief.copyCommit'), icon: <Copy size={15} />, onSelect: () => void act(() => copyTextToClipboard(target.commitId)) },
     ]} />}
   </>
 }
@@ -104,15 +105,15 @@ export function BriefBody({ id, brief, compact, currentNode, cwd, onOpenTask, on
     if (ref?.kind === 'message') onOpenMessage?.(ref.sessionId ?? id, ref.start, formatReference(ref))
   }
   if (brief.state !== 'ok') return <div className={`space-y-2 text-fw-control text-fw-text-muted ${compact ? 'px-4 pb-2' : ''}`}>
-    <p>{brief.state === 'not-text' ? t('brief.notText') : brief.state === 'too-large' ? t('brief.tooLarge', { size: formatFileSize(brief.bytes) }) : t('brief.unavailable')}</p>
+    <p>{brief.state === 'not-text' ? t('sessionPanel.brief.notText') : brief.state === 'too-large' ? t('sessionPanel.brief.tooLarge', { size: formatFileSize(brief.bytes) }) : t('sessionPanel.brief.unavailable')}</p>
     {compact && <BriefCodeButton brief={brief} onOpen={onOpenCodeFile} />}
   </div>
   const clipped = compact && overflow && !briefExpanded
   return <div className={compact ? 'px-3.5 pb-1.5' : ''}>
     {changes > 0 && <div data-brief-changes className="mb-2 flex min-w-0 items-center gap-2 rounded-fw-md bg-fw-accent-surface/60 px-2.5 py-1 text-fw-small text-fw-text">
       <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-fw-accent" />
-      <span className="min-w-0 flex-1">{t('brief.changes', { count: changes })}</span>
-      <button type="button" onClick={clear} className="shrink-0 rounded-fw-sm px-1 font-medium text-fw-accent hover:underline">{t('brief.clearMarks')}</button>
+      <span className="min-w-0 flex-1">{t('sessionPanel.brief.changes', { count: changes })}</span>
+      <button type="button" onClick={clear} className="shrink-0 rounded-fw-sm px-1 font-medium text-fw-accent hover:underline">{t('sessionPanel.brief.clearMarks')}</button>
     </div>}
     <div className="relative overflow-hidden" style={clipped ? { maxHeight: 'min(360px, 45vh)' } : undefined}>
       <div ref={box} data-brief-body className={`foxwarm-brief flow-root${compact ? ' foxwarm-brief-compact' : ''}`} onClickCapture={jump}>
@@ -125,9 +126,9 @@ export function BriefBody({ id, brief, compact, currentNode, cwd, onOpenTask, on
     {compact && overflow && <div className="mt-1 flex items-center gap-2 text-fw-small">
       <button type="button" data-brief-expand aria-expanded={briefExpanded} onClick={() => update({ briefExpanded: !briefExpanded })} className="inline-flex shrink-0 items-center gap-1 rounded-fw-sm py-1 font-medium text-fw-text-muted hover:text-fw-text-strong">
         {briefExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-        {briefExpanded ? t('brief.showLess') : t('brief.showFull')}
+        {briefExpanded ? t('sessionPanel.brief.showLess') : t('sessionPanel.brief.showFull')}
       </button>
-      {clipped && below > 0 && <span data-brief-below className="truncate text-fw-accent">{t('brief.moreChangesBelow', { count: below })}</span>}
+      {clipped && below > 0 && <span data-brief-below className="truncate text-fw-accent">{t('sessionPanel.brief.moreChangesBelow', { count: below })}</span>}
     </div>}
     {element}
   </div>
@@ -136,22 +137,38 @@ export function BriefBody({ id, brief, compact, currentNode, cwd, onOpenTask, on
 type ReaderProps = BriefActions & { id: string; title: string; stamp?: BriefStamp }
 
 /** A reader always follows its own Session, including when its Chat tab has closed. */
-export function BriefReader({ id, title, stamp, onClose, ...actions }: ReaderProps & { onClose?: () => void }) {
+export function BriefReader({ id, title, stamp, onClose, side, ...actions }: ReaderProps & { onClose?: () => void; side?: boolean }) {
   const { t } = useI18n()
+  useEffect(() => {
+    if (!side || !onClose) return
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) onClose() }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [side, onClose])
   const brief = useBriefDocument(id, stamp)
   const body = brief && hasBrief(brief) ? <BriefBody id={id} brief={brief} {...actions} />
-    : <p className="text-fw-control text-fw-text-muted">{t(brief ? 'brief.none' : 'common.loading')}</p>
-  if (onClose) return <BottomSheet data-brief-sheet="" onClose={onClose} aria-label={t('sessionPanel.brief')} className="h-[88dvh] !max-h-[88dvh]"
-    onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}
-    heading={<div className="flex shrink-0 items-center gap-3 border-b border-fw-border px-4 pb-3">
+    : <p className="text-fw-control text-fw-text-muted">{t(brief ? 'sessionPanel.brief.none' : 'common.loading')}</p>
+  if (onClose) {
+    const heading = <div className="flex shrink-0 items-center gap-3 border-b border-fw-border px-4 pb-3">
       <div className="min-w-0 flex-1">
         <div className="text-fw-ui font-semibold text-fw-text-strong">{t('sessionPanel.brief')}</div>
-        <div className="flex items-center gap-1.5 text-fw-small text-fw-text-subtle"><span className="truncate">{title}</span>{brief?.updatedAt && <>· <BriefAge time={brief.updatedAt} /></>}</div>
+        <div className="flex items-center gap-1.5 text-fw-small text-fw-text-muted"><span className="truncate">{title}</span>{brief?.updatedAt && <>· <BriefAge time={brief.updatedAt} /></>}</div>
       </div>
-      <button type="button" aria-label={t('common.close')} className="fw-button fw-button-ghost" onClick={onClose}><X size={18} /></button>
-    </div>}>
-    <div className="px-4 pb-6 pt-3">{body}</div>
-  </BottomSheet>
+      <button type="button" autoFocus={side} aria-label={t('common.close')} className="fw-button fw-button-ghost" onClick={onClose}><X size={18} /></button>
+    </div>
+    const content = <div className="min-h-0 overflow-y-auto px-4 pb-6 pt-3">
+      {body}
+      {brief && hasBrief(brief) && brief.state !== 'ok' && <BriefCodeButton brief={brief} onOpen={actions.onOpenCodeFile} />}
+    </div>
+    if (side) return createPortal(<aside data-brief-side={id} role="dialog" aria-label={t('sessionPanel.brief')}
+      className="fixed inset-y-0 right-0 z-40 flex w-[min(40rem,48vw)] flex-col border-l border-fw-border bg-fw-surface pt-3 shadow-2xl">
+      {heading}{content}
+    </aside>, document.body)
+    return <BottomSheet data-brief-sheet="" onClose={onClose} aria-label={t('sessionPanel.brief')} className="h-[88dvh] !max-h-[88dvh]"
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }} heading={heading}>
+      {content}
+    </BottomSheet>
+  }
   return <div data-brief-pane={id} className="h-full min-h-0 overflow-y-auto bg-fw-surface">
     <div className="mx-auto max-w-[760px] px-6 py-7">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-fw-border pb-4">

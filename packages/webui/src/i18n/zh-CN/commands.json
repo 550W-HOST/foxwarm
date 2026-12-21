@@ -536,6 +536,22 @@
         }
       }
     },
+    "session brief": {
+      "summary": {
+        "en": "Show or clear a session’s brief binding.",
+        "zh": "查看或解除会话的简报绑定。"
+      },
+      "params": {
+        "clear": {
+          "en": "Remove the binding. The file stays.",
+          "zh": "解除绑定，保留文件。"
+        },
+        "sessionId": {
+          "en": "Session to inspect or clear. Defaults to this conversation’s session.",
+          "zh": "要查看或解除简报绑定的会话。默认为当前会话。"
+        }
+      }
+    },
     "session child-model": {
       "summary": {
         "en": "Show or change the default model and effort for new child Sessions.",

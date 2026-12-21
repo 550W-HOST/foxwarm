@@ -2298,7 +2298,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           </div>
         ) : undefined}
         actions={webUiIdentityMode ? showBrief && <button type="button" data-guest-brief onClick={showBrief} className="fw-button fw-button-compact">
-          <NotebookText size={15} />{t('sessionPanel.brief')}{briefUnread && <span className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('brief.unread')}</span></span>}
+          <NotebookText size={15} />{t('sessionPanel.brief')}{briefUnread && <span className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
         </button> : (
           <>
             {mobileUi && onNewSession && <button type="button" aria-label={t('chat.header.newSessionLabel')} title={t('chat.header.newSession')} disabled={creatingSession}
@@ -2349,7 +2349,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         )}
       />}
 
-      {briefOpen && <BriefReader key={briefId} id={briefId} stamp={sessionRecord?.brief} title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
+      {briefOpen && <BriefReader key={`brief:${briefId}`} id={briefId} stamp={sessionRecord?.brief} title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
         onClose={() => setBriefOpen(false)} currentNode={sessionRecord?.currentNode} cwd={sessionRecord?.cwd}
         onOpenMessage={briefActions?.onOpenMessage && ((...args) => { setBriefOpen(false); briefActions.onOpenMessage!(...args) })}
         onOpenTask={briefActions?.onOpenTask && (id => { setBriefOpen(false); briefActions.onOpenTask!(id) })}

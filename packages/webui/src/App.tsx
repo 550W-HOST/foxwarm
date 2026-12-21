@@ -850,7 +850,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   useEffect(() => {
     allTabs.forEach((tab) => {
       if (tab.type === 'brief') {
-        const title = t('brief.tabTitle', { name: sessionTitle(tab.sessionId) })
+        const title = t('sessionPanel.brief.tabTitle', { name: sessionTitle(tab.sessionId) })
         if (tab.title !== title) updateTab(tab.id, current => ({ ...current, title }))
         return
       }
@@ -1843,7 +1843,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const openBrief = (sessionId: string, paneId?: string) => {
     const id = `brief:${sessionId}`
-    upsertTab({ id, type: 'brief', sessionId, title: t('brief.tabTitle', { name: sessionTitle(sessionId) }) }, { paneId, activate: true })
+    upsertTab({ id, type: 'brief', sessionId, title: t('sessionPanel.brief.tabTitle', { name: sessionTitle(sessionId) }) }, { paneId, activate: true })
     navigateToTab(id)
   }
 

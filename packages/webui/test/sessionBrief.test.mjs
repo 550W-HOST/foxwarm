@@ -11,9 +11,9 @@ const bundle = await build({
   bundle: true, platform: 'node', format: 'esm', write: false,
 })
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
-const { nextSeen, briefReferences, renderBrief, renderAssistantMarkdownSegmentsWithSanitizer } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
-const render = (text, decorate = briefReferences) => renderAssistantMarkdownSegmentsWithSanitizer(text, value => value, undefined, false,
-  href => href.includes('.ts:') ? { href: 'https://example.test/code', attributes: { 'data-code-label': href } } : undefined, decorate).map(s => s.html).join('')
+const { nextSeen, renderBrief, renderAssistantMarkdownSegmentsWithSanitizer } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+const fileLink = href => href.includes('.ts:') ? { href: 'https://example.test/code', attributes: { 'data-code-label': href } } : undefined
+const render = (text, work = true) => renderBrief(text, undefined, work, fileLink, html => html).parts.flatMap(part => part.rendered.map(segment => segment.html)).join('')
 
 test('brief links use the copied and natural message forms, Task IDs and file lines', () => {
   const html = render('- task_123456abcdef, sessionId=alpha/dev msg#1-4\n- alpha/test msg#42, msg#11 and `msg#6`, src/app.ts:28')
@@ -27,7 +27,8 @@ test('brief links use the copied and natural message forms, Task IDs and file li
 test('IDs inside links and fenced code, hashes, invalid ranges and ordinary text stay literal', () => {
   const raw = '[msg#8](https://example.test) [task_123456abcdef](https://example.test) q-c7cd4be3cd 0987abc 123456789 deadline msg#9-4 msg#0 task_123456abcdef0\n\n```\nmsg#5\n```'
   assert.doesNotMatch(render(raw), /data-brief-ref/)
-  assert.doesNotMatch(render('msg#8 task_123456abcdef', null), /data-brief-ref/)
+  const chat = renderAssistantMarkdownSegmentsWithSanitizer('msg#8 task_123456abcdef', html => html)
+  assert.doesNotMatch(chat[0].html, /data-brief-ref/)
 })
 
 test('block changes ignore moves, compare child bullets and table rows independently and count deletions', () => {
@@ -52,6 +53,9 @@ test('only standalone commit markers outside code are projected; simple readers 
   assert.deepEqual(parts.map(part => part.kind), ['markdown', 'commit', 'markdown'])
   assert.equal(parts[1].target.path, '/project')
   assert.doesNotMatch(parts[0].rendered[0].html, /data-brief-ref/)
+  const simple = render('`msg#8` task_123456abcdef src/app.ts:28', false)
+  assert.doesNotMatch(simple, /data-brief-ref/)
+  assert.match(simple, /data-code-label="src\/app.ts:28"/)
 })
 
 test('seen records keep the fifty most recent Sessions and omit text over 64 KiB', () => {

@@ -43,7 +43,7 @@ function Section({ id, title, count, action, unread, children }: { unread?: bool
           className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
           {collapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
           <span className="truncate">{title}</span>
-          {collapsed && unread && <span className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('brief.unread')}</span></span>}
+          {collapsed && unread && <span className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
           {count !== null && <span className="ml-0.5 font-medium normal-case tracking-normal text-fw-text-subtle">{count}</span>}
         </button>
         {!collapsed && action}
@@ -330,7 +330,7 @@ function BriefSection({ id, stamp, open, ...actions }: BriefActions & { id: stri
   if (!brief || !hasBrief(brief)) return null
   return <Section id="brief" title={t('sessionPanel.brief')} count={null} unread={unread} action={<>
     <BriefAge time={brief.updatedAt} />
-    <button type="button" data-brief-open-pane onClick={open} aria-label={t('brief.openPane')} title={t('brief.openPane')} className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-fw-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><Maximize2 size={14} /></button>
+    <button type="button" data-brief-open-pane onClick={open} aria-label={t('sessionPanel.brief.openPane')} title={t('sessionPanel.brief.openPane')} className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-fw-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><Maximize2 size={14} /></button>
   </>}>
     <BriefBody id={id} brief={brief} compact {...actions} />
   </Section>
