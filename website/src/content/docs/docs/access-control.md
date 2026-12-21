@@ -149,6 +149,28 @@ Alex signs in with that token and sees only those Sessions: chat, history and to
 
 The Sessions still run with their own Agent's rules. If Alex should not see something, do not let that Session's tools return it.
 
+### Members
+
+To let someone work in whole Agents rather than only chat, make the identity a member:
+
+```yaml
+access:
+  identities:
+    sam:
+      token: ANOTHER_LONG_PRIVATE_TOKEN
+      surfaces:
+        webui:
+          role: member
+          agents: [sam-assistant, frontend]   # work in every Session of these Agents
+          sessions: [backend/api-review]      # optional: chat only
+```
+
+Sam gets the normal workbench, limited to those Agents. Sam can create, rename, stop, continue and fork their Sessions, search them, and work with their Tasks. Sessions listed under `sessions` work as they do for a guest. Agent settings, rules, Nodes and instance configuration stay with you.
+
+From a Session Sam can work in, Sam can also open Code and a terminal on the Node that Session currently uses. This works only if the Session's rules let it run any command there: a rule that denies or asks for some commands hides the entry. Terminals on the same Node share its system account.
+
+A member can do whatever the shared Agents can do. Sharing an Agent that can run any command on `master` amounts to giving administrator access. To give someone a personal assistant, create an Agent for them, for example one that inherits a template Agent, and list it in `agents`.
+
 ## External MCP clients
 
 Programs and other Foxwarm instances can call in through the inbound MCP endpoint with their own identity (`surfaces.mcp: {}`). They get no tools until instance rules allow them by `externalId`. See [Connect an external MCP client](/docs/mcp-inbound/).
