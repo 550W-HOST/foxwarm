@@ -147,6 +147,7 @@ internal sealed class ToolAuthorizationAuthority
     private string? compiledRevision;
     private string? failedRevision;
     private string? failedMessage;
+    private ToolAuthorizationYaml.Problem? failedProblem;
     private long loadedAt;
     // The operator ceiling as last read; ceilingRead tells "no ceiling applies" from "not read".
     private ToolAuthorizationPolicy? ceiling;
@@ -331,6 +332,7 @@ internal sealed class ToolAuthorizationAuthority
             revision++;
             compiledPolicy = null;
             compiledRevision = failedRevision = failedMessage = null;
+            failedProblem = null;
             cached = null;
             ceiling = null;
             ceilingRead = false;
@@ -400,7 +402,12 @@ internal sealed class ToolAuthorizationAuthority
             if (compiledRevision == digest && compiledPolicy is not null)
                 return compiledPolicy;
             if (failedRevision == digest)
-                throw new InvalidDataException(failedMessage);
+            {
+                var error = new InvalidDataException(failedMessage);
+                if (failedProblem is not null)
+                    error.Data[typeof(ToolAuthorizationYaml.Problem)] = failedProblem;
+                throw error;
+            }
         }
         return await ToolAuthorizationYaml.ParseAsync(bytes, token).ConfigureAwait(false);
     }
@@ -427,6 +434,7 @@ internal sealed class ToolAuthorizationAuthority
             {
                 failedRevision = digest;
                 failedMessage = error.Message;
+                failedProblem = error.Data[typeof(ToolAuthorizationYaml.Problem)] as ToolAuthorizationYaml.Problem;
             }
             throw;
         }

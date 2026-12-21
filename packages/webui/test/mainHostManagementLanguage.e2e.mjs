@@ -1,7 +1,7 @@
 // Management pages, workbench surfaces and first run in English and Chinese, on a desktop and a
 // phone viewport. Expected text comes from the catalogs; server-produced text stays as received.
 import assert from 'node:assert/strict'
-import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { catalog } from './i18nCatalog.mjs'
@@ -17,6 +17,10 @@ const viewports = {
 test('MCP, Tool authorization, Secrets and Logs follow the chosen language', async () => {
   const host = await createHostFixture('management-language')
   try {
+    const now = Date.now()
+    await writeFile(join(host.data, 'state/secret-exposures.json'), JSON.stringify({ version: 1, labels: {
+      'deploy-token': { count: 2, firstSeenAt: now - 1000, lastSeenAt: now, lastSource: 'input', lastSessionId: 'main' },
+    } }))
     await host.start()
     await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
     await host.api('POST', '/api/webui/settings', { mode: 'full' })
@@ -60,6 +64,7 @@ test('MCP, Tool authorization, Secrets and Logs follow the chosen language', asy
         await open('authorization')
         await page.waitForSelector('[data-authorization-absent]')
         assert.equal(await textOf('[data-authorization-absent]'), authorization.text('toolAuthorization.absent'))
+        await page.waitForFunction(text => document.querySelector('#setup-panel-authorization .cm-content')?.textContent.includes(text), {}, authorization.text('toolAuthorization.examples.start'))
         assert.equal(await page.$('[data-management-section-content="authorization"] h2'), null)
         await capture('authorization', 'Tool authorization without a policy')
 
@@ -67,7 +72,11 @@ test('MCP, Tool authorization, Secrets and Logs follow the chosen language', asy
         await page.waitForSelector('[data-secret="deploy-token"]')
         assert.equal(await textOf('[data-secret="deploy-token"] [data-secret-action="replace"]'), secrets.text('secrets.replaceValue'))
         assert.match(await page.$eval('[data-secret="deploy-token"]', node => node.innerText), new RegExp(secrets.text('secrets.notUsed')))
-        assert.equal(await page.$$eval('[data-setup-secrets] h2', nodes => nodes.length), 0, 'the page header already names the section')
+        assert.deepEqual(await page.$$eval('[data-setup-secrets] h2', nodes => nodes.map(node => node.textContent)), [secrets.text('secrets.exposures.title')])
+        const detection = await textOf('[data-secret-exposure="deploy-token"] p')
+        const latest = secrets.text('secrets.exposures.inSession', { session: 'main', source: secrets.text('secrets.source.input') })
+        assert.ok(detection.includes(secrets.text('secrets.exposures.times', { count: 2 })))
+        assert.ok(detection.includes(latest))
         assert.equal(await textOf('[data-management-actions] [data-secret-add]'), secrets.text('secrets.add.title'))
         await capture('secrets', 'Saved secrets')
         await page.click('[data-management-actions] [data-secret-add]')

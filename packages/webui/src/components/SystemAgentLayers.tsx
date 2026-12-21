@@ -215,7 +215,7 @@ const flow = (value: unknown): string => {
 
 const actionTone = (action: unknown): Tone => action === 'deny' ? 'danger' : action === 'ask' ? 'warning' : 'success'
 
-export function RuleList({ rules, emptyText }: { rules: unknown[]; emptyText: string }) {
+export function RuleList({ rules, emptyText, selfOnlyRules }: { rules: unknown[]; emptyText: string; selfOnlyRules?: number[] }) {
   const { t } = useI18n()
   if (!rules.length) return <div className="rounded-lg border border-dashed border-fw-border px-3 py-2 text-xs text-fw-text-muted">{emptyText}</div>
   return (
@@ -230,6 +230,7 @@ export function RuleList({ rules, emptyText }: { rules: unknown[]; emptyText: st
               {pill(String(rule.action ?? 'allow'), actionTone(rule.action))}
               <span className="min-w-0 truncate font-mono text-[11px] text-fw-text-strong">{rule.id === undefined ? t('systemAgents.rules.numbered', { number: index + 1 }) : id}</span>
               {rule.enabled === false ? pill(t('systemAgents.rules.disabled'), 'muted') : null}
+              {selfOnlyRules?.includes(index) && pill(t('toolAuthorization.selfOnly'), 'warning')}
             </div>
             <div className="mt-1 font-mono text-[11px] leading-5 text-fw-text-muted">
               {selectors.length ? selectors.map(([key, value]) => <div key={key} className="break-words"><span className="text-fw-text">{key}</span> {flow(value)}</div>) : <div>{t('systemAgents.rules.everyCall')}</div>}
@@ -268,7 +269,7 @@ function whoMayChange(agents: Map<string, AgentRegistryEntry>, id: string) {
   return ancestors.length ? translate('systemAgents.rules.changedByAncestors', { names: joinNames(ancestors) }) : translate('systemAgents.rules.changedByAdmins')
 }
 
-type InstallationPolicy = { rules: unknown[]; defaultAction: string; scripted?: boolean; error?: string } | { loadError: string }
+type InstallationPolicy = { rules: unknown[]; selfOnlyRules?: number[]; defaultAction: string; scripted?: boolean; error?: string } | { loadError: string }
 
 /** The global policy's rules, read-only, from Setup › Authorization's route. */
 function useInstallationPolicy() {
@@ -282,6 +283,7 @@ function useInstallationPolicy() {
       if (Array.isArray(payload.expandedRules)) {
         return {
           rules: payload.expandedRules,
+          selfOnlyRules: payload.selfOnlyRules,
           defaultAction: String(payload.defaultAction || 'allow'),
           scripted: payload.scripted === true,
         }
@@ -453,7 +455,7 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
             : 'loadError' in installation ? <div role="alert" className="text-xs text-fw-danger">{installation.loadError}</div>
             : installation.error ? <div role="alert" className="text-xs text-fw-danger">{installation.error}</div>
             : <>
-              <RuleList rules={installation.rules} emptyText={t('systemAgents.rules.none')} />
+              <RuleList rules={installation.rules} selfOnlyRules={installation.selfOnlyRules} emptyText={t('systemAgents.rules.none')} />
               {installation.defaultAction !== 'allow' ? <div className="mt-1.5 text-xs text-fw-text-muted" data-rule-default-action>{t('systemAgents.rules.defaultAction', { action: installation.defaultAction })}</div> : null}
             </>}
         </ReadOnlyLayer>

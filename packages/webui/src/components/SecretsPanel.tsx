@@ -262,7 +262,13 @@ export default function SecretsPanel({ refreshRequest = 0, headerActions }: {
         {data.exposures.map(item => <li key={item.label} className={`${rowClass} items-center`} data-secret-exposure={item.label}>
           <div className="min-w-0 flex-1 basis-64">
             <div className={nameClass}>{item.label}</div>
-            <p className={metaClass}>{item.lastSessionId ? t('secrets.exposures.inSession', { source: exposureSource(item.lastSource), session: item.lastSessionId }) : exposureSource(item.lastSource)} · {when(item.lastSeenAt)}{item.count > 1 ? ` · ${t('secrets.exposures.times', { count: item.count })}` : ''}</p>
+            <p className="mt-1 break-words text-fw-small text-fw-text-muted">
+              {item.count > 1 && <>{t('secrets.exposures.times', { count: item.count })} · </>}
+              {t('secrets.exposures.latest', {
+                source: item.lastSessionId ? t('secrets.exposures.inSession', { source: exposureSource(item.lastSource), session: item.lastSessionId }) : exposureSource(item.lastSource),
+                time: when(item.lastSeenAt),
+              })}
+            </p>
           </div>
           <button type="button" className={secondaryButtonClass} onClick={() => void dismiss(item.label)}>{t('secrets.exposures.dismiss')}</button>
         </li>)}

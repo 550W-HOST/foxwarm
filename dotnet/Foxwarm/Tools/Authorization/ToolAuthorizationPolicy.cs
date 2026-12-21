@@ -22,6 +22,9 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
     // discovery builtin. They never make a policy unavailable.
     internal IReadOnlyList<string> Warnings { get; init; } = [];
 
+    // Zero-based preview rows for which the self exemption covers the entire selector.
+    internal IReadOnlyList<int> SelfOnlyRules { get; init; } = [];
+
     // A layer whose unmatched calls pass for every principal, external ones included: the
     // operator ceiling. Other policies deny an unmatched external call whatever their default.
     internal bool PassesByDefault { get; init; }
@@ -507,10 +510,9 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         return result;
     }
 
-    // Builtins a normalized tool selector names explicitly whose every branch is self-scoped
-    // (D-auth-operation-self-exempt). Since operation authorization phase 3 no rule decides them,
-    // so a deny or ask naming one silently stopped applying; the load warning reports it.
-    private static IEnumerable<string> SelfScopedNames(JsonNode tool)
+    // Literal names a normalized selector can match. An unconstrained name can apply to
+    // non-self capabilities too, so it never justifies marking a whole rule ineffective.
+    private static IEnumerable<string> ExplicitNames(JsonNode tool)
     {
         var requested = tool is JsonObject selected ? selected["name"] : tool;
         var names = requested switch
@@ -521,26 +523,28 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
                 .Prepend(SessionWait.Text(map["equals"])),
             _ => [SessionWait.Text(requested)],
         };
-        foreach (var name in names.OfType<string>().Distinct(StringComparer.Ordinal))
-        {
-            var declaration = OperationDeclarations.Find("builtin", name);
-            if (
-                declaration is { Opaque: false, Prefix: false, Branches.Count: > 0 }
-                && declaration.Name == name
-                && declaration.Branches.All(branch => branch.Self is not null)
-                && ToolAuthorizationEvaluation.ToolMatches(tool, "builtin", name, null)
-            )
-                yield return name;
-        }
+        return names.OfType<string>().Distinct(StringComparer.Ordinal);
     }
 
-    internal static ToolAuthorizationPolicy Normalize(JsonObject root, bool fromScript = false)
+    private static bool SelfScoped(string name)
+    {
+        var declaration = OperationDeclarations.Find("builtin", name);
+        return declaration is { Opaque: false, Prefix: false, Branches.Count: > 0 }
+            && declaration.Name == name
+            && declaration.Branches.All(branch => branch.Self is not null);
+    }
+
+    internal static ToolAuthorizationPolicy Normalize(
+        JsonObject root,
+        bool fromScript = false,
+        IReadOnlyList<PolicyYamlNode>? sourceRules = null
+    )
     {
         var previous = warnings;
         warnings = [];
         try
         {
-            var policy = NormalizeCore(root, fromScript);
+            var policy = NormalizeCore(root, fromScript, sourceRules);
             return warnings.Count == 0
                 ? policy
                 : policy with
@@ -585,15 +589,12 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
 
     // An operation rule (a rule with `op`): the same id, enabled, action, approval and reason as
     // a version-1 rule, with operation selectors instead of tool, args and match.
-    private static JsonObject OperationRule(JsonObject rule, int position, HashSet<string> ids)
+    private static JsonObject OperationRule(JsonObject rule, int position, HashSet<string> ids, string effect)
     {
         var id = rule.ContainsKey("id") ? String(rule["id"], 128) : $"rule-{position + 1}";
         if (!ids.Add(id))
             throw new InvalidDataException("Duplicate policy rule ID.");
         var enabled = !rule.ContainsKey("enabled") || Boolean(rule["enabled"]);
-        var effect = SessionWait.Text(rule["action"]);
-        if (effect is not ("allow" or "ask" or "deny"))
-            throw new InvalidDataException("Invalid policy action.");
         if (rule.ContainsKey("approval") && effect != "ask")
             throw new InvalidDataException("Policy approval options require action ask.");
         var normalized = new JsonObject { ["id"] = id, ["enabled"] = enabled };
@@ -610,7 +611,11 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         return normalized;
     }
 
-    private static ToolAuthorizationPolicy NormalizeCore(JsonObject root, bool fromScript)
+    private static ToolAuthorizationPolicy NormalizeCore(
+        JsonObject root,
+        bool fromScript,
+        IReadOnlyList<PolicyYamlNode>? sourceRules
+    )
     {
         Fields(root, "version", "defaultAction", "rules", "skillRunGrants");
         var grants = SkillRunGrant.Parse(root);
@@ -622,6 +627,7 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         if (raw.Count > 256)
             throw new InvalidDataException("Policy exceeds 256 rules.");
         var rules = new JsonArray();
+        var selfOnly = new List<int>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in raw)
         {
@@ -630,9 +636,23 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             {
             if (node is not JsonObject rule)
                 throw new InvalidDataException("Policy rule must be an object.");
+            var effect = SessionWait.Text(rule["action"]);
+            if (effect is not ("allow" or "ask" or "deny"))
+            {
+                const string message = "Invalid policy action. Expected allow, ask or deny.";
+                if (sourceRules is null)
+                    throw new InvalidDataException(message);
+                var source = sourceRules[index];
+                throw ToolAuthorizationYaml.Invalid(
+                    $"rules[{index}].action",
+                    source.KeyStarts!.GetValueOrDefault("action", source.Start),
+                    message,
+                    SessionWait.Text(rule["id"])
+                );
+            }
             if (rule.ContainsKey("op"))
             {
-                rules.Add(OperationRule(rule, rules.Count, ids));
+                rules.Add(OperationRule(rule, index, ids, effect));
                 continue;
             }
             Fields(
@@ -670,9 +690,6 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             if (!ids.Add(id))
                 throw new InvalidDataException("Duplicate policy rule ID.");
             var enabled = !rule.ContainsKey("enabled") || Boolean(rule["enabled"]);
-            var effect = SessionWait.Text(rule["action"]);
-            if (effect is not ("allow" or "ask" or "deny"))
-                throw new InvalidDataException("Invalid policy action.");
             if (rule.ContainsKey("approval") && effect != "ask")
                 throw new InvalidDataException("Policy approval options require action ask.");
             var match = new JsonObject();
@@ -803,10 +820,22 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
                 }
             }
             if (effect is "deny" or "ask" && match["tool"] is { } named)
-                foreach (var self in SelfScopedNames(named))
+            {
+                var names = ExplicitNames(named)
+                    .Where(name => ToolAuthorizationEvaluation.ToolMatches(named, "builtin", name, null))
+                    .ToArray();
+                var exempt = names.Where(SelfScoped).ToArray();
+                foreach (var self in exempt)
                     warnings?.Add(
                         $"rule `{id}` names builtin `{self}`, which acts only on the caller's own turn, runs or history. Rules don't apply to it, so the rule has no effect on it."
                     );
+                // A name by itself may still decide a same-named Node or MCP tool.
+                if (enabled && exempt.Length > 0 && exempt.Length == names.Length
+                    && named is JsonObject tool && tool["source"] is { } sourceSelector
+                    && !ToolAuthorizationEvaluation.Scalar(sourceSelector, AuthorizationFact.Of("node"))
+                    && !ToolAuthorizationEvaluation.Scalar(sourceSelector, AuthorizationFact.Of("mcp")))
+                    selfOnly.Add(index);
+            }
             // An inbound external principal has no Session or approver; an ask rule naming one
             // could never be satisfied.
             if (effect == "ask" && match.ContainsKey("externalId"))
@@ -825,6 +854,16 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             };
             Options(rule, normalized);
             rules.Add(normalized);
+            }
+            catch (InvalidDataException error) when (sourceRules is not null && !error.Data.Contains(typeof(ToolAuthorizationYaml.Problem)))
+            {
+                var source = sourceRules[index];
+                throw ToolAuthorizationYaml.Invalid(
+                    $"rules[{index}]",
+                    source.Start,
+                    error.Message,
+                    source.Map?.GetValueOrDefault("id")?.Scalar?.Value
+                );
             }
             catch (InvalidDataException error) when (fromScript)
             {
@@ -850,6 +889,7 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             FromScript = fromScript,
             SkillRunGrants = grants,
             SourceRules = (JsonArray)raw.DeepClone(),
+            SelfOnlyRules = selfOnly,
         };
     }
 }

@@ -46,15 +46,34 @@ internal static class ToolAuthorizationYaml
     private const int MaxDataDepth = 32;
     private const int MaxDataNodes = 4096;
 
+    // Positions on policy validation failures are distinct from YAML syntax errors. Keep the
+    // structured fields so the editor can translate an unknown-field error and reveal its key.
+    internal sealed record Problem(string Path, Mark Start, string? RuleId, string[]? Allowed);
+
+    internal static InvalidDataException Invalid(
+        string path,
+        Mark start,
+        string message,
+        string? ruleId = null,
+        string[]? allowed = null
+    )
+    {
+        var label = ruleId is { Length: > 0 } ? $" (id `{ruleId}`)" : "";
+        var location = $"{path}{label} at line {start.Line}, column {start.Column}";
+        var error = new InvalidDataException($"{location}: {message}");
+        error.Data[typeof(Problem)] = new Problem(path, start, ruleId, allowed);
+        return error;
+    }
+
     internal static ToolAuthorizationPolicy Parse(byte[] bytes, Action<JsonObject>? inspect = null)
     {
-        var root = ParseRoot(bytes);
+        var root = ParseRoot(bytes, out var graph);
         inspect?.Invoke(root);
         if (!root.ContainsKey("script"))
         {
             if (root.ContainsKey("data"))
                 throw new InvalidDataException("Tool policy `data` requires `script`.");
-            return ToolAuthorizationPolicy.Normalize(root);
+            return ToolAuthorizationPolicy.Normalize(root, sourceRules: graph.Map?.GetValueOrDefault("rules")?.List);
         }
         var (script, data, normalizedRoot) = PrepareScriptRoot(root);
         normalizedRoot["rules"] = PolicyScriptRunner.EvaluateRules(
@@ -70,12 +89,12 @@ internal static class ToolAuthorizationYaml
         CancellationToken cancellationToken = default
     )
     {
-        var root = ParseRoot(bytes);
+        var root = ParseRoot(bytes, out var graph);
         if (!root.ContainsKey("script"))
         {
             if (root.ContainsKey("data"))
                 throw new InvalidDataException("Tool policy `data` requires `script`.");
-            return ToolAuthorizationPolicy.Normalize(root);
+            return ToolAuthorizationPolicy.Normalize(root, sourceRules: graph.Map?.GetValueOrDefault("rules")?.List);
         }
         var (script, data, normalizedRoot) = PrepareScriptRoot(root);
         normalizedRoot["rules"] = await PolicyScriptRunner
@@ -84,13 +103,13 @@ internal static class ToolAuthorizationYaml
         return ToolAuthorizationPolicy.Normalize(normalizedRoot, fromScript: true);
     }
 
-    private static JsonObject ParseRoot(byte[] bytes)
+    private static JsonObject ParseRoot(byte[] bytes, out PolicyYamlNode graph)
     {
         if (bytes.Length > ToolAuthorizationPolicy.MaxBytes)
             throw new InvalidDataException("Tool policy exceeds its byte limit.");
         try
         {
-            var graph = ToolAuthorizationYamlGraph.Parse(Encoding.UTF8.GetString(bytes));
+            graph = ToolAuthorizationYamlGraph.Parse(Encoding.UTF8.GetString(bytes));
             var dataNodes = 0;
             var root = Convert(
                 graph,
@@ -133,9 +152,13 @@ internal static class ToolAuthorizationYaml
         Shape shape,
         HashSet<PolicyYamlNode> active,
         ref int dataNodes,
-        int depth
+        int depth,
+        string path = "",
+        string? ruleId = null
     )
     {
+        if (shape == Shape.Rule)
+            ruleId = node.Map?.GetValueOrDefault("id")?.Scalar?.Value;
         if (!active.Add(node))
             throw new InvalidDataException("Cyclic tool policy YAML alias.");
         try
@@ -225,7 +248,7 @@ internal static class ToolAuthorizationYaml
                 };
                 var list = new JsonArray();
                 foreach (var item in sequence)
-                    list.Add(Convert(item, child, active, ref dataNodes, depth + 1));
+                    list.Add(Convert(item, child, active, ref dataNodes, depth + 1, $"{path}[{list.Count}]", ruleId));
                 return list;
             }
             if (
@@ -307,12 +330,21 @@ internal static class ToolAuthorizationYaml
                 Shape.Args => null,
                 _ => throw new InvalidDataException("Invalid policy mapping."),
             };
-            if (
-                keys.Length > (allowed?.Length ?? 64)
-                || allowed is not null
-                    && keys.Any(pair => !allowed.Contains(pair.Key, StringComparer.Ordinal))
-            )
-                throw new InvalidDataException("Unknown or oversized policy mapping.");
+            string Field(string name) => path.Length == 0 ? name : $"{path}.{name}";
+            if (allowed is not null)
+            {
+                foreach (var key in map.Keys)
+                    if (!allowed.Contains(key, StringComparer.Ordinal))
+                        throw Invalid(
+                            Field(key),
+                            node.KeyStarts![key],
+                            $"Unsupported policy field `{key}`. Allowed fields: {string.Join(", ", allowed)}.",
+                            ruleId,
+                            allowed
+                        );
+            }
+            else if (keys.Length > 64)
+                throw new InvalidDataException("Policy mapping exceeds 64 fields.");
             var result = new JsonObject();
             foreach (var pair in keys)
             {
@@ -369,12 +401,16 @@ internal static class ToolAuthorizationYaml
                     Shape.Session when pair.Key == "relation" => Shape.ScalarOrList,
                     _ => Shape.Scalar,
                 };
-                var value = Convert(pair.Value, child, active, ref dataNodes, depth + 1);
+                var value = Convert(pair.Value, child, active, ref dataNodes, depth + 1, Field(pair.Key), ruleId);
                 if (result.ContainsKey(pair.Key))
                     throw new InvalidDataException("Duplicate YAML policy key.");
                 result[pair.Key] = value;
             }
             return result;
+        }
+        catch (InvalidDataException error) when (path.Length > 0 && !error.Data.Contains(typeof(Problem)))
+        {
+            throw Invalid(path, node.Start, error.Message, ruleId);
         }
         finally
         {

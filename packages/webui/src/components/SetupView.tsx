@@ -391,7 +391,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   // A search result's setting: once its section shows it, scroll it into view and focus it.
   // Appearance waits for the settings it shows; Models leaves YAML for Overview when the file has
   // one, else gives up (a file it can't outline).
-  const [focusTarget, setFocusTarget] = useContext(ManagementFocus)
+  const [focus, setFocusTarget] = useContext(ManagementFocus)
+  const focusTarget = typeof focus === 'string' ? focus : null
   const focusSection = !focusTarget ? null : MODELS_FOCUS_TARGETS.has(focusTarget) ? 'models' : 'appearance'
   const focusSectionActive = focusSection === 'models' ? modelsActive : focusSection === 'appearance' && appearanceActive
   const modelsShown = !!status && (platform !== undefined || !!platformFailed)
@@ -1050,7 +1051,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       case 'authorization':
         return <section id="setup-panel-authorization" data-setup-section="authorization" className={fillClass}>
           <ManagementSectionActions>{refreshAction('authorization')}</ManagementSectionActions>
-          <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0} />
+          <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0}
+            nodeId={typeof focus === 'object' ? focus?.authorizationNode : undefined} />
         </section>
       case 'mcp':
         return <section id="setup-panel-mcp" data-setup-section="mcp" className={sectionClass}>

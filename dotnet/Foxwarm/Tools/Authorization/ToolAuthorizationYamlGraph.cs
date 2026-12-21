@@ -13,6 +13,8 @@ namespace Foxwarm.Tools;
 // parse position, including the source parser's partial-anchor and explicit-key precedence.
 internal sealed class PolicyYamlNode
 {
+    internal Mark Start;
+    internal Dictionary<string, Mark>? KeyStarts;
     internal YamlScalarNode? Scalar;
     internal Dictionary<string, PolicyYamlNode>? Map;
     internal List<PolicyYamlNode>? List;
@@ -66,13 +68,17 @@ internal static class ToolAuthorizationYamlGraph
                         throw new InvalidDataException("Invalid YAML merge source.");
                     foreach (var pair in ObjectEntries(source))
                         if (frame.Value.Map!.TryAdd(pair.Key, pair.Value))
+                        {
+                            frame.Value.KeyStarts![pair.Key] = source.KeyStarts?[pair.Key] ?? key.Start;
                             frame.Overridable.Add(pair.Key);
+                        }
                 }
                 return;
             }
             var name = Key(key);
             if (frame.Value.Map!.ContainsKey(name) && !frame.Overridable.Remove(name))
-                throw new InvalidDataException("Duplicate YAML policy key.");
+                throw ToolAuthorizationYaml.Invalid(name, key.Start, "Duplicate YAML policy key.");
+            frame.Value.KeyStarts![name] = key.Start;
             frame.Value.Map[name] = value;
         }
         while (parser.MoveNext())
@@ -86,6 +92,8 @@ internal static class ToolAuthorizationYamlGraph
                 case MappingStart map:
                     var mapping = new PolicyYamlNode
                     {
+                        Start = map.Start,
+                        KeyStarts = new(StringComparer.Ordinal),
                         Map = new(StringComparer.Ordinal),
                         Tag = map.Tag.IsEmpty ? "" : map.Tag.Value,
                     };
@@ -101,6 +109,7 @@ internal static class ToolAuthorizationYamlGraph
                 case SequenceStart sequence:
                     var array = new PolicyYamlNode
                     {
+                        Start = sequence.Start,
                         List = [],
                         Tag = sequence.Tag.IsEmpty ? "" : sequence.Tag.Value,
                     };
@@ -131,6 +140,7 @@ internal static class ToolAuthorizationYamlGraph
                 case Scalar scalar:
                     var item = new PolicyYamlNode
                     {
+                        Start = scalar.Start,
                         Scalar = new YamlScalarNode(scalar.Value)
                         {
                             Style = scalar.Style,

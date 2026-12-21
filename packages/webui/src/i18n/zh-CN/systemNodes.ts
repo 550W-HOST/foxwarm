@@ -7,6 +7,7 @@ const zh: Translation<typeof en> = {
   'systemNodes.connected': '已连接',
   'systemNodes.active': '（{count} 个正在运行）',
   'systemNodes.moreActions': '{node} 的更多操作',
+  'systemNodes.permissions': '权限…',
   'systemNodes.delete': '删除',
   'systemNodes.reconnect': '重新连接…',
   'systemNodes.type.app': 'Foxwarm Node 应用',

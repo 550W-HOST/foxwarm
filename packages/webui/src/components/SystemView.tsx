@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2 } from 'lucide-react'
-import { ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
+import { ManagementSectionActions, useManagementNavigator, type ManagementTarget } from '../management/ManagementRuntime'
 import type { ManagementSection, SystemSectionId } from '../management/sections'
 import type { Session } from './SessionListCore'
 import type { TokenUsage } from './TokenUsageDetails'
@@ -123,6 +123,7 @@ export default function SystemView({
   const nodeTargetsSettled = nodeDirectoryLoaded || !!nodeTargetsError
   const navigateRef = useRef(navigate); navigateRef.current = navigate
   const setSection = useCallback((next: ManagementSection) => navigateRef.current(next), [])
+  const openSection = useManagementNavigator(setSection)
   const agentsActive = targets.some(target => target.section === 'agents' && target.active)
   const [agentRegistry, setAgentRegistry] = useState<AgentRegistryEntry[]>([])
   // An Agent request applies once; a remount doesn't replay it.
@@ -678,7 +679,8 @@ export default function SystemView({
     ) : (
       <>
         {nodeTargetsError ? <ManagementSectionActions>{renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning')}</ManagementSectionActions> : null}
-        <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} onOpenConfig={() => setSection('config')} />
+        <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} onOpenConfig={() => setSection('config')}
+          onOpenPermissions={nodeId => openSection({ section: 'authorization', focus: { authorizationNode: nodeId } })} />
       </>
     )
   )

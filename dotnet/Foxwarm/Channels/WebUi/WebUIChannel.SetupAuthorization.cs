@@ -43,7 +43,8 @@ internal sealed partial class WebUIChannel
                         {
                             // The active file is unusable; authorization fails closed until it
                             // is replaced, and the editor shows why.
-                            result["error"] = error.Message;
+                            foreach (var (key, field) in PolicyErrorBody(error.Message, error))
+                                result[key] = field?.DeepClone();
                         }
                     return Results.Ok(result);
                 }
@@ -119,7 +120,7 @@ internal sealed partial class WebUIChannel
                     )
                 {
                     return Results.BadRequest(
-                        YamlSyntaxError.ErrorBody(
+                        PolicyErrorBody(
                             error is JsonException
                                 ? "Policy input must be JSON."
                                 : configuration.SafeAppError(error),
@@ -163,17 +164,33 @@ internal sealed partial class WebUIChannel
                     )
                 {
                     return Results.BadRequest(
-                        new JsonObject
-                        {
-                            ["error"] =
-                                error is JsonException
-                                    ? "Policy input must be JSON."
-                                    : configuration.SafeAppError(error),
-                        }
+                        PolicyErrorBody(
+                            error is JsonException
+                                ? "Policy input must be JSON."
+                                : configuration.SafeAppError(error),
+                            error
+                        )
                     );
                 }
             }
         );
+    }
+
+    private static JsonObject PolicyErrorBody(string message, Exception error)
+    {
+        var body = YamlSyntaxError.ErrorBody(message, error);
+        if (error.Data[typeof(ToolAuthorizationYaml.Problem)] is ToolAuthorizationYaml.Problem problem)
+        {
+            body["code"] = "POLICY_VALIDATION";
+            body["line"] = problem.Start.Line;
+            body["column"] = problem.Start.Column;
+            body["fieldPath"] = problem.Path;
+            if (problem.RuleId is { Length: > 0 })
+                body["ruleId"] = problem.RuleId;
+            if (problem.Allowed is { } allowed)
+                body["allowedFields"] = new JsonArray(allowed.Select(field => (JsonNode?)field).ToArray());
+        }
+        return body;
     }
 
     private static void AttachParsed(JsonObject target, ToolAuthorizationPolicy policy)
@@ -181,6 +198,8 @@ internal sealed partial class WebUIChannel
         target["scripted"] = policy.FromScript;
         target["defaultAction"] = policy.Value["defaultAction"]?.DeepClone() ?? "allow";
         target["expandedRules"] = policy.PreviewRules;
+        if (policy.SelfOnlyRules.Count > 0)
+            target["selfOnlyRules"] = new JsonArray(policy.SelfOnlyRules.Select(i => (JsonNode?)i).ToArray());
         if (policy.SkillRunGrants.Count > 0)
             target["skillRunGrants"] = new JsonArray(
                 policy.SkillRunGrants.Values.Select(grant => (JsonNode)grant.ToJson()).ToArray()

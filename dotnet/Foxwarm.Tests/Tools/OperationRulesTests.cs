@@ -107,7 +107,7 @@ public sealed partial class OperationRulesTests
                 ("- {op: [secret.use, env.read], action: deny}", "`secret.use` must be the only operation"),
                 ("- {op: node.lifecycle, with: {kind: x}, action: deny}", "has no `with.kind` attribute"),
                 ("- {op: \"task.*\", path: {within: /x}, action: deny}", "no operation of `task.*` declares every selector"),
-                ("- {op: node.select, tool: {source: builtin}, action: deny}", "Unknown or oversized policy mapping"),
+                ("- {op: node.select, tool: {source: builtin}, action: deny}", "Unsupported policy field `tool`"),
                 ("- {op: node.select, externalId: remote, action: ask}", "cannot select external callers"),
                 ("- {op: secret.use, externalId: remote, action: deny}", "Secrets selectors cannot select external callers"),
                 ("- {op: node.select, action: allow, approval: {timeoutSeconds: 60}}", "approval options require action ask"),
@@ -124,6 +124,61 @@ public sealed partial class OperationRulesTests
                 AgentRulePolicy.Parse(JsonNode.Parse("""[{"op":"node.select","tool":"node","action":"deny"}]"""))
             ).Message
         );
+    }
+
+    [Theory]
+    [InlineData("actoin: ask", "actoin", "action", 5)]
+    [InlineData("tool: {naem: exec}", "tool.naem", "source, server, name", 12)]
+    [InlineData("approval: {timeout: 30}", "approval.timeout", "timeoutSeconds, approvers", 16)]
+    public void Unknown_policy_field_reports_the_rule_path_allowed_keys_and_source_position(
+        string field, string path, string allowed, int column
+    )
+    {
+        var error = Assert.Throws<InvalidDataException>(() =>
+            Yaml($"rules:\n  - action: deny\n  - id: bad-rule\n    {field}\n")
+        );
+        Assert.Contains($"rules[1].{path}", error.Message);
+        Assert.Contains("bad-rule", error.Message);
+        Assert.Contains(allowed, error.Message);
+        Assert.Contains($"line 5, column {column}", error.Message);
+    }
+
+    [Fact]
+    public void Incorrect_policy_action_points_at_the_key_in_an_unnamed_rule()
+    {
+        var error = Assert.Throws<InvalidDataException>(() =>
+            Yaml("rules:\n  - op: env.exec\n    action: block\n")
+        );
+        Assert.Contains("rules[0].action", error.Message);
+        Assert.Contains("line 4, column 5", error.Message);
+    }
+
+    [Fact]
+    public void Only_wholly_self_scoped_builtin_restrictions_are_flagged_as_ineffective()
+    {
+        var policy = Yaml(
+            """
+            rules:
+            - {id: mixed, tool: {source: builtin, name: [wait, run_script]}, action: deny}
+            - {id: own, tool: {source: builtin, name: {oneOf: [wait, submit_compact_plan]}}, action: ask}
+            - {id: any-source, tool: wait, action: deny}
+            - {id: script, tool: {source: builtin, name: run_script}, action: deny}
+            - {id: other, tool: {source: [builtin, mcp], name: wait}, action: ask}
+            """
+        );
+        Assert.Equal([1], policy.SelfOnlyRules);
+        Assert.Contains(policy.Warnings, warning => warning.Contains("`own`"));
+        Assert.DoesNotContain(policy.Warnings, warning => warning.Contains("`script`"));
+    }
+
+    [Fact]
+    public void Policy_diagnostics_follow_merged_keys()
+    {
+        var error = Assert.Throws<InvalidDataException>(() => Yaml(
+            "rules:\n  - action: ask\n    args: &args {mode: safe}\n  - tool: {<<: *args}\n    action: deny\n"
+        ));
+        Assert.Contains("rules[1].tool.mode", error.Message);
+        Assert.Contains("line 4, column 18", error.Message);
     }
 
     [Fact]

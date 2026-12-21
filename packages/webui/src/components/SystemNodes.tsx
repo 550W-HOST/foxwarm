@@ -3,7 +3,7 @@
 // still name but the directory no longer lists fold into one collapsed row at the bottom, paged when
 // expanded; one that is still an Agent's start Node stays in the table, marked.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, EthernetPort, MoreHorizontal, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, EthernetPort, MoreHorizontal, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import { ManagementSectionActions } from '../management/sectionActions'
 import type { Session } from './SessionListCore'
@@ -33,10 +33,11 @@ const NO_PREVIEWS: NodePreviewSupport = { enabled: false, master: false }
 /** Code and Terminal on a Node row, opened like the Sidebar's Nodes menu does. */
 export type SystemNodeLaunch = NodeLaunchHandlers & { current: NodeLaunchContext }
 
-export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loaded = true, directoryLoaded = loaded, error, sessions, sessionCounts, startNodes = NO_START_NODES, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending, onOpenConfig }: {
+export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loaded = true, directoryLoaded = loaded, error, sessions, sessionCounts, startNodes = NO_START_NODES, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending, onOpenConfig, onOpenPermissions }: {
   nodes: WebUiNodeTarget[]
   /** Opens Management › Config file from New nodes' address notice. */
   onOpenConfig?: () => void
+  onOpenPermissions?: (nodeId: string) => void
   previewSupport?: NodePreviewSupport
   /** The first directory load has completed or failed; until then a Node it doesn't list is loading. */
   loaded?: boolean
@@ -121,19 +122,21 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   const launchActions = (node: WebUiNodeTarget) => launch ? <NodeLaunchActions node={node} path={nodeLaunchDefaultPath(node.id, launch.current)} onOpenCode={launch.onOpenCode} onOpenTerminal={launch.onOpenTerminal} /> : null
   const actions = (node: WebUiNodeTarget) => {
     const ports = canPreviewNode(node, previewSupport)
-    if (!ports && !node.credentialManaged) return null
+    const hasMenu = node.credentialManaged || (onOpenPermissions && !node.unavailable && !node.pending)
+    if (!ports && !hasMenu) return null
     return <div className="flex items-center justify-end gap-0.5">
       {ports ? <button type="button" aria-label={t('previews.portsOn', { node: node.displayName })} title={t('previews.ports')} data-node-ports-open={node.id}
         onClick={() => setPortsNode(node)}
         className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><EthernetPort className="h-4 w-4" /></button> : null}
-      {node.credentialManaged ? <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
+      {hasMenu ? <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} title={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
         onClick={event => setMenu({ node, trigger: event.currentTarget })}
-        className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><MoreHorizontal className="h-4 w-4" /></button> : null}
+        className="fw-button fw-button-ghost fw-button-icon fw-button-compact"><MoreHorizontal className="h-4 w-4" /></button> : null}
     </div>
   }
   const menuEntries: ContextMenuEntry[] = menu ? [
+    ...(onOpenPermissions ? [{ key: 'permissions', label: t('systemNodes.permissions'), icon: <ShieldCheck size={16} />, onSelect: () => onOpenPermissions(menu.node.id) }] : []),
     ...(canReconnectNode(menu.node) ? [{ key: 'reconnect', label: t('systemNodes.reconnect'), icon: <RefreshCw size={16} />, onSelect: () => setReconnecting(menu.node) }] : []),
-    { key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setDeleting(menu.node) },
+    ...(menu.node.credentialManaged ? [{ key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setDeleting(menu.node) }] : []),
   ] : []
   const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (

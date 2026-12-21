@@ -66,6 +66,7 @@ try {
   assert.equal(await exists(policyPath), false)
 
   page = await fixture.openApp()
+  await page.setViewport({ width: 1440, height: 900 })
   await page.evaluate(() => { location.hash = 'setup' })
   await chooseManagementSection(page, 'authorization')
   const editor = '[aria-label="Tool authorization YAML editor"] [role="textbox"]'
@@ -83,6 +84,51 @@ try {
   }
   const feedback = async role => until(async () => page.$eval('[data-save-feedback="authorization"]', (node, expected) => node.getAttribute('role') === expected && node.textContent?.trim(), role).catch(() => null), 'authorization feedback ' + role, 10000)
   const clickSave = () => page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save policy')?.click())
+
+  // The displayed starter has no effect until uncommented. Probe the actual editor text against
+  // Main, first with the example Node, then with master selected from its row menu.
+  const readEditor = () => page.$$eval('[aria-label="Tool authorization YAML editor"] .cm-line', lines => lines.map(line => line.textContent).join('\n').replaceAll('\u00a0', ' '))
+  const starter = await readEditor()
+  const original = await fixture.api('POST', '/api/setup/authorization/preview', { yaml: starter })
+  assert.deepEqual(original.body.expandedRules, [])
+  const explain = async (key, text) => {
+    await writeFile(join(own, 'starter.yaml'), text.replace(/^#(?!#)/gm, ''))
+    const probes = [
+      ['read', { filePath: 'starter.yaml' }], ['exec', { command: 'pwd' }],
+      ['write', { filePath: 'protected/file', content: 'text' }], ['write', { filePath: 'other', content: 'text' }],
+    ].map(([name, args]) => ({ sessionId: session, toolId: 'node:master/' + name, args }))
+    const results = await run(session, key, [functionCall(key, 'explain_tool_authorization', { policyFilePath: 'starter.yaml', probes, compact: true })])
+    const result = results[key]
+    assert.ok(result?.probes, JSON.stringify(result))
+    return result.probes.map(row => row.decision)
+  }
+  assert.deepEqual(await explain('starter', starter), ['allow', 'ask', 'ask', 'allow'])
+  const permissions = async () => {
+    await chooseManagementSection(page, 'nodes')
+    await page.waitForSelector('[data-node-menu="master"]')
+    await page.click('[data-node-menu="master"]')
+    assert.equal(await page.$('[data-context-menu-key="delete"]'), null)
+    await page.click('[data-context-menu-key="permissions"]')
+    await page.waitForSelector(editor, { visible: true })
+  }
+  await permissions()
+  await until(async () => (await readEditor()).includes('exact: "master"'), 'preselected Node')
+  assert.deepEqual(await explain('read-only', await readEditor()), ['allow', 'deny', 'deny', 'deny'])
+  assert.equal(await exists(policyPath), false)
+
+  // Opening permissions again preserves the draft. Saving it names the offending field and
+  // places the cursor on that line, even when the value starts on the next line.
+  const typo = 'version: 1\nrules:\n  - id: bad-rule\n    tool:\n      naem:\n        exec\n    action: ask\n'
+  await replaceEditorText(typo)
+  await permissions()
+  assert.equal((await readEditor()).trim(), typo.trim())
+  await clickSave()
+  const problem = await feedback('alert')
+  assert.match(problem, /bad-rule/)
+  assert.match(problem, /rules\[0\]\.tool\.naem/)
+  assert.match(problem, /source, server, name/)
+  await page.waitForFunction(() => document.querySelector('[aria-label="Tool authorization YAML editor"] .cm-activeLine')?.textContent.trim() === 'naem:')
+  assert.equal(await exists(policyPath), false)
 
   // An invalid candidate is refused with the parser's error; the policy stays absent.
   await replaceEditorText('version: 1\nrules:\n  - tool: exec\n    action: block\n')
@@ -152,6 +198,17 @@ try {
   assert.equal(repaired.status, 200, JSON.stringify(repaired))
   assert.equal(repaired.body.target, 'tool-rules')
   assert.equal(await readFile(policyPath, 'utf8'), 'version: 1\n')
+
+  // A fully self-scoped builtin gets a preview badge. A file-backed script can still be denied.
+  await page.click('[data-setup-refresh]')
+  await page.waitForSelector('[data-authorization-invalid]', { hidden: true })
+  await replaceEditorText('version: 1\nrules:\n  - {id: own, tool: {source: builtin, name: wait}, action: deny}\n  - {id: script, tool: {source: builtin, name: run_script}, action: deny}\n')
+  await clickSave()
+  assert.match(await feedback('status'), /`wait`/)
+  await page.click('[data-authorization-expanded-preview] button')
+  await page.waitForSelector('[data-rule-id="own"]')
+  assert.match(await page.$eval('[data-rule-id="own"]', row => row.innerText), /No effect/)
+  assert.doesNotMatch(await page.$eval('[data-rule-id="script"]', row => row.innerText), /No effect/)
 
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ result: 'ok', absent: true, scopedDenied: true, invalidUnchanged: true, nextCallObeysSave: true, staleRefused: true, reloaded: true, invalidActiveReported: true }))

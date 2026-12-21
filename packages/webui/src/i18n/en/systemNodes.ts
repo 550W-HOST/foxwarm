@@ -6,6 +6,7 @@ export default {
   'systemNodes.connected': 'Connected',
   'systemNodes.active': '({count} active)',
   'systemNodes.moreActions': 'More actions for {node}',
+  'systemNodes.permissions': 'Permissions…',
   'systemNodes.delete': 'Delete',
   'systemNodes.reconnect': 'Reconnect…',
   'systemNodes.type.app': 'Foxwarm Node app',
