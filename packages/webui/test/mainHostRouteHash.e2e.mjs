@@ -41,3 +41,42 @@ test('a reload keeps the address on the focused Chat when the terminal panel is 
     await fixture.cleanup()
   }
 })
+
+test('a reload before the terminal first connects keeps the address on the focused Chat', async () => {
+  const fixture = await createHostFixture('route-hash-slow')
+  try {
+    await writeFile(fixture.modelPath, MODELS)
+    await fixture.start()
+    assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'route-slow' })).status, 200)
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1280, height: 900 })
+    // Terminal creation stays pending until released: the tab is saved before it has a terminal.
+    let hold = true
+    const held = []
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (hold && request.method() === 'POST' && /\/api\/terminals(\?|$)/.test(request.url())) held.push(request)
+      else request.continue()
+    })
+    await page.evaluate(sessionId => window.foxwarmTest.switchToSession(sessionId), 'route-slow')
+    await page.waitForFunction(selector => document.querySelector(selector)?.checkVisibility(), {}, SUBTITLE('route-slow'))
+    await page.click('[data-workbench-status-bar] [data-status-terminal-panel]')
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('terminal'))
+    await page.click(SUBTITLE('route-slow'))
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#tab/chat:route-slow')
+    await sleep(500)
+    assert(held.length > 0, 'terminal creation is pending')
+    hold = false
+    await page.reload()
+    await page.waitForFunction(selector => document.querySelector(selector)?.checkVisibility(), {}, SUBTITLE('route-slow'))
+    // The restored tab now connects; that doesn't move the address.
+    await page.waitForFunction(() => /"terminalId":"/.test(localStorage.getItem('foxwarm_workbench_state_v4') || ''), { timeout: 15_000 })
+    await sleep(1000)
+    assert.equal(decodeURIComponent(await page.evaluate(() => location.hash)), '#tab/chat:route-slow')
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})

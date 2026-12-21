@@ -133,6 +133,7 @@ WebUI identity image rendering uses the same deployment-relative API helper but 
 - Only `[letters digits _ - . / \ @ + :]` qualify, so whitespace, globs, braces, quotes and URLs don't.
 - A path needs a directory separator, except a known source file name followed by a line (`cart.js:18`), so `console.log`, `README.md` and `example.com:443` stay code.
 - Without a line, the last segment needs a file extension, so routes (`/api/timers`), MIME types and branch names stay code.
+- A first segment that reads as a host name keeps the span code (`docker.io/library/redis:7`, `ghcr.io/acme/api:1`, `example.com/app.js`).
 
 The renderer's `codespan` hook asks the same file-link renderer as Markdown links, so only resolved spans become `a.foxwarm-code-link`; the link keeps its code box and takes the link color and dotted underline. Tests: `statusTimelineFixes.test.mjs` (recognition and rendering) and `mainHostStatusTimeline.e2e.mjs` (a real reply, the menu and the viewer at the line).
 

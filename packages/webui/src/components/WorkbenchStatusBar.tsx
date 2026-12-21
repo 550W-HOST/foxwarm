@@ -47,13 +47,15 @@ function validCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-/** Delay before a read prompted by Session activity, so a burst of busy/idle changes reads once. */
-const TASK_ACTIVITY_REFRESH_MS = 1_000
+/** A read prompted by Session activity waits this long, so a burst of changes reads once... */
+const TASK_ACTIVITY_DELAY_MS = 1_000
+/** ...and such reads are at least this far apart, however often activity changes. */
+const TASK_ACTIVITY_INTERVAL_MS = 5_000
 
 /**
  * The status bar and Management use the same counts and refresh cadence. Tasks have no realtime
- * events, so a change of `activityKey` (the loaded Sessions that are busy) reads them again soon:
- * Task work and Task notifications start or end some Session's turn.
+ * events, so a change of `activityKey` (which loaded Sessions are busy or have queued input) reads
+ * them again: Task work ends turns, and a Task notification starts a turn or queues for a busy one.
  */
 export function useTaskCounts(enabled: boolean, activityKey?: string) {
   const [tasks, setTasks] = useState<TaskCounts | null>(null)
@@ -101,12 +103,20 @@ export function useTaskCounts(enabled: boolean, activityKey?: string) {
     }
   }, [enabled])
   const lastActivityKey = useRef(activityKey)
+  const activityRead = useRef<{ timer: number | null; at: number }>({ timer: null, at: 0 })
   useEffect(() => {
     if (activityKey === lastActivityKey.current) return
     lastActivityKey.current = activityKey
-    const timer = window.setTimeout(() => refreshRef.current?.(), TASK_ACTIVITY_REFRESH_MS)
-    return () => window.clearTimeout(timer)
+    const read = activityRead.current
+    // One pending read covers every change until it runs; later changes never postpone it.
+    if (read.timer !== null) return
+    read.timer = window.setTimeout(() => {
+      read.timer = null
+      read.at = Date.now()
+      refreshRef.current?.()
+    }, Math.max(TASK_ACTIVITY_DELAY_MS, read.at + TASK_ACTIVITY_INTERVAL_MS - Date.now()))
   }, [activityKey])
+  useEffect(() => () => { if (activityRead.current.timer !== null) window.clearTimeout(activityRead.current.timer) }, [])
 
   return tasks
 }

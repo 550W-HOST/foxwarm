@@ -36,7 +36,10 @@ function mockProvider() {
       if (latest.includes('Check the nightly build')) return complete(final('The nightly build passed.'))
       if (latest.includes('WP:link')) return complete(outputs.has('link-read') ? final('The total is summed at `src/cart.js:3` and returned on line 4; `console.log` is never called.') : [functionCall('link-read', 'read', { filePath: 'src/cart.js' })])
       if (latest.includes('WP:task')) return complete(outputs.has('task-create') ? final('Task created.') : [functionCall('task-create', 'task', { action: 'create', title: 'Write the release notes' })])
-      if (latest.includes('WP:timer')) return complete(outputs.has('timer-create') ? final('Timer set.') : [functionCall('timer-create', 'create_timer', { at: new Date(Date.now() + 4000).toISOString(), message: 'Check the nightly build' })])
+      // Set a timer, then wait for it without replying: the timer starts the replying turn.
+      if (latest.includes('WP:timer')) return complete(outputs.has('timer-wait') ? [] : outputs.has('timer-create') ? [functionCall('timer-wait', 'wait', { waitForInput: true })] : [functionCall('timer-create', 'create_timer', { at: new Date(Date.now() + 4000).toISOString(), message: 'Check the nightly build' })])
+      // A turn that stays busy while a Task notification arrives.
+      if (latest.includes('WP:hold')) { await sleep(7000); return complete(final('Held.')) }
       if (latest.includes('WP:batch')) return complete(outputs.has('batch-1') ? final('The first command printed one; the second was rejected.') : [
         functionCall('batch-1', 'exec', { summary: 'Print one', command: 'echo one' }),
         functionCall('batch-2', 'exec', { summary: 'Print two', command: 'echo two' }),
@@ -108,10 +111,18 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     await send('WP:task Track the release notes.')
     await said('Task created.')
     await page.waitForFunction(() => document.querySelector('[data-status-task-counts]')?.textContent === '0 active · 1 open', { timeout: 8000 })
+    // A Task assigned with a notification while the Session is busy shows before its turn ends.
+    await send('WP:hold Keep working.')
+    await page.waitForFunction(() => document.querySelector('[data-status-running]')?.textContent === 'Running1')
+    await sleep(1500)
+    const assigned = await fixture.api('POST', '/api/tasks', { title: 'Review the changelog', ownerSessionId: SESSION, notifySession: true })
+    assert.equal(assigned.status, 201, JSON.stringify(assigned.body))
+    await page.waitForFunction(() => document.querySelector('[data-status-task-counts]')?.textContent === '1 active · 1 open', { timeout: 6000 })
+    assert.equal((await history()).some(row => row.parts?.some(part => part.text === 'Held.')), false, 'counted before the turn ended')
+    await said('Held.')
 
     // A timer-started turn: its timer line leads the reply and opens the Activity.
     await send('WP:timer Remind me to check the nightly build.')
-    await said('Timer set.')
     await said('The nightly build passed.')
     const timer = `${CHAT} [data-activity-timer]`
     await page.waitForSelector(timer)

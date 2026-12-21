@@ -46,15 +46,8 @@ export function activityNodeSwitch(messages: readonly Message[]): string | null 
   return to && to !== from ? to : null
 }
 
-/**
- * The message of the timer that started an Activity: its first record is a timer delivery
- * (`<foxwarm-message type="timer">`). Null otherwise, and for a timer without a message, so a
- * timer arriving later in the Activity doesn't claim to have started it.
- */
-export function activityTimerTrigger(messages: readonly Message[]): string | null {
-  const first = messages[0]
-  if (first?.role !== 'user') return null
-  for (const part of first.parts) {
+const timerDeliveryText = (message: Message): string | null => {
+  for (const part of message.parts) {
     const text = part.system ?? part.text
     if (typeof text !== 'string') continue
     const tag = parseFoxwarmMetadataLine(text)
@@ -63,6 +56,42 @@ export function activityTimerTrigger(messages: readonly Message[]): string | nul
     return body || null
   }
   return null
+}
+
+// A call after whose batch the turn ends: `wait`, or a turn action that ends or waits.
+const endsTurn = (call: FunctionCall): boolean => {
+  if (call.name === 'wait') return true
+  const action = argsObject(call.args)?.currentSessionTurnAction
+  return action === 'end_turn' || action === 'wait'
+}
+
+/**
+ * The message of the timer that started the Activity's last turn, or null. A turn starts with the
+ * Activity's first record when that is input, or with the first input after a batch that ended the
+ * turn (`wait`, or an ending turn action); input arriving while a turn runs joins that turn and
+ * starts nothing. So a reply after `create_timer`, `wait` and the timer firing shows the timer, and
+ * a timer that arrives during a tool call doesn't. A timer without a message is null.
+ */
+export function activityTimerTrigger(messages: readonly Message[]): string | null {
+  let starter: string | null = null
+  let open = false
+  const ending = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'user') {
+      if (!open) starter = timerDeliveryText(message)
+      open = true
+    } else if (message.role === 'model') {
+      if (!open) starter = null
+      open = true
+      for (const part of message.parts) if (part.functionCall && endsTurn(part.functionCall)) ending.add(part.functionCall.id || part.functionCall.name)
+    } else {
+      for (const part of message.parts) {
+        const response = part.functionResponse
+        if (response && (ending.has(response.tool_use_id || '') || ending.has(response.name))) open = false
+      }
+    }
+  }
+  return starter
 }
 
 /** Decided tool approvals among an Activity's own calls, for its summary line. */
