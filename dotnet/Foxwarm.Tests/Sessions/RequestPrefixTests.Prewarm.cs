@@ -165,12 +165,135 @@ public sealed partial class RequestPrefixTests
         LoopbackResponsesServer.WriteResponseAsync(stream, status, "text/event-stream", Encoding.UTF8.GetBytes(body));
 
     [Theory]
+    [InlineData("busy", 180000)]
+    [InlineData("busy", 1000)]
+    [InlineData("always", 180000)]
+    [InlineData("always", 1000)]
+    [InlineData("always", 200001)]
+    public async Task Threshold_continuations_preserve_busy_and_idle_prewarm(string mode, int tokens)
+    {
+        using var temp = new TempDirectory();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var planning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePlan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var warming = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseWarm = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var normal = 0;
+        var attempts = 0;
+        JsonObject? next = null;
+        await using var peer = new ConcurrentResponsesServer(async (request, stream) =>
+        {
+            if (await AutomaticTitleRequests.AnswerAsync(stream, request))
+                return;
+            var body = JsonNode.Parse(request.Body)!.AsObject();
+            if (body["input"]!.AsArray()[^1]!.ToJsonString().Contains("sourceStart"))
+            {
+                planning.TrySetResult();
+                await releasePlan.Task;
+                await Send(stream, Reply(SummarizeCandidates(request.Body)));
+                return;
+            }
+            if ((int?)body["max_output_tokens"] == 16)
+            {
+                Interlocked.Increment(ref attempts);
+                warming.TrySetResult(body);
+                await releaseWarm.Task;
+                await Send(stream, Reply(null));
+                return;
+            }
+            var index = Interlocked.Increment(ref normal);
+            if (index <= 2)
+            {
+                // First exchange starts automatic planning. The second is committed on
+                // the old history and reaches another safe point before planning finishes.
+                if (index == 2)
+                    await planning.Task.WaitAsync(timeout.Token);
+                var reply = ResponseBody(null);
+                reply["output"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "function_call", ["call_id"] = $"call-{index}", ["name"] = "read",
+                    ["arguments"] = """{"filePath":"memory/prefix.md"}""",
+                });
+                reply["usage"] = new JsonObject { ["input_tokens"] = index == 1 ? 180000 : Math.Min(180000, tokens) };
+                await Send(stream, Event(reply));
+                return;
+            }
+            if (index == 3)
+            {
+                continued.TrySetResult();
+                await finishTurn.Task;
+            }
+            else
+                next = body;
+            await Send(stream, Reply(null));
+        });
+        await using var manager = await CreateManager(temp.Path, peer.BaseUri, background: true, prewarm: mode);
+        var owner = await PrewarmSession(manager);
+        var turn = Turn(owner);
+        try
+        {
+            await continued.Task.WaitAsync(timeout.Token);
+            if (tokens > 200000)
+            {
+                // Stop waiting for a mandatory plan without stopping the planner. The
+                // eventual idle commit must still be able to warm in always mode.
+                using var wait = new CancellationTokenSource();
+                var pending = owner.Compactor.BeforeContinuationAsync(
+                    new ChatResult(null, new JsonObject { ["contextTokens"] = (double)tokens }),
+                    consume => consume(), wait.Token);
+                Assert.False(pending.IsCompleted);
+                wait.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+            }
+            if (mode == "always")
+            {
+                finishTurn.TrySetResult();
+                await turn.WaitAsync(timeout.Token);
+            }
+            releasePlan.TrySetResult();
+            var warm = await warming.Task.WaitAsync(timeout.Token);
+            Assert.Contains("call-2", warm["input"]!.ToJsonString());
+            Assert.Contains("function_call_output", warm["input"]!.ToJsonString());
+            if (mode == "busy")
+            {
+                await owner.Compactor.BeforeContinuationAsync(
+                    new ChatResult(null, new JsonObject { ["contextTokens"] = (double)tokens }),
+                    consume => consume(), timeout.Token);
+                Assert.True(owner.Compactor.Prewarming);
+                Assert.False(owner.Compactor.HasCompletedJob);
+                releaseWarm.TrySetResult();
+                while (!owner.Compactor.HasCompletedJob)
+                    await Task.Delay(10, timeout.Token);
+                finishTurn.TrySetResult();
+                await turn.WaitAsync(timeout.Token);
+            }
+            else
+            {
+                Assert.Contains("compact-completed", warm["input"]!.ToJsonString());
+                releaseWarm.TrySetResult();
+            }
+            await owner.Compactor.DrainAsync().WaitAsync(timeout.Token);
+            await Turn(owner);
+            AssertWarmPrefix(warm, next!);
+            Assert.Equal(1, attempts);
+        }
+        finally
+        {
+            releasePlan.TrySetResult();
+            finishTurn.TrySetResult();
+            releaseWarm.TrySetResult();
+        }
+    }
+
+    [Theory]
     [InlineData("off", "skip")]
     [InlineData("busy", "limit")]
     [InlineData("always", "failure")]
     [InlineData("busy", "timeout")]
     [InlineData("busy", "stop")]
-    [InlineData("busy", "threshold")]
+    [InlineData("busy", "hard-limit")]
     public async Task Background_switch_waits_for_prewarm_but_never_depends_on_success(string mode, string outcome)
     {
         using var temp = new TempDirectory();
@@ -225,14 +348,14 @@ public sealed partial class RequestPrefixTests
                     clock.Advance(TimeSpan.FromSeconds(31));
                 else if (outcome == "stop")
                     await owner.Registry.Control.StopAsync(owner.Id);
-                else if (outcome == "threshold")
+                else if (outcome == "hard-limit")
                     await owner.Compactor.BeforeContinuationAsync(
                         new ChatResult(null, new JsonObject { ["contextTokens"] = 200001d }),
                         consume => consume(), timeout.Token);
                 else
                     release.TrySetResult();
             }
-            if (outcome is not ("stop" or "threshold"))
+            if (outcome is not ("stop" or "hard-limit"))
                 while (!owner.Compactor.HasCompletedJob)
                     await Task.Delay(10, timeout.Token);
             finish.TrySetResult();

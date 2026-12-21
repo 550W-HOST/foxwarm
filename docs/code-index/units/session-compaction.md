@@ -27,7 +27,7 @@ Callers: `SessionOwner`/turn safe points, model prompt construction, `/compact` 
 
 ## Prefix prewarm
 
-`SessionCompactor.Prewarm` owns [prewarm timing and cancellation](../threads/compaction-lifecycle.md#d-context-compact-prewarm). `ReplaceSnapshot` is the shared, side-effect-free part of preparation. The producer supplies the frozen original tail; the commit supplies the compatible live tail and separately allocates the completion row. Neither prediction nor prefill reserves IDs or publishes memory. `SessionForeground.Running` ends at seal, before the processor's post-turn maintenance and busy release. `RequestPrefixTests.Prewarm`, `CompactManualPruningTests` and `CompactPrewarmWireTests` cover request identity, gating, cancellation, usage and adapter output limits.
+`SessionCompactor.Prewarm` owns [prewarm timing and cancellation](../threads/compaction-lifecycle.md#d-context-compact-prewarm). `ReplaceSnapshot` is the shared, side-effect-free part of preparation. The producer captures the committed tail when the plan finishes; commit uses the compatible live tail and separately allocates the completion row. Neither prediction nor prefill reserves IDs or publishes memory. `SessionForeground.Running` ends at seal, before the processor's post-turn maintenance and busy release. `RequestPrefixTests.Prewarm`, `CompactManualPruningTests` and `CompactPrewarmWireTests` cover request identity, gating, cancellation, usage and adapter output limits.
 
 ## Safe-point and phase contract
 

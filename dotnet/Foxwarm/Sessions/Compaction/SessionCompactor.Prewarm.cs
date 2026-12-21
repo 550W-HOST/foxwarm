@@ -34,20 +34,6 @@ internal sealed partial class SessionCompactor
 
     internal Task DrainPrewarmAsync() => Task.WhenAll(prewarms.Values);
 
-    private Task BypassPrewarmAsync(CancellationToken token)
-    {
-        lock (gate)
-        {
-            if (active is not { Ready: false, Background: true } run)
-                return Task.CompletedTask;
-            run.SkipPrewarm = true;
-            if (run.Warming is null)
-                return Task.CompletedTask;
-            run.Warming.Cancel();
-            return run.PlanningSettled.Task.WaitAsync(token);
-        }
-    }
-
     // Before commit, only the background producer waits for prefill. After commit, an idle
     // prewarm is detached, including when the rewrite was response-only pruning.
     private async Task PrewarmAsync(CompactRun? pending = null)
@@ -65,7 +51,7 @@ internal sealed partial class SessionCompactor
             Prewarm? warm;
             lock (gate)
             {
-                if (pending is { SkipPrewarm: true } || pending?.Cancellation.IsCancellationRequested == true)
+                if (pending is { BypassBusyPrewarm: true } || pending?.Cancellation.IsCancellationRequested == true)
                     return;
                 warm = entry.WithState(state =>
                 {
@@ -117,8 +103,6 @@ internal sealed partial class SessionCompactor
             var effortHistory = prefix;
             if (MessageEffort.Records(leaf))
             {
-                if (pending is not null)
-                    effortHistory = prefix.Append(snapshot.History.Skip(pending.Snapshot.History.Count));
                 var next = new EffectiveRequestSelection(
                     leaf.Key, hosted.ExecutionNode(snapshot.AuthorityEnvelope),
                     catalog.EffectiveEffort(leaf, selected.RequestedEffort)!
@@ -173,7 +157,7 @@ internal sealed partial class SessionCompactor
         if (live.Id != run.Snapshot.Id || live.HistoryVersion != run.Snapshot.HistoryVersion)
             throw new CompactionSnapshotIncompatibleException("Compaction prefix changed before prewarm.");
         var (history, _) = ReplaceSnapshot(
-            run.Snapshot, run.Snapshot.History, run.Candidates!, run.Plan!,
+            run.Snapshot, live.History, run.Candidates!, run.Plan!,
             SessionBlockCounter.Resolve(live, store.Archive.EffectiveBlockHighWater()),
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), hosted.Entry.State.Clock.Zone
         );

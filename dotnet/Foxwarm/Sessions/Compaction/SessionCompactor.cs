@@ -59,7 +59,7 @@ internal sealed partial class SessionCompactor
         internal int? Round;
         internal JsonObject? Retry;
         internal bool PruneTools;
-        internal bool SkipPrewarm;
+        internal bool BypassBusyPrewarm;
         internal Prewarm? Warming;
         internal bool Committed,
             Applying,
@@ -471,7 +471,7 @@ internal sealed partial class SessionCompactor
         var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
         if (run is null)
             return false;
-        run.SkipPrewarm = required;
+        run.BypassBusyPrewarm = required;
         var handedOff = false;
         try
         {
@@ -540,8 +540,6 @@ internal sealed partial class SessionCompactor
             catalog.Resolve(SessionWait.Text(state.AuthorityEnvelope["model"])).ContextLimit
         );
         var overLimit = UsageTotal(result) > limit;
-        if (NeedsThresholdMaintenance(result))
-            await BypassPrewarmAsync(token);
         try
         {
             var committed = false;
@@ -569,7 +567,16 @@ internal sealed partial class SessionCompactor
                 return;
             CompactRun? pending;
             lock (gate)
+            {
                 pending = active;
+                // Only the hard-limit waiter needs the plan immediately. A normal
+                // threshold crossing can continue against the old history during prefill.
+                if (pending is { Background: true, Ready: false })
+                {
+                    pending.BypassBusyPrewarm = true;
+                    pending.Warming?.Cancel();
+                }
+            }
             if (pending is not null)
             {
                 // Readiness/completion releases the wait; the exact owner applies it below.
@@ -578,7 +585,6 @@ internal sealed partial class SessionCompactor
                 var phaseLease = hosted.BeginCompactPhase();
                 try
                 {
-                    await BypassPrewarmAsync(token);
                     await pending.PlanningSettled.Task.WaitAsync(token);
                     AssertCanContinue();
                     if (await SafePointAsync(propagateFailure: true) == true)
@@ -936,7 +942,7 @@ internal sealed partial class SessionCompactor
             );
             run.Committed = true;
             IdleCompactionCommitted();
-            if (run.Submission is null && run.Warming is null && !run.SkipPrewarm)
+            if (run.Submission is null && run.Warming is null)
                 _ = PrewarmAsync();
             hosted.PublishStateChanged();
         }

@@ -8,8 +8,8 @@ internal sealed class CompactionSnapshotIncompatibleException(string message)
 
 internal sealed partial class SessionCompactor
 {
-    // The planner's immutable snapshot ends before any concurrent append. Both the speculative
-    // request and the authority commit render these rows with the same block IDs and text.
+    // Replace the planned range, then carry forward the source's committed tail. Prewarm
+    // and commit each take their own snapshot, so commit can include later appends.
     private (
         List<HistoryMessage> History,
         List<ArchiveBlockRecord> Blocks
