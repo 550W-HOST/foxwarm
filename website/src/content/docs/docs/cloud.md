@@ -15,27 +15,27 @@ A space is your own place on Foxwarm Cloud. It holds your assistant, all of your
 2. Choose a name for your space and apply. During the Beta, every application is reviewed by hand.
 3. Once approved, sign in again with the same account to open your space. You can close the page while you wait.
 
-**Topics:** Give each thing you're working on its own topic. The pen button at the top right starts a new topic, and the menu takes you back to earlier ones. Preferences you have told it carry across topics.
+**Topics:** Give each thing you're working on its own topic. "New topic" at the top of the sidebar starts a new one, and the sidebar lists your earlier topics. On a phone, the pen button at the top right starts a new topic and ☰ at the top left opens the sidebar. Preferences you have told it carry across topics.
 
-**Simple and full mode:** Simple mode shows just the conversation and suits most people. Full mode is a workbench for people who know Foxwarm well, with all background work and settings in view. You can switch at any time from the menu; your conversations stay the same.
+**Simple and full mode:** Simple mode shows just the conversation and suits most people. Full mode is a workbench for people who know Foxwarm well, with all background work and settings in view. You can switch at any time from the menu under your name at the bottom left of the sidebar; your conversations stay the same.
 
 ## The free weekly allowance
 
 During the Beta, each space has a free weekly allowance that pays for the AI models behind the assistant. Every conversation uses a little of it; longer work, such as research or making files, uses more.
 
-**Where to see it:** Open the menu. "This week's free allowance" shows how much of it you have used this week, as a percentage, and when it renews. Model settings has the detailed figures.
+**Where to see it:** Under your name at the bottom left of the sidebar, "This week's allowance" shows how much of it you have used, as a percentage. Select your name to open the menu: "This week's free allowance" there also shows when it renews, and "Model" in the same menu has the detailed figures.
 
 **When it runs out:** Until it renews, the assistant can't reply, and work running in the background stops too. Where the reply would be, you'll see when your allowance renews. Your conversations, memory and files are all kept; nothing is lost.
 
-**When it renews:** Automatically, at the same time every week. The time is shown in the menu and in Model settings. After that, send a message, or press Retry on the failure notice, to pick up where you left off.
+**When it renews:** Automatically, at the same time every week. The time is shown in the menu and under "Model". After that, send a message, or press Retry on the failure notice, to pick up where you left off.
 
-**If you don't want to wait:** If you have your own account with an AI model service (for example OpenAI), you can add it under Model settings › Your own models. Your own service doesn't count toward the free allowance; that service bills you for it.
+**If you don't want to wait:** If you have your own account with an AI model service (for example OpenAI), you can add it under "Model" › "Your own models". Your own service doesn't count toward the free allowance; that service bills you for it.
 
 ## Use it from WeChat, Telegram or QQ
 
 Besides the web page, you can talk to your assistant from a chat app. It's the same assistant, and it remembers the preferences you told it on the web.
 
-**Where to set it up:** Open the menu, choose Model settings, then use the back arrow at the top left to return to Management. Choose Channels, then press **+**. In full mode, open Channels in Management directly.
+**Where to set it up:** Select your name at the bottom left of the sidebar, choose "Chat apps", then press "Connect a chat app". In full mode, open Channels in Management and press "Add channel".
 
 ### WeChat
 

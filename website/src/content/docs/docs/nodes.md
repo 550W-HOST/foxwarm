@@ -11,7 +11,7 @@ Selecting a Node changes where tools execute. It does not move the Session's con
 
 ## Add a Node
 
-Nodes are managed in Full mode. If you use Simple mode, switch with **Switch to full mode** in its menu (☰).
+Nodes are managed in Full mode. If you use Simple mode, switch with **Switch to full mode** in the **Foxwarm** menu at the bottom left of the sidebar.
 
 1. Open **New nodes**: choose **Nodes** at the top of the sidebar, then **New nodes**, or open **Management › Nodes** and choose **New nodes**.
 2. Choose the platform: **Windows**, **macOS**, **Linux**, **Android** or **Browser**. Each platform shows a **Recommended** setup method; **Other methods** lists the alternatives.

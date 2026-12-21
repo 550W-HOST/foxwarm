@@ -45,7 +45,7 @@ Open the sign-in link. A new installation first shows **Connect a model**:
 2. Paste your API key and select **List models**. Foxwarm checks the key, shows **Connected** with the number of models found and selects the recommended ones.
 3. Check the **Default model**, then select **Save and continue**.
 
-Foxwarm then asks how you want to use it. **Simple** is one conversation where longer work runs in the background; **Full** is the complete workspace with several conversations side by side, files, terminals and every setting. You can switch later from the menu. To change models later, open **Model settings** from the menu (☰) in Simple mode, or **Management › Models** in Full mode.
+Foxwarm then asks how you want to use it. **Simple** is one conversation where longer work runs in the background; **Full** is the complete workspace with several conversations side by side, files, terminals and every setting. You can switch at any time; see [Simple and Full mode](/docs/webui/#simple-and-full-mode). To change models later, choose **Model** in the **Foxwarm** menu at the bottom left of the sidebar in Simple mode, or open **Management › Models** in Full mode.
 
 Prefer YAML? Choose **Edit YAML instead** on the first page and paste a provider configuration, for example:
 

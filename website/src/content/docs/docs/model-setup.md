@@ -21,11 +21,11 @@ First-run setup shows **Connect a model**:
 
 **Advanced** sets the provider name and, for a listed service, the API type. **Adds to your configuration** previews the YAML that will be written. Select **Save and continue**. First-run setup will not finish while the API key is still a placeholder or missing for a hosted service that needs one.
 
-Next, Foxwarm asks whether you want **Simple** or **Full** mode. Simple is one conversation where longer work runs in the background; Full is the complete workspace with several conversations, files, terminals and every setting. You can switch at any time: in Simple mode from the menu (☰), in Full mode from the settings menu next to the gear button at the top of the sidebar.
+Next, Foxwarm asks whether you want **Simple** or **Full** mode. Simple is one conversation where longer work runs in the background; Full is the complete workspace with several conversations, files, terminals and every setting. You can switch at any time: in Simple mode from the **Foxwarm** menu at the bottom left of the sidebar, in Full mode from the gear button's menu at the top of the sidebar.
 
 ## Change models later
 
-Model settings live in **Management › Models**. In Simple mode, open the menu (☰) and choose **Model settings**. In Full mode, choose **Manage** at the top of the sidebar, then **Models**.
+Model settings live in **Management › Models**. In Simple mode, open the **Foxwarm** menu at the bottom left of the sidebar and choose **Model**. In Full mode, choose **Manage** at the top of the sidebar, then **Models**.
 
 - **Add provider** connects another service, with the same form as first-run setup.
 - Each provider lists its models with their context and output limits, reasoning effort, input types and prices. **Add models**, **Test connection** and **Provider settings** are under the list.
@@ -69,7 +69,7 @@ A new installation turns on `sessionAutoTitle: true` in `state/config.yaml`, whi
 
 When first-run setup saves the model configuration, Foxwarm creates the `main` Agent's default Session `main` and opens it after you choose a mode. It starts with a prepared welcome in your browser's language (English or Chinese; other languages get English), so it appears even before the provider has answered anything. Reply to it with a small question or with the name you want to be called. That first reply is a simple live check of the provider connection. You can then try a scoped file or shell task in a directory you are comfortable giving the Agent access to.
 
-Installations that already have Sessions, and later model saves, do not create or change any Session. To start another conversation, choose **New topic** at the top right in Simple mode, or **New session** (the **+** button) in Full mode.
+Installations that already have Sessions, and later model saves, do not create or change any Session. To start another conversation, choose **New topic** at the top of the sidebar in Simple mode, or **New session** (the **+** button) in Full mode.
 
 The bundled `about-foxwarm` Skill can explain concepts and point to deeper features after model setup is complete.
 

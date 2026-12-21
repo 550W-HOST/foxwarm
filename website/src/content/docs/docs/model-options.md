@@ -3,7 +3,7 @@ title: Model options and routing
 description: Configure several providers, switch models per Session, set reasoning effort and limits, route with aliases and failover, and enable hosted search or image generation.
 ---
 
-All model configuration lives in `state/models.yaml`, which you edit in **Management › Models** (in Simple mode, **Model settings** in the menu). Its **YAML** tab shows the file itself. The editor validates the YAML and suggests field names as you type. Saving applies to the next request; nothing needs a restart. A request already in progress finishes with the settings it started with.
+All model configuration lives in `state/models.yaml`, which you edit in **Management › Models** (in Simple mode, **Model** in the **Foxwarm** menu at the bottom left of the sidebar). Its **YAML** tab shows the file itself. The editor validates the YAML and suggests field names as you type. Saving applies to the next request; nothing needs a restart. A request already in progress finishes with the settings it started with.
 
 Start with one working provider from [Set up your first model](/docs/model-setup/). This page covers what you can add after that. Model names in the examples are placeholders; use the IDs your endpoint offers.
 

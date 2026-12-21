@@ -61,7 +61,7 @@ Common commands:
 | --- | --- |
 | `/session list` | List Sessions |
 | `/session new` | Start a new Session in the current Agent |
-| `/session fork [name]` | Start a new Session with the current visible context |
+| `/session fork [suffix]` | Start a new Session with the current visible context. Its ID is the current ID plus `_<suffix>` (default `fork`), so the suffix uses only ASCII letters, digits, `_` and `-`. To give the fork a display name, open it and use `/session rename` |
 | `/session rename <name>` | Change the display name |
 | `/session move --new-session-id <new-id>` | Rename the Session ID; add `--new-agent-name <agent>` to move it to another Agent |
 | `/session set-parent <parent-id>` / `/session clear-parent` | Change where a Session sits in the tree |

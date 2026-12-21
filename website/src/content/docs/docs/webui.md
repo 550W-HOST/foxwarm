@@ -9,25 +9,25 @@ The WebUI is where you talk to agents, watch their work and manage your instance
 
 After first-run setup, Foxwarm asks how you want to use it:
 
-- **Simple** shows one conversation. Ask for anything; longer work runs in the background and its progress appears above the message box. **New topic** at the top right starts a fresh conversation, and the menu (☰) lists earlier **Topics**.
+- **Simple** shows one conversation. Ask for anything; longer work runs in the background and its progress appears above the message box and under **Background work** in the sidebar. **New topic** at the top of the sidebar starts a fresh conversation, and the sidebar lists earlier **Topics** by day. On a phone, open the sidebar with ☰ at the top left; the pen button at the top right starts a new topic.
 - **Full** is the complete workspace: several Sessions side by side, files, terminals, Nodes and every setting.
 
-Switch at any time: in Simple mode with **Switch to full mode** in the menu (☰); in Full mode with **Switch to simple mode** in the settings menu, the arrow next to the gear button at the top of the sidebar.
+Switch at any time: in Simple mode with **Switch to full mode** in the **Foxwarm** menu at the bottom left of the sidebar (it shows your instance name if you have set one); in Full mode with **Switch to simple mode** in the menu of the gear button at the top of the sidebar.
 
-Simple mode's menu also has the appearance and language settings and **Model settings**, which opens a reduced Management Center with models, Channels, MCP, tool authorization, secrets, the config file and appearance. Nodes, usage and cost, Agents and their memory, timers and the other pages are only in Full mode.
+The **Foxwarm** menu also has **Model**, **Chat apps**, the color mode and the language. **Model** and **Chat apps** open **Settings**, a reduced Management Center with only Models, Chat apps (Channels), Appearance and Notifications. **More settings (full mode)** at the bottom of it switches to Full mode and opens the whole Management Center, which has MCP, Nodes, tool authorization, secrets, usage and cost, Agents and their memory, timers and the other pages.
 
 ## Layout in Full mode
 
-- **Sidebar:** at the top, the gear button opens appearance settings and its arrow opens a menu with color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**) and the Session list, grouped as a tree so child Sessions appear under their parents. On a narrow sidebar these buttons show only their icons.
+- **Sidebar:** at the top, the gear button opens a menu with **Appearance settings…**, the color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**) and the Session list, grouped as a tree so child Sessions appear under their parents. On a narrow sidebar these buttons show only their icons.
 - **Tabs:** Sessions and the Management Center open as tabs, which you can split to the right or below.
-- **Session header:** the Session name, its ID and current Node, with **Find** (search this conversation), **Code** and the Session options menu (☰).
+- **Session header:** the Session name, and below it the Session ID, the current Node and the working directory. Select the Node to open Code or a new terminal in that directory. On the right are **Find** (search this conversation), the three [timeline view](#timeline-views) buttons and the Session options menu (☰).
 - **Timeline:** the conversation, including the agent's tool calls and results.
 - **Message box:** **+** for attachments, the model and reasoning-effort picker, and the **Execution node** picker for the Session's current [Node](/docs/nodes/). Selecting a Node changes where the Session's tools run next, without sending a message.
 - **Status bar:** **Terminal panel**, running and waiting Sessions, **Tasks**, token usage and estimated cost today and for this Session, and connected Nodes.
 
 ## Timeline views
 
-Choose a view from the Session options menu (☰) in the header, under **Timeline view**:
+Switch views with the three buttons in the Session header; each one shows its name when you point at it. When the pane is too narrow for them, and on a phone, choose the view under **Timeline view** in the Session options menu instead (☰, or ⋮ on a phone):
 
 | View | Shows | Good for |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ Choose a view from the Session options menu (☰) in the header, under **Timelin
 | **Grouped** | Replies with consecutive tool calls grouped together. | A balance of outcome and process |
 | **Detailed** | Every tool call, its arguments and output, inline. | Reviewing exactly what the agent did |
 
-The same menu shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, switches to full width and opens the Session panel.
+The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, switches to full width and opens the Session panel.
 
 ## Long conversations
 
@@ -47,7 +47,7 @@ Use **Find** in the header to search the current conversation, or **Search** in 
 
 **Terminal panel** in the status bar opens a real shell below the tabs, on `master` or another Node that supports terminals. The **Nodes** button in the sidebar lists running terminals and can open a Node's terminal in a new browser tab. Terminals run with your administrator access, not through an agent's tool rules.
 
-**Code** opens a VS Code–based editor for files on the Foxwarm server or a Node, and lets you open files the agent touched straight from its tool results. Server installations need an optional download for it; see [optional components](/docs/installing/#optional-components).
+**Code** opens a VS Code–based editor for files on the Foxwarm server or a Node. Select the Node in the Session header to open it in the Session's working directory, or use the Code button on a Node's row in the sidebar's **Nodes** menu or in **Management › Nodes**. You can also open files the agent touched straight from its tool results. Server installations need an optional download for it; see [optional components](/docs/installing/#optional-components).
 
 ## Management Center
 

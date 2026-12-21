@@ -61,7 +61,7 @@ exclude-session: main/experiments
 | --- | --- |
 | `/session list` | 列出会话 |
 | `/session new` | 在当前 Agent 中新建会话 |
-| `/session fork [name]` | 以当前可见的上下文新建一个会话 |
+| `/session fork [suffix]` | 以当前可见的上下文新建一个会话。新会话的 ID 是当前 ID 加上 `_<suffix>`（默认为 `fork`），因此后缀只能用 ASCII 字母、数字、`_` 和 `-`。要给分叉起显示名称，打开它后用 `/session rename` |
 | `/session rename <name>` | 修改显示名称 |
 | `/session move --new-session-id <new-id>` | 修改会话 ID；加上 `--new-agent-name <agent>` 可以移到另一个 Agent |
 | `/session set-parent <parent-id>` / `/session clear-parent` | 调整会话在树中的位置 |

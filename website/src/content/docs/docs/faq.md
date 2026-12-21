@@ -53,7 +53,7 @@ Saving checks the configuration but does not call the provider. Check the provid
 
 ### Can different Sessions use different models?
 
-Yes. Each Session has its own model and reasoning effort. In Full mode, change them from the menu next to the message box or with `/model`. Simple mode has no per-conversation picker; **Model settings** in its menu changes the default model. Child Sessions can use a different model from their parent.
+Yes. Each Session has its own model and reasoning effort. In Full mode, change them from the menu next to the message box or with `/model`. Simple mode has no per-conversation picker; **Model** in the **Foxwarm** menu at the bottom left of the sidebar changes the default model. Child Sessions can use a different model from their parent.
 
 ## Conversations and agents
 

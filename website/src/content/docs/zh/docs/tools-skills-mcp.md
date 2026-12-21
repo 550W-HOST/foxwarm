@@ -53,7 +53,7 @@ ctl skill propose <skill> <path> (--content @text | --edits @edits) --reason @re
 
 ## 接入 MCP 工具服务器
 
-Foxwarm 支持 stdio、Streamable HTTP 和 SSE 服务器。在完整模式中，或者从简洁模式的**模型设置**进入，打开**管理 › MCP**，点 **Add server**，填写服务器名称、传输方式、地址和认证信息（这一页暂时只有英文界面）。也可以让 Agent 加载 `mcp-management` 技能，用 Foxwarm 的 MCP 管理工具来配置。例如：
+Foxwarm 支持 stdio、Streamable HTTP 和 SSE 服务器。在完整模式中打开**管理 › MCP**，点**添加服务器**，填写服务器名称、传输方式、地址和认证信息。简洁模式的设置里没有 MCP 页，请先点那里的**更多设置（完整模式）**，或者在 **Foxwarm** 菜单里选**切换到完整模式**。也可以让 Agent 加载 `mcp-management` 技能，用 Foxwarm 的 MCP 管理工具来配置。例如：
 
 > 添加一个名为 project-tools 的 MCP 服务器，使用 Streamable HTTP，地址是我服务器的 MCP URL。然后列出它提供的工具。
 

@@ -53,7 +53,7 @@ ctl skill propose <skill> <path> (--content @text | --edits @edits) --reason @re
 
 ## Connect an MCP tool server
 
-Foxwarm supports stdio, Streamable HTTP, and SSE servers. In Full mode or from Simple mode's **Model settings**, open **Management › MCP** and choose **Add server** to enter a server's name, transport, URL and authentication. You can also load the `mcp-management` Skill and ask the agent to configure the server using Foxwarm's MCP management tools. For example:
+Foxwarm supports stdio, Streamable HTTP, and SSE servers. In Full mode, open **Management › MCP** and choose **Add server** to enter a server's name, transport, URL and authentication. Simple mode's Settings has no MCP page; switch with **More settings (full mode)** there, or **Switch to full mode** in the **Foxwarm** menu. You can also load the `mcp-management` Skill and ask the agent to configure the server using Foxwarm's MCP management tools. For example:
 
 > Add an MCP server named project-tools using Streamable HTTP at my server's MCP URL. Then list the tools it exposes.
 
