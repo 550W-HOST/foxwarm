@@ -1,6 +1,6 @@
 # Unit: webui-chat-shared
 
-Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/components/markdownCodeBlocks.ts, packages/webui/src/codeEditor/highlight.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs, packages/webui/test/toolResponseStatus.test.mjs, packages/webui/test/chatMarkdownBlocks.e2e.mjs
+Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/inlineCodePaths.ts, packages/webui/src/components/markdownCodeBlocks.ts, packages/webui/src/codeEditor/highlight.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs, packages/webui/test/toolResponseStatus.test.mjs, packages/webui/test/chatMarkdownBlocks.e2e.mjs
 Secondary files: packages/webui/src/components/SpecialBlock.tsx
 
 ## Purpose
@@ -125,6 +125,16 @@ WebUI identity image rendering uses the same deployment-relative API helper but 
 - `toolMeta` drives icon/color rendering in tool call bubbles across the chat interface.
 
 ## Design Decisions
+
+### D-webui-inline-code-file-links
+
+**User decision (2026-12-21), extending [D-webui-code-file-links](./webui-tool-timeline.md#d-webui-code-file-links).** Inline code in an assistant reply that names a file (`src/cart.js:18`, `src/cart.js:12-14`, `src/cart.js:18:5`, `packages/webui/src/App.tsx`) is a file link when it resolves under the same rules as a Markdown file link (the reply's link base, Node and master availability). It opens the same [file-link menu](./webui-tool-timeline.md#d-webui-file-link-menu), and View opens the viewer at the line. The prompt is unchanged. Fenced code, inline code inside another link and anything that doesn't resolve stay code; when in doubt the span isn't linked (`inlineCodeFileHref`, `inlineCodePaths.ts`):
+
+- Only `[letters digits _ - . / \ @ + :]` qualify, so whitespace, globs, braces, quotes and URLs don't.
+- A path needs a directory separator, except a known source file name followed by a line (`cart.js:18`), so `console.log`, `README.md` and `example.com:443` stay code.
+- Without a line, the last segment needs a file extension, so routes (`/api/timers`), MIME types and branch names stay code.
+
+The renderer's `codespan` hook asks the same file-link renderer as Markdown links, so only resolved spans become `a.foxwarm-code-link`; the link keeps its code box and takes the link color and dotted underline. Tests: `statusTimelineFixes.test.mjs` (recognition and rendering) and `mainHostStatusTimeline.e2e.mjs` (a real reply, the menu and the viewer at the line).
 
 ### D-webui-markdown-images
 

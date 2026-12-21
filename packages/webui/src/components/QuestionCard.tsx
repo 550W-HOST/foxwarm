@@ -527,7 +527,8 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const cards = useContext(QuestionCardRevealContext)
-  const approvals = items.filter(item => item.kind === 'approval').length
+  const approvalItems = items.filter(item => item.kind === 'approval')
+  const approvals = approvalItems.length
   // Questions count one by one, as the timeline card and the form's "Question 1 of 2" do.
   const questionCount = items.reduce((sum, item) => sum + (item.kind === 'question' ? item.record.questions.length : 0), 0)
   const waitingAny = items.some(item => item.waiting)
@@ -613,7 +614,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
           )}
           {current.kind === 'approval' ? (
             <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={body => current.decide ? current.decide(body) : Promise.resolve()}
-              simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
+              batch={approvals > 1 ? { index: approvalItems.indexOf(current) + 1, total: approvals } : undefined} simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
           ) : (
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}

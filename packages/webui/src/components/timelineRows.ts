@@ -23,7 +23,7 @@ import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeM
 import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
-import { activityNodeSwitch, buildConversationActivitySummary } from './conversationActivity'
+import { activityApprovalOutcomes, activityNodeSwitch, activityTimerTrigger, buildConversationActivitySummary, sameApprovalOutcomes, type ActivityApprovalOutcomes } from './conversationActivity'
 import { applyConversationTiming, readConversationWorkInterval, getConversationActivityStart, getConversationLiveRequestStart, type ConversationTimingContext } from './conversationTiming'
 import { isCompactCompletionMaintenanceMessage } from '../../../shared/src/sessionContinuation'
 import { isStreamingAssistantDraftMeta } from '../../../shared/src/webuiToolRendering'
@@ -99,6 +99,10 @@ export interface ConversationActivityView {
   readonly summary: string
   /** The Node this Activity's own Node selections moved the Session to (`activityNodeSwitch`). */
   readonly switchedNode?: string | null
+  /** Approved and rejected tool approvals among its calls (`activityApprovalOutcomes`). */
+  readonly approvals?: ActivityApprovalOutcomes | null
+  /** The message of the timer that started it (`activityTimerTrigger`), shown as its source line. */
+  readonly timer?: string | null
   readonly dynamic?: boolean
   readonly runtimeOnly?: boolean
 }
@@ -832,6 +836,8 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       if (activityStart < 0) return
       const summary = summaryForActivity(activityMessages)
       const switchedNode = activityNodeSwitch(activityMessages)
+      const approvals = activityApprovalOutcomes(activityMessages)
+      const timer = activityTimerTrigger(activityMessages)
       const sources = [...activitySources]
       const old = previous?.rows.get(activityKey)?.activity
       // Reuse unchanged fragments as well as rows; a clock tick must not remount their disclosures.
@@ -851,10 +857,10 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         if (request && !requestOwners.has(request)) requestOwners.set(request, activityKey)
       }
       // A reused Activity keeps the usage totals added under the badge preference; drop them once it is off.
-      const activity = old && (showUsageBadge || !('usage' in old)) && old.summary === summary && (old.switchedNode ?? null) === switchedNode && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
+      const activity = old && (showUsageBadge || !('usage' in old)) && old.summary === summary && (old.switchedNode ?? null) === switchedNode && sameApprovalOutcomes(old.approvals, approvals) && (old.timer ?? null) === timer && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
         && old.messages.length === activityMessages.length && old.messages.every((msg, i) => msg === activityMessages[i])
         && old.sources?.length === sources.length && old.sources.every((msg, i) => msg === sources[i])
-        ? old : { messages: activityMessages, sources, preview, summary, switchedNode, closedAt }
+        ? old : { messages: activityMessages, sources, preview, summary, switchedNode, approvals, timer, closedAt }
       emitRow(activityStart, null, false, null, { key: activityKey, activity })
       activityStart = -1
       activityMessages = []
@@ -993,7 +999,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         }
         const usage = callCount ? { usage: total, callCount, attribution } : null
         const old = previous?.rows.get(row.key)?.activity
-        const activity = old && old.messages === row.activity.messages && old.summary === row.activity.summary && old.switchedNode === row.activity.switchedNode
+        const activity = old && old.messages === row.activity.messages && old.summary === row.activity.summary && old.switchedNode === row.activity.switchedNode && old.approvals === row.activity.approvals && old.timer === row.activity.timer
           && old.pendingRequests === pendingRequests && old.missingRequests === missingRequests && sameUsageBadge(old.usage || null, usage) ? old : { ...row.activity, usage, pendingRequests, missingRequests }
         rows[index] = { ...row, activity }
       }

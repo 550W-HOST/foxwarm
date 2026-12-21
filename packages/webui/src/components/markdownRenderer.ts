@@ -4,6 +4,7 @@ import katex from 'katex'
 import { Marked } from 'marked'
 import type { Token, Tokens, TokenizerAndRendererExtension } from 'marked'
 import { prepareWebSearchCitations, type CitationLexeme, type CitationRenderOptions } from './webSearchCitations'
+import { inlineCodeFileHref } from '../inlineCodePaths'
 import { getLocale, t } from '../i18n/core'
 
 type MathToken = Tokens.Generic & {
@@ -366,15 +367,34 @@ const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTab
     }
   }
   if (fileLink) {
-    const renderLink = renderer.link
-    renderer.link = function (token) {
-      const resolved = fileLink(token.href)
-      if (resolved === undefined) return renderLink.call(this, token)
-      const inner = this.parser.parseInline(token.tokens)
-      if (resolved === null) return inner
+    const anchor = (resolved: { href: string; attributes: Record<string, string> }, inner: string) => {
       const attributes = Object.entries(resolved.attributes)
         .map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join('')
       return `<a href="${escapeHtml(resolved.href)}" class="foxwarm-code-link"${attributes}>${inner}</a>`
+    }
+    // Inline code inside a link keeps that link's target rather than nesting another.
+    let linkDepth = 0
+    const renderLink = renderer.link
+    renderer.link = function (token) {
+      linkDepth++
+      try {
+        const resolved = fileLink(token.href)
+        if (resolved === undefined) return renderLink.call(this, token)
+        const inner = this.parser.parseInline(token.tokens)
+        if (resolved === null) return inner
+        return anchor(resolved, inner)
+      } finally {
+        linkDepth--
+      }
+    }
+    // Inline code that names a file (`src/cart.js:18`) links to it when it resolves exactly;
+    // anything else, and fenced code, stays code.
+    const renderCodespan = renderer.codespan
+    renderer.codespan = function (token) {
+      const code = renderCodespan.call(this, token)
+      const href = linkDepth === 0 ? inlineCodeFileHref(token.text) : null
+      const resolved = href ? fileLink(href) : null
+      return resolved ? anchor(resolved, code) : code
     }
   }
 

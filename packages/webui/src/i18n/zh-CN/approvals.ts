@@ -54,6 +54,8 @@ const zh: Translation<typeof en> = {
   'approvals.notePlaceholder': '给 Agent 的备注（可选）',
   'approvals.reject': '驳回',
   'approvals.approve': '批准',
+  'approvals.rejectOne': '驳回此项',
+  'approvals.approveOne': '批准此项（{index}/{total}）',
   'approvals.plain.command': '运行一条命令',
   'approvals.plain.files': '修改文件',
   'approvals.plain.external': '调用外部服务',

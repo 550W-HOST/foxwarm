@@ -24,7 +24,7 @@ import { formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i1
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
-import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server } from 'lucide-react'
+import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server, ShieldCheck, ShieldX, Timer as TimerIcon } from 'lucide-react'
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
   IconToggleButton,
@@ -1358,6 +1358,11 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const expanded = requested && expandable
   // Simple mode doesn't name Nodes.
   const switchedNode = plain ? null : activity.switchedNode
+  const approvals = activity.approvals
+  const approvalMarks = approvals ? <>
+    {approvals.approved ? <span data-activity-approval="approved" className="inline-flex shrink-0 items-center gap-1"><ShieldCheck size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />{t('timeline.activity.approved', { count: approvals.approved })}</span> : null}
+    {approvals.rejected ? <span data-activity-approval="rejected" className="inline-flex shrink-0 items-center gap-1 text-fw-danger"><ShieldX size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />{t('timeline.activity.rejected', { count: approvals.rejected })}</span> : null}
+  </> : null
   const { ref, prepare } = useThreadCardHeightTransition(expanded)
   const detailsId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -1375,11 +1380,16 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
       data-chat-history-start-key={rowProps.nestedDepth === 0 ? getMessageViewportAnchorKey(row.msg) || undefined : undefined}
       data-chat-history-end-key={getMessageViewportAnchorKey(activity.sources?.at(-1) || activity.messages.at(-1) || row.msg)}
       className={`min-w-0 ${row.widthClass} ${row.marginClass}`}>
+      {activity.timer ? <button type="button" data-activity-timer aria-expanded={expandable ? expanded : undefined} aria-controls={expandable ? detailsId : undefined} disabled={!expandable}
+        title={activity.timer} onClick={() => { prepare(); onToggle(identityKey, !expanded) }}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-left text-xs text-fw-text-muted enabled:hover:bg-fw-hover enabled:hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring">
+        <TimerIcon size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 truncate">{t('timeline.activity.timer', { message: activity.timer })}</span>
+      </button> : null}
       <ConversationUsage badge={plain ? null : activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
-        {!expandable ? <div className="px-2 py-1 text-left text-xs text-fw-text-muted">{activity.summary}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
-          className={`flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring ${switchedNode ? 'flex-wrap gap-y-0.5' : ''}`}
+        {!expandable ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-xs text-fw-text-muted"><span>{activity.summary}</span>{approvalMarks}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
+          className={`flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring ${switchedNode || approvals ? 'flex-wrap gap-y-0.5' : ''}`}
           onClick={() => { prepare(); onToggle(identityKey, !expanded) }}>
-          <ChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} /><span>{activity.summary}</span>
+          <ChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} /><span>{activity.summary}</span>{approvalMarks}
           {switchedNode ? <span data-activity-node-switch={switchedNode} className="inline-flex min-w-0 items-center gap-1 font-medium text-fw-accent"><Server size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 break-words">{t('timeline.activity.nodeSwitched', { node: switchedNode })}</span></span> : null}
         </button>}
       </ConversationUsage>

@@ -608,7 +608,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const currentView = currentSection === 'appearance' || currentSection === 'logs' || currentSection === 'proposals'
     ? currentSection : currentSection ? 'management' : 'session'
   const detachedSections = useMemo(() => new Set(allTabs.flatMap(tab => tab.type === 'manage' ? [tab.section] : [])), [allTabs])
-  const counts = useTaskCounts(!setupOobe && (!isMobile || (showSessionList && homeTab === 'manage')))
+  const busySessionsKey = useMemo(() => sessions.filter(session => isSessionRuntimeActive(session)).map(session => session.id).sort().join('\n'), [sessions])
+  const counts = useTaskCounts(!setupOobe && (!isMobile || (showSessionList && homeTab === 'manage')), busySessionsKey)
   const busyCount = boundedSessions.globalSummary?.busy ?? sessions.filter((session) => isSessionRuntimeActive(session)).length
 
   const fetchWebUiSettings = async () => {
@@ -1680,6 +1681,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }
 
   const handleTerminalReady = (draftTabId: string, terminal: { id: string; cwd: string; nodeId?: string }) => {
+    // Only a terminal just started for this tab takes focus and the route. A restored tab (after a
+    // reload) or a reconnect reattaches in place and leaves the focused tab and the address alone.
+    const started = useWorkbenchStore.getState().tabsById[draftTabId]
+    const justStarted = started?.type === 'terminal' && started.createMode === 'new'
     updateTab(draftTabId, (current) => current.type === 'terminal'
       ? {
           ...current,
@@ -1690,7 +1695,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           title: formatTerminalTabTitle(terminal.cwd, terminal.nodeId || current.nodeId),
         }
       : current)
-    navigateToTab(draftTabId)
+    if (justStarted) navigateToTab(draftTabId)
     void fetchActiveTerminals()
   }
 

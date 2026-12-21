@@ -10,7 +10,8 @@ import TokenUsageDetails, { formatUsageNumber, type TokenUsage } from './TokenUs
 import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
-import { getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionWaitReason, type SessionRuntimeStateName } from '../sessionRuntimeState'
+import { getSessionRuntimeSummary, getSessionWaitReason } from '../sessionRuntimeState'
+import { statusBarWaiting, statusBarWaitingSummary } from '../statusBarWaiting'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import WaitReasonText from './WaitReasonText'
 import { useI18n } from '../i18n/react'
@@ -23,10 +24,6 @@ type TaskPreview = { id: string; title: string; status: string }
 type TotalPeriod = Extract<UsagePeriod, 'today' | 'month'>
 const TOTAL_PERIOD_KEY = 'foxwarm.statusUsage.period'
 const TOTAL_PERIODS = [{ id: 'today', label: 'workbench.status.today' }, { id: 'month', label: 'workbench.status.thisMonth' }] as const satisfies ReadonlyArray<{ id: TotalPeriod; label: string }>
-const STATE_NAMES = {
-  'requesting-model': 'workbench.status.state.requesting', 'running-tool': 'workbench.status.state.runningTool',
-  waiting: 'workbench.status.state.waiting', idle: 'workbench.status.state.idle', 'llm-failed': 'workbench.status.state.failed',
-} as const satisfies Record<SessionRuntimeStateName, string>
 const storedTotalPeriod = (): TotalPeriod => {
   try { return window.localStorage.getItem(TOTAL_PERIOD_KEY) === 'month' ? 'month' : 'today' } catch { return 'today' }
 }
@@ -50,9 +47,17 @@ function validCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-/** The status bar and Management use the same counts and refresh cadence. */
-export function useTaskCounts(enabled: boolean) {
+/** Delay before a read prompted by Session activity, so a burst of busy/idle changes reads once. */
+const TASK_ACTIVITY_REFRESH_MS = 1_000
+
+/**
+ * The status bar and Management use the same counts and refresh cadence. Tasks have no realtime
+ * events, so a change of `activityKey` (the loaded Sessions that are busy) reads them again soon:
+ * Task work and Task notifications start or end some Session's turn.
+ */
+export function useTaskCounts(enabled: boolean, activityKey?: string) {
   const [tasks, setTasks] = useState<TaskCounts | null>(null)
+  const refreshRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     if (!enabled) return
     let controller: AbortController | null = null
@@ -83,16 +88,25 @@ export function useTaskCounts(enabled: boolean) {
       controller?.abort(); setTasks(counts)
     }
     const visible = () => { if (!document.hidden) void refresh() }
+    refreshRef.current = () => { void refresh() }
     void refresh()
     const timer = window.setInterval(() => { void refresh() }, 60_000)
     window.addEventListener(TASK_COUNTS_EVENT, synchronize)
     document.addEventListener('visibilitychange', visible)
     return () => {
+      refreshRef.current = null
       disposed = true; controller?.abort(); window.clearInterval(timer)
       window.removeEventListener(TASK_COUNTS_EVENT, synchronize)
       document.removeEventListener('visibilitychange', visible)
     }
   }, [enabled])
+  const lastActivityKey = useRef(activityKey)
+  useEffect(() => {
+    if (activityKey === lastActivityKey.current) return
+    lastActivityKey.current = activityKey
+    const timer = window.setTimeout(() => refreshRef.current?.(), TASK_ACTIVITY_REFRESH_MS)
+    return () => window.clearTimeout(timer)
+  }, [activityKey])
 
   return tasks
 }
@@ -186,10 +200,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     if (open === 'terminal' && !terminalNotice) setOpen(null)
   }, [open, terminalNotice])
 
-  // Waiting on someone: a wait, or a tool call held for an approval decision. The held call keeps
-  // its turn busy, so those Sessions move from Running to Waiting here, like an open question.
-  const awaitingApproval = sessions.filter(session => session.runtimeState?.state === 'running-tool' && session.runtimeState.tool?.approval?.status === 'pending')
-  const waiting = [...sessions.filter(session => getSessionRuntimeStateName(session) === 'waiting'), ...awaitingApproval]
+  const { waiting, awaitingApproval } = statusBarWaiting(sessions)
   const runningShown = Math.max(0, running - awaitingApproval.length)
   const onlineNodes = nodes.filter(node => node.online === true).length
   const label = open === 'terminal' ? t('workbench.status.terminalPanel') : open === 'total-usage' ? t('workbench.status.totalUsage') : open === 'session-usage' ? t('workbench.status.sessionUsage') : open === 'waiting' ? t('workbench.status.waitingSessions') : open === 'tasks' ? t('workbench.status.tasks') : t('workbench.status.nodes')
@@ -249,8 +260,8 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
           // A wait's stated reason replaces the state name; the wait summary leads its tooltip.
           const reason = getSessionWaitReason(session)
           return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{sessionDisplayTitle(session)}</span>{reason
-            ? <span className="flex min-w-0 max-w-[60%] text-[11px] text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
-            : <span className="min-w-0 truncate text-[11px] text-fw-text-muted">{awaitingApproval.includes(session) ? getSessionRuntimeSummary(session) : t(STATE_NAMES[getSessionRuntimeStateName(session)])}</span>}</div>
+            ? <span className="flex min-w-0 max-w-[60%] text-fw-small text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
+            : <span className="min-w-0 truncate text-fw-small text-fw-text-muted" data-status-wait-summary="">{statusBarWaitingSummary(session)}</span>}</div>
         })}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
       </>}
       {open === 'tasks' && <>

@@ -40,8 +40,7 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 | `isPatchCall(call)` | ~1 | Recognizes unified edit patch arguments and historical apply_patch/apply_patch_memory calls |
 | `hasLegacyDiffPayload(call)` | ~2 | Checks if call has oldText/newText args |
 | `mcpToolArgs(call)` | ~7 | The arguments of the MCP tool a unified call names, for the header, expanded view and Search |
-| `countLogicalPayloadLines(text)` | ~5 | Counts legacy edit payload lines without treating empty text or a trailing terminator as an extra line |
-| `getLegacyEditLineCounts(oldText, newText)` | ~4 | Returns removed/added logical-line counts for a legacy edit preview |
+| `getLegacyEditLineCounts(oldText, newText)` | ~10 | Removed/added counts for the edit card header from `Diff.diffLines`, as the expanded diff shows them |
 | `isStreamingPartialToolCall(modelMessage)` | ~1 | Detects synthetic streaming assistant tool calls whose args are intentionally incomplete |
 | `executionArguments(call)` / `executionArgumentsSearchText(call)` | `ToolTimelineItems.tsx` | Partitions original execution arguments for matched expanded display and Search |
 | `executionCallPreview(call, purposeOnly)` | `ToolTimelineItems.tsx` | Selects a one-line command/script or purpose using the caller's existing presentation mode |
@@ -205,6 +204,7 @@ Reply links. A Markdown link in an assistant reply is a file link when its desti
 Absolute paths open on the base Node. Relative paths need the base cwd; without one, and when no earlier call records a base, the link renders as plain text. The current Session Node or cwd is never used. `~` and `$fw_*` destinations are plain text, and so is a link or tool path on master unless the runtime is known to offer master ([hosted](./hosted-capabilities.md#d-hosted-code-terminals)). Open in Code opens the path; Code reveals a directory in Explorer (adding its containing cwd or the directory itself as a workspace root when uncovered) instead of rejecting it. The file-link menu asks the Node whether the path is a directory. Bases are computed once per loaded timeline by the outermost `ChatTimeline` and read per reply, so nested Conversation timelines share them and a history change rerenders only replies whose base changed. Without an app Code handler, reply links keep their ordinary rendering.
 
 One link. Reply links and expanded tool paths are the same `a.foxwarm-code-link` element: one dotted-underline accent style, and one activation path (`activateCodeLink`). Its click behaviour is now [D-webui-file-link-menu](#d-webui-file-link-menu); the rest of this paragraph still holds. When the target Node is known the anchor's `href` is the Code URL, so new-tab gestures stay native; a plain click or tap never toggles or collapses the surrounding card and leaves the text around it unchanged. A tool path without a known Node (older absolute history) has no `href`, is keyboard-focusable as a link, and lets App apply its legacy current-Node fallback. Native Windows drive paths in trusted resolved-path sidecars keep their original native callback target; App normalizes only the Code request.
+
 
 ### D-webui-file-link-menu
 

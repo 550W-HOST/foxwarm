@@ -34,7 +34,7 @@ const fileOf = (link: CodeLinkData): NodeFileRef | null => {
  */
 export function useCodeLinkMenu(onOpen: OpenCodeFileHandler | undefined): { activate: CodeLinkActivate | undefined; element: ReactNode } {
   const [menu, setMenu] = useState<OpenMenu | null>(null)
-  const [viewing, setViewing] = useState<{ file: NodeFileRef; size?: number; anchor: HTMLElement } | null>(null)
+  const [viewing, setViewing] = useState<{ file: NodeFileRef; size?: number; anchor: HTMLElement; line?: number } | null>(null)
   const activate = useCallback<CodeLinkActivate>((anchor, keyboard) => {
     const link = readCodeLink(anchor)
     if (link) setMenu({ anchor, link, file: fileOf(link), keyboard })
@@ -50,9 +50,9 @@ export function useCodeLinkMenu(onOpen: OpenCodeFileHandler | undefined): { acti
   }
   const element = (menu || viewing) && <span className="contents" onClick={stopPropagation} onKeyDown={leaveMenuOnTab}>
     {menu && <CodeLinkMenu key={`${menu.link.target?.nodeId}\n${menu.link.target?.resolvedPath}\n${menu.link.label}`} menu={menu} onOpen={onOpen}
-      onView={(file, size) => setViewing({ file, size, anchor: menu.anchor })}
+      onView={(file, size) => setViewing({ file, size, anchor: menu.anchor, line: menu.link.lines?.startLine })}
       onClose={() => setMenu(null)} />}
-    {viewing && <NodeFileViewer file={viewing.file} size={viewing.size} returnFocus={viewing.anchor} onOpenCodeFile={onOpen} onClose={() => setViewing(null)} />}
+    {viewing && <NodeFileViewer file={viewing.file} size={viewing.size} line={viewing.line} returnFocus={viewing.anchor} onOpenCodeFile={onOpen} onClose={() => setViewing(null)} />}
   </span>
   return { activate: onOpen ? activate : undefined, element }
 }
@@ -139,7 +139,7 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
  * rendered Markdown resolve against the file's directory and open the same menu, whose View opens
  * a further viewer above this one; Open in Code closes the viewers so Code is in view.
  */
-export function NodeFileViewer({ file, size, returnFocus, onOpenCodeFile, onOpenInCode, onClose }: { file: NodeFileRef; size?: number; returnFocus?: HTMLElement | null; onOpenCodeFile?: OpenCodeFileHandler; onOpenInCode?: () => void; onClose: () => void }) {
+export function NodeFileViewer({ file, size, line, returnFocus, onOpenCodeFile, onOpenInCode, onClose }: { file: NodeFileRef; size?: number; line?: number; returnFocus?: HTMLElement | null; onOpenCodeFile?: OpenCodeFileHandler; onOpenInCode?: () => void; onClose: () => void }) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const openInCode = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((label, lines, target) => {
@@ -178,5 +178,5 @@ export function NodeFileViewer({ file, size, returnFocus, onOpenCodeFile, onOpen
     openHref={rawFileViewAvailable() && !tooLarge && !readTooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
     onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
     downloadUnavailable={downloadBlocked ? overLimitReason(t) : undefined} onReadTooLarge={() => setReadTooLarge(true)}
-    markdownLinks={{ base, activate: links.activate }} overlays={links.element} onOpenInCode={onOpenInCode} onClose={onClose} />
+    markdownLinks={{ base, activate: links.activate }} overlays={links.element} onOpenInCode={onOpenInCode} revealLine={line} onClose={onClose} />
 }

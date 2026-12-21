@@ -47,6 +47,51 @@ export function activityNodeSwitch(messages: readonly Message[]): string | null 
 }
 
 /**
+ * The message of the timer that started an Activity: its first record is a timer delivery
+ * (`<foxwarm-message type="timer">`). Null otherwise, and for a timer without a message, so a
+ * timer arriving later in the Activity doesn't claim to have started it.
+ */
+export function activityTimerTrigger(messages: readonly Message[]): string | null {
+  const first = messages[0]
+  if (first?.role !== 'user') return null
+  for (const part of first.parts) {
+    const text = part.system ?? part.text
+    if (typeof text !== 'string') continue
+    const tag = parseFoxwarmMetadataLine(text)
+    if (tag?.tagName !== 'foxwarm-message' || tag.closing || tag.attrs.type !== 'timer') continue
+    const body = text.split('\n').slice(1).join('\n').replace(/<\/foxwarm-message>\s*$/, '').replace(/\s+/g, ' ').trim()
+    return body || null
+  }
+  return null
+}
+
+/** Decided tool approvals among an Activity's own calls, for its summary line. */
+export type ActivityApprovalOutcomes = { approved: number; rejected: number }
+
+/**
+ * How the approvals asked by an Activity's calls were decided, from the outcome Main records beside
+ * each result (`__meta.approval`). Null when none was approved or rejected.
+ */
+export function activityApprovalOutcomes(messages: readonly Message[]): ActivityApprovalOutcomes | null {
+  let approved = 0
+  let rejected = 0
+  const seen = new Set<string>()
+  for (const message of messages) {
+    for (const part of message.parts) {
+      const approval = part.functionResponse?.__meta?.approval
+      if (!approval || seen.has(approval.id)) continue
+      seen.add(approval.id)
+      if (approval.status === 'approved') approved++
+      else if (approval.status === 'rejected') rejected++
+    }
+  }
+  return approved || rejected ? { approved, rejected } : null
+}
+
+export const sameApprovalOutcomes = (a: ActivityApprovalOutcomes | null | undefined, b: ActivityApprovalOutcomes | null | undefined): boolean =>
+  (a?.approved ?? 0) === (b?.approved ?? 0) && (a?.rejected ?? 0) === (b?.rejected ?? 0)
+
+/**
  * One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment.
  * `plain` (Simple mode) counts calls as steps and leaves out child Sessions and messages, which that mode doesn't show.
  */

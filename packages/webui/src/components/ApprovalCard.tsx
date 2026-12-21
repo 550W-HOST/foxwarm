@@ -82,7 +82,7 @@ function ApprovalArguments({ record, sessionId, part = 'all' }: { record: ToolAp
  * a plain line and the request's own summary (or the kind of action) and keeps every technical
  * detail behind one collapsed disclosure; the decision and its rules are the same.
  */
-export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken = 0, simple = false, lead }: {
+export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken = 0, simple = false, lead, batch }: {
   record: ToolApprovalRecord
   sessionId: string
   onDecide: (body: ApprovalDecisionBody) => Promise<void>
@@ -91,6 +91,8 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
   simple?: boolean
   /** Simple presentation: who asks, e.g. "“Research” needs your approval". */
   lead?: string
+  /** This approval's place among several pending ones: the buttons say they decide only this one. */
+  batch?: { index: number; total: number }
 }) {
   const { t } = useI18n()
   const [note, setNote] = useState('')
@@ -195,11 +197,11 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button type="button" data-approval-decision="reject" disabled={pending} onClick={() => void send('reject')}
-              className="foxwarm-touch-target rounded-md border border-fw-border px-2.5 py-1.5 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50">{t('approvals.reject')}</button>
+              className="foxwarm-touch-target rounded-md border border-fw-border px-2.5 py-1.5 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50">{batch ? t('approvals.rejectOne') : t('approvals.reject')}</button>
             <span className="flex-1" />
             <button type="button" data-approval-decision="approve" disabled={pending} onClick={() => void send('approve')}
               className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
-              {pending ? t('approvals.sending') : t('approvals.approve')}
+              {pending ? t('approvals.sending') : batch ? t('approvals.approveOne', batch) : t('approvals.approve')}
             </button>
           </div>
         </>

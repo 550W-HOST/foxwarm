@@ -1089,6 +1089,11 @@ input, textarea, select { touch-action: manipulation; }
     text-decoration-style: solid;
   }
 
+  /* Inline code that names a file keeps its code box and takes the link color. */
+  a.foxwarm-code-link > code {
+    color: inherit;
+  }
+
   a.foxwarm-code-link:focus-visible {
     outline: 1px solid var(--foxwarm-color-focus-ring);
     outline-offset: 1px;

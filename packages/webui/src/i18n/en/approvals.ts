@@ -52,6 +52,8 @@ export default {
   'approvals.notePlaceholder': 'Optional note for the agent',
   'approvals.reject': 'Reject',
   'approvals.approve': 'Approve',
+  'approvals.rejectOne': 'Reject this call',
+  'approvals.approveOne': 'Approve this call ({index}/{total})',
   'approvals.plain.command': 'Run a command',
   'approvals.plain.files': 'Change files',
   'approvals.plain.external': 'Call an external service',
