@@ -31,7 +31,7 @@ internal sealed partial class SessionToolExecutor(
     public bool PolicyUnavailable => Volatile.Read(ref policyUnavailable) != 0;
     internal WorkspaceTools? Files =>
         invocation.Value?.Files
-        ?? (workspace is WorkspaceTools ? sessions.IdentityWorkspace(hosted) : null);
+        ?? (workspace is WorkspaceTools ? CallWorkspace(ExecutionCwd, ExecutionNode) : null);
 
     internal ExternalRuntimeRun? ExternalRun { get; set; }
     private FastThreadRun? FastRun { get; init; }
@@ -416,18 +416,26 @@ internal sealed partial class SessionToolExecutor(
     // A call whose result the model reads in a turn: not a timer or webhook run, and not a
     // ToolScript run that detached from its turn.
     internal bool Attended => !unattended && !ScriptDetached;
+    // An attended script can issue a terminal subcall that was not visible in the model batch.
+    internal bool EndingRequested => Volatile.Read(ref finishPending) != 0
+        || explicitWaitIds.Count > 0 || handoffTargets.Count > 0;
     internal MainBrowserTools Browser => sessions.Browser;
     internal SessionManager Manager => sessions;
     private readonly AsyncLocal<TurnToolInvocation?> invocation = new();
 
     private sealed record ExecSnapshot(string Node, string? Cwd);
 
+    private (string Node, string? Cwd) Placement => FastRun?.Placement ?? sessions.ExecutionPlacement(hosted);
+
+    private WorkspaceTools CallWorkspace(string? cwd, string node) =>
+        sessions.IdentityWorkspace(hosted, cwd, node, useLiveCwd: FastRun is null);
+
     internal string ExecutionNode =>
         invocation.Value?.Node ?? execSnapshot.Value?.Node ?? sessions.CurrentNode(hosted);
     internal string? ExecutionCwd =>
         invocation.Value is { } active ? active.Cwd
         : execSnapshot.Value is { } captured ? captured.Cwd
-        : SessionWait.Text(hosted.Entry.Snapshot().AuthorityEnvelope["cwd"]);
+        : Placement.Cwd;
 
     private readonly AsyncLocal<ExecSnapshot?> execSnapshot = new();
 
@@ -504,7 +512,7 @@ internal sealed partial class SessionToolExecutor(
     {
         get
         {
-            var (node, cwd) = sessions.ExecutionPlacement(hosted);
+            var (node, cwd) = Placement;
             return (SessionManager.PresentedNode(node, sessions.Capabilities.MasterNode), cwd);
         }
     }
@@ -513,12 +521,12 @@ internal sealed partial class SessionToolExecutor(
     internal string CurrentCallId => invocation.Value?.CallId ?? "";
     internal string? DirectExecWorkspace => execSnapshot.Value?.Cwd;
     private WorkspaceTools ExecFiles =>
-        invocation.Value?.ExecFiles ?? sessions.IdentityWorkspace(hosted, execSnapshot.Value?.Cwd);
+        invocation.Value?.ExecFiles ?? CallWorkspace(ExecutionCwd, ExecutionNode);
 
     internal IDisposable CaptureDirectExecSegment()
     {
         var previous = execSnapshot.Value;
-        var placement = sessions.ExecutionPlacement(hosted);
+        var placement = Placement;
         execSnapshot.Value = new(placement.Node, placement.Cwd);
         return new ExecSegmentScope(() => execSnapshot.Value = previous);
     }
@@ -674,13 +682,13 @@ internal sealed partial class SessionToolExecutor(
             await sessions.WaitForIdentityMutationAsync(hosted.Id, token);
             hosted.Entry.RequireIdentityAuthority();
             var previous = invocation.Value;
-            var placement = sessions.ExecutionPlacement(hosted);
+            var placement = Placement;
             var captured =
                 (!Programmatic ? execSnapshot.Value : null)
                 ?? new ExecSnapshot(placement.Node, placement.Cwd);
             var current = new TurnToolInvocation(SessionWait.Text(call["id"]) ?? "")
             {
-                Files = workspace is WorkspaceTools ? sessions.IdentityWorkspace(hosted) : null,
+                Files = workspace is WorkspaceTools ? CallWorkspace(captured.Cwd, captured.Node) : null,
                 Node = captured.Node,
                 Cwd = captured.Cwd,
                 Index = index,
@@ -1089,12 +1097,8 @@ internal sealed partial class SessionToolExecutor(
                 var identity = hosted.Id;
                 if (invocation.Value is { } current && workspace is WorkspaceTools)
                 {
-                    current.Files = sessions.IdentityWorkspace(hosted, current.Cwd, current.Node);
-                    current.ExecFiles = sessions.IdentityWorkspace(
-                        hosted,
-                        current.Cwd,
-                        current.Node
-                    );
+                    current.Files = CallWorkspace(current.Cwd, current.Node);
+                    current.ExecFiles = CallWorkspace(current.Cwd, current.Node);
                     current.AgentFolderFiles = sessions.AgentFolderWorkspace(hosted);
                 }
                 // The invocation's file tools, the Agent folder's included, carry its controls.
@@ -1413,16 +1417,27 @@ internal sealed partial class SessionToolExecutor(
         string? providerNode = null
     )
     {
-        var change = providerNode is null
-            ? await hosted.UpdateCwdAsync(cwd, own: Attended)
-            : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd, Attended);
-        if (change["changed"]?.GetValue<bool>() != true)
-            return response;
+        string? previous;
+        if (FastRun is { } fast)
+        {
+            previous = fast.ChangeDirectory(providerNode ?? "master", cwd);
+            if (previous == cwd)
+                return response;
+        }
+        else
+        {
+            var change = providerNode is null
+                ? await hosted.UpdateCwdAsync(cwd, own: Attended)
+                : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd, Attended);
+            if (change["changed"]?.GetValue<bool>() != true)
+                return response;
+            previous = SessionWait.Text(change["previous"]);
+        }
         var copy = (JsonObject)response.DeepClone();
-        var previous = SessionWait.Text(change["previous"]);
+        var scope = FastRun is null ? "SESSION" : "FAST THREAD";
         var notice = previous is null
-            ? $"SESSION CWD CHANGED: `{cwd}`."
-            : $"SESSION CWD CHANGED: `{previous}` → `{cwd}`.";
+            ? $"{scope} CWD CHANGED: `{cwd}`."
+            : $"{scope} CWD CHANGED: `{previous}` → `{cwd}`.";
         copy["output"] =
             (SessionWait.Text(copy["output"]) ?? "(No output)")
             + "\n\n"

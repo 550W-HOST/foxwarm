@@ -16,7 +16,9 @@ internal static class ResponsesRequestPlan
         if (options.ImageGenerationOnly)
             return ImageGenerationRequests.Build(history, options);
         var messageEffort = MessageEffort.Replays(options, anthropic: false);
-        var effort = messageEffort ? MessageEffort.TopLevel(options, history) : options.Effort;
+        var effort = messageEffort ? MessageEffort.TopLevel(options, history)
+            : !options.PerMessageEffort && options.FastThreadEffort is { } ownEffort ? ownEffort
+            : options.Effort;
         var body = ResponsesRequestSerializer.BuildRequestWithImages(
             history,
             options.RequestModel,
@@ -85,7 +87,8 @@ internal static class ResponsesRequestPlan
             // Keep the ordinary request intact through the last committed item, including its
             // base effort and any durable updates. Neither of these items enters Session history.
             var input = body["input"]!.AsArray();
-            if (fast != (MessageEffort.Response(options, history, anthropic: false) ?? "none"))
+            if (options.PerMessageEffort
+                && fast != (MessageEffort.Response(options, history, anthropic: false) ?? "none"))
                 input.Add(new JsonObject
                 {
                     ["type"] = "configuration_update",

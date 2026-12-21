@@ -4966,7 +4966,7 @@
     {
       "path": "fast start",
       "summary": "Start a fast thread for this turn.",
-      "help": "It shares this Session's history and tools and works alongside you; its tool calls and results appear in history as it goes. Check its results, and update or stop it as needed. It ends when your turn ends.",
+      "help": "It shares this Session's history and tools and works alongside you; its tool calls and results appear in history as it goes. Check its results, and update or stop it as needed. It ends when your turn ends. It starts after the tool batch containing this command finishes, so don't put long commands in the same batch.",
       "ingress": [
         "model"
       ],

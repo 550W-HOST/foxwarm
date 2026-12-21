@@ -14,6 +14,8 @@ public sealed partial class LocalSessionTurnHost
             SessionWait.Text(call["name"]) ?? "", call["args"] as JsonObject ?? new JsonObject()
         );
         return name is "submit_compact_plan" or "compact_session" or "ask_user" or "wait"
+            || name is "task" or "create_child_session" or "send_to_session"
+                && SessionWait.Text(args["currentSessionTurnAction"]) is "end_turn" or "wait"
             || name == "create_child_session" && args["fork"]?.ToString() == "true";
     }
 

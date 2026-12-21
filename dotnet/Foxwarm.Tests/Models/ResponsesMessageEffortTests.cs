@@ -45,6 +45,24 @@ public sealed class ResponsesMessageEffortTests
     }
 
     [Fact]
+    public void Fast_effort_on_a_leaf_without_updates_uses_its_own_top_level()
+    {
+        JsonObject[] history = [Obj("""{"role":"user","parts":[{"text":"run"}]}""")];
+        var options = Options with { PerMessageEffort = false };
+        var ordinary = ResponsesRequestPlan.Build(history, options);
+        var fast = ResponsesRequestPlan.Build(history, options with { FastThreadEffort = "none" });
+        Assert.Equal("low", ordinary["reasoning"]!["effort"]!.ToString());
+        Assert.Equal("none", fast["reasoning"]!["effort"]!.ToString());
+        Assert.Null(fast["reasoning"]!["summary"]);
+        Assert.DoesNotContain(fast["input"]!.AsArray(), item => item?["type"]?.ToString() == "configuration_update");
+        Assert.Equal("developer", fast["input"]!.AsArray()[^1]!["role"]!.ToString());
+        var same = ResponsesRequestPlan.Build(history, options with { FastThreadEffort = "low" });
+        var input = same["input"]!.AsArray();
+        input.RemoveAt(input.Count - 1);
+        Assert.Equal(ordinary.ToJsonString(), same.ToJsonString());
+    }
+
+    [Fact]
     public void Tool_continuation_replays_each_update_at_its_position_in_input()
     {
         var user = Obj("""{"role":"user","parts":[{"text":"run"}]}""");

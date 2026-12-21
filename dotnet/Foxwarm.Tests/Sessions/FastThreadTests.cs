@@ -63,8 +63,8 @@ public sealed class FastThreadTests
         private readonly ConcurrentQueue<Exception> failures = new();
         internal IReadOnlyList<JsonObject> Rows => Owner.Entry.Snapshot().History.Materialize();
         internal string PathOf(string name) => Path.Combine(F.Work, name);
-        internal bool HasCall(string id) => Rows.Any(row =>
-            row["parts"]?[0]?["functionResponse"]?["tool_use_id"]?.ToString() == id);
+        internal bool HasCall(string id) => Rows.Any(row => row["parts"]!.AsArray().Any(part =>
+            part?["functionResponse"]?["tool_use_id"]?.ToString() == id));
 
         internal static async Task<Run> Create(
             Func<Run, bool, int, NetworkStream, Task> reply,
@@ -90,8 +90,11 @@ public sealed class FastThreadTests
                     await Answer(stream, Final());
                 }
             });
-            run.F = await ScriptFixture.Create(suppliedOptions: new ResponsesClientOptions(
-                run.peer.BaseUri, "wire", "a", "", "", 1024), models: catalog?.Invoke(run.peer.BaseUri));
+            var options = new ResponsesClientOptions(run.peer.BaseUri, "wire", "a", "", "", 1024);
+            var models = catalog?.Invoke(run.peer.BaseUri) ?? HostModels.ForTest(options);
+            if (catalog is null)
+                models.Resolve("a").Configuration["perMessageEffort"] = true;
+            run.F = await ScriptFixture.Create(suppliedOptions: options, models: models);
             return run;
         }
 
@@ -124,6 +127,97 @@ public sealed class FastThreadTests
             await peer.DisposeAsync();
             await F.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task A_fast_cd_is_local_to_its_instance_across_batches_and_updates()
+    {
+        await using var run = await Run.Create(async (r, fast, step, stream) =>
+        {
+            switch (fast, step)
+            {
+                case (false, 1):
+                    await Answer(stream, Fast("start", "start --task check"));
+                    break;
+                case (true, 1):
+                    await Answer(stream, Call("cd", "exec", new JsonObject
+                    {
+                        ["command"] = "cd sub", ["summary"] = "Use the nested folder",
+                    }));
+                    break;
+                case (true, 2):
+                    await Answer(stream, Write("nested", "local"));
+                    break;
+                case (false, 2):
+                    await r.Until(() => r.HasCall("nested"));
+                    await Answer(stream, Write("outer", "ordinary"), Fast("update", "update --task again"));
+                    break;
+                default:
+                    if (!fast)
+                    {
+                        await r.Until(() => r.HasCall("again"));
+                        await Answer(stream, Final());
+                    }
+                    else if (r.HasCall("update"))
+                        await Answer(stream, Call("again", "exec", new JsonObject
+                        {
+                            ["command"] = "node -e \"require('fs').writeFileSync('after','ok')\"",
+                            ["summary"] = "Write from the retained working directory",
+                        }), Fast("done", "stop"));
+                    else
+                        await r.Until(() => r.HasCall("again"));
+                    break;
+            }
+        });
+        Directory.CreateDirectory(run.PathOf("base/sub"));
+        await run.Owner.UpdateCwdAsync(run.PathOf("base"));
+        await run.Process();
+        Assert.True(File.Exists(run.PathOf("base/sub/local")));
+        Assert.True(File.Exists(run.PathOf("base/sub/after")));
+        Assert.True(File.Exists(run.PathOf("base/ordinary")));
+        Assert.Equal(run.PathOf("base"), run.Owner.Entry.Snapshot().AuthorityEnvelope["cwd"]!.ToString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ending_the_turn_settles_the_inflight_fast_batch_before_the_terminal_call(bool nested)
+    {
+        await using var run = await Run.Create(async (r, fast, step, stream) =>
+        {
+            if (!fast && step == 1)
+                await Answer(stream, Fast("start", "start --task check"));
+            else if (fast && step == 1)
+                await Answer(stream, Call("busy", "exec", new JsonObject
+                {
+                    ["cwd"] = r.F.Work,
+                    ["command"] = "node -e \"require('fs').writeFileSync('started','1');setTimeout(()=>{},1500)\"",
+                    ["summary"] = "Start a bounded command",
+                }));
+            else if (!fast && step == 2)
+            {
+                await r.Until(() => File.Exists(r.PathOf("started")));
+                var end = new JsonObject
+                {
+                    ["action"] = "list", ["currentSessionTurnAction"] = "end_turn",
+                };
+                await Answer(stream, nested
+                    ? Call("end", "run_script", new JsonObject
+                    {
+                        ["code"] = "return call_tool('task', args)", ["args"] = end,
+                        ["summary"] = "Finish the turn",
+                    })
+                    : Call("end", "task", end));
+            }
+            else
+                await Answer(stream, Final());
+        });
+        await run.Process();
+        Assert.Equal(2, run.Slow.Count);
+        Assert.True(run.HasCall("busy"));
+        Assert.Equal("end", run.Rows[^1]["parts"]![0]!["functionResponse"]!["tool_use_id"]!.ToString());
+        if (!nested)
+            Assert.False(SessionContinuation.IsIncomplete(run.Rows));
     }
 
     [Fact]

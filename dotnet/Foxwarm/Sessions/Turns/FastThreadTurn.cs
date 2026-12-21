@@ -64,8 +64,13 @@ internal sealed class FastThreadTurn(
         }
         else
             throw new ArgumentException("Unknown fast thread action.");
+        var previous = action == "update" ? current : null;
         await StopAsync();
-        current = new(entry, executor, allowed, observation, ++revision, inputVersion);
+        var placement = previous?.Placement ?? entry.WithState(state => (
+            SessionManager.ResolveExecutionNode(state.AuthorityEnvelope),
+            SessionWait.Text(state.AuthorityEnvelope["cwd"])
+        ));
+        current = new(entry, executor, allowed, observation, ++revision, inputVersion, placement);
         return new JsonObject
         {
             ["thread"] = "fast",
@@ -118,7 +123,8 @@ internal sealed class FastThreadRun(
     IReadOnlySet<string>? allowed,
     JsonObject? observation,
     int revision,
-    long inputVersion
+    long inputVersion,
+    (string Node, string? Cwd) placement
 )
 {
     internal IFastThreadExecutor Executor => executor;
@@ -126,6 +132,26 @@ internal sealed class FastThreadRun(
     internal JsonObject? Observation => observation;
     internal int Revision => revision;
     internal volatile bool Finished;
+
+    // Use the owner gate to read the Node and its directory together. A Node switch
+    // by the ordinary thread resets the local default, never forwarding another Node's path.
+    internal (string Node, string? Cwd) Placement => entry.WithState(state =>
+    {
+        var node = SessionManager.ResolveExecutionNode(state.AuthorityEnvelope);
+        if (placement.Node != node)
+            placement = (node, SessionWait.Text(state.AuthorityEnvelope["cwd"]));
+        return placement;
+    });
+
+    internal string? ChangeDirectory(string node, string cwd) => entry.WithState(state =>
+    {
+        if (node != placement.Node || node != SessionManager.ResolveExecutionNode(state.AuthorityEnvelope))
+            return cwd;
+        var previous = placement.Cwd;
+        placement = (node, cwd);
+        return previous;
+    });
+
     internal bool Paused => entry.WithState(state => state.HumanInputVersion != inputVersion
         || state.Queue.Any(ImmediateInput));
 

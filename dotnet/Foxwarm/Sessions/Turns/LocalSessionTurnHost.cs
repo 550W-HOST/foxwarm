@@ -349,6 +349,8 @@ public sealed partial class LocalSessionTurnHost
                             ["durationMs"] = duration,
                         };
                     StampInitiator(toolParts);
+                    if (paired && tools is SessionToolExecutor { EndingRequested: true })
+                        await Fast!.StopAsync();
                     var toolMessage = new JsonObject { ["role"] = "tool", ["parts"] = toolParts };
                     var canonicalTools = paired
                         ? await FinishParallelAsync("ordinary", assistant, toolMessage, result)

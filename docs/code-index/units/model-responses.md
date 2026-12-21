@@ -62,7 +62,7 @@ The transport uses the published leaf settings at take/open and again at release
 
 ## Per-message effort
 
-`ResponsesRequestPlan.Build` applies the [fast-thread exception](../overview.md#d-request-prefix-stability) after assembling the normal request. `FastThreadEffort` controls the temporary update (including `none`) and response attribution independently of the ordinary history's base. The developer role is a separate, final input item. Neither item is a persisted effort change.
+`ResponsesRequestPlan.Build` applies the [fast-thread exception](../overview.md#d-request-prefix-stability). `FastThreadEffort` controls response attribution and, on a `perMessageEffort` leaf, the temporary update (including `none`) after shared history. Other leaves use the fast effort at the top level. The developer role is a separate, final input item. Neither item is a persisted effort change.
 
 `ResponsesRequestPlan.Build` replays the [destination leaf's effort changes](./model-configuration.md#per-message-effort) as `{"type":"configuration_update","reasoning":{"effort":E}}` at their original positions in `input`. The shared base effort goes in `reasoning.effort`. With the option off or current effort `none`, the existing top-level path applies. An explicit `extraFields.input` replaces the history, so it also uses the current top-level effort.
 

@@ -73,7 +73,7 @@ internal sealed partial class SessionToolExecutor
             if (sessions.NodeProviders.IsProviderNode(node))
             {
                 // Match ordinary provider file tools: paths remain target-owned and use the captured cwd.
-                var placement = sessions.ExecutionPlacement(hosted);
+                var placement = Placement;
                 var cwd = placement.Node == node ? placement.Cwd : null;
                 var operations = await sessions.NodeProviders.FileOperationsAsync(
                     node,
