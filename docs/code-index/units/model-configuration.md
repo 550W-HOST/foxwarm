@@ -8,6 +8,8 @@ Captures model YAML, derives concrete and virtual hosts, selects failover target
 
 `HostModels.Feature` and the shared models schema accept `webSearch` booleans or the existing options object at provider/model scopes. Resolution merges object options and normalizes booleans to `enabled`; an explicit model `false` overrides inherited enablement. [Anthropic Messages](./model-anthropic-completions.md#native-hosted-web-search) consumes this same resolved setting, without a second configuration field. Responses object settings retain their existing meanings.
 
+`HostModels.ParseLive` captures the independent, optional [Live connection](./live-calls.md#configuration-and-cost). Its connection, model and credentials are never considered for chat routing, fallback or first-run configuration.
+
 ## Stable methods and callers
 
 - `ModelConfiguration` loads/reloads captured config/model paths from `HostPaths` and exposes provider/model limits and setup data. Configured startup locations do not change under a live owner when saved YAML changes its `paths` section.

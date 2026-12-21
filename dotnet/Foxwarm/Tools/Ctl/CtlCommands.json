@@ -48,6 +48,10 @@
       "summary": "Deliver files to users."
     },
     {
+      "name": "live",
+      "summary": "Live calls"
+    },
+    {
       "name": "image",
       "summary": "Save, crop or generate images from this Session."
     },
@@ -3170,6 +3174,13 @@
           "help": "Node on which to save the image. Defaults to the current Node."
         }
       ]
+    },
+    {
+      "path": "live frame",
+      "summary": "Capture the current frame of this Session's live call, from the caller's camera or shared screen, and return it as an image that stays in history. To act on a desktop, take coordinates from that Node's desktop_screenshot instead.",
+      "ingress": ["model"],
+      "target": { "source": "builtin", "name": "live_frame" },
+      "params": []
     },
     {
       "path": "image crop",

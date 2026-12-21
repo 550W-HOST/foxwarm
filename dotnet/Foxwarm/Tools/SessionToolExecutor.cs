@@ -24,6 +24,7 @@ internal sealed partial class SessionToolExecutor(
     private long? foregroundBatch;
     private bool InTurnBatch => foregroundBatch is not null && ExternalRun is null;
     private ChatResult? traceBatch;
+    private bool redactedBatch;
     internal bool BatchCompacted { get; private set; }
     private int policyUnavailable;
     private readonly List<TurnToolReceipt> turnReceipts = [];
@@ -307,6 +308,7 @@ internal sealed partial class SessionToolExecutor(
             var details = ToolRuntime(pending.Resolved);
             details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending" };
             lease = hosted.BeginTool(details, callActivity: false);
+            hosted.Entry.Foreground.Progress(null);
         }
         // A nested call of the turn's foreground script: the script's call names the approval.
         else if (!unattended && scriptScope.Value?.RootCallId is { } scriptCallId)
@@ -832,6 +834,7 @@ internal sealed partial class SessionToolExecutor(
     {
         foregroundBatch = CompactCandidateBuilder.Number(canonicalAssistant["__meta"]?["seq"]);
         traceBatch = hosted.Registry.Traces is null ? null : result;
+        redactedBatch = result?.UsedTextRedaction == true;
         BatchCompacted = false;
     }
 
@@ -1117,6 +1120,9 @@ internal sealed partial class SessionToolExecutor(
                 approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended ? null : hosted.BeginTool(ToolRuntime(resolved));
+            if (runtimeLease is not null && !redactedBatch && hosted.LiveCall is not null
+                && ToolActivity.CaptionSummary(resolved.Name, resolved.Args) is { } summary)
+                hosted.Entry.Foreground.Progress(summary);
             var overviewTool = sessions.Overview.ToolStarted(hosted, resolved, Programmatic);
             JsonNode? overviewResult = null;
             try
@@ -1729,6 +1735,12 @@ internal sealed partial class SessionToolExecutor(
             );
         handlers["generate_image"] = (owner, args, token) =>
             owner.Manager.GenerateImageAsync(owner.Hosted, args, token);
+        handlers["live_frame"] = (owner, args, token) =>
+        {
+            ToolRegistry.Keys(args, []);
+            var call = owner.Hosted.LiveCall ?? throw new InvalidDataException("There is no live call in this Session.");
+            return call.FrameAsync(token);
+        };
         handlers["image_crop"] = (owner, args, token) =>
             owner.Manager.CropImageAsync(owner.Hosted, args, token);
         foreach (

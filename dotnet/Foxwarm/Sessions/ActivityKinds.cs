@@ -60,6 +60,7 @@ internal static class ActivityKinds
                 "ctl",
                 "recall",
                 "skill",
+                "live_frame",
                 "image_crop",
                 "list_agents",
                 "list_mcp_servers",

@@ -14,6 +14,7 @@ internal enum ForegroundEnding
     NotStarted,
     Shutdown,
     Busy,
+    Queued,
     Rejected,
 }
 
@@ -25,7 +26,8 @@ internal sealed record ForegroundEnd(
     bool Accepted,
     bool RequestFailed,
     long NextMessageSeq,
-    long EventSequence
+    long EventSequence,
+    string? FinalText = null
 );
 
 internal enum ForegroundEventKind
@@ -34,8 +36,10 @@ internal enum ForegroundEventKind
     Selected,
     SentToModel,
     Committed,
+    Unattributed,
     Compacted,
     Update,
+    Progress,
     Ended,
 }
 
@@ -49,7 +53,8 @@ internal sealed record ForegroundEvent(
     SessionRuntimeEvent? Update = null,
     ForegroundEnd? End = null,
     long? CompactVersion = null,
-    long? CompletionSeq = null
+    long? CompletionSeq = null,
+    string? Summary = null
 );
 
 // A clone of the queued item retains this identity. It is deliberately separate from an
@@ -100,6 +105,7 @@ internal sealed class SessionForeground(SessionEntry entry)
     private volatile string? turnId;
     private ForegroundEnding? ending;
     private bool requestFailed;
+    private string? finalText;
 
     internal event Action<ForegroundEvent>? Changed;
     internal string? TurnId => turnId;
@@ -110,7 +116,8 @@ internal sealed class SessionForeground(SessionEntry entry)
         SessionRegistry registry,
         QueueItem item,
         Action beforeAdmission,
-        CancellationToken attachment
+        CancellationToken attachment,
+        bool queueIfBusy = false
     )
     {
         var submission = new ForegroundTicket(this, attachment, registry);
@@ -120,7 +127,8 @@ internal sealed class SessionForeground(SessionEntry entry)
             {
                 ForegroundInput = submission.Input,
             },
-            beforeAdmission
+            beforeAdmission,
+            queueIfBusy
         );
         return submission;
     }
@@ -128,9 +136,11 @@ internal sealed class SessionForeground(SessionEntry entry)
     private async Task AdmitAsync(
         ForegroundTicket submission,
         QueueItem item,
-        Action beforeAdmission
+        Action beforeAdmission,
+        bool queueIfBusy
     )
     {
+        var queued = false;
         var registry = submission.Registry;
         var refusal = ForegroundEnding.Failed;
         void Reserve()
@@ -155,7 +165,16 @@ internal sealed class SessionForeground(SessionEntry entry)
                     || state.Stopping
                     || state.Queue.Any(i => i.Trigger)
                 )
+                {
+                    if (queueIfBusy)
+                    {
+                        // Join ordinary input at the same admission point. This submission
+                        // observes its own input but never gains Stop over the busy turn.
+                        queued = true;
+                        return;
+                    }
                     refusal = ForegroundEnding.Busy;
+                }
                 else
                 {
                     ticket = submission;
@@ -173,6 +192,11 @@ internal sealed class SessionForeground(SessionEntry entry)
         {
             var reserved = entry.WithState(_ =>
             {
+                if (queued)
+                {
+                    submission.Accepted = error is AuthorityCommittedException;
+                    return true;
+                }
                 if (ticket != submission)
                     return false;
                 submission.Accepted = error is AuthorityCommittedException;
@@ -187,6 +211,15 @@ internal sealed class SessionForeground(SessionEntry entry)
                     : refusal
             );
             if (reserved)
+                TriggerRemaining(registry);
+            return;
+        }
+
+        if (queued)
+        {
+            entry.WithState(_ => submission.Accepted = true);
+            Finish(submission, null, ForegroundEnding.Queued);
+            if (!entry.WithState(state => state.Busy || state.Stopping))
                 TriggerRemaining(registry);
             return;
         }
@@ -325,6 +358,8 @@ internal sealed class SessionForeground(SessionEntry entry)
                 continue;
             if (item.ForegroundInput is not null || item.ClientMessageId is not null)
                 Publish(kind, item, rows?[index]["__meta"]?["seq"]?.GetValue<long>());
+            else if (kind == ForegroundEventKind.Committed)
+                Publish(ForegroundEventKind.Unattributed); // This segment's answer can be mixed.
             index++;
         }
     }
@@ -377,12 +412,25 @@ internal sealed class SessionForeground(SessionEntry entry)
         }
     }
 
-    internal void Seal(ForegroundEnding result, bool llmFailed = false) =>
+    internal void Progress(string? summary)
+    {
+        if (Changed is null)
+            return;
+        lock (feed)
+            Notify(new(++sequence, turnId, ForegroundEventKind.Progress, Summary: summary));
+    }
+
+    internal void Seal(ForegroundEnding result, bool llmFailed = false, ChatResult? response = null)
+    {
+        var text = Changed is not null && response is { UsedTextRedaction: false, Terminal: false }
+            ? SessionAutoTitle.AssistantText(response.AssistantMessage) : null;
         entry.WithState(state =>
         {
             ending = state.Stopping ? ForegroundEnding.Cancelled : result;
             requestFailed = llmFailed;
+            finalText = text is { Length: > 0 and <= 1200 } ? text : null;
         });
+    }
 
     internal void Stopping()
     {
@@ -398,7 +446,7 @@ internal sealed class SessionForeground(SessionEntry entry)
 
     internal void End(ForegroundEnding fallback, bool failed = false)
     {
-        var (id, current, result, modelFailure) = entry.WithState(_ =>
+        var (id, current, result, modelFailure, text) = entry.WithState(_ =>
         {
             var current = ticket is { Claimed: true } ? ticket : null;
             if (current is not null)
@@ -409,17 +457,20 @@ internal sealed class SessionForeground(SessionEntry entry)
             var modelFailure = requestFailed;
             requestFailed = false;
             ending = null;
-            return (id, current, result, modelFailure);
+            var text = finalText;
+            finalText = null;
+            return (id, current, result, modelFailure, text);
         });
         if (current is not null || id is not null && Changed is not null)
-            Finish(current, id, result, modelFailure);
+            Finish(current, id, result, modelFailure, text);
     }
 
     private void Finish(
         ForegroundTicket? current,
         string? id,
         ForegroundEnding result,
-        bool modelFailure = false
+        bool modelFailure = false,
+        string? text = null
     )
     {
         var next = entry.WithState(state => state.NextMessageSeq);
@@ -433,7 +484,8 @@ internal sealed class SessionForeground(SessionEntry entry)
                 current?.Accepted == true,
                 modelFailure,
                 next,
-                ++sequence
+                ++sequence,
+                text
             );
             Notify(
                 new(sequence, id, ForegroundEventKind.Ended, end.InputId, end.InputSeq, End: end)

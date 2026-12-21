@@ -20,23 +20,40 @@ public sealed class SessionIngress
         CancellationToken attachment
     )
     {
-        var entry = registry.GetRequired(sessionId);
-        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (parts.Count == 0 || parts.Any(part => part.Count != 1 || SessionWait.Text(part["text"]) is null))
             throw new InvalidDataException("Foreground input requires text parts.");
         var text = string.Join("\n", parts.Select(part => part["text"]!.GetValue<string>()));
+        return SubmitUser(sessionId, text, "acp", null, null, beforeAdmission, attachment);
+    }
+
+    internal ForegroundTicket SubmitUser(
+        string sessionId,
+        string text,
+        string platform,
+        JsonObject? sender,
+        JsonObject? author,
+        Action beforeAdmission,
+        CancellationToken attachment,
+        bool queueIfBusy = false
+    )
+    {
+        var entry = registry.GetRequired(sessionId);
+        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (MessageRouter.IsKnownCommand(text, allowMention: true))
             throw new InvalidDataException("Foreground input cannot run Session commands.");
         var item = new QueueItem(
             QueueItemType.User,
             SessionBoundary.ChannelInput(
                 [new JsonObject { ["text"] = SessionBoundary.NeutralizeFraming(text) }],
-                "acp",
-                entry.State.Clock.Zone
+                platform,
+                entry.State.Clock.Zone,
+                author
             ),
-            OpenFields: new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }
+            OpenFields: InputSender.With(
+                new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }, sender, author
+            )
         );
-        return entry.Foreground.Submit(registry, item, beforeAdmission, attachment);
+        return entry.Foreground.Submit(registry, item, beforeAdmission, attachment, queueIfBusy);
     }
 
     public Task EnqueueAsync(

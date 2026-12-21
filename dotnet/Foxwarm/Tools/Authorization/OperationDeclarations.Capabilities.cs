@@ -176,6 +176,11 @@ internal static partial class OperationDeclarations
             [Primary()]
         ),
         Declare(
+            "builtin:live_frame",
+            [SelfBranch("call", null, "captures a frame of the caller's own live call")],
+            [Primary()]
+        ),
+        Declare(
             "builtin:image_crop",
             [SelfBranch("call", null, "crops an image of the caller's own history")],
             [Primary()]

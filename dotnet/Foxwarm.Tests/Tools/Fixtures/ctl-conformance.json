@@ -44,6 +44,7 @@
     { "command": "history recall --vector-query plan --all-agents", "descriptor": { "toolId": "builtin:recall", "args": { "vector_query": "plan", "agentName": "*" } } },
     { "command": "history recall --vector-query plan --no-all-agents", "descriptor": { "toolId": "builtin:recall", "args": { "vector_query": "plan" } } },
     { "command": "history recall --vector-query plan --agent beta --all-agents", "descriptor": null },
+    { "command": "live frame", "descriptor": { "toolId": "builtin:live_frame", "args": {} } },
     { "command": "image crop img1 --x 0 --y 0 --width 100 --height 100", "descriptor": { "toolId": "builtin:image_crop", "args": { "id": "img1", "x": 0, "y": 0, "width": 100, "height": 100 } } },
     { "command": "file send report.txt --caption 'Weekly report'", "descriptor": { "toolId": "builtin:send_file", "args": { "filePath": "report.txt", "caption": "Weekly report" } } },
     { "command": "artifact get art_1 --revision 2", "descriptor": { "toolId": "builtin:artifact", "args": { "action": "get", "artifactId": "art_1", "revision": 2 } } },

@@ -6,6 +6,8 @@ Files: `dotnet/Foxwarm/Tools/Ctl/CtlCommands.json`, `dotnet/Foxwarm/Tools/Ctl/Ct
 
 `ctl` is one CLI-like model tool backed by one declarative command registry. Each command (noun and verb, typed parameters, help) resolves to an existing canonical capability (`builtin:*`, `node:*`, `mcp:*`) and runs through the ordinary resolved-tool path. It replaces the former `search_tools`/`call_tool` pair and the default declarations of rarely used builtins. `ctl` is a front end, not a capability: authorization, ask approvals, Node selectors, activity records and tool-local validation are those of the target.
 
+`live frame` is a model-only command for the [current call's frame](./live-calls.md#d-live-frame), discovered through command help or the delegated input's fixed hint.
+
 ### D-ctl-command-registry
 
 **Directly requested interface (2026-11-14).** User decisions:

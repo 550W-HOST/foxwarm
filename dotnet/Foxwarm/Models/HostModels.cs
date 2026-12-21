@@ -142,6 +142,10 @@ internal sealed partial class HostModels
     internal IReadOnlyDictionary<string, Connection> ProviderConnections { get; private init; } =
         new Dictionary<string, Connection>(StringComparer.Ordinal);
 
+    // Optional independent GPT-Live connection from models.yaml; null when absent or lacking a
+    // usable credential.
+    internal LiveConnection? Live { get; private init; }
+
     internal HostModels(ModelConfiguration owner)
     {
         this.owner = owner;
@@ -731,6 +735,7 @@ internal sealed partial class HostModels
             DefaultChildModel = child,
             DefaultChildEffort = EffortPreference("defaultChildEffort"),
             ProviderConnections = connections,
+            Live = ParseLive(root, lookupSecret),
             KnownLabels = TextRedactionKnownLabels.FromDefaults(defaults),
             defaultRetryIntervals = ReadRetryIntervals(defaults),
             PresentationContextLimit = PositiveSetting(

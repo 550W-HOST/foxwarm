@@ -360,7 +360,7 @@ public sealed class SessionTurnRunner
                         { Stop: ModelStop.MaxTokens } or { FinishReason: "length" }
                             or { TruncatedStopReason: not null } => ForegroundEnding.MaxTokens,
                         _ => ForegroundEnding.Completed,
-                    });
+                    }, response: result);
                     completed = !result.Suspended;
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)

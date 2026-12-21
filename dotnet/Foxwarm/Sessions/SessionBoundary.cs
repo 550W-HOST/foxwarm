@@ -231,8 +231,11 @@ internal static class SessionBoundary
                 ?? (SessionWait.Text(author["fallback"]) == "admin" ? "Administrator" : "Guest");
             sender = $" sender=\"{Escape(label)}\"";
         }
+        var hint = platform == "live"
+            ? "direct user message via channel. To see the caller's camera or shared screen now, run `ctl live frame`."
+            : "direct user message via channel";
         var opening =
-            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\"{sender} time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"direct user message via channel\">";
+            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\"{sender} time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"{hint}\">";
         if (parts.All(part => part.Count == 1 && SessionWait.Text(part["text"]) is not null))
             return
             [

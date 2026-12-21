@@ -59,7 +59,9 @@ internal sealed class SecretSinks
             ("providers.*.model.[].textRedaction.apiKey", SecretSinkKind.Credential),
             ("models.*.textRedaction.apiKey", SecretSinkKind.Credential),
             ("models.*.models.[].textRedaction.apiKey", SecretSinkKind.Credential),
-            ("models.*.model.[].textRedaction.apiKey", SecretSinkKind.Credential)
+            ("models.*.model.[].textRedaction.apiKey", SecretSinkKind.Credential),
+            ("live.apiKey", SecretSinkKind.Credential),
+            ("live.iceServers.[].credential", SecretSinkKind.Credential)
         );
 
     // config.yaml credential fields consumed by Main-owned clients.

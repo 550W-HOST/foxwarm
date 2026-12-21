@@ -136,6 +136,11 @@ internal static class MainLocalToolDefinitions
                 )
             ),
             Tool(
+                "live_frame",
+                "Capture the current frame of this Session's live call, from the caller's camera or shared screen, and return it as an image that stays in history. To act on a desktop, take coordinates from that Node's desktop_screenshot instead.",
+                Parameters(new JsonObject())
+            ),
+            Tool(
                 "image_crop",
                 "Crop an image from this Session, including a generated image or one returned by a tool. Returns a new visible image/reference, which can be cropped, saved, or delivered again. GIF input uses its first frame and returns a PNG, without animation. Coordinates and dimensions refer to the original image, before resizing for model input.",
                 Parameters(

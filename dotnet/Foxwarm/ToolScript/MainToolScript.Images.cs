@@ -25,6 +25,7 @@ internal sealed partial class MainToolScript
         "start_toolscript_run",
         "continue_script",
         "get_toolscript_run",
+        "live_frame",
         "image_crop",
     };
 

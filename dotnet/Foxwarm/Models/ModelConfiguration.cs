@@ -635,14 +635,16 @@ internal sealed partial class ModelConfiguration
             return message;
         try
         {
-            var secrets = (models ?? Capture())
+            var catalog = models ?? Capture();
+            var secrets = catalog
                 .All.SelectMany(model =>
                     new[] { model.Token }.Concat(
                         (
                             model.Configuration["extraHeaders"] as JsonObject ?? new JsonObject()
                         ).Select(pair => SessionWait.Text(pair.Value) ?? "")
                     )
-                );
+                )
+                .Concat(LiveSecrets(catalog.Live));
             var incomingSecrets = new List<string>();
             void Collect(JsonNode? node)
             {
@@ -683,6 +685,18 @@ internal sealed partial class ModelConfiguration
             return "Models configuration validation failed.";
         }
         return message;
+    }
+
+    private static IEnumerable<string> LiveSecrets(LiveConnection? live)
+    {
+        if (live is null)
+            yield break;
+        yield return live.ApiKey;
+        if (live.IceServers is null)
+            yield break;
+        foreach (var server in live.IceServers.OfType<JsonObject>())
+            if (SessionWait.Text(server["credential"]) is { Length: > 0 } credential)
+                yield return credential;
     }
 
     private static string JsString(JsonNode? value) =>
