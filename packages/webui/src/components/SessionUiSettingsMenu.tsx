@@ -58,8 +58,8 @@ function PrewarmControl({ setting }: { setting: PrewarmSetting }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const names = {
-    default: t('sessionMenu.prewarm.default'), off: t('sessionMenu.prewarm.off'),
-    busy: t('sessionMenu.prewarm.busy'), always: t('sessionMenu.prewarm.always'),
+    default: t('sessionMenu.prewarm.default'), off: t('setup.models.sheet.off'),
+    busy: t('setup.models.sheet.prewarmBusy'), always: t('setup.models.sheet.prewarmAlways'),
   }
   const change = async (mode: PrewarmMode | 'default') => {
     const value = mode === 'default' ? null : mode
@@ -77,7 +77,7 @@ function PrewarmControl({ setting }: { setting: PrewarmSetting }) {
         {setting.value === null && <span className="text-fw-text-muted"> · {names[setting.effective]}</span>}
       </legend>
       <SegmentedControl label={t('sessionMenu.prewarm')} value={setting.value ?? 'default'} onChange={change}
-        attribute="data-compact-prewarm" fill className="[&>button]:px-1"
+        attribute="data-compact-prewarm" fill className="[&>button]:flex-auto [&>button]:px-1"
         options={(['default', 'off', 'busy', 'always'] as const).map(value => ({ value, label: names[value] }))} />
       {!setting.background && setting.effective !== 'off' && <p role="status" data-prewarm-warning className="mt-1 px-2 text-fw-small text-fw-warning">{t('sessionMenu.prewarm.warning')}</p>}
       {error && <p role="alert" className="mt-1 px-2 text-fw-small text-fw-danger">{error}</p>}
