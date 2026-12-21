@@ -127,6 +127,17 @@ Defines the portable, browser-local WebUI theme contract, built-in registry, per
 
 The derived values are `:root` variables in `index.css`, computed from the projected variables, so they follow the document theme; locally projected previews don't recompute them. The manifest schema is unchanged and imported themes need nothing new. Size keys (`title`, `ui`, `control`, `small`, `caption`) are not color names, so `text-fw-small` and `text-fw-text-muted` don't collide.
 
+### D-webui-popover-tokens
+
+**2026-12-22 UI review, direction A (user).** Menus, Select lists and other popovers had invisible highlights in dark mode (the default theme's `hover` equals `surfaceRaised`) and sat on the same color as the dialog under them, and a global rule capped input and Select corners at 4px. The chosen look: rows inset from the popover edge with concentric rounded corners, one neutral highlight for pointer and keyboard, a popover lifted one step above the surface it opens over, and rounder default geometry.
+
+- **Shared classes** (`index.css`, components layer): `fw-popover` (surface, outline, two-layer shadow, `radiusMediumPx` corners) for every floating surface (ContextMenu, Select, MultiSelect, the model pickers, Session options, the settings and Nodes menus, SessionSelector); `fw-menu-list`, `fw-menu-item`, `fw-menu-header`, `fw-menu-note`, `fw-menu-separator` and `fw-menu-search` for rows and their parts; `fw-panel-row` for the rows of resident panels that keep their own layout; `fw-field` for text inputs, Select triggers and MultiSelect fields (rest, hover, focus ring, invalid, disabled). A chosen row's label carries `data-menu-label data-selected`.
+- **Derived values** (`:root` variables, no manifest keys): highlight = popover mixed with `textStrong` at 10% (light) or 12% (dark), about 1.2:1 and 1.4:1 against the popover; in dark variants the popover is `surfaceRaised` mixed with 6% `textStrong` (about 1.2:1 against a dialog) with a 14% outline. A chosen label is the accent moved toward `textStrong` (light 80%, dark 65%), and further while highlighted (light 70%, dark 30%), so it stays at least 4.5:1 on the highlight. Fields take `controlRadiusPx`; the focus ring is a 3px accent halo.
+- **Default geometry**: Default (and Foxwarm, which derives from it) uses control 8, small 6, medium 12, large 16 and tag 6 px. Other built-in themes keep their own shapes.
+- **Console treatment** keeps flat, edge-to-edge rows, `hover` as the highlight, its panel shadow and its own focus edge, selected through `data-foxwarm-component-treatment`, not theme IDs.
+- The theme-wide input rule now applies `--foxwarm-field-radius` instead of `min(4px, controlRadiusPx)`.
+- `test/componentGallery.e2e.mjs` checks the highlight, the chosen label and the dialog layering in every built-in theme and mode on the [component gallery](./webui-small-components.md#component-gallery).
+
 Existing fixed `rounded-*`, `shadow-*` and arbitrary `text-[Npx]` values are not converted in bulk: converting them all at once would change every theme's appearance without review. Code converts as it is restyled. The console treatment's class remaps (`.rounded-lg`, `.text-sm`, `.shadow-xl`) stay for unconverted code; a token utility already yields the theme's own value.
 
 ## Browser and installed-app chrome

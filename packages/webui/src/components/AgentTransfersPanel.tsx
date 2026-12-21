@@ -19,7 +19,7 @@ import AgentTransferImportSection, { failedUploadHolds, OCCUPIED_HINTS, useImpor
 
 const headingClass = 'text-fw-ui font-semibold text-fw-text-strong'
 const sectionClass = 'border-t border-fw-border pt-5 dark:border-fw-border-muted'
-const inputClass = 'w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-70'
+const inputClass = 'fw-field'
 const alertClass = 'rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger'
 const POLL_MS = 1500
 /** A finished transfer stays on top for this long after its last change. */

@@ -7,7 +7,7 @@ import type { PlainMessageKey } from '../i18n/core'
 import MemberAccessDialog, { SharingWarning, errorKey, memberName, membersRequest, type Member, type Members, type SharingAgent } from './MemberAccessDialog'
 import { useScopeNames } from './MemberScopes'
 import FormDialog from './FormDialog'
-import Select from './Select'
+import MultiSelect from './MultiSelect'
 
 type FileAccess = { agent: SharingAgent; identities: { id: string; work: boolean }[] }
 
@@ -69,16 +69,17 @@ function SharingDialog({ id, close }: { id: string; close: () => void }) {
       {accounts ? <div>
         <label className="block text-fw-control font-medium" htmlFor="agent-recipient">{t('members.work')}</label>
         <p className="my-1 text-fw-small text-fw-text-muted">{t('members.workHint')}</p>
-        <Select id="agent-recipient" className="h-fw-control w-full rounded-fw-control border border-fw-border-strong bg-fw-surface px-3 text-fw-control" searchable value="" disabled={busy} placeholder={t('members.addPerson')}
-          options={members.filter(row => !row.agents.includes(id)).map(row => ({ value: row.account.id, label: memberName(row.account), detail: row.account.identities?.[0]?.value }))}
-          onChange={account => void grant(account, true)} />
-        {work.length > 0 && <ul data-work-access className="divide-y divide-fw-border text-fw-control">
-          {work.map(row => <li className="flex items-center gap-2 py-2" key={row.account.id}>
-            <span className="min-w-0 flex-1 truncate font-medium">{memberName(row.account)}</span>
-            {row.personalAgent === id ? <span className="text-fw-small text-fw-text-muted">{t('members.personalAssistant')}</span>
-              : <button type="button" className="fw-button fw-button-compact fw-button-ghost" disabled={busy} onClick={() => void grant(row.account.id, false)}>{t('members.removeWork')}</button>}
-          </li>)}
-        </ul>}
+        {/* Each check or removal applies at once, as one grant or revocation. */}
+        <MultiSelect id="agent-recipient" data-work-access aria-label={t('members.work')} placeholder={t('members.addPerson')} disabled={busy}
+          value={work.map(row => row.account.id)}
+          options={members.map(row => ({ value: row.account.id, label: memberName(row.account), detail: row.account.identities?.[0]?.value }))}
+          lockedNote={account => work.find(row => row.account.id === account)?.personalAgent === id ? t('members.personalAssistant') : undefined}
+          onChange={next => {
+            const added = next.find(account => !work.some(row => row.account.id === account))
+            const removed = work.find(row => !next.includes(row.account.id))
+            if (added) void grant(added, true)
+            else if (removed) void grant(removed.account.id, false)
+          }} />
         {chat.length > 0 && <section data-chat-access className="border-t border-fw-border pt-3 text-fw-control">
           <h3 className="font-medium">{t('members.chatOnly')}</h3>
           <ul className="divide-y divide-fw-border">

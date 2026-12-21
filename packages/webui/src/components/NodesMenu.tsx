@@ -219,7 +219,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
             const open = editing === node.id
             return (
               <li key={node.id} data-nodes-row={node.id} data-current={isCurrent || undefined} className="rounded-lg">
-                <div className="flex min-w-0 items-center gap-1.5 rounded-lg pr-1 hover:bg-fw-hover">
+                <div className="fw-panel-row flex min-w-0 items-center gap-1.5 pr-1">
                   <button
                     type="button"
                     data-nodes-row-name

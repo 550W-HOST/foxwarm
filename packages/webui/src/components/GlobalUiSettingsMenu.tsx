@@ -122,7 +122,7 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
     return () => window.cancelAnimationFrame(animationFrame)
   }, [menuAlign, menuSide, open])
 
-  const menuButtonClass = 'flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover'
+  const menuButtonClass = 'fw-panel-row flex w-full items-center justify-between px-2 py-1.5 text-left text-xs text-fw-text'
   const menuAlignClass = menuAlign === 'start' ? 'left-0' : 'right-0'
 
   return (
@@ -155,7 +155,7 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
           role="dialog"
           aria-label={t('sidebar.settings.menu')}
           data-global-ui-settings-menu
-          className={`absolute ${menuAlignClass} ${menuSide === 'top' ? 'bottom-full mb-2 overflow-y-auto' : 'top-full mt-2'} z-50 w-72 rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-surface dark:text-fw-text-strong`}
+          className={`absolute ${menuAlignClass} ${menuSide === 'top' ? 'bottom-full mb-2 overflow-y-auto' : 'top-full mt-2'} fw-popover z-50 w-72`}
           style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
         >
           {/* Same inset, icon and text size as the Application rows below, so all rows line up. */}

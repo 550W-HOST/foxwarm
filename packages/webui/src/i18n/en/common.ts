@@ -28,4 +28,7 @@ export default {
   'common.refresh': 'Refresh',
   'common.search': 'Search',
   'common.noMatches': 'No matches',
+  'common.done': 'Done',
+  'common.removeItem': 'Remove {name}',
+  'common.noOptions': 'Nothing to choose from',
 } as const

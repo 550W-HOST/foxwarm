@@ -63,7 +63,7 @@ const VIEWPORT_PADDING = MENU_VIEWPORT_GUTTER
 const MENU_MAX_HEIGHT = `calc(100dvh - ${2 * VIEWPORT_PADDING}px)`
 
 /** Popup surface shared by context menus, the Select list and the Nodes menu: the theme's radius, fill and floating shadow. */
-export const MENU_SURFACE_CLASS = 'rounded-fw-md border border-fw-border bg-fw-surface-raised shadow-fw-float'
+export const MENU_SURFACE_CLASS = 'fw-popover'
 
 export default function ContextMenu({
   open,
@@ -245,24 +245,20 @@ export default function ContextMenu({
     return null
   }
 
-  const renderEntry = (entry: ContextMenuEntry, index: number, isSubmenu: boolean, showIconSlot: boolean) => {
+  const renderEntry = (entry: ContextMenuEntry, isSubmenu: boolean, showIconSlot: boolean) => {
     if ('type' in entry) {
       if (entry.type === 'header') {
         return (
-          <div key={entry.key} role="presentation" data-context-menu-header className={`px-3 pb-1 pt-2 text-fw-small font-medium text-fw-text-muted ${index > 0 ? 'mt-1 border-t border-fw-border' : ''}`}>
+          <div key={entry.key} role="presentation" data-context-menu-header className="fw-menu-header">
             {entry.label}
           </div>
         )
       }
       if (entry.type === 'note') {
-        return <div key={entry.key} role="presentation" data-context-menu-note className={`${sheet ? '' : 'max-w-[17rem]'} px-3 py-1.5 text-xs leading-5 text-fw-text-muted`}>{entry.label}</div>
+        return <div key={entry.key} role="presentation" data-context-menu-note className={`fw-menu-note ${sheet ? '' : 'max-w-[17rem]'}`}>{entry.label}</div>
       }
-      return <div key={entry.key} role="separator" className="my-1 border-t border-fw-border" />
+      return <div key={entry.key} role="separator" className="fw-menu-separator" />
     }
-
-    const toneClass = entry.danger
-      ? 'text-fw-danger hover:bg-fw-danger-surface focus-visible:bg-fw-danger-surface dark:hover:bg-fw-danger-surface-strong/20'
-      : 'text-fw-text-strong hover:bg-fw-hover focus-visible:bg-fw-hover dark:hover:bg-fw-hover/70'
 
     // In the sheet a submenu is a second level of the same panel.
     const hasSubmenu = !isSubmenu && !!entry.submenu?.length
@@ -284,6 +280,8 @@ export default function ContextMenu({
         data-context-menu-key={entry.key}
         title={entry.title}
         data-context-menu-checked={entry.checked === undefined ? undefined : entry.checked ? 'true' : 'false'}
+        data-danger={entry.danger || undefined}
+        data-open={submenuOpen && !sheet ? 'true' : undefined}
         disabled={entry.disabled}
         onMouseEnter={!isSubmenu && !sheet ? () => {
           if (hasSubmenu) {
@@ -324,11 +322,11 @@ export default function ContextMenu({
           entry.onSelect?.()
           if (!entry.keepOpen) onClose()
         }}
-        className={`flex min-h-fw-menu-item w-full min-w-0 items-center gap-2.5 ${sheet ? 'px-4' : 'px-3'} py-1.5 text-left text-fw-control transition-colors focus:outline-none ${entry.disabled ? 'cursor-not-allowed opacity-50' : toneClass} ${submenuOpen && !sheet ? 'bg-fw-hover dark:bg-fw-hover/70' : ''}`}
+        className="fw-menu-item"
       >
         {showIconSlot ? <span className={`flex h-4 w-4 shrink-0 items-center justify-center ${entry.detail ? 'self-start mt-0.5' : ''}`}>{entry.icon}</span> : null}
         <span className="min-w-0 flex-1">
-          <span data-context-menu-label className={`block truncate ${accentLabel ? 'font-medium text-fw-accent' : ''}`}>{entry.label}</span>
+          <span data-context-menu-label data-menu-label data-selected={accentLabel || undefined} className="block truncate">{entry.label}</span>
           {entry.detail ? <span data-context-menu-detail className={`block text-fw-small text-fw-text-muted ${sheet ? '' : 'max-w-[10.5rem]'}`}>{entry.detail}</span> : null}
         </span>
         {hasSubmenu && entry.value ? <span data-context-menu-value className="shrink-0 text-fw-small text-fw-text-muted">{entry.value}</span> : null}
@@ -356,17 +354,19 @@ export default function ContextMenu({
         data-context-menu-submenu-panel={activeSubmenuEntry?.key}
         onKeyDown={handleMenuKeyDown}
         heading={activeSubmenuEntry ? (
-          <button type="button" data-context-menu-back="" onClick={() => setOpenSubmenuKey(null)} aria-label={t('common.back')}
-            className="flex min-h-fw-menu-item w-full shrink-0 items-center gap-2 border-b border-fw-border px-3 py-1.5 text-left text-fw-control font-medium text-fw-text-strong focus:outline-none focus-visible:bg-fw-hover">
-            <ChevronLeft size={16} aria-hidden="true" className="shrink-0 text-fw-text-muted" />
-            <span className="min-w-0 truncate">{activeSubmenuEntry.label}</span>
-          </button>
+          <div className="shrink-0 border-b border-fw-border pb-1">
+            <button type="button" data-context-menu-back="" onClick={() => setOpenSubmenuKey(null)} aria-label={t('common.back')}
+              className="fw-menu-item font-medium">
+              <ChevronLeft size={16} aria-hidden="true" className="shrink-0 text-fw-text-muted" />
+              <span className="min-w-0 truncate">{activeSubmenuEntry.label}</span>
+            </button>
+          </div>
         ) : title ? (
           <div data-context-menu-title="" className="shrink-0 truncate border-b border-fw-border px-4 pb-2 pt-1 text-fw-control font-medium text-fw-text-muted">{title}</div>
         ) : null}
       >
-        <div className="py-1">
-          {levelEntries.map((entry, index) => renderEntry(entry, index, !!activeSubmenuEntry, levelHasIcons))}
+        <div className="fw-menu-list">
+          {levelEntries.map(entry => renderEntry(entry, !!activeSubmenuEntry, levelHasIcons))}
         </div>
       </BottomSheet>
     )
@@ -376,12 +376,12 @@ export default function ContextMenu({
     <>
       <div
         ref={menuRef}
-        className={`fixed z-[80] min-w-[220px] overflow-y-auto overscroll-contain py-1 ${MENU_SURFACE_CLASS}`}
+        className={`fw-menu-list fixed z-[80] min-w-[220px] overflow-y-auto overscroll-contain ${MENU_SURFACE_CLASS}`}
         style={{ maxHeight: MENU_MAX_HEIGHT, ...(position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: 0, top: 0, visibility: 'hidden' }) }}
         role="menu"
         onKeyDown={handleMenuKeyDown}
       >
-        {visibleEntries.map((entry, index) => renderEntry(entry, index, false, parentHasIcons))}
+        {visibleEntries.map(entry => renderEntry(entry, false, parentHasIcons))}
       </div>
       {activeSubmenuEntry?.submenu ? (() => {
         const subEntries = activeSubmenuEntry.submenu.filter(Boolean)
@@ -390,7 +390,7 @@ export default function ContextMenu({
           <div
             ref={submenuRef}
             data-context-menu-submenu-panel={activeSubmenuEntry.key}
-            className={`fixed z-[85] min-w-[200px] overflow-y-auto overscroll-contain py-1 ${MENU_SURFACE_CLASS}`}
+            className={`fw-menu-list fixed z-[85] min-w-[200px] overflow-y-auto overscroll-contain ${MENU_SURFACE_CLASS}`}
             style={{ maxHeight: MENU_MAX_HEIGHT, ...(submenuPosition ? { left: `${submenuPosition.left}px`, top: `${submenuPosition.top}px` } : { left: 0, top: 0, visibility: 'hidden' }) }}
             role="menu"
             aria-label={typeof activeSubmenuEntry.label === 'string' ? activeSubmenuEntry.label : undefined}
@@ -403,7 +403,7 @@ export default function ContextMenu({
               }
             }}
           >
-            {subEntries.map((entry, index) => renderEntry(entry, index, true, subHasIcons))}
+            {subEntries.map(entry => renderEntry(entry, true, subHasIcons))}
           </div>
         )
       })() : null}
@@ -418,7 +418,7 @@ export function SelectionMark({ checked, kind }: { checked: boolean; kind: 'radi
     return <span aria-hidden="true" data-context-menu-mark="radio" className="flex h-4 w-4 shrink-0 items-center justify-center text-fw-accent">{checked ? <Check size={15} strokeWidth={2.5} /> : null}</span>
   }
   return (
-    <span aria-hidden="true" data-context-menu-mark="toggle" className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-border-strong'}`}>
+    <span aria-hidden="true" data-context-menu-mark="toggle" className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-text-muted'}`}>
       {checked ? <Check size={12} strokeWidth={3} /> : null}
     </span>
   )

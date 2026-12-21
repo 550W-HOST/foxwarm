@@ -147,7 +147,7 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
         <label htmlFor="member-template" className="text-fw-control font-semibold text-fw-text-strong">{t('members.template')}</label>
         <p className="mt-1 text-fw-small text-fw-text-muted">{t('members.templateHint')}</p>
       </div>
-      <Select id="member-template" searchable disabled={busy} value={data.personalAssistantTemplate || ''} className="h-fw-control w-full max-w-64 rounded-fw-control border border-fw-border-strong bg-fw-surface px-3 text-fw-control"
+      <Select id="member-template" searchable disabled={busy} value={data.personalAssistantTemplate || ''} className="fw-field max-w-64"
         options={[{ value: '', label: t('members.noTemplate') }, ...data.availableAgents.filter(agent => agent.inheritable).map(agent => ({ value: agent.id, label: agent.displayName || agent.id, keywords: agent.id }))]}
         onChange={template => void configure('/template', template)} />
     </section>}

@@ -389,7 +389,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     const selected = option.value === value
     return <Fragment key={option.value}>
       {option.group && option.group !== shown[index - 1]?.group && (
-        <div role="presentation" className="truncate border-t border-fw-border px-3 pb-1 pt-2 text-fw-small font-medium text-fw-text-muted first:border-0">{option.group}</div>
+        <div role="presentation" className="fw-menu-header truncate">{option.group}</div>
       )}
       <div
         id={optionId(index)}
@@ -399,18 +399,19 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         data-select-option={option.value}
         data-select-index={index}
         data-active={index === active ? 'true' : undefined}
+        data-selected={selected || undefined}
         title={option.detail ? `${option.label}\n${option.detail}` : option.label}
         onMouseMove={() => { if (!option.disabled && index !== active) setActive(index) }}
         onClick={() => { if (!option.disabled) commit(index, searchable) }}
-        className={`flex min-w-0 cursor-default select-none items-center gap-2.5 px-3 ${asSheet ? 'py-2.5' : 'py-2'} text-sm ${option.disabled ? 'opacity-50' : index === active ? 'bg-fw-hover text-fw-text-strong dark:bg-fw-hover/70' : 'text-fw-text-strong'}`}
+        className={`fw-menu-item ${asSheet ? 'py-2.5' : ''}`}
       >
         {option.detail ? (
           <span className="min-w-0 flex-1">
-            <span className={`block truncate ${selected ? 'font-medium text-fw-accent' : ''}`}>{option.label}</span>
-            <span className="block truncate text-xs text-fw-text-muted">{option.detail}</span>
+            <span data-menu-label data-selected={selected || undefined} className="block truncate">{option.label}</span>
+            <span className="block truncate text-fw-small text-fw-text-muted">{option.detail}</span>
           </span>
-        ) : <span className={`min-w-0 flex-1 truncate ${selected ? 'font-medium text-fw-accent' : ''}`}>{option.label}</span>}
-        {option.tag ? <span data-select-tag className="shrink-0 rounded-md bg-fw-accent-surface px-1.5 py-0.5 text-[11px] font-medium text-fw-accent">{option.tag}</span> : null}
+        ) : <span data-menu-label data-selected={selected || undefined} className="min-w-0 flex-1 truncate">{option.label}</span>}
+        {option.tag ? <span data-select-tag className="shrink-0 rounded-fw-tag bg-fw-accent-surface px-1.5 py-0.5 text-fw-caption font-medium text-fw-accent">{option.tag}</span> : null}
         <SelectionMark checked={selected} kind="radio" />
       </div>
     </Fragment>
@@ -449,7 +450,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         if (next instanceof Node && (panelRef.current?.contains(next) || triggerRef.current?.contains(next))) return
         close()
       }}
-      className="h-10 min-w-0 flex-1 bg-transparent text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted"
+      className="h-10 min-w-0 flex-1 bg-transparent text-fw-control text-fw-text-strong outline-none placeholder:text-fw-text-muted"
     />
   )
   const listbox = (className: string) => (
@@ -458,7 +459,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     </div>
   )
   const noMatches = open && shown.length === 0
-    ? <p role="status" data-select-empty className="flex-1 px-3 py-6 text-center text-sm text-fw-text-muted">{t('common.noMatches')}</p>
+    ? <p role="status" data-select-empty className="flex-1 px-3 py-6 text-center text-fw-control text-fw-text-muted">{t('common.noMatches')}</p>
     : null
 
   let popup: ReactNode = null
@@ -510,11 +511,11 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
           : { left: 0, top: 0, maxHeight: SEARCH_LIST_MAX_HEIGHT, visibility: 'hidden' }}
         {...ownPresses}
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3">
+        <div className="fw-menu-search">
           <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-fw-text-muted" />
           {searchInput}
         </div>
-        {listbox(`relative min-h-0 ${noMatches ? '' : 'flex-1'} overflow-y-auto overscroll-contain py-1.5`)}
+        {listbox(`fw-menu-list relative min-h-0 ${noMatches ? '' : 'flex-1'} overflow-y-auto overscroll-contain`)}
         {noMatches}
       </div>
     )
@@ -527,7 +528,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
         aria-label={ariaLabel}
         data-select-list
         tabIndex={-1}
-        className={`fixed z-[1200] overflow-y-auto overscroll-contain py-1.5 ${MENU_SURFACE_CLASS}`}
+        className={`fw-menu-list fixed z-[1200] overflow-y-auto overscroll-contain ${MENU_SURFACE_CLASS}`}
         style={placement
           ? { left: placement.left, top: placement.top, minWidth: placement.minWidth, maxWidth: placement.maxWidth, maxHeight: placement.maxHeight }
           : { left: 0, top: 0, maxHeight: LIST_MAX_HEIGHT, visibility: 'hidden' }}

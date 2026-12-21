@@ -1,4 +1,3 @@
-import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { accountLoginId } from '../accountLogin'
 import { API_BASE_PATH } from '../config'
@@ -6,6 +5,7 @@ import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n/core'
 import FormDialog from './FormDialog'
 import Select from './Select'
+import MultiSelect from './MultiSelect'
 import { SessionScopes, type ScopeNames } from './MemberScopes'
 
 type Identity = { provider: string; value: string }
@@ -47,7 +47,7 @@ export async function membersRequest(path = '', init?: RequestInit) {
   return body
 }
 
-const inputClass = 'mt-1 h-fw-control w-full rounded-fw-control border border-fw-border-strong bg-fw-surface px-3 text-fw-control text-fw-text-strong focus:border-fw-accent-border disabled:opacity-60'
+const inputClass = 'fw-field mt-1'
 const labelClass = 'block text-fw-control font-medium text-fw-text-strong'
 const helpClass = 'mt-1 text-fw-small text-fw-text-muted'
 
@@ -174,15 +174,11 @@ export default function MemberAccessDialog({ member, names, session, data, onClo
       {role === 'member' && <div>
         <label className={labelClass} htmlFor="member-work">{t('members.work')}</label>
         <p className={helpClass}>{t('members.workHint')}</p>
-        {agents.length > 0 && <ul className="my-2 flex flex-wrap gap-1.5">{agents.map(id => {
-          const name = names?.agents.get(id) || id
-          return <li key={id} className="flex min-w-0 items-center gap-1 rounded-fw-md bg-fw-neutral-surface pl-2 text-fw-control"><span className="truncate">{name}</span>
-            {member?.personalAgent === id ? <span className="px-2 py-1 text-fw-small text-fw-text-muted">{t('members.personalAssistant')}</span>
-              : <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label={t('members.removeScope', { name })} disabled={busy} onClick={() => setAgents(agents.filter(agent => agent !== id))}><X size={15} /></button>}</li>
-        })}</ul>}
-        <Select id="member-work" className={inputClass} value="" searchable placeholder={t('members.addAgent')} disabled={busy}
-          options={available.filter(agent => !agents.includes(agent.id)).map(agent => ({ value: agent.id, label: agent.displayName || agent.id, keywords: agent.id }))}
-          onChange={id => setAgents([...agents, id])} />
+        <MultiSelect id="member-work" className="mt-1" aria-label={t('members.work')} placeholder={t('members.addAgent')} disabled={busy} value={agents}
+          options={available.map(agent => ({ value: agent.id, label: agent.displayName || agent.id, keywords: agent.id }))}
+          chipLabel={id => ({ label: names?.agents.get(id) || available.find(agent => agent.id === id)?.displayName || id })}
+          lockedNote={id => member?.personalAgent === id ? t('members.personalAssistant') : undefined}
+          onChange={setAgents} />
         {!member?.personalAgent && (directory?.personalAssistantTemplate || assistant) && <label className="mt-3 flex items-center gap-2 text-fw-control">
           <input type="checkbox" data-create-assistant checked={assistant} disabled={busy} onChange={event => setAssistant(event.target.checked)} />{t('members.createAssistant')}
         </label>}

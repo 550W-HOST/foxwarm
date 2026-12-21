@@ -2,7 +2,12 @@ import { checkedBuiltin, variant } from './shared'
 
 export const DEFAULT_THEME_ID = 'foxwarm.default'
 
+// Rounded controls, cards, popovers and dialogs (2026-12-22 UI review, direction A). Foxwarm derives
+// from Default and keeps this geometry.
+const defaultShape = { controlRadiusPx: 8, radiusSmallPx: 6, radiusMediumPx: 12, radiusLargePx: 16, tagRadiusPx: 6 }
+
 const defaultLight = variant({
+  shape: defaultShape,
   colors: {
     canvas: '#f3f4f6', canvasEdge: '#e5e7eb', surface: '#ffffff', surfaceRaised: '#ffffff',
     surfaceSunken: '#f9fafb', input: '#ffffff', overlay: '#00000080', hover: '#f3f4f6',
@@ -27,6 +32,7 @@ const defaultLight = variant({
 })
 
 const defaultDark = variant({
+  shape: defaultShape,
   colors: {
     canvas: '#111827', canvasEdge: '#030712', surface: '#1f2937', surfaceRaised: '#374151',
     surfaceSunken: '#111827', input: '#111827', overlay: '#000000b3', hover: '#374151',

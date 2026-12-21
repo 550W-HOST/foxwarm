@@ -10,7 +10,7 @@ import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
-import { chooseSelectOption } from './selectDriver.mjs'
+import { chooseSelectOption, closeMultiSelect, openMultiSelect, toggleMultiSelectOption } from './selectDriver.mjs'
 import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 import { answerConfirm } from './confirmDialogDriver.mjs'
 
@@ -171,24 +171,27 @@ test('members and invitations list with the signed-in account marked, in both la
         await memberAction(page, bob.id, 'edit')
         await page.waitForSelector('[data-member-dialog="edit"]', { visible: true })
         await shot(page, `edit-${variant}`)
-        await page.click('[data-member-scopes] li button')
+        await page.click('[data-member-scopes] [data-multi-select-remove]')
         await page.click('[data-form-dialog-submit]')
         await page.waitForSelector('[data-member-dialog]', { hidden: true })
         assert.deepEqual(api.members[1].sessions, ['research/*'])
         await openInvite(page)
         await page.type('#setup-member-value', 'david')
-        await (await page.waitForSelector('#member-scope:not(:disabled)')).click()
-        await page.waitForSelector('[data-select-option="studio/launch"]')
-        assert.deepEqual(await page.$$eval('[data-select-option]', rows => rows.map(row => row.dataset.selectOption)), ['studio/*', 'studio/launch', 'research/*', 'news/*', 'news/week'])
+        await openMultiSelect(page, '#member-scope')
+        await page.waitForSelector('[data-multi-select-option="studio/launch"]')
+        assert.deepEqual(await page.$$eval('[data-multi-select-option]', rows => rows.map(row => row.dataset.multiSelectOption)), ['studio/*', 'studio/launch', 'research/*', 'news/*', 'news/week'])
         await shot(page, `picker-${variant}`)
-        await page.type('[data-select-search]', 'brief')
-        await (await page.waitForSelector('[data-select-option="studio/brief"]')).click()
-        await page.waitForSelector('[data-member-scopes] li')
-        assert.match(await text(page, '[data-member-scopes] li'), /Design brief.*Design Studio/)
-        await shot(page, `invite-${variant}`)
+        await page.type('[data-multi-select-search]', 'brief')
+        await toggleMultiSelectOption(page, '#member-scope', 'studio/brief')
+        // The list stays open for more choices; the choice is already a chip in the field.
         if (!mobile) {
-          await chooseSelectOption(page, '#member-scope', 'news/*')
+          await page.click('[data-multi-select-search]', { clickCount: 3 })
+          await page.keyboard.press('Backspace')
+          await toggleMultiSelectOption(page, '#member-scope', 'news/*')
         }
+        await closeMultiSelect(page, '#member-scope')
+        assert.match(await text(page, '[data-member-scopes] [data-multi-select-chip="studio/brief"]'), /Design brief.*Design Studio/)
+        await shot(page, `invite-${variant}`)
         await page.click('[data-form-dialog-submit]')
         await page.waitForSelector('[data-member-dialog]', { hidden: true })
         assert.deepEqual(api.invites.at(-1).sessions, mobile ? ['studio/brief'] : ['studio/brief', 'news/*'])

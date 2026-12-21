@@ -29,6 +29,9 @@ const zh: Translation<typeof en> = {
   'common.refresh': '刷新',
   'common.search': '搜索',
   'common.noMatches': '没有匹配项',
+  'common.done': '完成',
+  'common.removeItem': '移除 {name}',
+  'common.noOptions': '没有可选项',
 }
 
 export default zh

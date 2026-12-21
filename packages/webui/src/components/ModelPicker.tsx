@@ -397,10 +397,10 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
       data-model-child-mode={params.childMode}
       data-model-option-key={params.optionKey || '__default__'}
       data-model-option-selected={params.selected ? 'true' : 'false'}
-      className={`flex min-h-fw-menu-item w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-fw-control transition-colors focus-visible:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-60 ${params.selected ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30 dark:text-fw-accent' : 'text-fw-text-strong hover:bg-fw-hover dark:hover:bg-fw-hover'}`}
+      className="fw-menu-item gap-2"
     >
       {params.icon}
-      <span className="min-w-0 flex-1 truncate">{params.label}</span>
+      <span data-menu-label data-selected={params.selected || undefined} className="min-w-0 flex-1 truncate">{params.label}</span>
       {params.resolvedTarget && (
         <span className="max-w-[45%] shrink-0 truncate text-fw-small text-fw-text-muted" data-model-option-target="true" title={params.resolvedTarget}>{params.resolvedTarget}</span>
       )}
@@ -485,7 +485,7 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
       {open && createPortal(
         <div
           ref={popupRef}
-          className="foxwarm-model-selector-popup z-[1000] flex flex-col overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface shadow-fw-float dark:border-fw-border dark:bg-fw-canvas"
+          className="foxwarm-model-selector-popup fw-popover z-[1000] flex flex-col overflow-hidden"
           style={{ ...popupStyle, height: fitHeight !== null && typeof popupStyle.maxHeight === 'number' ? Math.min(fitHeight, popupStyle.maxHeight) : popupStyle.maxHeight }}
           role="dialog"
           aria-modal="false"

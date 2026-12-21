@@ -98,6 +98,167 @@
   .fw-button-icon { @apply aspect-square px-0; }
 }
 
+/*
+ * Popovers, menu rows and form fields. ContextMenu, Select, MultiSelect and the other popovers draw
+ * their surface with `fw-popover`, their rows with `fw-menu-item` and their headings, notes and
+ * separators with the `fw-menu-*` parts; text inputs, Select triggers and MultiSelect fields use
+ * `fw-field`. The values are derived from the active theme's colors and shape, so imported themes
+ * need nothing new; the console treatment keeps its own flat, edge-to-edge look (below).
+ *
+ * - popover: one step above the surface it opens over. In dark variants the surface is lifted
+ *   toward the strong text color, so a menu stands apart from the dialog under it; an outline and a
+ *   two-layer shadow separate it in light variants.
+ * - menu inset: rows sit 4px inside the popover's edge, with corners of the popover radius minus
+ *   the inset, so the nested corners stay concentric.
+ * - menu highlight: the row under the pointer or the keyboard, one highlight as in native menus:
+ *   the popover mixed with the strong text color (light 10%, dark 12%; about 1.2:1 and 1.4:1).
+ * - menu selected: the chosen row of a Select keeps no fill; its label is in the accent color,
+ *   moved toward the strong text color so it stays at least 4.5:1, also on the highlight, and a
+ *   check mark marks it as well.
+ */
+:root {
+  --foxwarm-popover-surface: var(--foxwarm-color-surface-raised);
+  --foxwarm-popover-border: color-mix(in srgb, var(--foxwarm-color-text-strong) 12%, var(--foxwarm-popover-surface));
+  --foxwarm-popover-shadow: 0 1px 2px color-mix(in srgb, var(--foxwarm-shadow-color) 6%, transparent), 0 8px 24px -4px color-mix(in srgb, var(--foxwarm-shadow-color) 16%, transparent);
+  --foxwarm-popover-radius: var(--foxwarm-radius-medium-px);
+  --foxwarm-menu-inset: 4px;
+  --foxwarm-menu-padding-block: 4px;
+  --foxwarm-menu-item-radius: max(2px, calc(var(--foxwarm-radius-medium-px) - 4px));
+  --foxwarm-menu-item-padding-x: 8px;
+  --foxwarm-menu-highlight: color-mix(in srgb, var(--foxwarm-color-text-strong) 10%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-highlight-text: var(--foxwarm-color-text-strong);
+  --foxwarm-menu-danger-highlight: color-mix(in srgb, var(--foxwarm-color-danger) 10%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-selected-surface: transparent;
+  --foxwarm-menu-selected-text: color-mix(in srgb, var(--foxwarm-color-accent) 80%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-selected-highlight-text: color-mix(in srgb, var(--foxwarm-color-accent) 70%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-search-surface: color-mix(in srgb, var(--foxwarm-color-text-strong) 5%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-search-margin: 4px 4px 2px;
+  --foxwarm-menu-search-divider: transparent;
+  --foxwarm-field-radius: var(--foxwarm-control-radius-px);
+  --foxwarm-field-surface: var(--foxwarm-color-surface);
+  --foxwarm-field-border: var(--foxwarm-color-border-strong);
+  --foxwarm-field-hover-border: color-mix(in srgb, var(--foxwarm-color-text-strong) 32%, var(--foxwarm-field-surface));
+  --foxwarm-field-focus-border: var(--foxwarm-color-accent);
+  --foxwarm-field-focus-shadow: 0 0 0 3px color-mix(in srgb, var(--foxwarm-color-accent) 22%, transparent);
+  --foxwarm-chip-radius: var(--foxwarm-radius-small-px);
+}
+
+html.dark {
+  --foxwarm-popover-surface: color-mix(in srgb, var(--foxwarm-color-text-strong) 6%, var(--foxwarm-color-surface-raised));
+  --foxwarm-popover-border: color-mix(in srgb, var(--foxwarm-color-text-strong) 14%, var(--foxwarm-popover-surface));
+  --foxwarm-popover-shadow: 0 1px 2px color-mix(in srgb, var(--foxwarm-shadow-color) 30%, transparent), 0 12px 32px -4px color-mix(in srgb, var(--foxwarm-shadow-color) 55%, transparent);
+  --foxwarm-menu-highlight: color-mix(in srgb, var(--foxwarm-color-text-strong) 12%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-danger-highlight: color-mix(in srgb, var(--foxwarm-color-danger) 18%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-selected-text: color-mix(in srgb, var(--foxwarm-color-accent) 65%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-selected-highlight-text: color-mix(in srgb, var(--foxwarm-color-accent) 30%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-search-surface: color-mix(in srgb, var(--foxwarm-color-text-strong) 7%, var(--foxwarm-popover-surface));
+  --foxwarm-field-focus-shadow: 0 0 0 3px color-mix(in srgb, var(--foxwarm-color-accent) 30%, transparent);
+}
+
+/* Console themes keep flat edge-to-edge rows, their own panel shadow and an inset focus edge. Their
+   highlight is the derived one: `hover` equals the raised surface in the dark console themes. */
+html[data-foxwarm-component-treatment="console"] {
+  --foxwarm-popover-surface: var(--foxwarm-color-surface-raised);
+  --foxwarm-popover-border: var(--foxwarm-color-border);
+  --foxwarm-popover-shadow: var(--foxwarm-panel-shadow);
+  --foxwarm-menu-inset: 0px;
+  --foxwarm-menu-item-radius: 0px;
+  --foxwarm-menu-item-padding-x: 12px;
+  --foxwarm-menu-selected-text: var(--foxwarm-color-accent);
+  --foxwarm-menu-search-surface: transparent;
+  --foxwarm-menu-search-margin: 0px;
+  --foxwarm-menu-search-divider: var(--foxwarm-color-border);
+  --foxwarm-field-hover-border: var(--foxwarm-color-border-strong);
+  --foxwarm-field-focus-border: var(--foxwarm-color-accent-border);
+  --foxwarm-field-focus-shadow: none;
+}
+
+@layer components {
+  .fw-popover {
+    background: var(--foxwarm-popover-surface);
+    border: 1px solid var(--foxwarm-popover-border);
+    border-radius: var(--foxwarm-popover-radius);
+    box-shadow: var(--foxwarm-popover-shadow);
+    color: var(--foxwarm-color-text-strong);
+  }
+  .fw-menu-list { padding-block: var(--foxwarm-menu-padding-block); }
+  .fw-menu-item {
+    display: flex;
+    min-width: 0;
+    width: calc(100% - 2 * var(--foxwarm-menu-inset));
+    min-height: var(--foxwarm-menu-item-height);
+    margin-inline: var(--foxwarm-menu-inset);
+    align-items: center;
+    gap: 10px;
+    padding: 6px var(--foxwarm-menu-item-padding-x);
+    border-radius: var(--foxwarm-menu-item-radius);
+    color: var(--foxwarm-color-text-strong);
+    font-size: var(--foxwarm-control-font-size-px);
+    line-height: 1.4;
+    text-align: left;
+    cursor: default;
+    user-select: none;
+    transition: background-color var(--foxwarm-transition-ms), color var(--foxwarm-transition-ms);
+  }
+  .fw-menu-item:focus, .fw-menu-item:focus-visible { outline: none; }
+  /* Listbox rows (Select, MultiSelect) follow the pointer through `data-active`, so only one row is lit. */
+  .fw-menu-item:is(button:hover, :focus-visible, [data-active="true"], [data-open="true"]):not(:disabled):not([aria-disabled="true"]) {
+    background: var(--foxwarm-menu-highlight);
+    color: var(--foxwarm-menu-highlight-text);
+  }
+  .fw-menu-item[data-selected="true"]:not(:focus-visible):not([data-active="true"]) { background: var(--foxwarm-menu-selected-surface); }
+  .fw-menu-item [data-menu-label][data-selected="true"] { color: var(--foxwarm-menu-selected-text); font-weight: 500; }
+  .fw-menu-item:is(button:hover, :focus-visible, [data-active="true"]) [data-menu-label][data-selected="true"] { color: var(--foxwarm-menu-selected-highlight-text); }
+  .fw-menu-item[data-danger] { color: var(--foxwarm-color-danger); }
+  .fw-menu-item[data-danger]:is(button:hover, :focus-visible, [data-active="true"]):not(:disabled) { background: var(--foxwarm-menu-danger-highlight); color: var(--foxwarm-color-danger); }
+  .fw-menu-item:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; opacity: 0.5; }
+  /* Rows of resident panels (settings menu, Session options, Nodes menu) that keep their own layout. */
+  .fw-panel-row { border-radius: var(--foxwarm-menu-item-radius); transition: background-color var(--foxwarm-transition-ms), color var(--foxwarm-transition-ms); }
+  .fw-panel-row:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { outline: none; background: var(--foxwarm-menu-highlight); color: var(--foxwarm-menu-highlight-text); }
+  .fw-menu-header {
+    padding: 8px calc(var(--foxwarm-menu-inset) + var(--foxwarm-menu-item-padding-x)) 4px;
+    color: var(--foxwarm-color-text-muted);
+    font-size: var(--foxwarm-small-font-size-px);
+    font-weight: 500;
+  }
+  .fw-menu-header:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--foxwarm-color-border); }
+  .fw-menu-note {
+    padding: 6px calc(var(--foxwarm-menu-inset) + var(--foxwarm-menu-item-padding-x));
+    color: var(--foxwarm-color-text-muted);
+    font-size: var(--foxwarm-small-font-size-px);
+    line-height: 1.45;
+  }
+  .fw-menu-separator { margin: 4px var(--foxwarm-menu-inset); border-top: 1px solid var(--foxwarm-color-border); }
+  .fw-menu-search {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    margin: var(--foxwarm-menu-search-margin);
+    padding-inline: var(--foxwarm-menu-item-padding-x);
+    border-bottom: 1px solid var(--foxwarm-menu-search-divider);
+    border-radius: var(--foxwarm-menu-item-radius);
+    background: var(--foxwarm-menu-search-surface);
+  }
+  .fw-field {
+    display: block;
+    width: 100%;
+    min-height: var(--foxwarm-control-height-px);
+    padding-inline: 12px;
+    border: 1px solid var(--foxwarm-field-border);
+    border-radius: var(--foxwarm-field-radius);
+    background: var(--foxwarm-field-surface);
+    color: var(--foxwarm-color-text-strong);
+    font-size: var(--foxwarm-control-font-size-px);
+    transition: border-color var(--foxwarm-transition-ms), box-shadow var(--foxwarm-transition-ms);
+  }
+  .fw-field:not(.foxwarm-select):not([data-multi-select-field]) { height: var(--foxwarm-control-height-px); }
+  .fw-field:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--foxwarm-field-hover-border); }
+  .fw-field:is(:focus, :focus-within, [aria-expanded="true"]) { outline: none; border-color: var(--foxwarm-field-focus-border); box-shadow: var(--foxwarm-field-focus-shadow); }
+  .fw-field[aria-invalid="true"] { border-color: var(--foxwarm-color-danger); }
+  .fw-field:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; opacity: 0.6; }
+}
+
 @supports (padding: env(safe-area-inset-top, 0px)) {
   :root {
     /* Replace safe-area defaults with the actual device insets when supported. */
@@ -2689,7 +2850,7 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 /* Text-entry controls and the Select trigger share compact, legible workbench typography. The code
  * editor and its fallback retain their independent code-font contract. */
 html[data-foxwarm-theme] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea, .foxwarm-select):not(.foxwarm-code-editor *):not([data-editor-fallback] *) {
-  border-radius: min(4px, var(--foxwarm-control-radius-px)) !important;
+  border-radius: var(--foxwarm-field-radius) !important;
   font-size: var(--foxwarm-control-font-size-px) !important;
   font-weight: 400;
   color: var(--foxwarm-color-text) !important;

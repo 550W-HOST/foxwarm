@@ -71,8 +71,8 @@ const transportOptions = () => Object.keys(transportLabels).map(value => ({ valu
 const SECRET_SYNTAX = '${secret:NAME}'
 
 // Width comes from the caller, so a sized field never carries a conflicting `w-full`.
-const fieldClass = 'rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-70'
-const inputClass = `w-full ${fieldClass}`
+const fieldClass = 'fw-field'
+const inputClass = fieldClass
 const labelClass = 'block text-sm font-medium text-fw-text-strong'
 const hintClass = 'mt-1 text-xs text-fw-text-muted'
 const listClass = 'mt-4 overflow-hidden rounded-lg border border-fw-border bg-fw-surface'

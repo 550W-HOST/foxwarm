@@ -23,7 +23,7 @@ import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mj
 import { freePort } from '../../../deploy/hosted/drills/net.mjs'
 import { until } from '../../../deploy/hosted/drills/util.mjs'
 import { chooseManagementSection } from './mainHostFixture.mjs'
-import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { chooseSelectOption, closeMultiSelect, readSelectOptions, toggleMultiSelectOption } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
@@ -372,7 +372,8 @@ async function exerciseMembers(admin, guest, id, context, variant, front) {
       await owner.type('#setup-member-value', 'Carol')
       if (mobile) await owner.select('#member-role', 'member')
       else await chooseSelectOption(owner, '#member-role', 'member')
-      await chooseSelectOption(owner, '#member-work', 'studio')
+      await toggleMultiSelectOption(owner, '#member-work', 'studio')
+      await closeMultiSelect(owner, '#member-work')
       await owner.waitForSelector('[data-create-assistant]:checked')
       await shot(owner, `personal-assistant-${name}`)
       await owner.keyboard.press('Escape')
@@ -382,7 +383,7 @@ async function exerciseMembers(admin, guest, id, context, variant, front) {
       await (await owner.waitForSelector('[data-architecture-agent-inspector-id="studio"] [data-agent-share]', { visible: true })).click()
       await owner.waitForSelector('[data-agent-sharing] [data-chat-access] button', { visible: true })
       assert.equal(await owner.$eval('[data-agent-sharing] [data-sharing-warning]', el => el.innerText), copy.text('members.conversationsWarning', { name: 'Design Studio' }))
-      assert.equal(await owner.$$eval('[data-work-access] button', buttons => buttons.length), 1)
+      assert.equal(await owner.$$eval('[data-work-access] [data-multi-select-remove]', buttons => buttons.length), 1)
       assert.match(await owner.$eval('[data-chat-access]', el => el.innerText), /Robin Smith/)
       await shot(owner, `agent-share-${name}`)
       await owner.close()

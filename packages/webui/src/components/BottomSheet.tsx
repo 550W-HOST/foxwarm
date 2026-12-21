@@ -40,7 +40,7 @@ export default function BottomSheet({ onClose, panelRef, backdropRef, heading, c
         {...panel}
         aria-label={label}
         data-bottom-sheet-panel=""
-        className={`foxwarm-menu-sheet absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-fw-lg border-t border-fw-border bg-fw-surface-raised text-fw-text-strong shadow-fw-float focus:outline-none ${className}`}
+        className={`foxwarm-menu-sheet absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-fw-lg border-t border-[var(--foxwarm-popover-border)] bg-[var(--foxwarm-popover-surface)] text-fw-text-strong shadow-fw-float focus:outline-none ${className}`}
       >
         <div aria-hidden="true" className="flex shrink-0 justify-center pb-1 pt-2"><span className="h-1 w-9 rounded-full bg-fw-border-strong" /></div>
         {heading}

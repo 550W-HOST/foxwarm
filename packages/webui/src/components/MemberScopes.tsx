@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
 import { chunkBoundedIds } from '../boundedSessionReplay'
 import { API_BASE_PATH } from '../config'
 import { readSessionsById, useSessionSearch } from '../globalSearch'
 import { useI18n } from '../i18n/react'
 import { sessionDisplayTitle } from '../sessionTitle'
-import Select, { type SelectOption } from './Select'
+import type { SelectOption } from './Select'
+import MultiSelect from './MultiSelect'
 import type { Invite, Member, Members, SharedSession } from './MemberAccessDialog'
 
 export type ScopeNames = {
@@ -106,38 +106,38 @@ export function SessionScopes({ sessions, names, change, busy, optional }: {
     if (!groups.has(agent)) groups.set(agent, [])
     groups.get(agent)!.push(row)
   }
-  const selected = new Set(sessions.map(id => names.sessions.get(id)?.id || id))
+  // Saved bindings may name a Session by an alias; the list offers each Session by its current ID.
+  const canonical = (id: string) => names.sessions.get(id)?.id || id
+  const chosen = sessions.map(canonical)
   const options: SelectOption[] = []
   for (const [id, rows] of groups) {
     const group = names.agents.get(id) || id
     const value = `${id}/*`
-    if (!selected.has(value)) options.push({ value, group, label: label(value).title, keywords: id })
-    for (const row of rows) {
-      if (!selected.has(row.id)) options.push({ value: row.id, group, label: sessionName(row), keywords: [row.id, ...(row.aliases ?? [])].join(' ') })
-    }
+    options.push({ value, group, label: label(value).title, keywords: id })
+    for (const row of rows) options.push({ value: row.id, group, label: sessionName(row), keywords: [row.id, ...(row.aliases ?? [])].join(' ') })
   }
-  const add = (id: string) => {
-    const row = candidates.get(id)
-    if (row) setAdded(previous => new Map(previous).set(id, row))
-    change([...sessions, id])
+  const update = (next: string[]) => {
+    const kept = new Set(next)
+    const known = new Set(chosen)
+    const additions = next.filter(id => !known.has(id))
+    for (const id of additions) {
+      const row = candidates.get(id)
+      if (row) setAdded(previous => new Map(previous).set(id, row))
+    }
+    change([...sessions.filter(id => kept.has(canonical(id))), ...additions])
+  }
+  const chipLabel = (value: string) => {
+    const stored = sessions.find(id => canonical(id) === value) ?? value
+    const { title, agent } = label(stored, added.get(stored))
+    return { label: title, detail: agent }
   }
   return <div data-member-scopes>
     <label className="block text-fw-control font-medium text-fw-text-strong" htmlFor="member-scope">{t(optional ? 'members.extra' : 'members.scope')}</label>
-    {sessions.length > 0 && <ul className="my-2 max-h-40 overflow-y-auto rounded-fw-md border border-fw-border">
-      {sessions.map(id => {
-        const { title, agent } = label(id, added.get(id))
-        const remove = t('members.removeScope', { name: title })
-        return <li key={id} className="flex items-center gap-2 border-t border-fw-border px-2 py-1 text-fw-control first:border-t-0">
-          <span title={title} className="min-w-0 flex-1 truncate">{title}</span>
-          {agent && <span className="max-w-[40%] truncate text-fw-small text-fw-text-muted">{agent}</span>}
-          <button type="button" aria-label={remove} title={remove} disabled={busy} className="fw-button fw-button-ghost fw-button-icon fw-button-compact" onClick={() => change(sessions.filter(item => item !== id))}><X size={15} /></button>
-        </li>
-      })}
-    </ul>}
-    {failed ? <p role="alert" className="text-fw-control text-fw-danger">{t('members.sessionsFailed')} <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>{t('common.retry')}</button></p>
-      : <Select id="member-scope" aria-label={t('members.pickSession')} className="mt-1 h-fw-control w-full rounded-fw-control border border-fw-border-strong bg-fw-surface px-3 text-fw-control text-fw-text-strong"
-        searchable onSearchChange={setQuery} searchPlaceholder={t('sessionSelector.search')} placeholder={recent ? t('members.pickSession') : t('common.loading')}
-        value="" options={options} disabled={busy || !recent} onChange={add} />}
+    <MultiSelect id="member-scope" className="mt-1 max-h-40 overflow-y-auto" aria-label={t(optional ? 'members.extra' : 'members.scope')}
+      onSearchChange={setQuery} searchPlaceholder={t('sessionSelector.search')} placeholder={recent || failed ? t('members.pickSession') : t('common.loading')}
+      emptyLabel={failed ? t('members.sessionsFailed') : recent ? t('members.noSessions') : t('common.loading')}
+      value={chosen} options={recent ? options : []} chipLabel={chipLabel} disabled={busy} onChange={update} />
+    {failed && <p role="alert" className="mt-1 text-fw-control text-fw-danger">{t('members.sessionsFailed')} <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>{t('common.retry')}</button></p>}
     {search.error && <p role="alert" className="text-fw-small text-fw-danger">{t('sessionSelector.searchFailed')}</p>}
     <p className="mt-1 text-fw-small text-fw-text-muted">{t(optional ? 'members.extraHint' : sessions.some(id => id.endsWith('/*')) ? 'members.agentHint' : 'members.guestHint')}</p>
   </div>

@@ -93,7 +93,7 @@ export default function SessionUiSettingsMenu({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const modifierLabel = modifierKeyLabel()
-  const toggleRowClass = 'flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover'
+  const toggleRowClass = 'fw-panel-row flex w-full items-center justify-between px-2 py-1.5 text-left text-xs text-fw-text'
 
   useEffect(() => {
     const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setShowTurnRail(readShowTurnRail()); setTurnRailRange(readTurnRailRange()) }
@@ -205,7 +205,7 @@ export default function SessionUiSettingsMenu({
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
-              className="flex min-h-fw-menu-item w-full items-center gap-3 rounded-fw-control px-3 text-left text-fw-control text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}
+              className="fw-panel-row flex min-h-fw-menu-item w-full items-center gap-3 px-3 text-left text-fw-control text-fw-text"><Icon size={16} />{label}
                 {key === 'brief' && briefUnread && <span className="ml-auto h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
               </button>)}
           </div>}
@@ -299,7 +299,7 @@ export default function SessionUiSettingsMenu({
                   setOpen(false)
                   onOpenDebugInfo()
                 }}
-                className="w-full rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover"
+                className="fw-panel-row w-full px-2 py-1.5 text-left text-xs text-fw-text"
               >
                 {t('sessionMenu.debugInfo')}
               </button>}
@@ -322,7 +322,7 @@ export default function SessionUiSettingsMenu({
         {mobile && briefUnread && <span data-session-menu-brief-dot aria-hidden="true" className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full border border-fw-surface bg-fw-accent" />}
       </button>
       {sharing && session && <MemberAccessDialog key={session.id} session={session} onClose={() => setSharing(false)} onSaved={done => { setSharing(false); setShared(done) }} />}
-      {shared && !open && <p role="status" className="absolute right-0 z-50 mt-2 w-64 break-words rounded-fw-md border border-fw-border bg-fw-surface-raised p-3 text-fw-control text-fw-text shadow-fw-float">
+      {shared && !open && <p role="status" className="fw-popover absolute right-0 z-50 mt-2 w-64 break-words p-3 text-fw-control text-fw-text">
         {shared.kind === 'sent' ? t('members.invite.sent', { name: shared.name }) : t('members.share.done', { name: shared.name })}
       </p>}
       {open && (mobile ? (
@@ -333,7 +333,7 @@ export default function SessionUiSettingsMenu({
         <div
           ref={menuRef}
           data-session-ui-settings-menu
-          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem),var(--foxwarm-session-menu-room,100vh))] w-72 overflow-y-auto rounded-fw-md border border-fw-border bg-fw-surface-raised text-fw-text-strong shadow-fw-float"
+          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem),var(--foxwarm-session-menu-room,100vh))] w-72 overflow-y-auto fw-popover"
           style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
         >
           {body}

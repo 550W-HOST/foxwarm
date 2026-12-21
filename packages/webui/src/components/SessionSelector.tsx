@@ -162,14 +162,14 @@ export default function SessionSelector({ value, onChange, allowUnassigned = fal
       />
       {allowUnassigned && <button type="button" onClick={() => choose(null)} disabled={disabled || !hasValue} className="shrink-0 text-xs text-fw-text-muted hover:text-fw-text disabled:opacity-40">{t('sessionSelector.clear')}</button>}
     </div>
-    {open && !disabled && <div data-session-selector-options className="absolute z-30 mt-1 max-h-64 w-full min-w-[18rem] overflow-y-auto rounded border border-fw-border bg-fw-surface p-1 shadow-lg">
+    {open && !disabled && <div data-session-selector-options className="fw-popover fw-menu-list absolute z-30 mt-1 max-h-64 w-full min-w-[18rem] overflow-y-auto">
       {loading && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.searching')}</p>}
       {error && <p role="alert" className="px-2 py-2 text-xs text-fw-danger">{error}</p>}
       {!loading && !error && !query.trim() && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.typeToSearch')}</p>}
       {!loading && !error && query.trim() && options.length === 0 && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.noResults')}</p>}
-      {options.map((session, index) => <button key={session.id} type="button" data-session-option={session.id} onMouseEnter={() => setHighlightedIndex(index)} onClick={() => choose(session)} className={`block w-full rounded px-2 py-2 text-left text-sm text-fw-text hover:bg-fw-hover ${index === highlightedIndex ? 'bg-fw-hover' : ''}`}>
+      {options.map((session, index) => <button key={session.id} type="button" data-session-option={session.id} onMouseEnter={() => setHighlightedIndex(index)} onClick={() => choose(session)} data-active={index === highlightedIndex ? 'true' : undefined} className="fw-menu-item block">
         <span className="block truncate">{displaySession(session)}</span>
-        <span className="mt-0.5 block truncate text-xs text-fw-text-muted">{session.agent || 'main'} · {session.id}</span>
+        <span className="mt-0.5 block truncate text-fw-small text-fw-text-muted">{session.agent || 'main'} · {session.id}</span>
       </button>)}
     </div>}
   </div>

@@ -9,7 +9,7 @@ import type { PlainMessageKey } from '../i18n/core'
 import { primaryButtonClass, secondaryButtonClass, SessionIdList, type TransferAgent } from './AgentTransferJob'
 
 const NAME = /^[A-Za-z0-9_-]{1,128}$/
-const inputClass = 'w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-70'
+const inputClass = 'fw-field'
 
 // A confirmation keeps its key across a reload, so a lost reply is recovered, never repeated as a new import.
 const COMMIT_KEY = 'foxwarm_agent_transfer_commit_v1'
