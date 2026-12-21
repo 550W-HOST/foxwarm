@@ -11,6 +11,7 @@ export interface BriefStamp {
 export interface BriefDocument extends BriefStamp {
   text?: string
   path?: string
+  masterCwd?: string
   codeTarget?: { nodeId: string; resolvedPath: string }
 }
 export const hasBrief = (stamp?: BriefStamp) => !!stamp && stamp.state !== 'missing' && stamp.state !== 'unbound'
@@ -46,9 +47,10 @@ export function useBriefUnread(id: string | null, stamp?: BriefStamp) {
 }
 
 /** Opening a reader or returning to the page also picks up writes outside the file tools. */
-export function useBriefDocument(id: string, stamp?: BriefStamp) {
+export function useBriefDocument(id: string | null, stamp?: BriefStamp, refreshOnly = false) {
   const [documentState, setDocumentState] = useState<BriefDocument>()
   useEffect(() => {
+    if (!id) return
     let request: AbortController | undefined
     const load = async () => {
       if (document.hidden) return
@@ -56,33 +58,31 @@ export function useBriefDocument(id: string, stamp?: BriefStamp) {
       const controller = request = new AbortController()
       try {
         const response = await fetch(makeApiUrl(`/sessions/${encodeURIComponent(id)}/brief`), { signal: controller.signal })
+        // A closed reader only needs the stamp published by GET on a context switch or return.
+        if (refreshOnly) return
         if (!response.ok) throw new Error()
         const next = await response.json()
         if (!controller.signal.aborted) setDocumentState(next)
       } catch {
-        if (!controller.signal.aborted) setDocumentState({ state: 'unavailable' })
+        if (!refreshOnly && !controller.signal.aborted) setDocumentState({ state: 'unavailable' })
       }
     }
     void load()
     document.addEventListener('visibilitychange', load)
     return () => { request?.abort(); document.removeEventListener('visibilitychange', load) }
-  }, [id, stamp?.state, stamp?.generation, stamp?.updatedAt])
+  }, [id, stamp?.state, stamp?.generation, stamp?.updatedAt, refreshOnly])
   return documentState
 }
 
-/** Mounted only while the reader is open. */
-export function useMarkBriefSeen(id: string, brief: BriefDocument) {
+/** Keep the opening baseline while this view is visible, even as new revisions arrive. */
+export function useBriefBaseline(id: string, brief: BriefDocument) {
+  const [baseline, setBaseline] = useState(() => readSeen()[id]?.text ?? brief.text)
   useEffect(() => {
     const { generation, text } = brief
-    if (generation === undefined || text === undefined) return
-    const mark = () => {
-      if (document.hidden) return
-      cached = nextSeen(readSeen(), id, generation, text)
-      try { localStorage.setItem(key, JSON.stringify(cached)) } catch { /* Keep this page's copy. */ }
-      window.dispatchEvent(new Event(change))
-    }
-    mark()
-    document.addEventListener('visibilitychange', mark)
-    return () => document.removeEventListener('visibilitychange', mark)
-  }, [id, brief.generation, brief.text])
+    if (document.hidden || generation === undefined || text === undefined) return
+    cached = nextSeen(readSeen(), id, generation, text)
+    try { localStorage.setItem(key, JSON.stringify(cached)) } catch { /* Keep this page's copy. */ }
+    window.dispatchEvent(new Event(change))
+  }, [id, brief])
+  return { baseline, clear: () => setBaseline(brief.text) }
 }

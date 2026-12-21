@@ -152,6 +152,7 @@ public sealed class SessionBriefTests
                 Assert.Equal("public", result["text"]!.GetValue<string>());
                 Assert.Equal(role == "admin", result.ContainsKey("path"));
                 Assert.Equal(role == "admin", result.ContainsKey("codeTarget"));
+                Assert.Equal(role == "admin" && !hosted, result.ContainsKey("masterCwd"));
                 if (role == "admin")
                     Assert.Equal(hosted ? "@agent" : "master", result["codeTarget"]!["nodeId"]!.GetValue<string>());
             }

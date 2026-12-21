@@ -41,6 +41,7 @@ interface SessionUiSettingsMenuProps {
   sessionPanelOpen?: boolean
   onToggleSessionPanel?: () => void
   onOpenBrief?: () => void
+  briefUnread?: boolean
 }
 
 const TIMELINE_VIEW_LABELS = {
@@ -71,6 +72,7 @@ export default function SessionUiSettingsMenu({
   sessionPanelOpen = false,
   onToggleSessionPanel,
   onOpenBrief,
+  briefUnread,
 }: SessionUiSettingsMenuProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -203,7 +205,9 @@ export default function SessionUiSettingsMenu({
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
-              className="flex min-h-fw-menu-item w-full items-center gap-3 rounded-fw-control px-3 text-left text-fw-control text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}</button>)}
+              className="flex min-h-fw-menu-item w-full items-center gap-3 rounded-fw-control px-3 text-left text-fw-control text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}
+                {key === 'brief' && briefUnread && <span className="ml-auto h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('brief.unread')}</span></span>}
+              </button>)}
           </div>}
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
@@ -311,10 +315,11 @@ export default function SessionUiSettingsMenu({
         onClick={() => setOpen(current => !current)}
         className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
         title={t('sessionMenu.title')}
-        aria-label={t('sessionMenu.open')}
+        aria-label={t(mobile && briefUnread ? 'brief.menuUnread' : 'sessionMenu.open')}
         aria-expanded={open}
       >
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
+        {mobile && briefUnread && <span data-session-menu-brief-dot aria-hidden="true" className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full border border-fw-surface bg-fw-accent" />}
       </button>
       {sharing && session && <MemberAccessDialog key={session.id} session={session} onClose={() => setSharing(false)} onSaved={done => { setSharing(false); setShared(done) }} />}
       {shared && !open && <p role="status" className="absolute right-0 z-50 mt-2 w-64 break-words rounded-fw-md border border-fw-border bg-fw-surface-raised p-3 text-fw-control text-fw-text shadow-fw-float">

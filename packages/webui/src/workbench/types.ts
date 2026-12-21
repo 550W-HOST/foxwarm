@@ -7,6 +7,7 @@ export type WorkbenchTabBase = {
 }
 
 export type WorkbenchTab =
+  | (WorkbenchTabBase & { type: 'brief'; sessionId: string })
   | (WorkbenchTabBase & { type: 'chat'; sessionId: string; preview?: boolean })
   | (WorkbenchTabBase & { type: 'terminal'; workSessionId?: string; terminalId?: string; nodeId?: string; cwd?: string; createMode?: 'new' | 'reuse' })
   | (WorkbenchTabBase & { type: 'vscode'; workSessionId?: string } & CodeFolderTarget)

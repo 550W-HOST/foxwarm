@@ -1,13 +1,14 @@
 import { parseSearchReference } from '../globalSearch'
 import { inlineCodeFileHref } from '../inlineCodePaths'
-import type { MarkdownDecorator } from './markdownRenderer'
+import { splitCommitMarkers, type CodeCommitTarget } from '../commitMarker'
+import { renderAssistantMarkdownSegmentsWithSanitizer, type FileLinkRenderer, type HtmlSanitizer, type MarkdownDecorator, type MarkdownRenderSegment } from './markdownRenderer'
 
 // A Session in the main Agent can have a single-component ID.
 // The shared search parser validates the full match, including range order and safe integers.
-const reference = /(?<![\w./-])(?:task_[0-9a-f]{12}|(?:(?:sessionId=)?[\w.-]+(?:\/[\w.-]+)?[ \t]+)?msg#\d+(?:-\d+)?)(?![\w-])/gi
+const reference = /(?<![\w./-])(?:task_[0-9a-f]{12}|(?:(?<![\p{L}\p{N}@+])(?:sessionId=)?(?:[\w-]+\/)?[\p{L}\p{N}_.@+-]+[ \t]+)?msg#\d+(?:-\d+)?)(?![\w-])/giu
 const file = /(?<![\p{L}\p{N}_\-./\\@+])(?:[A-Za-z]:)?[\p{L}\p{N}_\-./\\@+]+:\d+(?:[-:]\d+)?(?![\w-])/gu
 const candidate = new RegExp(`${reference.source}|${file.source}`, 'giu')
-const exact = new RegExp(`^${reference.source}$`, 'i')
+const exact = new RegExp(`^${reference.source}$`, 'iu')
 
 /** Runs on Marked's leaf text, before sanitization. Links and fenced code stay opaque. */
 export const briefReferences: MarkdownDecorator = (renderer, inLink) => {
@@ -41,4 +42,60 @@ export const briefReferences: MarkdownDecorator = (renderer, inLink) => {
     if (rawLink || inLink() || !exact.test(token.text) || !parseSearchReference(token.text)) return html
     return link(token.text, html)
   }
+}
+
+type Part = { kind: 'markdown'; text: string; rendered: MarkdownRenderSegment[] } | { kind: 'commit'; target: CodeCommitTarget; changed: boolean }
+
+/** Compare a multiset of blocks. Moving a row is free; replacing one counts once. */
+export function renderBrief(text: string, baseline: string | undefined, references: boolean, fileLink?: FileLinkRenderer, sanitize?: HtmlSanitizer) {
+  const remaining = new Map<string, number>()
+  let additions = 0, deletions = 0
+  const compare = baseline !== undefined && baseline !== text
+  function render(source: string, previous: boolean) {
+    const changed = (value: string) => {
+      if (!compare) return false
+      const key = value.replace(/\s+/g, ' ').trim()
+      if (!key) return false
+      const count = remaining.get(key) ?? 0
+      if (previous) {
+        remaining.set(key, count + 1)
+        deletions++
+      } else if (count) {
+        remaining.set(key, count - 1)
+        deletions--
+      } else {
+        additions++
+        return true
+      }
+      return false
+    }
+    const decorate: MarkdownDecorator = (renderer, inLink) => {
+      if (references) briefReferences(renderer, inLink)
+      if (!compare) return
+      const mark = (html: string, key: string) => changed(key) ? html.replace(/^<(\w+)/, '<$1 data-brief-changed=""') : html
+      const { paragraph, heading, tablerow, listitem } = renderer
+      let listDepth = 0
+      renderer.paragraph = token => {
+        const html = paragraph.call(renderer, token)
+        return listDepth ? html : mark(html, token.text)
+      }
+      renderer.heading = token => mark(heading.call(renderer, token), token.text)
+      renderer.tablerow = token => mark(tablerow.call(renderer, token), token.text.replace(/<[^>]*>/g, ' '))
+      renderer.listitem = item => {
+        listDepth++
+        const html = listitem.call(renderer, item)
+        listDepth--
+        return mark(html, item.tokens.filter(token => token.type !== 'list').map(token => token.raw).join(' '))
+      }
+    }
+    return splitCommitMarkers(source).map((part): Part => {
+      if (part.kind === 'commit') return { ...part, changed: changed(part.raw) }
+      const markdown = part.kind === 'invalid' ? `\`\`\`\n${part.raw}\n\`\`\`` : part.text
+      const rendered = renderAssistantMarkdownSegmentsWithSanitizer(markdown, previous ? () => '' : sanitize, undefined, false, fileLink, decorate)
+      return { kind: 'markdown', text: markdown, rendered }
+    })
+  }
+  if (compare) render(baseline, true)
+  const parts = render(text, false)
+  return { parts, changes: Math.max(additions, deletions) }
 }

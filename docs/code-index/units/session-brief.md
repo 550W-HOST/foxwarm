@@ -1,6 +1,6 @@
 # Unit: Session brief
 
-Files: `dotnet/Foxwarm/Sessions/SessionManager.Briefs.cs`, `packages/webui/src/sessionBrief.ts`, `packages/webui/src/components/SessionBrief.tsx`, `packages/webui/src/components/SessionBrief.css`, `packages/webui/src/components/briefMarkdown.ts`, `dotnet/Foxwarm.Tests/Sessions/SessionBriefTests.cs`, `packages/webui/test/sessionBrief.test.mjs`
+Files: `dotnet/Foxwarm/Sessions/SessionManager.Briefs.cs`, `packages/webui/src/sessionBrief.ts`, `packages/webui/src/components/SessionBrief.tsx`, `packages/webui/src/components/SessionBrief.css`, `packages/webui/src/components/briefMarkdown.ts`, `dotnet/Foxwarm.Tests/Sessions/SessionBriefTests.cs`, `packages/webui/test/sessionBrief.test.mjs`, `packages/webui/test/mainHostSessionBrief.e2e.mjs`
 Secondary files: `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.History.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Sessions/Storage/SessionCatalog.Projection.cs`, `packages/webui/src/components/SessionPanel.tsx`, `packages/webui/src/components/markdownRenderer.ts`
 
 ## Purpose
@@ -22,6 +22,10 @@ An optional Markdown page alongside the conversation. The Agent keeps it current
 **Access.** `GET /api/sessions/{id}/brief` follows the [history visibility rule](./dotnet-access-identities.md). Main resolves the current Agent and bound path through the catalog without activating the Session. The caller cannot select another file. Only administrators receive a path and Code target. File and tenant stores use the same 256 KiB bounded read. Missing files hide the section; oversize files, invalid UTF-8 and NUL bytes have explicit display states. File mode uses the Agent store's link checks.
 
 **Reading.** The [Session panel](./webui-session-panel.md) renders sanitized reply Markdown with scrollable tables, no artifacts, and file, Task and message references. Brief-only links use the existing global search parser. Seen generations are local to the browser; keep the last 50 Sessions and their most recent viewed text up to 64 KiB each. A visible, expanded reader acknowledges the document. The closed panel's status button marks new generations.
+
+The Session menu opens a [workbench tab](./webui-workbench.md) or a phone sheet. Members use the menu; guest chats have a dedicated reader button. Standalone commit markers reuse the chat marker parser and offer a compact Code action and copy menu where Code is available. Unmarked hashes stay literal. File links resolve against the Session's Node and cwd, including the default Agent directory on master.
+
+**Changes since viewing.** Each visible reader keeps the baseline it opened with until dismissed or cleared. Compare blocks while rendering, before sanitization. Use a multiset so reordering alone is free and duplicates count. Compare list items separately from their nested lists, and tables per row. A replacement counts once; deletions contribute to the count but leave no ghost rows. The compact reader measures how many changed blocks extend past its clipped height.
 
 ## Function Index
 

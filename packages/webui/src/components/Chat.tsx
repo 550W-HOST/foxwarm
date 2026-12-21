@@ -9,7 +9,7 @@ import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Hist
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, Search, SquareTerminal, X } from 'lucide-react'
+import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, Search, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer from './ChatComposer'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
@@ -44,7 +44,8 @@ import { useI18n } from '../i18n/react'
 import { sessionDisplayTitle } from '../sessionTitle'
 import { usePlainPresentation } from '../plainPresentation'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
-import { hasBrief } from '../sessionBrief'
+import { hasBrief, useBriefDocument, useBriefUnread } from '../sessionBrief'
+import { BriefReader, type BriefActions } from './SessionBrief'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
@@ -218,6 +219,7 @@ interface ChatProps {
   resolveSessionName?: (sessionId: string) => string | null | undefined
   /** Code and terminal launch from the header's Node label. */
   nodeLaunch?: ChatHeaderNodeLaunch
+  briefActions?: BriefActions & { openPane: () => void }
   /** The Session panel's state and toggle for the Session menu (desktop App only). */
   sessionPanelOpen?: boolean
   onToggleSessionPanel?: () => void
@@ -244,7 +246,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, onOpenCommandSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, onOpenCommandSession, resolveSessionName, nodeLaunch, briefActions, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -337,6 +339,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const layoutRef = useRef(layout)
   const { isMobile, compactModelSelector, compactNodePicker, compactComposer } = layout
   const mobileUi = useMobileChatViewport()
+  const [briefOpen, setBriefOpen] = useState(false)
+  const briefId = sessionRecord?.id || sessionId
+  const briefUnread = useBriefUnread(briefId, sessionRecord?.brief)
+  useBriefDocument(!readOnly && searchShortcutActive && sessionRecord?.brief && !sessionPanelOpen && !briefOpen ? briefId : null, undefined, true)
+  const showBrief = hasBrief(sessionRecord?.brief)
+    ? mobileUi || webUiIdentityMode || !briefActions ? () => setBriefOpen(true) : briefActions.openPane
+    : undefined
   const [creatingSession, setCreatingSession] = useState(false)
   const [followingBottom, setFollowingBottom] = useState(true)
   const [showScrollTopButton, setShowScrollTopButton] = useState(false)
@@ -2288,7 +2297,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             {!isFullHistoryLoaded && <span className="foxwarm-chat-lg-label text-xs text-fw-text-muted">{t('chat.search.partialHistory')}</span>}
           </div>
         ) : undefined}
-        actions={webUiIdentityMode ? null : (
+        actions={webUiIdentityMode ? showBrief && <button type="button" data-guest-brief onClick={showBrief} className="fw-button fw-button-compact">
+          <NotebookText size={15} />{t('sessionPanel.brief')}{briefUnread && <span className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('brief.unread')}</span></span>}
+        </button> : (
           <>
             {mobileUi && onNewSession && <button type="button" aria-label={t('chat.header.newSessionLabel')} title={t('chat.header.newSession')} disabled={creatingSession}
               onClick={async () => { if (creatingSession) return; setCreatingSession(true); try { await onNewSession() } finally { setCreatingSession(false) } }}
@@ -2332,12 +2343,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onOpenDebugInfo={isMember() ? undefined : handleOpenDebugInfo}
               sessionPanelOpen={sessionPanelOpen}
               onToggleSessionPanel={onToggleSessionPanel}
-              onOpenBrief={onToggleSessionPanel && hasBrief(sessionRecord?.brief) ? () => { if (!sessionPanelOpen) onToggleSessionPanel() } : undefined}
+              onOpenBrief={showBrief} briefUnread={briefUnread}
             />
           </>
         )}
       />}
 
+      {briefOpen && <BriefReader key={briefId} id={briefId} stamp={sessionRecord?.brief} title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
+        onClose={() => setBriefOpen(false)} currentNode={sessionRecord?.currentNode} cwd={sessionRecord?.cwd}
+        onOpenMessage={briefActions?.onOpenMessage && ((...args) => { setBriefOpen(false); briefActions.onOpenMessage!(...args) })}
+        onOpenTask={briefActions?.onOpenTask && (id => { setBriefOpen(false); briefActions.onOpenTask!(id) })}
+        onOpenCodeFile={briefActions?.onOpenCodeFile && ((...args) => { setBriefOpen(false); briefActions.onOpenCodeFile!(...args) })}
+        onOpenCodeCommit={onOpenCodeCommit && (async target => { await onOpenCodeCommit(target); setBriefOpen(false) })} />}
       {!webUiIdentityMode && !isMember() && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} agent={ownerAgent} />}
 
       {connectionState !== 'connected' && (
@@ -2631,6 +2648,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   && prev.onOpenCode === next.onOpenCode
   && prev.onOpenCodeFile === next.onOpenCodeFile
   && prev.onOpenCodeCommit === next.onOpenCodeCommit
+  && prev.briefActions === next.briefActions
   && prev.onOpenModelSettings === next.onOpenModelSettings
   && prev.sendKeyMode === next.sendKeyMode
   && prev.historyMode === next.historyMode

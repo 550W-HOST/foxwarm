@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useRef, useState, type CSSProperties, type HTMLA
 import { useDroppable } from '@dnd-kit/core'
 import { CSS } from '@dnd-kit/utilities'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
-import { Code2, LayoutDashboard, MessageSquareText, Search, SquareTerminal, X } from 'lucide-react'
+import { Code2, LayoutDashboard, MessageSquareText, NotebookText, Search, SquareTerminal, X } from 'lucide-react'
 import { useWorkbenchTabMenu, type WorkbenchTabMenuOptions } from './useWorkbenchTabMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
@@ -26,6 +26,7 @@ interface WorkbenchTabsProps extends WorkbenchTabMenuOptions {
 
 function TabIcon({ tab }: { tab: WorkbenchTab }) {
   const { type } = tab
+  if (type === 'brief') return <NotebookText className="h-4 w-4 shrink-0" />
   if (type === 'chat') return <MessageSquareText className="h-4 w-4 shrink-0" />
   if (type === 'vscode') return <Code2 className="h-4 w-4 shrink-0" />
   if (type === 'agents') return <LayoutDashboard className="h-4 w-4 shrink-0" />

@@ -11,7 +11,7 @@ const bundle = await build({
   bundle: true, platform: 'node', format: 'esm', write: false,
 })
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
-const { nextSeen, briefReferences, renderAssistantMarkdownSegmentsWithSanitizer } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+const { nextSeen, briefReferences, renderBrief, renderAssistantMarkdownSegmentsWithSanitizer } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 const render = (text, decorate = briefReferences) => renderAssistantMarkdownSegmentsWithSanitizer(text, value => value, undefined, false,
   href => href.includes('.ts:') ? { href: 'https://example.test/code', attributes: { 'data-code-label': href } } : undefined, decorate).map(s => s.html).join('')
 
@@ -20,12 +20,38 @@ test('brief links use the copied and natural message forms, Task IDs and file li
   assert.deepEqual([...html.matchAll(/data-brief-ref="([^"]+)"/g)].map(m => m[1]),
     ['task_123456abcdef', 'sessionId=alpha/dev msg#1-4', 'alpha/test msg#42', 'msg#11', 'msg#6'])
   assert.match(html, /data-code-label="src\/app.ts:28"/)
+  assert.match(render('参考：sessionId=alpha/发布 msg#42'), /data-brief-ref="sessionId=alpha\/发布 msg#42"/)
+  assert.doesNotMatch(render('See <a href="https://example.test">msg#1</a>.'), /data-brief-ref/)
 })
 
 test('IDs inside links and fenced code, hashes, invalid ranges and ordinary text stay literal', () => {
   const raw = '[msg#8](https://example.test) [task_123456abcdef](https://example.test) q-c7cd4be3cd 0987abc 123456789 deadline msg#9-4 msg#0 task_123456abcdef0\n\n```\nmsg#5\n```'
   assert.doesNotMatch(render(raw), /data-brief-ref/)
   assert.doesNotMatch(render('msg#8 task_123456abcdef', null), /data-brief-ref/)
+})
+
+test('block changes ignore moves, compare child bullets and table rows independently and count deletions', () => {
+  const old = '## Plan\n\n- Release\n  - Friday\n- Review\n\n| Stage | Version |\n| --- | --- |\n| Test | 3 |\n| Live | 2 |'
+  const next = old.replace('Friday', 'Monday').replace('Test | 3', 'Test | 4').replace('- Review\n', '').replace('- Release', '- Review\n- Release')
+  const diff = (after, before) => renderBrief(after, before, true, undefined, html => html)
+  const result = diff(next, old)
+  assert.equal(result.changes, 2)
+  const html = result.parts.flatMap(part => part.rendered.map(segment => segment.html)).join('')
+  assert.equal((html.match(/data-brief-changed/g) ?? []).length, 2)
+  assert.match(html, /<li data-brief-changed="">Monday/)
+  assert.match(html, /<tr data-brief-changed="">/)
+  assert.equal(diff('One', 'One\n\nTwo').changes, 1)
+  assert.equal(diff('One\n\nOne', 'One').changes, 1)
+  assert.equal(diff(next, undefined).changes, 0)
+})
+
+test('only standalone commit markers outside code are projected; simple readers omit work links', () => {
+  const marker = '<foxwarm-commit node="master" path="/project" id="123456abcdef" />'
+  const text = `msg#1 task_123456abcdef\n\n${marker}\n\n\`\`\`\n${marker}\n\`\`\``
+  const { parts } = renderBrief(text, undefined, false, undefined, html => html)
+  assert.deepEqual(parts.map(part => part.kind), ['markdown', 'commit', 'markdown'])
+  assert.equal(parts[1].target.path, '/project')
+  assert.doesNotMatch(parts[0].rendered[0].html, /data-brief-ref/)
 })
 
 test('seen records keep the fifty most recent Sessions and omit text over 64 KiB', () => {

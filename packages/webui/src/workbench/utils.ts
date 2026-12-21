@@ -368,7 +368,7 @@ function isSupportedWorkbenchTab(tab: unknown): tab is WorkbenchTab {
   const raw = tab as Record<string, unknown>
   if (typeof raw.id !== 'string' || typeof raw.title !== 'string') return false
 
-  if (raw.type === 'chat') {
+  if (raw.type === 'chat' || raw.type === 'brief') {
     return typeof raw.sessionId === 'string' && raw.sessionId.length > 0
   }
 

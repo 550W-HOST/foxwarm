@@ -139,6 +139,8 @@ internal sealed partial class SessionManager
             }
         }
         stamp["path"] = path;
+        if (includeCodeTarget && AgentStore is null)
+            stamp["masterCwd"] = AgentDirectory(agent);
         if (includeCodeTarget)
             stamp["codeTarget"] = new JsonObject
             {

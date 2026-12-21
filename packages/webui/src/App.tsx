@@ -61,6 +61,8 @@ import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import { useDragAccessibility } from './components/dragAccessibility'
 import { useBriefUnread } from './sessionBrief'
+import { BriefReader } from './components/SessionBrief'
+import type { OpenCodeFileHandler } from './components/CodeFileLink'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
@@ -374,7 +376,7 @@ function makeSearchTab(): Extract<WorkbenchTab, { type: 'search' }> {
 }
 
 function isRestorableRouteTabId(tabId: string): boolean {
-  return tabId.startsWith('chat:') || tabId === MANAGEMENT_TAB_ID || !!detachedTabSection(tabId) || tabId === SEARCH_TAB_ID || tabId.startsWith(SEARCH_TAB_PREFIX) || tabId.startsWith(HISTORY_TAB_PREFIX)
+  return tabId.startsWith('chat:') || tabId.startsWith('brief:') || tabId === MANAGEMENT_TAB_ID || !!detachedTabSection(tabId) || tabId === SEARCH_TAB_ID || tabId.startsWith(SEARCH_TAB_PREFIX) || tabId.startsWith(HISTORY_TAB_PREFIX)
 }
 
 function App({ initialSetupPending }: { initialSetupPending: boolean }) {
@@ -527,7 +529,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     return (tab?.type === 'agents' || tab?.type === 'manage') && tab.section === 'nodes'
   })
   const nodePendingApprovals = useNodePendingApprovals(!isMember() && !isMobile, { background: true, watched: systemNodesVisible })
-  const exactSessionIds = useMemo(() => allTabs.flatMap(tab => isChatTab(tab) ? [tab.sessionId] : []), [allTabs])
+  const exactSessionIds = useMemo(() => allTabs.flatMap(tab => isChatTab(tab) || tab.type === 'brief' ? [tab.sessionId] : []), [allTabs])
   const boundedSessions = useBoundedSessionList({ focusIds: currentContextSessionId ? [currentContextSessionId] : [], exactIds: exactSessionIds, includeGlobalSummary: true, groupable: true, childWindow: 'recent' })
   const sessions = boundedSessions.knownSessions
   const sidebarSessions = boundedSessions.sessions
@@ -847,6 +849,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   useEffect(() => {
     allTabs.forEach((tab) => {
+      if (tab.type === 'brief') {
+        const title = t('brief.tabTitle', { name: sessionTitle(tab.sessionId) })
+        if (tab.title !== title) updateTab(tab.id, current => ({ ...current, title }))
+        return
+      }
       if (isChatTab(tab)) {
         const nextTitle = sessionTitle(tab.sessionId)
         if (tab.title !== nextTitle) {
@@ -1547,7 +1554,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       missing.delete(row.id)
       for (const alias of row.aliases ?? []) missing.delete(alias)
     }
-    const closed = allTabs.filter(isChatTab).filter(tab => missing.has(tab.sessionId))
+    const closed = allTabs.filter(tab => (isChatTab(tab) || tab.type === 'brief') && missing.has(tab.sessionId))
     if (!closed.length) return
     if (missing.has(loadStoredLastVisitedSession())) localStorage.removeItem(LAST_VISITED_SESSION_STORAGE_KEY)
     const current = closed.find(tab => tab.id === route.tabId) ?? closed.find(tab => tab.id === focusedActiveTabId)
@@ -1569,7 +1576,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const moveWorkbenchTabToNewWindow = (tabId: string) => {
     const targetTab = tabsById[tabId]
-    if (!targetTab) return
+    if (!targetTab || targetTab.type === 'brief') return
     if (targetTab.type === 'terminal' && !targetTab.terminalId) return
     // A restored master tab waits for the capability; it moves once master is known to be offered.
     if ((targetTab.type === 'terminal' || targetTab.type === 'vscode' && !targetTab.agentFiles)
@@ -1834,6 +1841,22 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     openManagementSection('agents')
   }
 
+  const openBrief = (sessionId: string, paneId?: string) => {
+    const id = `brief:${sessionId}`
+    upsertTab({ id, type: 'brief', sessionId, title: t('brief.tabTitle', { name: sessionTitle(sessionId) }) }, { paneId, activate: true })
+    navigateToTab(id)
+  }
+
+  const openPanelFile: OpenCodeFileHandler = (_filePath, lines, target) => {
+    if (target?.nodeId === AGENT_FILES_WORKSPACE) {
+      const path = target.resolvedPath
+      openCodeFile({ kind: 'openFile', agentFiles: true, path, ...lines }, { agentFiles: true, path: path.slice(0, path.lastIndexOf('/')) || '/' })
+      return
+    }
+    const request = target && resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
+    if (request) openCodeFile(request, resolveSessionCodeTarget(request.nodeId, request.path.substring(0, request.path.lastIndexOf('/')) || '/'))
+  }
+
   const openAppearance = () => openManagementSection('appearance')
   const openModelSettings = () => {
     setFocusModelsRequest(current => current + 1)
@@ -1860,6 +1883,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       upsertTab({ id: route.tabId, type: 'search', title: 'Search' }, { activate: true })
       return
     }
+
+    if (route.tabId.startsWith('brief:')) return openBrief(route.tabId.slice('brief:'.length))
 
     if (!route.tabId.startsWith('chat:')) {
       return
@@ -1895,6 +1920,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const renderTabContent = (tab: WorkbenchTab, onBack?: () => void, visible = true) => {
     const sourcePaneId = findPaneContainingTab(root, tab.id)?.id
+    const briefActions = { onOpenMessage: openSessionAtMessage, onOpenTask: openTask, onOpenCodeFile: isMember() ? undefined : openPanelFile, onOpenCodeCommit: isMember() ? undefined : openCodeCommit }
+    if (tab.type === 'brief') {
+      const record = sessions.find(row => row.id === tab.sessionId || row.aliases?.includes(tab.sessionId))
+      const id = record?.id || tab.sessionId
+      return visible && <BriefReader key={id} id={id} title={sessionTitle(id)} stamp={record?.brief} currentNode={record?.currentNode} cwd={record?.cwd} {...briefActions} />
+    }
 
     if (tab.type === 'chat') {
       const sessionRecord = sessions.find((session) => session.id === tab.sessionId || session.aliases?.includes(tab.sessionId))
@@ -1926,6 +1957,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onOpenCodeCommit={isMember() ? undefined : openCodeCommit}
           onOpenModelSettings={isMember() ? undefined : openModelSettings}
           onOpenSession={openChatTab}
+          briefActions={canWork(sessionRecord?.agent) ? { ...briefActions, openPane: () => openBrief(sessionRecord?.id || tab.sessionId, sourcePaneId) } : undefined}
           sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
           onToggleSessionPanel={isMobile || isMember() ? undefined : toggleSessionPanel}
           resolveSessionName={id => { const parent = sessions.find(session => session.id === id || session.aliases?.includes(id)); return parent ? sessionDisplayTitle(parent) : undefined }}
@@ -2084,7 +2116,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       onMoveTabToNewWindow: moveWorkbenchTabToNewWindow,
       canMoveTabToNewWindow: (tabId) => {
         const tab = tabsById[tabId]
-        return !!tab && (isMember() ? tab.type === 'vscode' : tab.type !== 'terminal' || !!tab.terminalId)
+        return !!tab && tab.type !== 'brief' && (isMember() ? tab.type === 'vscode' : tab.type !== 'terminal' || !!tab.terminalId)
       },
       onCloseOtherTabs: (tabId) => { void closePaneTabsByPredicate(paneId, (tab) => tab.id !== tabId) },
       onCloseAllTabs: () => { void closePaneTabsByPredicate(paneId, () => true) },
@@ -2542,16 +2574,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
                 brief={currentContextSessionRecord?.brief} cwd={currentContextSessionRecord?.cwd} onOpenMessage={openSessionAtMessage}
                 sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
-                onOpenCodeFile={(_filePath, lines, target) => {
-                  if (target?.nodeId === AGENT_FILES_WORKSPACE) {
-                    const path = target.resolvedPath
-                    openCodeFile({ kind: 'openFile', agentFiles: true, path, ...lines }, { agentFiles: true, path: path.slice(0, path.lastIndexOf('/')) || '/' })
-                    return
-                  }
-                  const request = target && resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
-                  if (!request) return
-                  openCodeFile(request, resolveSessionCodeTarget(request.nodeId, request.path.substring(0, request.path.lastIndexOf('/')) || '/'))
-                }}
+                onOpenCodeFile={openPanelFile} onOpenCodeCommit={openCodeCommit}
+                onOpenBrief={() => openBrief(sessionPanelSessionId, findPaneContainingTab(root, getPersistentChatTabId(currentContextSessionId))?.id)}
                 resolveSession={id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } }}
                 onClose={() => updateSessionPanel({ open: false })} />
             </SessionPanelFrame>
