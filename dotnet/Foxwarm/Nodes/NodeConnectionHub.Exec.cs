@@ -99,10 +99,13 @@ internal sealed partial class NodeConnectionHub
             )
                 throw new InvalidDataException("Tool is not advertised by Node: " + tool);
         }
+        JsonObject? spanResult = null;
         if (tool == "edit")
         {
             var edit = UnifiedEdit.Parse(args);
-            if (connection.Capabilities["features"]?["unifiedEdit"]?.GetValue<bool>() != true)
+            var features = connection.Capabilities["features"];
+            var unified = features?["unifiedEdit"]?.GetValue<bool>() == true;
+            if (!unified || (edit.HasSpan && features?["editSpan"]?.GetValue<bool>() != true))
             {
                 if (edit.Patch is not null)
                 {
@@ -119,11 +122,11 @@ internal sealed partial class NodeConnectionHub
                 {
                     var oldText = edit.Edits[0].OldText;
                     var newText = edit.Edits[0].NewText;
-                    if (args.ContainsKey("edits") || edit.Edits[0].ReplaceAll)
+                    if (args.ContainsKey("edits") || edit.Edits[0].ReplaceAll || edit.HasSpan)
                     {
                         if (owner is null)
                             throw new InvalidOperationException(
-                                "Legacy Node batch editing requires a Session-owned complete file read."
+                                "This edit requires a Session-owned complete file read on this Node."
                             );
                         if (ReadEditSource is null)
                             throw new InvalidOperationException(
@@ -136,14 +139,17 @@ internal sealed partial class NodeConnectionHub
                             currentNode == id ? cwd : null,
                             token
                         );
-                        newText = edit.Apply(oldText);
+                        var applied = edit.Apply(oldText);
+                        newText = applied.Content;
+                        if (edit.HasSpan)
+                            spanResult = applied.Result;
                     }
                     args = new JsonObject
                     {
                         ["filePath"] = edit.FilePath,
                         ["oldText"] = oldText,
-                        // Legacy CLI uses JavaScript replacement-string expansion.
-                        ["newText"] = newText.Replace("$", "$$", StringComparison.Ordinal),
+                        // Only pre-unified CLI Nodes expand JavaScript replacement strings.
+                        ["newText"] = unified ? newText : newText.Replace("$", "$$", StringComparison.Ordinal),
                     };
                 }
             }
@@ -165,7 +171,8 @@ internal sealed partial class NodeConnectionHub
                 pathMetadata
             );
         if (tool != "exec")
-            return await ExecuteOnceAsync(
+        {
+            var result = await ExecuteOnceAsync(
                 connection,
                 tool,
                 args,
@@ -179,6 +186,13 @@ internal sealed partial class NodeConnectionHub
                 owner,
                 pathMetadata: pathMetadata
             );
+            if (spanResult is not null && result is JsonObject reply && reply["error"] is null)
+            {
+                reply["output"] = spanResult["output"]!.DeepClone();
+                reply["replacedLines"] = spanResult["replacedLines"]!.DeepClone();
+            }
+            return result;
+        }
         if (owner is null || owner.Id != sessionId || owner.Agent != agent)
             throw new InvalidOperationException(
                 "Remote exec requires its current Main-owned Session."

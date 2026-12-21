@@ -15,10 +15,10 @@ public sealed partial class WorkspaceTools
                 var file = edit.FilePath!;
                 var path = ResolvePatchPath(file, false);
                 var content = await ReadPatchFileAsync(path, ct);
-                var updated = edit.Apply(content);
+                var (updated, result) = edit.Apply(content);
                 await WritePatchFileAsync(path, updated, ct);
                 ReportPaths((file, path));
-                return new JsonObject { ["output"] = "File edited successfully" };
+                return result;
             }
             var input = edit.Patch;
             if (string.IsNullOrEmpty(input))

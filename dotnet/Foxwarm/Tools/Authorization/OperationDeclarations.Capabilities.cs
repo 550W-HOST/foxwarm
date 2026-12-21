@@ -37,7 +37,7 @@ internal static partial class OperationDeclarations
                 Sub(
                     "legacy-source-read",
                     "node:read",
-                    "full read of the file for a batch or replace-all edit on a Node without patch support",
+                    "full read for a batch, replaceAll or oldTextEnd edit the Node cannot apply directly",
                     "legacy-node"
                 ),
             ]

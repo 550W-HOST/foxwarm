@@ -78,7 +78,7 @@ The existing service transfers whole-file base64 within its 30-second deadline; 
 
 `InboundMcpTests` uses official clients and a separate real SDK peer for authenticated transport, exact/raw results, invalid post-effect output and external default-deny. `InboundMcpLifetimeTests` tests committed and uncommitted strict Session admission failures. `InboundMcpCtlTests` and `InboundMcpSessionReadTests` cover equivalent wrapper dispatch and exact-target live-history navigation. `McpAttachmentTests` qualifies the pinned SDK's Unicode writes, reconnect isolation and retirement drain.
 
-Unified edit and old/new resident compatibility follow [D-node-thread-unified-edit](../threads/node-communication.md#d-node-thread-unified-edit): native Nodes support all forms; legacy external Nodes retain single/patch forms and reject batch or `replaceAll:true` before effects without extra file-read authority.
+Unified edit and old/new resident compatibility follow [D-node-thread-unified-edit](../threads/node-communication.md#d-node-thread-unified-edit): external calls require native support for `oldTextEnd`, batches and `replaceAll:true`. Unsupported forms reject before effects without extra file-read authority.
 
 ## Design decisions
 

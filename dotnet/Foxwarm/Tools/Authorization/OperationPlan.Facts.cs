@@ -60,7 +60,7 @@ internal sealed partial record OperationPlan
             "channel" => ["channelTargetId"],
             "agent-scope" => ["sessionId", "vector_query", "scope", "agentName"],
             "default-cwd-probe" => ["action", "nodeId"],
-            "legacy-node" => ["edits", "replaceAll"],
+            "legacy-node" => ["edits", "replaceAll", "oldTextEnd"],
             "source-exists" or "source-missing" => ["sourceSessionId"],
             "agent-main-created" => ["createMainSession", "convertSession"],
             "move-memory" => ["createAgent", "createAgentInheritMemory"],

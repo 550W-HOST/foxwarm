@@ -149,6 +149,7 @@ export interface FunctionResponse {
   executionTiming?: { startedAt: number; completedAt: number; durationMs: number }
   __meta?: {
     resolvedPaths?: Array<{ raw: string; resolved: string; nodeId: string }>
+    replacedLines?: Array<{ editIndex: number; startLine: number; endLine: number }>
     toolScriptSubCalls?: ToolScriptSubCall[]
     sessionMessages?: SessionDeliveryRecord[]
     approval?: ToolApprovalMeta

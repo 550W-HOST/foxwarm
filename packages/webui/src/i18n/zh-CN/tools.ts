@@ -41,6 +41,8 @@ const zh: Translation<typeof en> = {
   'tools.listSeparator': '，',
   'tools.fieldLabel': '{label}：',
   'tools.replaceAll': '替换所有匹配项',
+  'tools.replacements': { other: '{count} 处替换' },
+  'tools.editSpan': { other: '⋯ 共 {count} 行 ⋯' },
   'tools.completed': '已完成',
   'tools.toolScriptResult': 'ToolScript 结果',
   'tools.diffUnified': '合并视图',

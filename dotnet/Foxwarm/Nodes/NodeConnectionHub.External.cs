@@ -81,7 +81,13 @@ internal sealed partial class NodeConnectionHub
         if (tool == "edit")
         {
             var edit = UnifiedEdit.Parse(args);
-            if (connection.Capabilities["features"]?["unifiedEdit"]?.GetValue<bool>() != true)
+            var features = connection.Capabilities["features"];
+            var unified = features?["unifiedEdit"]?.GetValue<bool>() == true;
+            if (edit.HasSpan && (!unified || features?["editSpan"]?.GetValue<bool>() != true))
+                throw new McpInboundSafeException(
+                    "Upgrade this Node to use oldTextEnd from external callers. No call was sent."
+                );
+            if (!unified)
             {
                 if (edit.Patch is not null)
                 {

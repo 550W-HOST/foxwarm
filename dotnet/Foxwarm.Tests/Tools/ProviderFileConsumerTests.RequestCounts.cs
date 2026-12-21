@@ -27,6 +27,23 @@ public sealed partial class ProviderFileConsumerTests
     }
 
     [Fact]
+    public async Task ToolScript_replaces_a_span_on_the_selected_Provider_Node()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        Success(await f.Manager.SelectNodeAsync(f.Owner, f.Node));
+        await f.Seed("file", "a\r\nremove\r\nb"u8.ToArray());
+        var script = await f.Call("run_script", new()
+        {
+            ["code"] = "return call_tool('edit', {'filePath':'file', 'oldText':'a', 'oldTextEnd':'b', 'newText':'updated'})",
+        });
+        Success(script);
+        Assert.Contains("1–3 (3 lines)", script["result"]!["output"]!.GetValue<string>());
+        Assert.Equal("updated", await File.ReadAllTextAsync(f.FilePath("file")));
+    }
+
+    [Fact]
     public async Task Provider_file_tools_discover_the_Node_once_and_ask_each_filesystem_question_once()
     {
         if (!OperatingSystem.IsLinux())

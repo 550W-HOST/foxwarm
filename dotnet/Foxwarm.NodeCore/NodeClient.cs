@@ -850,6 +850,11 @@ internal sealed partial class NodeClient
             "Foxwarm.CliNode.Capabilities.json"
         )!;
         var capabilities = (JsonObject)JsonNode.Parse(stream)!;
+        // The template owns the Node's path rules; Main and Node share the edit grammar.
+        UnifiedEdit.Define(
+            capabilities["tools"]!.AsArray().OfType<JsonObject>()
+                .Single(tool => Text(tool, "name") == "edit")
+        );
         if (intercepted)
             capabilities["features"]!.AsObject().Remove("externalToolOwner");
         if (!ExecNative.Supported)

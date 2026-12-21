@@ -115,6 +115,10 @@ try {
   state = await turn(actor, 'native', [call('native', 'run_script', { code: "call_tool('node:official-cli/write', {'filePath':'native.txt','content':'native-node'})\nreturn call_tool('read', {'filePath':'native.txt'})" })])
   assert.equal(pair(state, 'native').status, 'completed', JSON.stringify(pair(state, 'native')))
   assert.equal(pair(state, 'native').result.content, 'native-node')
+  // Main computes the span for a unified CLI without editSpan. Dollars stay literal.
+  state = await turn(actor, 'span', [call('span', 'edit', { filePath: 'native.txt', oldText: 'nat', oldTextEnd: 'node', newText: '$&' })])
+  assert.match(pair(state, 'span').output, /Replaced line 1/)
+  assert.equal(await readFile(join(remote, 'agents/main/native.txt'), 'utf8'), '$&')
   state = await turn(actor, 'main-memory', [call('memory', 'write_memory', { filePath: 'node-note.md', content: 'Main-owned note' }), call('local', 'call_tool', { toolId: 'node:master/write', args: { filePath: 'main-only.txt', content: 'Main-only' } }), call('source', 'run_script', { filePath: 'not-main.py' })])
   assert(!pair(state, 'local').error, JSON.stringify(pair(state, 'local')))
   assert.equal(await readFile(join(fixture.work, 'main-only.txt'), 'utf8'), 'Main-only')

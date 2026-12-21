@@ -168,6 +168,7 @@ PY`, timeout: 5 })
   // Every edit form: success receipts differ, failures carry `error`; the timeline status follows `error` only.
   const editOwner = await create()
   await writeFile(join(workRoot, 'edit-target.txt'), 'alpha\nbeta\ngamma\n')
+  await writeFile(join(workRoot, 'span.txt'), 'before\r\nstart\r\nbody\r\nend\r\nafter')
   const editCalls = [
     [true, { filePath: 'edit-target.txt', oldText: 'alpha', newText: 'ALPHA' }],
     [true, { filePath: 'edit-target.txt', edits: [{ oldText: 'beta', newText: 'BETA' }, { oldText: 'gamma', newText: 'GAMMA' }] }],
@@ -175,6 +176,8 @@ PY`, timeout: 5 })
     [false, { filePath: 'edit-target.txt', oldText: 'absent-text', newText: 'x' }],
     [false, { filePath: 'edit-target.txt', edits: [{ oldText: 'BETA', newText: 'b' }, { oldText: 'absent-text', newText: 'x' }] }],
     [false, { apply_patch: '*** Begin Patch\n*** Update File: edit-missing.txt\n@@\n-a\n+b\n*** End Patch' }],
+    [false, { filePath: 'span.txt', oldText: 'start', oldTextEnd: 'missing', newText: 'attempt' }],
+    [true, { filePath: 'span.txt', oldText: 'start', oldTextEnd: 'end', newText: 'short' }],
   ]
   const editResults = []
   for (const [ok, args] of editCalls) editResults.push(await invoke('edit', args, editOwner))
@@ -182,15 +185,30 @@ PY`, timeout: 5 })
   assert.equal(editResults[0].output, editResults[1].output)
   assert(editResults[2].output.startsWith('Patch applied successfully.') && editResults[2].output !== editResults[0].output, editResults[2].output)
   assert.equal(await readFile(join(workRoot, 'edit-target.txt'), 'utf8'), 'patched\nBETA\nGAMMA\n')
+  assert.equal(await readFile(join(workRoot, 'span.txt'), 'utf8'), 'before\r\nshort\r\nafter')
+  assert.deepEqual(editResults.at(-1), { output: 'Replaced lines 2–4 (3 lines).' })
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), editOwner)
   await page.waitForFunction(last => document.body.textContent.includes(last), {}, 'FILE-DONE-' + taskCounter)
   await page.evaluate(() => document.querySelectorAll('[aria-label="Expand activity"]').forEach(button => button.click()))
   await sleep(500)
-  // Conversation view shows successful cards neutral; only the three failures use the error tone.
+  // Conversation view shows successful cards neutral; only failures use the error tone.
   const editTones = await page.evaluate(() => [...document.querySelectorAll('[data-tool-header-tone]')]
     .filter(header => header.querySelector('[data-tool-call-tag]')?.textContent.trim() === 'edit')
     .map(header => [header.dataset.toolHeaderTone, header.querySelector('[data-tool-call-tag]').dataset.toolTagTone]))
   assert.deepEqual(editTones, editCalls.map(([ok]) => ok ? ['neutral', 'neutral'] : ['error', 'error']))
+  const spans = await page.evaluate(() => [...document.querySelectorAll('.foxwarm-tool-card')]
+    .filter(card => card.querySelector('.foxwarm-tool-call-summary')?.textContent.includes('span.txt'))
+    .map(card => {
+      const counts = [...card.querySelectorAll('.foxwarm-diff-removed-count, .foxwarm-diff-added-count')].map(el => el.textContent)
+      card.querySelector('.foxwarm-tool-header').click()
+      return counts
+    }))
+  assert.deepEqual(spans, [[], ['-3', '+1']])
+  await page.waitForFunction(() => document.querySelectorAll('.foxwarm-diff-span').length === 2)
+  assert.deepEqual(await page.$$eval('.foxwarm-diff-span', rows => rows.map(row => [
+    row.previousElementSibling.textContent, row.textContent, row.nextElementSibling.textContent,
+    row.closest('.foxwarm-diff-preview').querySelector('.foxwarm-diff-added-line')?.textContent ?? null,
+  ])), [['start', '⋯', 'missing', 'attempt'], ['start', '⋯ 3 lines total ⋯', 'end', 'short']])
   const restartRef = ref(await invoke('write', { filePath: 'existing.txt', content: 'RESTART' }))
   await page.evaluate(id => { window.history.replaceState(null, '', '/?session=' + encodeURIComponent(id)); location.reload() }, flow)
   await page.waitForFunction(() => typeof window.foxwarmTest?.switchToSession === 'function')

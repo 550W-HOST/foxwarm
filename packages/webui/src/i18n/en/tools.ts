@@ -39,6 +39,8 @@ export default {
   'tools.listSeparator': ', ',
   'tools.fieldLabel': '{label}:',
   'tools.replaceAll': 'Replace all occurrences',
+  'tools.replacements': { one: '{count} replacement', other: '{count} replacements' },
+  'tools.editSpan': { one: '⋯ {count} line total ⋯', other: '⋯ {count} lines total ⋯' },
   'tools.completed': 'Completed',
   'tools.toolScriptResult': 'ToolScript result',
   'tools.diffUnified': 'Unified',

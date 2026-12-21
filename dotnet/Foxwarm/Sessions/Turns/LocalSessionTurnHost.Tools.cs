@@ -147,6 +147,18 @@ public sealed partial class LocalSessionTurnHost
                 && result.ResolvedPaths is { Count: > 0 } paths
             )
                 response["__meta"] = new JsonObject { ["resolvedPaths"] = paths.DeepClone() };
+            if (
+                SessionWait.Text(call["name"]) == "edit"
+                && response["response"] is JsonObject edit
+                && edit["error"] is null
+                && edit["replacedLines"] is JsonArray lines
+            )
+            {
+                edit.Remove("replacedLines");
+                var meta = response["__meta"] as JsonObject ?? new JsonObject();
+                meta["replacedLines"] = lines;
+                response["__meta"] = meta;
+            }
             if (result.Target is { } target)
             {
                 var meta = response["__meta"] as JsonObject ?? new JsonObject();

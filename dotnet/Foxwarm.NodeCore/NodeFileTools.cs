@@ -139,14 +139,14 @@ internal sealed class NodeFileTools(NodePaths paths, bool project = false)
                             "EISDIR: illegal operation on a directory, read"
                         );
                     var content = Encoding.UTF8.GetString(await File.ReadAllBytesAsync(path));
-                    var updated = edit.Apply(content);
+                    var (updated, response) = edit.Apply(content);
                     await FileToolCore.WriteBytes(
                         path,
-                        Encoding.UTF8.GetBytes(updated!),
+                        Encoding.UTF8.GetBytes(updated),
                         true,
                         default
                     );
-                    result = new JsonObject { ["output"] = "File edited successfully" };
+                    result = response;
                     break;
                 }
                 case "apply_patch":
