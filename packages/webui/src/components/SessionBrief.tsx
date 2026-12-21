@@ -115,7 +115,7 @@ export function BriefBody({ id, brief, compact, currentNode, cwd, onOpenTask, on
       <span className="min-w-0 flex-1">{t('sessionPanel.brief.changes', { count: changes })}</span>
       <button type="button" onClick={clear} className="shrink-0 rounded-fw-sm px-1 font-medium text-fw-accent hover:underline">{t('sessionPanel.brief.clearMarks')}</button>
     </div>}
-    <div className="relative overflow-hidden" style={clipped ? { maxHeight: 'min(360px, 45vh)' } : undefined}>
+    <div className="foxwarm-brief-clip relative overflow-hidden" style={clipped ? { maxHeight: 'min(360px, 45vh)' } : undefined}>
       <div ref={box} data-brief-body className={`foxwarm-brief flow-root${compact ? ' foxwarm-brief-compact' : ''}`} onClickCapture={jump}>
         {parts.map((part, index) => part.kind === 'markdown'
           ? <MarkdownContent key={index} text={part.text} rendered={part.rendered} onCodeLink={activate} />

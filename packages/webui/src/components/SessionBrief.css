@@ -1,9 +1,46 @@
-.foxwarm-brief { --brief-mark: color-mix(in srgb, var(--foxwarm-color-accent) 10%, transparent); }
-.foxwarm-brief [data-brief-changed] { background: var(--brief-mark); border-radius: 2px; box-shadow: 0 0 0 3px var(--brief-mark); }
-.foxwarm-brief tr[data-brief-changed] { background: transparent; box-shadow: none; }
+.foxwarm-brief {
+  --brief-mark: color-mix(in srgb, var(--foxwarm-color-accent) 10%, transparent);
+  /* Opaque against the brief surface, so adjoining or overlapping bands never darken. */
+  --brief-fill: color-mix(in srgb, var(--foxwarm-color-accent) 10%, var(--foxwarm-color-surface));
+  --brief-bar: color-mix(in srgb, var(--foxwarm-color-accent) 60%, var(--foxwarm-color-surface));
+  /*
+   * List markers sit outside the li box, and a parent item wraps its own leading
+   * text in a div that starts after the li padding. Both offsets reach back to the
+   * left edge of that list's own padding, past its marker.
+   */
+  --brief-indent: 1.57143em;
+  --brief-li-pad: .428571em;
+  --brief-nested-gap: var(--foxwarm-markdown-block-gap, .5em);
+  --brief-text-pad: 6px;
+  isolation: isolate;
+}
+.foxwarm-brief-clip { margin-left: -8px; padding-left: 8px; }
+.foxwarm-brief [data-brief-changed] { background: transparent; box-shadow: none; border-radius: 0; }
+.foxwarm-brief [data-brief-changed]:not(tr) { position: relative; }
+.foxwarm-brief [data-brief-changed]:not(tr)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(to right, var(--brief-bar) 0 2px, var(--brief-fill) 2px);
+}
+.foxwarm-brief li[data-brief-changed]::before { left: calc(-1 * var(--brief-indent)); }
+.foxwarm-brief li > [data-brief-changed]::before { left: calc(-1 * (var(--brief-indent) + var(--brief-li-pad))); }
+.foxwarm-brief :is(p, h1, h2, h3)[data-brief-changed]::before,
+.foxwarm-brief > [data-brief-changed]::before { left: calc(-1 * var(--brief-text-pad)); }
+/* A changed parent and its changed first child share one band across the child list's margin. */
+.foxwarm-brief li:has(> [data-brief-changed] + :is(ul, ol) > li:first-child:is([data-brief-changed], :has(> [data-brief-changed]))) > [data-brief-changed]::before {
+  bottom: calc(-1 * var(--brief-nested-gap));
+}
+/* Adjacent changed paragraphs or headings meet across their block margins. */
+.foxwarm-markdown > .foxwarm-markdown-segment:has(> :is(p, h1, h2, h3)[data-brief-changed]) + .foxwarm-markdown-segment:has(> :is(p, h1, h2, h3)[data-brief-changed]) > :is(p, h1, h2, h3)[data-brief-changed]::before {
+  top: -16px;
+}
+.foxwarm-brief tr[data-brief-changed] { background: transparent; }
 .foxwarm-brief tr[data-brief-changed] > :is(td, th) { background: var(--brief-mark); }
 
 /* Compact reading inside the Session panel. Full readers use reply typography. */
+.foxwarm-brief-compact { --brief-indent: 1.4em; --brief-nested-gap: 4px; }
 .foxwarm-brief a.foxwarm-brief-ref { color: var(--foxwarm-color-accent); text-decoration: none; }
 .foxwarm-brief a.foxwarm-brief-ref:hover { text-decoration: underline; }
 .foxwarm-brief-compact .foxwarm-markdown { font-size: 13px; line-height: 1.55; }
