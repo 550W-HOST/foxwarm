@@ -57,7 +57,7 @@ async function fixtureBundle() {
   const result = await build({
     absWorkingDir: packageRoot,
     stdin: { contents: source, loader: 'tsx', resolveDir: packageRoot, sourcefile: 'setup-members-fixture.tsx' },
-    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, loader: { '.css': 'empty' },
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false,
     alias: webuiReactAliases, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent',
   })
   return result.outputFiles[0].text

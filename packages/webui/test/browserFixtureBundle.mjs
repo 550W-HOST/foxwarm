@@ -8,6 +8,8 @@ const highlightModule = new URL('../src/codeEditor/highlight.ts', import.meta.ur
 export function build(options, { highlighter = false } = {}) {
   return esbuild({
     ...options,
+    // Component stylesheets are already bundled into the built WebUI CSS that fixtures serve.
+    loader: { '.css': 'empty', ...options.loader },
     plugins: [...(options.plugins || []), {
       name: 'standalone-editor-fallback',
       setup(builder) {

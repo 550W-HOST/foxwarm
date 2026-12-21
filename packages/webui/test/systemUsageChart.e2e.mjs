@@ -52,7 +52,7 @@ before(async () => {
       `,
       loader: 'tsx', resolveDir: packageRoot, sourcefile: 'usage-chart-fixture.tsx',
     },
-    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, loader: { '.css': 'empty' },
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false,
     alias: webuiReactAliases, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent',
   })
   const bundle = result.outputFiles[0].text
