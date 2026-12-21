@@ -200,11 +200,7 @@ try {
   }
   assert(!JSON.stringify(requests).includes('only-in-stdio-launch'))
   assert(!JSON.stringify(requests).includes(token))
-  // An independent WebUI turn produces no unsolicited updates on a conservative client.
-  cards(); turns.push(message('mobile reply'))
-  assert.equal((await f.api('POST', path + '/message', { text: 'from mobile' })).status, 202)
-  await completed(path, 'mobile reply')
-  assert.deepEqual(cards(), [])
+  cards()
   turns.push(call('race', 'write', { filePath: 'blocked', content: 'must not exist' }))
   const race = prompt(sessionId, 'two surfaces')
   const late = await permit()
@@ -256,6 +252,13 @@ try {
   assert(!cards().some(x => x.sessionUpdate === 'compaction_update'))
   assert.equal((await prompt(minimal, 'still connected')).result.stopReason, 'end_turn')
   cards()
+  // An independent WebUI turn produces no unsolicited updates on a conservative client.
+  // Make it the last turn here: WebUI can report idle before ACP can reserve the processor.
+  const mobile = await route(minimal)
+  turns.push(message('mobile reply'))
+  assert.equal((await f.api('POST', mobile + '/message', { text: 'from mobile' })).status, 202)
+  await completed(mobile, 'mobile reply')
+  assert.deepEqual(cards(), [])
   // Reconnect with negotiated notices and compaction updates. The exact deleted
   // sequence lies inside the next L1 span and remains in the immutable Archive.
   const exited = once(bridge, 'exit')
