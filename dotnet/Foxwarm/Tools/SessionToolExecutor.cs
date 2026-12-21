@@ -1835,6 +1835,7 @@ internal sealed partial class SessionToolExecutor(
             registry.Register(definition, source, DefaultBuiltins.Contains(name), handlers[name]
             );
         }
+        registry.RegisterPublishedPorts();
         // Main browser tools are master Node tools; without master there are none.
         if (!capabilities.MasterNode)
             return registry;

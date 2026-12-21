@@ -36,7 +36,7 @@ Each model-tool, exec, lifecycle and discovery request launches a new process. C
 
 Operations with inputs add `request`. Success adds `"ok": true, "result": ...`; failure adds `"ok": false, "error": { "code": "SafeCode", "message": "Safe message", "retryable": false }`. Result and error are mutually exclusive. Error text must be safe for the caller: do not include credentials, private launcher arguments or raw transport diagnostics.
 
-Operations are `describe`, `list`, `filesystem`, `exec-start`, `exec-poll`, optional `exec-stop`, declared `create`, `ensure`, `inspect`, `destroy` lifecycle actions, the hosted operator’s [`retire-tenant`](#per-tenant-providers), and `connect`, which opens the optional service channel instead of answering one request. A response identity mismatch or malformed response fails the call; Core does not try another protocol. Tenant-initiated effects are not replayed.
+Operations are `describe`, `list`, `filesystem`, `exec-start`, `exec-poll`, optional `exec-stop`, declared `create`, `ensure`, `inspect`, `destroy` lifecycle actions, optional [port publishing](#optional-port-publishing), the hosted operator’s [`retire-tenant`](#per-tenant-providers), and `connect`, which opens the optional service channel instead of answering one request. A response identity mismatch or malformed response fails the call; Core does not try another protocol. Tenant-initiated effects are not replayed.
 
 ## Describe
 
@@ -237,6 +237,22 @@ Provider configuration may declare `nodeProviders.<id>.parentNode`, an existing 
 CreatedBy-bearing internal callers must give an explicit `ensure.nodeId`; Core then authorizes the existing identity or configured parent for a fresh one before effects. Top-level callers retain optional IDs. Omitted-ID ensure cannot establish a Node-subtree target before the provider runs; non-subtree policy still applies. Core does not infer identity from opaque options. Existing returned identities keep their stored parent, and create cannot return an existing identity as fresh. Provider destroy is refused while a Node has descendants; native credential cascade does not destroy provider resources.
 
 Core checks global identity, retains Main-owned mutation ordering, requires exact destroy confirmation, and does not infer deletion, erasure, isolation or lease guarantees. Create/ensure do not select the Node, create an Agent or assign work. Destroy does not acquire a new busy-exec restriction or implicitly kill commands: subsequent polls report the provider's actual finished/lost behavior.
+
+## Optional port publishing
+
+`"portPublishing": true` in `describe` enables three one-shot operations on hosted Providers. The optional field must be boolean. Upgrade all readers of the closed description schema before advertising it. The usual [per-tenant identity and destination](#per-tenant-providers) checks apply on every request and response, including errors. Use the exact Provider ID, tenant and local Node ID as the ownership boundary.
+
+| Operation | `request` | `result` |
+|---|---|---|
+| `port-publish` | `{"nodeId":"game","protocol":"udp","port":7777,"limit":2}` | `{"protocol":"udp","port":7777,"publicHost":"ports.example.org","publicPort":43812}` |
+| `port-list` | `{"nodeId":"game"}` | `{"ports":[{"protocol":"udp","port":7777,"publicHost":"ports.example.org","publicPort":43812}],"total":1}` |
+| `port-unpublish` | `{"nodeId":"game","protocol":"udp","port":7777}` | `{"removed":true}` |
+
+`protocol` is `tcp` or `udp`; both port numbers are integers from 1 to 65535. The Provider chooses an available external port and supplies its configured DNS hostname (up to 253 characters). Publishing the same protocol and internal port again returns the existing mapping. A publish result may include `warning` (one line, 1–1024 characters), for example if the service isn't listening on `0.0.0.0` yet. Public forwarding carries raw traffic without WebUI authentication. Use private HTTP previews for web pages.
+
+List returns only that Node's mappings and the total number of published mappings across **all** Nodes of this tenant on this Provider. TCP and UDP count separately. Only Core supplies `limit`, the current grant ceiling; an ungranted operator has no such field. Core checks the inventory before publishing. The driver must also enforce the supplied ceiling atomically with allocation, even across concurrent requests and lost replies. Never truncate the inventory. The usual 256 KiB metadata response bound applies.
+
+The Provider owns the durable mappings. Keep the same public address through Node, driver and Core restarts and runtime moves, reconnect forwarding to the Node's current network address, and keep a Node with published ports out of idle shutdown. Listing and unpublishing must work without starting a service. Unpublishing an absent mapping returns `removed: false`. Release mappings on Node destruction and tenant retirement before another Node can inherit an address. Core never replays these operations or forwards packets itself.
 
 ## Optional service channel
 

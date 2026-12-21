@@ -88,6 +88,16 @@ The existing [persistent exec owner](./tools-local-io.md#provider-exec) persists
 
 A Provider Node may declare `port-tunnel` among its fixed services; Main offers previews and the port tools for it only when the descriptor and the connected generation both declare it. Stream commands are sent without caller cancellation, because an interrupted write ends the generation. See [Node HTTP previews](./node-previews.md#data-path).
 
+## Published ports
+
+Files: `dotnet/Foxwarm/Nodes/NodeProviderRegistry.Ports.cs`, `dotnet/Foxwarm.Tests/Hosted/ProviderTenancyTests.Ports.cs`
+
+**Decision (2026-12-21).** A hosted Provider can publish a Node's TCP or UDP service to the public internet. Use a Provider-assigned random port on its configured public hostname. The Provider keeps the address until revocation or resource deletion and excludes the Node from idle shutdown. The operator enables this per tenant through the [Provider grant](./hosted-provider-tenancy.md). This is a public service address; [HTTP previews](./node-previews.md) retain their own private browser authentication and loopback tunnel.
+
+`ExecutableNodeProvider.DescribeAsync` validates the optional `portPublishing` flag at hosted qualification. `PublishedPortTools` advertises the Node tools `port_publish`, `port_unpublish` and `port_list_published` only on supporting Providers. `ctl node port-publish <port>`, `port-unpublish <port>` and `port-list` accept `--node` (default current Node); the first two accept `--udp` (default TCP). They share the target Node's tool authorization and admitted ancestry with its other tools. The administrator's [Node details](./webui-nodes.md) use `GET /api/nodes/{nodeId}/published-ports` and `DELETE /api/nodes/{nodeId}/published-ports/{protocol}/{port}`. The directory exposes `portPublishing: true` independently of preview support.
+
+`NodeProviderRegistry.PortsAsync` uses the qualified executable's [port operations](../../executable-node-provider-protocol.md#optional-port-publishing). The Provider's list is the authority after replacement, a lost receipt or a move; Core stores no second inventory. With a grant, Core checks the tenant-wide count before dispatch and passes the ceiling to the Provider to enforce atomically with allocation. A repeated publish of an existing mapping at capacity is idempotent. Neither list nor revoke requires a positive quota. `ProviderTenancyTests.Ports` covers policy, quota, scoped envelopes, replacement after a lost receipt and the administrator HTTP routes.
+
 ## Tests
 
 - `NodeAuthorizationTreeTests.FileAuthorization` exercises cold ancestry authorization for real provider reads. `NodeAuthorizationTreeTests.Admission` reads legacy registry records and denies operations on broken persisted ancestry.

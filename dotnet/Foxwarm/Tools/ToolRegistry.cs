@@ -119,6 +119,18 @@ internal sealed class ToolRegistry(
         );
     }
 
+    // Known to ctl and the operation catalog, but never advertised on master. The
+    // target's Provider registry owns both discovery and dispatch on supported Nodes.
+    internal void RegisterPublishedPorts()
+    {
+        foreach (var definition in PublishedPortTools.Definitions())
+            entries.Add(definition["name"]!.GetValue<string>(), new(
+                definition, "node", false,
+                (_, _, _) => throw new InvalidDataException(PublishedPortTools.Unsupported),
+                () => false
+            ));
+    }
+
     // Tools the host embedding this Main adds to master: the Desktop app's desktop_* tools
     // (D-desktop-local-desktop-tools). Like browser tools they are discoverable, default-hidden
     // master Node capabilities. A failure arrives as `code: message`, as from a remote Node.
@@ -307,6 +319,8 @@ internal sealed class ToolRegistry(
         var targetNode = TargetNode(node, currentNode);
         if (source == "node" && targetNode != "master")
         {
+            if (PublishedPortTools.Owns(name) && providers?.SupportsPortPublishing(targetNode) != true)
+                throw new InvalidDataException(PublishedPortTools.Unsupported);
             if (
                 nodes is null
                 || !Definitions(targetNode).Any(value => SessionWait.Text(value?["name"]) == name)

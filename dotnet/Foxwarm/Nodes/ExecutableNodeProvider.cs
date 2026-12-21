@@ -32,6 +32,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
     internal string Id => id;
     internal int? TenantId { get; init; }
     internal string? ResourceNamespace { get; private set; }
+    internal bool PortPublishing { get; private set; }
     internal ProviderQuotas? Quotas { get; init; }
     internal Action<string>? Stderr { get; init; }
     internal Func<CancellationToken, Task>? ChargeLifecycle { get; init; }
@@ -93,6 +94,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
                 "createParameters",
                 "ensureParameters",
                 "createTimeZone",
+                "portPublishing",
                 "lifecycleDescription",
                 "dataRetention",
                 "tenancy",
@@ -101,9 +103,10 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
         );
         if (value.ContainsKey("tenancy") && SessionWait.Text(value["tenancy"]) != "per-tenant")
             throw new NodeProviderException("NODE_PROVIDER_TENANCY_MISMATCH", $"Provider '{id}' reported tenancy '{value["tenancy"]}'; only per-tenant is supported.");
-        if (value.ContainsKey("createTimeZone")
-            && (value["createTimeZone"] is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
-            throw Invalid("Provider createTimeZone must be a boolean.");
+        foreach (var key in new[] { "createTimeZone", "portPublishing" })
+            if (value.ContainsKey(key)
+                && (value[key] is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
+                throw Invalid($"Provider {key} must be a boolean.");
         Bounded(value["label"], 256);
         Bounded(value["description"], 4096);
         if (
@@ -127,6 +130,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
             ResourceNamespace = Exact(value["resourceNamespace"], 128, @"\A[A-Za-z0-9][A-Za-z0-9._:-]*\z");
         else if (value.ContainsKey("resourceNamespace"))
             throw Invalid("Only a hosted per-tenant description can declare a resource namespace.");
+        PortPublishing = value["portPublishing"]?.GetValue<bool>() == true;
         return value;
     }
 

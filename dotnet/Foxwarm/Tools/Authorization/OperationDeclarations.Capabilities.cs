@@ -51,6 +51,9 @@ internal static partial class OperationDeclarations
         // Node tools of their target Node, so Node-scoped policy governs them like its other tools.
         Declare("node:port_list", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
         Declare("node:port_preview", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
+        Declare("node:port_publish", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
+        Declare("node:port_unpublish", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
+        Declare("node:port_list_published", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
         Declare("node:browser_", [Call(Op("env.browser", "node=exec-node"))], [Primary()]) with
         {
             Prefix = true,

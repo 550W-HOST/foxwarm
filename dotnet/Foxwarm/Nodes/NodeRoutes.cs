@@ -37,6 +37,29 @@ internal static class NodeRoutes
                     }
                 )
         );
+        async Task<IResult> PublishedPorts(HttpContext context, string nodeId, string tool, int? port = null, string? protocol = null)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            try
+            {
+                return Results.Ok(await sessions.NodeProviders.PortsAsync(
+                    Uri.UnescapeDataString(nodeId), tool, port, protocol, context.RequestAborted
+                ));
+            }
+            catch (InvalidDataException error)
+            {
+                return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+            }
+            catch (NodeProviderException error)
+            {
+                return Results.Json(new JsonObject { ["error"] = error.Message }, statusCode: 502);
+            }
+        }
+        app.MapGet("/api/nodes/{nodeId}/published-ports", (HttpContext context, string nodeId) =>
+            PublishedPorts(context, nodeId, PublishedPortTools.List));
+        app.MapDelete("/api/nodes/{nodeId}/published-ports/{protocol}/{port:int}",
+            (HttpContext context, string nodeId, string protocol, int port) =>
+                PublishedPorts(context, nodeId, PublishedPortTools.Unpublish, port, protocol));
         var configuredBaseUrl = SessionWait.Text(
             sessions.Models.ConfigurationOwner?.AppConfiguration["url"]
         );

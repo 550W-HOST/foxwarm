@@ -2039,6 +2039,37 @@
       ]
     },
     {
+      "path": "node port-publish",
+      "summary": "Make a TCP port (UDP with --udp) that a service on the Node listens on reachable from the internet. Returns the public host and port, which the Provider assigns and keeps until you unpublish it. The service must listen on all interfaces (0.0.0.0), not only localhost. Anyone who knows the address can connect, so publish only services meant for that; for web pages use an HTTP preview instead. Defaults to the current Node; only some Providers support it.",
+      "ingress": ["model"],
+      "target": { "source": "node", "name": "port_publish" },
+      "params": [
+        { "name": "port", "type": "integer", "kind": "positional", "required": true, "help": "Port number inside the Node (1–65535)." },
+        { "name": "udp", "type": "boolean", "kind": "flag", "help": "Use UDP instead of TCP." },
+        { "name": "node", "arg": "nodeId", "type": "string", "kind": "flag", "help": "Node to use instead of the Session's selected Node." }
+      ]
+    },
+    {
+      "path": "node port-list",
+      "summary": "List the Node's published ports and their public addresses.",
+      "ingress": ["model"],
+      "target": { "source": "node", "name": "port_list_published" },
+      "params": [
+        { "name": "node", "arg": "nodeId", "type": "string", "kind": "flag", "help": "Node to use instead of the Session's selected Node." }
+      ]
+    },
+    {
+      "path": "node port-unpublish",
+      "summary": "Stop forwarding a published port and release its public address.",
+      "ingress": ["model"],
+      "target": { "source": "node", "name": "port_unpublish" },
+      "params": [
+        { "name": "port", "type": "integer", "kind": "positional", "required": true, "help": "Port number inside the Node (1–65535)." },
+        { "name": "udp", "type": "boolean", "kind": "flag", "help": "Use UDP instead of TCP." },
+        { "name": "node", "arg": "nodeId", "type": "string", "kind": "flag", "help": "Node to use instead of the Session's selected Node." }
+      ]
+    },
+    {
       "path": "node preview",
       "summary": "Get a browser URL for an HTTP service on a Node.",
       "help": "Defaults to the Session's selected Node. Returns the preview URL for the port, creating it on first use; the same port keeps the same URL. The service must listen on 127.0.0.1, ::1 or all addresses of that Node. Opening the URL requires the user's WebUI sign-in. Share it with the user as a link. --remove deletes the preview and its URL.",
