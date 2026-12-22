@@ -397,6 +397,10 @@ export function sequenceRowSessions(rows: SequenceRow[], start: number, end: num
   return result
 }
 
+/** How far outside the visible rows, in viewport heights, a column joins and leaves. */
+export const SEQUENCE_COLUMN_JOIN = 0.25
+export const SEQUENCE_COLUMN_LEAVE = 0.5
+
 /**
  * Next column set. A Session joins when it has items near the viewport (`near`) and leaves only
  * when it has none in the wider band (`far`), so columns do not flicker at the edge. Columns

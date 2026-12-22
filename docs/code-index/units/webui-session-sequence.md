@@ -1,6 +1,6 @@
 # Unit: webui-session-sequence
 
-Files: packages/webui/src/sessionSequence.ts, packages/webui/src/components/SessionSequenceView.tsx, packages/webui/src/components/useSequencePaging.ts, packages/webui/src/components/SessionSequenceItems.tsx
+Files: packages/webui/src/sessionSequence.ts, packages/webui/src/components/SessionSequenceView.tsx, packages/webui/src/components/useSequencePaging.ts, packages/webui/src/components/SessionSequenceItems.tsx, packages/webui/test/sessionSequence.e2e.mjs
 Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/realtime.ts, packages/webui/src/components/SessionMessageCard.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/timelineTime.ts
 
 ## Purpose
@@ -17,7 +17,7 @@ Renders the System Sessions **Timeline** defined by [D-session-sequence-view](..
 | `sequenceColumnItems` | Per-column items: input bubbles/tags, both halves of each delivery (a child creation merged with its first message or Task), assistant text with commentary/final, tool runs not already shown as cards, running work |
 | `buildSequenceRows` / `loadedSequenceRows` | Fixed one-minute local-time buckets, idle buckets omitted, consecutive tool runs grouped per cell; rows before the oldest loaded page hidden |
 | `connectedSequenceSessions` | The pinned Session and its delivery, creation and Task peers in the loaded data |
-| `nextSequenceColumns` / `sequenceRowSessions` | Column hysteresis over the near (±1 viewport) and far (±2 viewports) row bands, tree order, pinned first |
+| `nextSequenceColumns` / `sequenceRowSessions` | Column hysteresis over the near (`SEQUENCE_COLUMN_JOIN`, ±¼ viewport) and far (`SEQUENCE_COLUMN_LEAVE`, ±½ viewport) row bands, tree order, pinned first |
 | `sequenceRowOffsets` / `sequenceRowWindow` / `estimateSequenceRow` | Virtualization: cumulative measured-or-estimated row offsets and the rendered row range |
 | `stepSequenceWidths` / `sequenceScrollLeftShift` | Column width animation and the horizontal scroll change that keeps visible columns in place |
 | `trimSequenceData` | Drop activity before a page boundary, keeping links whose newer half remains |
@@ -36,4 +36,4 @@ Renders the System Sessions **Timeline** defined by [D-session-sequence-view](..
 
 ## Tests
 
-It then renders a denser synthetic window (Tasks, timer, unread delivery, running work) and a six-hour synthetic paged history: bottom start and follow, older pages loading with the visible row kept in place, a column appearing and another leaving on scroll and returning at the newest activity, and no render loop once settled. Screenshot variables: `FOXWARM_SEQUENCE_SCREENSHOT`, `FOXWARM_SEQUENCE_DENSE_SCREENSHOT`, `FOXWARM_SEQUENCE_BOTTOM_SCREENSHOT`, `FOXWARM_SEQUENCE_SCROLLED_SCREENSHOT`.
+`sessionSequence.e2e.mjs` renders the view over a mock API and checks that a column joins just before its items scroll into view, leaves soon after they are gone, and does not move the row being read.

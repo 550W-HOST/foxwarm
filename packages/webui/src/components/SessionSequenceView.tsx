@@ -6,6 +6,8 @@ import { formatTimelineTimeMarker } from './timelineTime'
 import { OTHER_SESSION_PEER, SequenceCell, type SequenceItemActions } from './SessionSequenceItems'
 import { useSequencePaging } from './useSequencePaging'
 import {
+  SEQUENCE_COLUMN_JOIN,
+  SEQUENCE_COLUMN_LEAVE,
   SEQUENCE_COLUMN_STRIDE,
   buildSequenceRows,
   connectedSequenceSessions,
@@ -185,13 +187,13 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
     return () => instance.disconnect()
   }, [])
 
-  // Columns: join with items within one viewport of the visible rows, leave only with none
-  // within two, so columns do not flicker at the edge. The pinned Session never leaves.
+  // Columns: join with items just outside the visible rows and leave a little further out, so
+  // columns do not flicker at the edge. The pinned Session never leaves.
   const [shown, setShown] = useState<string[]>([])
   useEffect(() => {
     const { top, height } = viewport
-    const near = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, height))
-    const far = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, 2 * height))
+    const near = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, height * SEQUENCE_COLUMN_JOIN))
+    const far = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, height * SEQUENCE_COLUMN_LEAVE))
     setShown(current => {
       const next = nextSequenceColumns({ order, current: current.filter(id => order.includes(id)), near, far, pinned })
       return next.length === current.length && next.every((id, index) => id === current[index]) ? current : next
