@@ -298,6 +298,12 @@ function SegmentedSection() {
           <SegmentedControl label="Timeline view" display="icon" attribute="data-gallery-timeline" value={mode} onChange={setMode}
             options={[{ value: 'conversation', label: 'Conversation', icon: MessagesSquare }, { value: 'grouped', label: 'Grouped', icon: LayoutList }, { value: 'detailed', label: 'Detailed', icon: ListTree }]} />
         </Specimen>
+        <Specimen name="segmented-icon-compact" label="Icon, compact and toolbar">
+          <div className="flex items-center gap-3">
+            {(['compact', 'toolbar'] as const).map(size => <SegmentedControl key={size} label={`Timeline view, ${size}`} size={size} display="icon" attribute="data-gallery-timeline" value={mode} onChange={setMode}
+              options={[{ value: 'conversation', label: 'Conversation', icon: MessagesSquare }, { value: 'grouped', label: 'Grouped', icon: LayoutList }, { value: 'detailed', label: 'Detailed', icon: ListTree }]} />)}
+          </div>
+        </Specimen>
         <Specimen name="segmented-fill" label="Fill (menu row)" className="w-72">
           <SegmentedControl label="Timeline view" fill attribute="data-gallery-fill" value={mode} onChange={setMode}
             options={[{ value: 'conversation', label: 'Conversation' }, { value: 'grouped', label: 'Grouped' }, { value: 'detailed', label: 'Detailed' }]} />

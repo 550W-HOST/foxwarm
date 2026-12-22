@@ -292,6 +292,24 @@ test('MultiSelect on a phone: a full-screen sheet with Done, and touch-sized chi
   assert.deepEqual(await chips(), ['research', 'support', 'main', 'release'])
 })
 
+test('icon segments are squares as tall as the track, with their icons centred', async () => {
+  for (const viewport of [DESKTOP, PHONE]) {
+    await open({ section: 'segmented', viewport })
+    const groups = await page.$$eval('[data-segmented-display="icon"]', elements => elements.map(group => ({
+      size: group.dataset.segmentedControl,
+      inner: group.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(group).paddingTop),
+      segments: [...group.querySelectorAll('button')].map(button => {
+        const box = button.getBoundingClientRect(), icon = button.querySelector('svg').getBoundingClientRect()
+        return { width: box.width, height: box.height, offset: icon.left + icon.width / 2 - box.left - box.width / 2 }
+      }),
+    })))
+    assert.deepEqual(groups.map(group => group.size).sort(), ['compact', 'default', 'toolbar'])
+    for (const group of groups) for (const segment of group.segments) {
+      assert.ok(Math.abs(segment.width - group.inner) < 0.5 && Math.abs(segment.height - group.inner) < 0.5 && Math.abs(segment.offset) < 0.5, JSON.stringify(group))
+    }
+  }
+})
+
 test('MultiSelect sheet in a form dialog: the close request and a navigation close only the sheet', async () => {
   await open({ section: 'dialogs', viewport: PHONE })
   await page.tap('[data-gallery-open="form"]')

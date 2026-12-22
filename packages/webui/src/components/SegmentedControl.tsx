@@ -12,6 +12,10 @@ import type { LucideIcon } from 'lucide-react'
  * container, for a row of its own in a menu or sheet; such a row is 44px tall under a coarse pointer.
  * An icon group in the settings or Session options panel is 48px tall there; elsewhere, as in the
  * Chat header or a toolbar, a group keeps the height of the controls beside it (`index.css`).
+ *
+ * The height is `--foxwarm-segmented-height`, and each icon segment takes its width from it too:
+ * WebKit before 27 sizes the track without the width `aspect-ratio` gives a stretched button, which
+ * squeezes every segment down to its icon.
  */
 export default function SegmentedControl<T extends string>({ label, value, options, onChange, attribute, size = 'default', display = 'text', fill = false, className = '' }: {
   label: string
@@ -32,9 +36,12 @@ export default function SegmentedControl<T extends string>({ label, value, optio
   className?: string
 }) {
   const icons = display === 'icon'
+  const height = size === 'compact'
+    ? '[--foxwarm-segmented-height:var(--foxwarm-control-compact-height)]'
+    : size === 'toolbar' ? '[--foxwarm-segmented-height:2.25rem]' : '[--foxwarm-segmented-height:var(--foxwarm-control-height-px)]'
   return (
     <div role="group" aria-label={label} data-segmented-control={size} data-segmented-display={display} data-segmented-fill={fill || undefined}
-      className={`${fill ? 'flex w-full' : 'inline-flex max-w-full'} min-w-0 items-stretch gap-0.5 rounded-fw-control bg-fw-text-strong/[0.06] p-0.5 ${size === 'compact' ? 'h-fw-control-compact' : size === 'toolbar' ? 'h-9' : 'h-fw-control'} ${className}`}>
+      className={`${fill ? 'flex w-full' : 'inline-flex max-w-full'} min-w-0 items-stretch gap-0.5 rounded-fw-control bg-fw-text-strong/[0.06] p-0.5 h-[var(--foxwarm-segmented-height)] ${height} ${className}`}>
       {options.map(option => {
         const active = option.value === value
         const Icon = option.icon
@@ -49,7 +56,7 @@ export default function SegmentedControl<T extends string>({ label, value, optio
             lang={option.lang}
             {...{ [attribute]: option.value }}
             onClick={() => onChange(option.value)}
-            className={`foxwarm-system-view-tab inline-flex min-w-0 items-center justify-center whitespace-nowrap rounded-[max(0px,calc(var(--foxwarm-control-radius-px)-2px))] text-fw-control transition-colors duration-fw focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${icons ? 'aspect-square' : 'px-3'} ${fill ? 'flex-1' : ''} ${active ? 'bg-fw-surface font-medium text-fw-text-strong shadow-[0_1px_2px_color-mix(in_srgb,var(--foxwarm-color-overlay)_35%,transparent)] dark:bg-fw-text-strong/[0.12] dark:shadow-none' : 'text-fw-text-muted hover:text-fw-text-strong'}`}
+            className={`foxwarm-system-view-tab inline-flex min-w-0 items-center justify-center whitespace-nowrap rounded-[max(0px,calc(var(--foxwarm-control-radius-px)-2px))] text-fw-control transition-colors duration-fw focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${icons ? 'w-[calc(var(--foxwarm-segmented-height)-0.25rem)] shrink-0' : 'px-3'} ${fill ? 'flex-1' : ''} ${active ? 'bg-fw-surface font-medium text-fw-text-strong shadow-[0_1px_2px_color-mix(in_srgb,var(--foxwarm-color-overlay)_35%,transparent)] dark:bg-fw-text-strong/[0.12] dark:shadow-none' : 'text-fw-text-muted hover:text-fw-text-strong'}`}
           >
             {icons && Icon
               ? <Icon className="h-4 w-4" aria-hidden="true" />
