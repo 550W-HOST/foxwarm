@@ -269,7 +269,12 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
 
   const connected = useMemo(() => pinned && connectedOnly && data ? connectedSequenceSessions(data, pinned) : null, [pinned, connectedOnly, data])
   const model = useMemo(() => data ? buildWaterfallModel(data, now, connected) : null, [data, now, connected])
-  const from = paging.loadedFrom
+  // With no history when the view opened, the axis begins with the first activity that arrives.
+  const from = useMemo(() => {
+    if (paging.loadedFrom !== null || !model) return paging.loadedFrom
+    const first = Math.min(...[...model.sessions.values()].flatMap(session => session.calls.slice(0, 1).map(call => call.start)))
+    return Number.isFinite(first) ? Math.floor(first / MINUTE) * MINUTE : null
+  }, [paging.loadedFrom, model])
   const scale = useMemo(() => model && from !== null && laneWidth ? buildTimeScale(model, from, Math.max(from + 1, now), pxPerMs) : null, [model, from, laneWidth, now, pxPerMs])
   const items = useMemo(() => new Map(model && scale ? [...model.sessions.values()].map(session => [session.id, waterfallItems(session.calls, scale)]) : []), [model, scale])
   const laneContent = scale ? Math.max(laneWidth, Math.ceil(scale.width) + endRoom) : laneWidth
@@ -330,13 +335,19 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
     const resting = followRef.current && top === 0 && padRef.current === 0 && !hoverRef.current && !activeRef.current
     if (before.length && before !== rows && !resting) {
       const first = Math.max(0, Math.ceil((top - padRef.current) / rowHeight))
-      const hovered = before.findIndex(row => row.key === (hoverRef.current ?? activeRef.current))
-      const kept = hovered >= 0 && indexes.has(before[hovered].key) ? hovered : before.findIndex((row, index) => index >= first && indexes.has(row.key))
+      // Only a row that was in view can hold the place.
+      const last = Math.ceil((top - padRef.current + element.clientHeight - HEADER_HEIGHT) / rowHeight)
+      const holds = (row: WaterfallRow, index: number) => index >= first && index < last && indexes.has(row.key)
+      const hovered = before.findIndex((row, index) => row.key === (hoverRef.current ?? activeRef.current) && holds(row, index))
+      const kept = hovered >= 0 ? hovered : before.findIndex(holds)
       if (kept >= 0) {
         const wanted = indexes.get(before[kept].key)! * rowHeight - (kept * rowHeight + padRef.current - top)
         padRef.current = Math.max(0, -wanted)
         top = Math.max(0, wanted)
-      } else padRef.current = 0
+      } else {
+        padRef.current = 0
+        top = Math.min(top, Math.max(0, HEADER_HEIGHT + rows.length * rowHeight + 8 - element.clientHeight))
+      }
     }
     layer.style.top = `${padRef.current}px`
     content.style.height = `${Math.max(HEADER_HEIGHT + padRef.current + rows.length * rowHeight + 8, top + element.clientHeight)}px`
@@ -423,7 +434,10 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
     if (emptyPagesRef.current > EMPTY_PAGE_LIMIT) setAutoOlder(false)
     else void loadOlder()
   }, [scale, loading, paging.hasMore, autoOlder, left, laneWidth, loadOlder])
-  useEffect(() => { if (following && left > laneWidth * 2) trimOlder() }, [following, left, laneWidth, paging.pages.length, trimOlder])
+  // Pages that stay reach well past the point where older ones load, so trimming never causes a load.
+  useEffect(() => { if (scale && following && left > laneWidth * 2) trimOlder(from => left - scale.x(from) > laneWidth * 1.5) }, [scale, following, left, laneWidth, paging.pages.length, trimOlder])
+  const olderStopped = paging.hasMore && !autoOlder
+  const continueOlder = () => { emptyPagesRef.current = 0; setAutoOlder(true) }
 
   const jumpToNewest = () => {
     followRef.current = true
@@ -559,7 +573,7 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
                   <span className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-fw-accent px-1.5 text-fw-caption font-medium text-fw-accent-text" style={{ left: Math.min(nowX, laneContent - 20) }}>{t('waterfall.now')}</span>
                 </div>
                 {phone ? null : <div className="sticky left-0 z-10 flex h-full items-center border-r border-fw-border-muted bg-fw-surface px-4 text-fw-small text-fw-text-muted" style={{ width: nameWidth }}>
-                  {status ?? (paging.hasMore && !autoOlder ? <button type="button" onClick={() => { emptyPagesRef.current = 0; setAutoOlder(true) }} className="fw-button fw-button-ghost fw-button-compact">{t('sequence.loadEarlier')}</button> : t('waterfall.rows'))}
+                  {status ?? (olderStopped ? <button type="button" onClick={continueOlder} className="fw-button fw-button-ghost fw-button-compact" data-waterfall-load-earlier>{t('sequence.loadEarlier')}</button> : t('waterfall.rows'))}
                 </div>}
               </div>
               <div ref={rowsRef} className="absolute inset-x-0" style={{ marginTop: HEADER_HEIGHT }}>
@@ -569,6 +583,9 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
           </div>
           {data && rows.length ? null : <div className="pointer-events-none absolute inset-x-0 top-24 text-center text-fw-ui text-fw-text-muted">{loading ? t('common.loading') : data?.sessions.length ? t('waterfall.quiet') : t('sequence.empty')}</div>}
         </div>
+        {phone && olderStopped && left <= laneWidth ? (
+          <button type="button" onClick={continueOlder} className="fw-popover absolute bottom-4 left-4 z-20 inline-flex h-11 items-center px-4 text-fw-small text-fw-text" data-waterfall-load-earlier>{t('sequence.loadEarlier')}</button>
+        ) : null}
         {!following && data ? (
           <button type="button" onClick={jumpToNewest} className="fw-popover absolute bottom-4 right-6 z-20 inline-flex h-fw-control-compact items-center gap-1 px-3 text-fw-small text-fw-text" data-waterfall-jump-newest>
             {t('sequence.newest')}<ArrowRight className="h-3.5 w-3.5" />

@@ -13,7 +13,9 @@ export interface WaterfallCall {
   label?: string
   detail?: string
   modelId?: string
+  /** Sum of the recorded token counts, and whether all of them were recorded. */
   tokens?: number
+  tokensComplete?: boolean
   cachedTokens?: number
   cost?: number
   failed: boolean
@@ -45,6 +47,8 @@ const failedStatus = (status?: string) => status === 'error' || status === 'fail
 function toCall(event: SequenceEvent): WaterfallCall {
   const key = event.live ? `live|${event.sessionId}|${event.kind}|${event.start}` : sequenceEventKey(event)
   const usage = event.usage
+  const counts = [usage?.cachedTokens, usage?.inputTokens, usage?.outputTokens]
+  const recorded = counts.filter(count => count !== undefined)
   const base = { sessionId: event.sessionId, seq: event.callSeq ?? event.seq }
   return {
     ...base,
@@ -56,7 +60,8 @@ function toCall(event: SequenceEvent): WaterfallCall {
     label: event.label || event.name,
     detail: event.preview,
     modelId: event.modelId,
-    tokens: usage && (usage.cachedTokens ?? usage.inputTokens ?? usage.outputTokens) !== undefined ? (usage.cachedTokens ?? 0) + (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) : undefined,
+    tokens: recorded.length ? recorded.reduce((sum, count) => sum + count, 0) : undefined,
+    tokensComplete: recorded.length === counts.length,
     cachedTokens: usage?.cachedTokens,
     cost: usage?.cost,
     failed: failedStatus(event.status),
@@ -230,7 +235,7 @@ export interface WaterfallTotals {
   running: number
   tokens: number
   cachedTokens: number
-  /** Finished model calls with, and without, a recorded token count or cost. */
+  /** Finished model calls that add to a sum, and those that leave it incomplete. */
   withTokens: number
   withoutTokens: number
   cost: number
@@ -246,8 +251,9 @@ export function waterfallTotals(calls: Iterable<WaterfallCall>): WaterfallTotals
     if (call.kind === 'tool') { totals.toolCalls++; continue }
     totals.modelCalls++
     if (call.live) continue
-    if (call.tokens === undefined) totals.withoutTokens++
-    else { totals.withTokens++; totals.tokens += call.tokens; totals.cachedTokens += call.cachedTokens ?? 0 }
+    if (!call.tokensComplete) totals.withoutTokens++
+    // A lone zero says nothing about the counts that are missing.
+    if (call.tokensComplete || call.tokens) { totals.withTokens++; totals.tokens += call.tokens ?? 0; totals.cachedTokens += call.cachedTokens ?? 0 }
     if (call.cost === undefined) totals.withoutCost++
     else { totals.withCost++; totals.cost += call.cost }
   }

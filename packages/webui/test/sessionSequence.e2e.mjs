@@ -16,6 +16,8 @@ const source = path => JSON.stringify(fileURLToPath(new URL(`../src/${path}`, im
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
 const MINUTE = 60_000
 let browser, server, origin
+// The mock's answer; a test can replace it.
+let respond = body => body.after ? { ...history(), mode: 'incremental', sessions: [], events: [], cursors: {} } : history()
 
 // One entry a minute for 100 minutes. "lead" works throughout; "early" only in the first 40.
 const newest = Math.floor(Date.now() / MINUTE) * MINUTE
@@ -57,7 +59,7 @@ before(async () => {
       let raw = ''
       for await (const chunk of request) raw += chunk
       const body = JSON.parse(raw)
-      return json(200, body.after ? { ...history(), mode: 'incremental', sessions: [], events: [], cursors: {} } : history())
+      return json(200, respond(body))
     }
     if (url.pathname.startsWith('/api/')) return json(404, { error: 'Not found' })
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
@@ -112,5 +114,28 @@ test('a column joins just before its items are visible, leaves soon after, and r
   // Leaving takes longer than joining, by about a quarter viewport (within a row and a step).
   const slack = (state.top - joinedAt) / state.height
   assert.ok(slack > 0.1 && slack < 0.55, `left ${slack.toFixed(2)} viewports after the joining position`)
+  await page.close()
+})
+
+test('returning to the newest activity keeps three pages', async () => {
+  // Pages of ten minutes, one entry a minute.
+  const pageStart = index => newest - (index + 1) * 10 * MINUTE
+  let requested = 0
+  respond = body => {
+    if (body.after) return { ...history(), mode: 'incremental', sessions: [], events: [], cursors: {} }
+    const index = body.before ? (newest - body.before.at) / MINUTE / 10 : 0
+    requested = Math.max(requested, index + 1)
+    const events = Array.from({ length: 10 }, (_, n) => ({ sessionId: 'demo/lead', seq: 1000 - index * 10 - n, kind: 'llm', start: pageStart(index) + (9 - n) * MINUTE + 1000, end: pageStart(index) + (9 - n) * MINUTE + 2000, preview: `page ${index} step ${n}`, phase: 'final_answer', calls: 0 }))
+    return { ...history(), sessions: history().sessions.slice(0, 1), events, range: { from: pageStart(index), to: null }, hasMore: index < 20, next: { at: pageStart(index) } }
+  }
+  const page = await browser.newPage()
+  // Three pages are more than this height and its loading margin need.
+  await page.setViewport({ width: 1200, height: 700 })
+  await page.goto(origin)
+  await page.waitForSelector('[data-sequence-column="demo/lead"]')
+  for (let step = 0; step < 100 && requested < 10; step++) await scrollBy(page, -2000)
+  assert.ok(requested >= 10)
+  await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Newest').click())
+  await page.waitForFunction(from => document.querySelector('[data-sequence-scroll]').dataset.loadedFrom === String(from), { timeout: 5000 }, pageStart(2))
   await page.close()
 })

@@ -36,4 +36,4 @@ Renders the Columns form of the System Sessions **Timeline** (its other form is 
 
 ## Tests
 
-`sessionSequence.e2e.mjs` renders the view over a mock API and checks that a column joins just before its items scroll into view, leaves soon after they are gone, and does not move the row being read.
+`sessionSequence.e2e.mjs` renders the view over a mock API and checks that a column joins just before its items scroll into view, leaves soon after they are gone, and does not move the row being read, and that returning to the newest activity keeps three pages.

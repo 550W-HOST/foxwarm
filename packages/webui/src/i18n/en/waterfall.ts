@@ -15,7 +15,7 @@ export default {
   'waterfall.cached': '{tokens} cached',
   'waterfall.soFar': 'So far',
   'waterfall.withoutCost': { one: '{count} call without a cost', other: '{count} calls without a cost' },
-  'waterfall.withoutTokens': { one: '{count} call without a token count', other: '{count} calls without a token count' },
+  'waterfall.withoutTokens': { one: '{count} call without a full token count', other: '{count} calls without a full token count' },
   'waterfall.modelCall': 'Model call',
   'waterfall.modelCalls': 'model calls',
   'waterfall.shortCalls': { one: '{count} short call', other: '{count} short calls' },

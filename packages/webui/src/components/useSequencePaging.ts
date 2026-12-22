@@ -109,16 +109,21 @@ export function useSequencePaging() {
     } catch { /* The next change retries. */ } finally { liveRef.current = false }
   }, [])
 
-  /** Drops distant older pages; called while the newest activity is in view. */
-  const trimOlder = useCallback(() => {
+  /**
+   * Drops distant older pages; called while the newest activity is in view. `covers` tells
+   * whether pages back to a time are enough for the caller, which otherwise keeps more of them.
+   */
+  const trimOlder = useCallback((covers: (from: number) => boolean = () => true) => {
     const current = pagingRef.current
     if (current.pages.length <= MAX_PAGES) return
-    const keep = current.pages[KEEP_PAGES - 1]
+    const count = current.pages.findIndex((page, index) => index >= KEEP_PAGES - 1 && (page.from == null || covers(page.from))) + 1
+    if (!count || count === current.pages.length) return
+    const keep = current.pages[count - 1]
     // Only a minute-boundary page end can be reloaded with a plain time cursor.
     if (keep.from == null || !keep.next || keep.next.sessionId !== undefined) return
     const cutoff = keep.from
     setData(previous => previous ? trimSequenceData(previous, cutoff) : previous)
-    setPaging({ pages: current.pages.slice(0, KEEP_PAGES), next: keep.next, hasMore: true, loadedFrom: cutoff })
+    setPaging({ pages: current.pages.slice(0, count), next: keep.next, hasMore: true, loadedFrom: cutoff })
   }, [])
 
   useEffect(() => { void loadNewest() }, [loadNewest])

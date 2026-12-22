@@ -26,12 +26,15 @@ Renders the Waterfall form of the Sessions Timeline defined by [D-session-waterf
 
 - One element scrolls both ways; the name cells and the axis are sticky. Bars, ticks and rows outside the visible part aren't rendered.
 - **Horizontal place:** while following, the end of the axis; otherwise the time in the middle of the window (or under the pointer when zooming) keeps its position while pages are prepended, folds change or the zoom changes.
-- **Vertical place:** a layout effect compares the rows before and after and adjusts the scroll position and a top spacer, both set directly on the elements in the same frame. At rest at the top while following, the tree simply starts at the top.
+- **Trimming:** back at the newest activity, distant pages are dropped only as far as the remaining ones still reach half a window beyond the point where older pages load (`trimOlder(covers)`), so trimming never causes a load. Columns passes no condition and keeps three pages.
+- **No history yet:** when the first page is empty, the axis begins at the minute of the first activity that arrives.
+- **Tokens** count as complete only when cached, input and output counts were all recorded; otherwise the recorded part is shown with "+", or nothing when that part is zero.
+- **Vertical place:** a layout effect compares the rows before and after and adjusts the scroll position and a top spacer, both set directly on the elements in the same frame. Only a row that was in view can hold the place; when none of them remains, the position is limited to where the new rows are. At rest at the top while following, the tree simply starts at the top.
 - Order is stable: child Sessions sort by when they were created, not by the oldest loaded call.
-- Automatic loading of older pages stops after several pages that add no width and leaves "Load earlier activity".
+- Automatic loading of older pages stops after several pages that add no width and leaves "Load earlier activity": in the axis header, or on a phone as a button over the lower left of the rows.
 - **Keyboard:** the tree grid keeps focus and names the current row with `aria-activedescendant`. Up, Down, Page Up, Page Down, Home and End move; Right and Left expand, collapse and step in or out; Space toggles; Enter opens; Shift with Left or Right moves through time; + and - zoom. Ctrl with the wheel zooms, and dragging the bars with a mouse moves through time.
 - Running bars move unless reduced motion is requested.
 
 ## Tests
 
-`sessionWaterfall.e2e.mjs` runs the view over a fictional hour of work: rows entering and leaving with the row being read in place, figures never over a bar and a stub for every crossing bar at each step, the folded idle stretch, totals with a missing price, own and subtree cost, groups and virtualization, keyboard, live growth, a phone, and the Connected filter. `FOXWARM_SCREENSHOT_DIR` saves screenshots.
+`sessionWaterfall.e2e.mjs` runs the view over a fictional hour of work: rows entering and leaving with the row being read in place, figures never over a bar and a stub for every crossing bar at each step, the folded idle stretch, totals with a missing price, own and subtree cost, groups and virtualization, keyboard, live growth, a phone, the Connected filter, page trimming without repeated requests, incomplete token counts, moving from many rows to few, continuing to load on a phone, and a view opened without history. `FOXWARM_SCREENSHOT_DIR` saves screenshots.

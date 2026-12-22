@@ -17,7 +17,7 @@ const zh: Translation<typeof en> = {
   'waterfall.cached': '缓存 {tokens}',
   'waterfall.soFar': '截至目前',
   'waterfall.withoutCost': '{count} 次调用无费用记录',
-  'waterfall.withoutTokens': '{count} 次调用无用量记录',
+  'waterfall.withoutTokens': '{count} 次调用用量记录不全',
   'waterfall.modelCall': '模型调用',
   'waterfall.modelCalls': '模型调用',
   'waterfall.shortCalls': '{count} 次短调用',

@@ -260,3 +260,109 @@ test('connected to a session leaves unrelated sessions out', async () => {
   assert.ok((await names()).includes('Weekly report'))
   await page.close()
 })
+
+const call = (sessionId, seq, start, end, extra = {}) => ({ sessionId, seq, kind: 'llm', start, end, modelId: 'demo/one', ...extra })
+const answer = (now, events, extra = {}) => ({ version: 2, generatedAt: now, sessions: [...new Set(events.map(event => event.sessionId))].map(id => ({ id })), peers: [], links: [], events, cursors: {}, hasMore: false, next: null, range: { from: Math.min(...events.map(event => event.start)) }, ...extra })
+
+// Pages of `minutes(index)` each, filled with back-to-back calls; `requested` lists the pages read.
+function pagedMock({ minutes, pages, session = () => 'active' }) {
+  const now = Math.floor(Date.now() / MINUTE) * MINUTE
+  const starts = [now]
+  for (let index = 0; index < pages; index++) starts.push(starts[index] - minutes(index) * MINUTE)
+  const requested = []
+  respond = body => {
+    if (body.after) return answer(now, [], { sessions: [], range: undefined })
+    const index = body.before ? starts.indexOf(body.before.at) : 0
+    requested.push(index)
+    const [from, to] = [starts[index + 1], starts[index]]
+    const step = (to - from) / 60
+    const events = Array.from({ length: 60 }, (_, n) => call(session(index), 100_000 - index * 60 - n, to - (n + 1) * step, to - n * step))
+    const hasMore = index + 1 < pages
+    return answer(now, events, { range: { from, to }, hasMore, next: hasMore ? { at: from } : null })
+  }
+  return requested
+}
+
+test('older pages are read once while the newest activity is in view, and dropped after going far back', async () => {
+  // Zoomed out, the pages that fill the window and the loading margin must stay.
+  let requested = pagedMock({ minutes: index => index < 8 ? 120 : 2160, pages: 15 })
+  let page = await open({ span: 720 })
+  await sleep(2500)
+  assert.deepEqual(requested, [0, 1, 2, 3, 4, 5, 6, 7, 8])
+  await page.close()
+
+  requested = pagedMock({ minutes: () => 10, pages: 15 })
+  page = await open()
+  const width = () => page.$eval('[data-waterfall-scroll]', element => element.scrollWidth)
+  for (let step = 0; step < 80 && requested.length < 11; step++) await scrollBy(page, -100_000)
+  await sleep(500)
+  const loaded = await width()
+  const before = requested.length
+  await page.click('[data-waterfall-jump-newest]'); await sleep(600)
+  assert.ok(await width() < loaded * 0.6, 'distant pages are dropped')
+  assert.deepEqual(requested.slice(before), [], 'dropping pages loads nothing')
+  await page.close()
+})
+
+test('a token total with a missing count never looks complete', async () => {
+  const now = Date.now()
+  const tokens = async usages => {
+    respond = body => answer(now, body.after ? [] : usages.map((usage, index) => call('active', index + 1, now - 60_000 + index * 10_000, now - 55_000 + index * 10_000, { usage })), body.after ? { range: undefined } : {})
+    const page = await open()
+    const [, value, note] = (await stats(page))[2]
+    await page.close()
+    return [value, note]
+  }
+  assert.deepEqual(await tokens([{ cachedTokens: 0 }]), ['—', '1 call without a full token count'])
+  assert.deepEqual(await tokens([{ inputTokens: 500 }, { cachedTokens: 0, inputTokens: 100, outputTokens: 20 }]), ['620+', '1 call without a full token count'])
+  assert.deepEqual(await tokens([{ cachedTokens: 0, inputTokens: 0, outputTokens: 0 }]), ['0', ''])
+})
+
+test('moving from many rows to a quiet period keeps rows on screen', async () => {
+  const now = Date.now()
+  // Seventy overlapping calls now, one long call 20 minutes ago.
+  const events = [call('active', 1, now - 20 * MINUTE, now - 10 * MINUTE), ...Array.from({ length: 70 }, (_, index) => call('active', index + 2, now - 190_000 + index * 1000, now - 160_000 + index * 1000))]
+  respond = body => answer(now, body.after ? [] : events, { range: { from: now - 20 * MINUTE } })
+  const page = await open()
+  await scrollBy(page, 0, 1200)
+  assert.ok(await page.$eval('[data-waterfall-scroll]', element => element.scrollTop) > 1000)
+  await scrollBy(page, -100_000); await sleep(200)
+  const visible = await page.evaluate(() => {
+    const view = document.querySelector('[data-waterfall-scroll]').getBoundingClientRect()
+    return [...document.querySelectorAll('[data-waterfall-row]')].filter(row => { const box = row.getBoundingClientRect(); return box.top >= view.top && box.bottom <= view.bottom }).length
+  })
+  assert.equal(visible, 2)
+  await page.close()
+})
+
+test('a phone can go on loading when several pages held nothing related', async () => {
+  const requested = pagedMock({ minutes: () => 10, pages: 15, session: index => index ? 'other' : 'active' })
+  const page = await open({ phone: true, current: 'active', span: 30 })
+  await page.waitForSelector('[data-waterfall-load-earlier]', { visible: true, timeout: 8000 })
+  const before = requested.length
+  await save(page, 'waterfall-phone-load-earlier')
+  await page.tap('[data-waterfall-load-earlier]'); await sleep(800)
+  assert.ok(requested.length > before, 'loading continues')
+  await page.close()
+})
+
+test('the first activity shows in a view opened without any history', async () => {
+  const start = Date.now()
+  let active = false
+  respond = body => body.after && active
+    ? answer(Date.now(), [call('active', 2, start, start + 3000)], { range: undefined, cursors: { active: 2 } })
+    : answer(Date.now(), [], { range: { from: null, to: null } })
+  const page = await (await browser.createBrowserContext()).newPage()
+  await page.evaluateOnNewDocument(() => {
+    localStorage.setItem('foxwarm.timeline.view', 'waterfall')
+    // The visible refresh, sooner than its usual 30 seconds.
+    const interval = window.setInterval
+    window.setInterval = (run, delay, ...rest) => interval(run, delay === 30_000 ? 400 : delay, ...rest)
+  })
+  await page.goto(origin)
+  await page.waitForFunction(() => document.body.innerText.includes('No session activity yet.'))
+  active = true
+  await page.waitForSelector('[data-waterfall-row="call"]', { timeout: 8000 })
+  assert.equal((await stats(page))[3][1], '1')
+  await page.close()
+})
