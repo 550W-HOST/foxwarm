@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json.Nodes;
+using Foxwarm.Secrets;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
@@ -54,6 +57,52 @@ public sealed class LiveCallTests
     public void Only_an_independent_stop_cancels(string text, bool stop) =>
         Assert.Equal(stop, LiveTranscript.IsStop(text));
 
+    [Fact]
+    public void Voice_background_has_only_bounded_direct_chat_and_masked_metadata()
+    {
+        const string secret = "sensitive-local-value";
+        var redactor = new SecretRedactor([new KnownSecret("key", secret)]);
+        var user = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(SessionBoundary.ChannelInput(
+                [new JsonObject { ["text"] = "Inspect `a/b` " + secret }], "webui").ToArray()),
+        };
+        var rows = Enumerable.Range(0, 7).Select(i => ChatResult.Text("reply " + i).AssistantMessage!).ToList();
+        rows.Add(user);
+        rows.Add(JsonNode.Parse("""{"role":"user","parts":[{"functionResponse":{"response":"tool-output"}}]}""")!.AsObject());
+        rows.Add(JsonNode.Parse("""{"role":"model","parts":[{"thinking":"not-a-reply"},{"inlineData":{"data":"bytes"}},{"functionCall":{"args":{"x":"tool-data"}}},{"text":"done"}]}""")!.AsObject());
+        rows.Add(ChatResult.Text(new string('答', 1000)).AssistantMessage!);
+        rows.Add(new JsonObject { ["role"] = "model", ["modelVisible"] = false, ["parts"] = new JsonArray(new JsonObject { ["text"] = "notice" }) });
+        var history = SessionHistory.FromJson(rows);
+        var snapshot = LiveBackground.Collect("Work " + secret, "checking " + secret, new string('b', 900), history,
+            value => redactor.Redact(value));
+        Assert.Equal("Work [redacted]", (string?)snapshot["name"]);
+        Assert.Equal("checking [redacted]", (string?)snapshot["activity"]);
+        Assert.True(((string)snapshot["brief"]!).Length <= 640);
+        var recent = snapshot["recent"]!.AsArray();
+        Assert.Equal(6, recent.Count);
+        Assert.Equal("reply 4", (string?)recent[0]!["text"]);
+        Assert.Equal("Inspect `a/b` [redacted]", (string?)recent[3]!["text"]);
+        Assert.Equal("done", (string?)recent[4]!["text"]);
+        Assert.True(((string)recent[5]!["text"]!).Length <= 320);
+        Assert.Contains(secret, history[7].ToJsonString());
+        Assert.Single(LiveBackground.Collect("Work", null, null, [], text => text));
+    }
+
+    [Fact]
+    public void Long_replies_preserve_unicode_and_keep_redaction_markers_whole()
+    {
+        var text = new string('x', 497) + "[redacted]" + string.Concat(Enumerable.Repeat("内容🦊", 185));
+        var parts = LiveText.Parts(text);
+        Assert.Equal(text, string.Concat(parts));
+        Assert.StartsWith("[redacted]", parts[1]);
+        var limited = LiveText.Parts(text + text);
+        Assert.Equal(6, limited.Count);
+        Assert.EndsWith("The full answer is in chat.", limited[^1]);
+        Assert.All(parts.Concat(limited), part => Assert.InRange(Encoding.UTF8.GetByteCount(part), 1, 500));
+    }
+
     private sealed class Run
     {
         internal readonly FakeChatService Chat = new();
@@ -64,11 +113,12 @@ public sealed class LiveCallTests
         internal readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly ConcurrentQueue<ForegroundEvent> Events = new();
 
-        internal Run(bool laterSegment = false)
+        internal Run(bool laterSegment = false, string answer = "early answer", SecretRedactor? secrets = null)
         {
             Registry = new(new InMemorySessionAuthorityStore(), Chat);
             Entry = Registry.Add("s");
-            Work = new(Entry, Registry, InputSender.Administrator(), null, () => { }, default, text => text);
+            Work = new(Entry, Registry, InputSender.Administrator(), null, () => { }, default,
+                text => secrets?.Redact(text) ?? text);
             Entry.Foreground.Changed += Events.Enqueue;
             Entry.ProcessorReleased = () => Finished.TrySetResult();
             if (laterSegment)
@@ -76,7 +126,7 @@ public sealed class LiveCallTests
             Chat.EnqueuePlan(async token =>
             {
                 await Release.Task.WaitAsync(token);
-                return "early answer";
+                return answer;
             });
             Chat.EnqueueResult("combined answer");
         }
@@ -100,7 +150,7 @@ public sealed class LiveCallTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_busy_owner_consumes_the_input_but_only_an_unmixed_result_is_spoken(bool other)
+    public async Task A_busy_owner_relays_the_answer_after_the_call_input_even_with_earlier_chat(bool other)
     {
         var run = new Run();
         if (other)
@@ -108,18 +158,39 @@ public sealed class LiveCallTests
         else
             run.Work.Submit(new("first", "look it up"), false);
         await run.Chat.FirstCallStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        run.Entry.Foreground.Progress("Checking a previous order");
         run.Read();
         run.Work.Submit(new("second", "check nine"), false);
         await run.WaitForAdmission();
-        run.Read();
+        Assert.DoesNotContain(run.Read(), report => report.Speak);
+        Assert.Null(run.Work.Progress(2999));
+        var busy = Assert.IsType<LiveReport>(run.Work.Progress(3000));
+        Assert.True(busy.Speak);
+        Assert.Equal("second", busy.Id);
+        Assert.Contains("Checking a previous order", busy.Text);
+        Assert.Null(run.Work.Progress(15000));
         run.Release.SetResult();
         await run.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var report = Assert.Single(run.Read(), item => item.Speak);
         Assert.Equal("second", report.Id);
-        Assert.Equal(other ? "The result is in chat." : "combined answer", report.Text);
+        Assert.Equal("combined answer", report.Text);
+        Assert.Null(run.Entry.Foreground.Activity);
         Assert.Equal(2, run.Chat.Calls.Count);
         Assert.Contains("check nine", run.Chat.Calls[1].History.Last().ToJsonString());
         Assert.Null(run.Work.Stop("old").Completion);
+    }
+
+    [Fact]
+    public async Task Technical_replies_keep_their_text_around_instance_secrets()
+    {
+        const string secret = "sensitive-local-value";
+        var run = new Run(answer: "Check `a/b` <x=3> with " + secret + " now.",
+            secrets: new SecretRedactor([new KnownSecret("key", secret)]));
+        run.Work.Submit(new("lookup", "check it"), false);
+        run.Release.SetResult();
+        await run.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var reply = Assert.Single(run.Read(), report => report.Speak);
+        Assert.Equal("Check `a/b` <x=3> with [redacted] now.", reply.Text);
     }
 
     [Fact]
@@ -166,13 +237,16 @@ public sealed class LiveCallTests
         run.Work.Submit(new("first", "check seven"), false);
         await later.Task.WaitAsync(TimeSpan.FromSeconds(5));
         run.Read();
+        run.Entry.Foreground.Progress("Processing the new order");
+        run.Read();
+        Assert.Equal("Processing the new order", run.Work.Progress(5000)!.Text);
         var outcome = await run.Work.Stop("stop").Completion!.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(mixed ? ForegroundEnding.Busy : ForegroundEnding.Cancelled, outcome);
         Assert.Equal(mixed ? "unavailable" : "stopped", run.Work.Progress(1)!.State);
         run.Release.SetResult();
         await run.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
         if (mixed)
-            Assert.Equal("The result is in chat.", Assert.Single(run.Read(), item => item.Speak).Text);
+            Assert.Equal("early answer", Assert.Single(run.Read(), item => item.Speak).Text);
         else
             Assert.DoesNotContain(run.Read(), item => item.Speak);
     }
@@ -205,7 +279,7 @@ public sealed class LiveCallTests
         run.Entry.Foreground.Progress("Read /private/file");
         run.Read();
         Assert.Null(run.Work.Progress(4000));
-        Assert.DoesNotContain("private", run.Work.Progress(5000)!.Text);
+        Assert.Equal("Read /private/file", run.Work.Progress(5000)!.Text);
         run.Entry.Foreground.Progress("Processing orders");
         run.Read();
         Assert.Null(run.Work.Progress(8000));

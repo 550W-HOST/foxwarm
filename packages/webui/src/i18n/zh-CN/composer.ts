@@ -5,7 +5,7 @@ const zh: Translation<typeof en> = {
   'composer.live.connected': '通话中',
   'composer.live.dial': '实时通话',
   'composer.live.start': '与 {session} 通话？',
-  'composer.live.consent': '{service} 会收到你的语音和你开启的画面。{model} 按通话时长计费。交给会话的请求、回复、停止记录和会话截取的画面，能查看聊天的人都可以看到。挂断后，后台工作会继续。',
+  'composer.live.consent': '{service} 会收到会话名称、简报、当前进展和最近的聊天内容，以及你的语音和你共享的画面。{model} 按通话时长计费。交给会话的请求、回复、停止记录和会话截取的画面，能查看聊天的人都可以看到。挂断后，后台工作会继续。',
   'composer.live.configure': '在模型 YAML 的 live 下填写 baseUrl 和 apiKey，即可启用通话。',
   'composer.live.permission': '正在等待麦克风授权…',
   'composer.live.connecting': '正在连接…',

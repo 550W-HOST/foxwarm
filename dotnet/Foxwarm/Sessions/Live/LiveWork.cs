@@ -1,6 +1,4 @@
-using System.Text;
 using System.Text.Json.Nodes;
-using Foxwarm.Secrets;
 
 namespace Foxwarm.Sessions;
 
@@ -23,8 +21,8 @@ internal sealed class LiveWork(
     private Job? latest;
     private Job? selected;
     private string? turn;
-    private bool mixed;
-    private bool hasInput;
+    private long? busySince;
+    private readonly HashSet<string> committed = [];
     private long started;
     private long lastProgress;
     private string? progress;
@@ -42,6 +40,7 @@ internal sealed class LiveWork(
         latest = new(request.Id, ticket);
         jobs.Add(ticket.InputId, latest);
         progress = null;
+        busySince = null;
         return new(request.Id, "received", "The Session received the request.");
     }
 
@@ -54,6 +53,7 @@ internal sealed class LiveWork(
         var completion = entry.Foreground.StopDelegatedAsync(inputs, revoked);
         stopping = (completion, id, inputs);
         progress = null;
+        busySince = null;
         return (new(id, "stopping", "The Session received the stop request."), completion);
     }
 
@@ -61,48 +61,33 @@ internal sealed class LiveWork(
     {
         switch (value.Kind)
         {
-            case ForegroundEventKind.Started:
+            case ForegroundEventKind.Committed when value.TurnId is not null && value.InputId is { } input
+                && jobs.TryGetValue(input, out var job):
+                committed.Add(input);
+                selected = job;
                 turn = value.TurnId;
-                firstSelected = null;
-                mixed = hasInput = false;
-                selected = null;
                 announced = progress = null;
                 started = now;
                 lastProgress = now - 10000;
-                break;
-            case ForegroundEventKind.Unattributed:
-            case ForegroundEventKind.Committed:
-                if (value.TurnId is null)
-                    break;
-                // A segment already in flight at attachment, or a continuation without
-                // a selected first input, belongs to other work too.
-                if (turn != value.TurnId || !hasInput && value.InputId != firstSelected)
-                    mixed = true;
-                turn = value.TurnId;
-                hasInput = true;
-                if (value.InputId is not { } input || !jobs.TryGetValue(input, out var job))
-                {
-                    mixed = true;
-                    progress = null;
-                    break;
-                }
-                committed.Add(input);
-                selected = job;
                 return job == latest ? new(job.Id, "running") : null;
-            case ForegroundEventKind.Selected:
-                if (!hasInput)
-                    firstSelected ??= value.InputId;
-                break;
             case ForegroundEventKind.Progress when selected is not null && selected == latest
                 && value.TurnId == turn && stopping is null:
+                busySince = null;
                 if (value.Summary is null)
+                {
+                    progress = null;
                     return new(selected.Id, "approval", "The Session needs approval in chat.", true);
-                progress = mixed ? null : SafeText(value.Summary);
-                progress ??= "The Session is still working.";
+                }
+                progress = SafeText(value.Summary) ?? "The Session is still working.";
                 break;
             case ForegroundEventKind.Ended when value.End is { } end:
                 if (end.Ending == ForegroundEnding.Queued)
+                {
+                    if (latest is not null && end.InputId == latest.Ticket.InputId && jobs.ContainsKey(end.InputId)
+                        && stopping is null)
+                        busySince = now;
                     return null;
+                }
                 Job? finished = null;
                 if (end.InputId is { } id)
                     jobs.Remove(id, out finished);
@@ -110,7 +95,7 @@ internal sealed class LiveWork(
                 {
                     finished = selected ?? finished;
                     selected = null;
-                    firstSelected = turn = progress = null;
+                    turn = progress = null;
                     foreach (var key in committed)
                         jobs.Remove(key);
                     committed.Clear();
@@ -119,13 +104,11 @@ internal sealed class LiveWork(
                     || stopping is { } pending && pending.Inputs.Contains(finished.Ticket.Input)
                         && end.Ending is ForegroundEnding.Cancelled or ForegroundEnding.NotStarted)
                     break;
+                busySince = null;
                 return End(finished.Id, end);
         }
         return null;
     }
-
-    private string? firstSelected;
-    private readonly HashSet<string> committed = [];
 
     internal LiveReport? Progress(long now)
     {
@@ -144,6 +127,14 @@ internal sealed class LiveWork(
                 ? new(stop.Id, "unavailable", "The Session could not stop this work from the call.", true)
                 : new(stop.Id, "unavailable", "The Session could not confirm the stop.", true);
         }
+        if (busySince is long since && now - since >= 3000 && latest is not null && stopping is null)
+        {
+            busySince = null;
+            var summary = SafeText(entry.Foreground.Activity);
+            return new(latest.Id, selected == latest ? "running" : "received", summary is null
+                ? "The Session is busy. Your request has been received."
+                : "The Session is busy. Current activity: " + summary, true);
+        }
         if (selected is null || selected != latest || stopping is not null || progress is null
             || progress == announced || now - started < 5000 || now - lastProgress < 10000)
             return null;
@@ -155,7 +146,7 @@ internal sealed class LiveWork(
     private LiveReport End(string id, ForegroundEnd end) => end.Ending switch
     {
         ForegroundEnding.Completed => new(id, "completed",
-            (!mixed && end.FinalText is { } text ? SafeText(text) : null) ?? "The result is in chat.", true),
+            SafeText(end.FinalText) ?? "The result is in chat.", true),
         ForegroundEnding.Suspended => new(id, "waiting", "The Session is waiting; details are in chat.", true),
         ForegroundEnding.Cancelled => new(id, "stopped", "The Session stopped the work.", true),
         ForegroundEnding.Refusal => new(id, "failed", "The Session declined the request.", true),
@@ -166,17 +157,6 @@ internal sealed class LiveWork(
         _ => new(id, "failed", "The Session could not confirm the result.", true),
     };
 
-    private string? SafeText(string text)
-    {
-        var clean = redact(text.Trim());
-        if (clean.Length == 0 || clean != text.Trim() || clean.Contains(SecretRedactor.MarkerPrefix)
-            || clean.IndexOfAny(['`', '/', '\\', '<', '>', '{', '}', '=']) >= 0
-            || clean.Contains("[[PRIVATE_", StringComparison.Ordinal) || clean.Contains("NO_ACTION"))
-            return null;
-        if (Encoding.UTF8.GetByteCount(clean) <= 450)
-            return clean;
-        var end = clean.IndexOfAny(['。', '！', '？', '.', '!', '?']);
-        return end > 0 && Encoding.UTF8.GetByteCount(clean[..(end + 1)]) <= 450
-            ? clean[..(end + 1)] : null;
-    }
+    private string? SafeText(string? text) => string.IsNullOrWhiteSpace(text) || text.Contains("NO_ACTION")
+        ? null : LiveText.Mask(redact(text.Trim()));
 }

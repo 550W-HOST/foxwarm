@@ -36,7 +36,6 @@ internal enum ForegroundEventKind
     Selected,
     SentToModel,
     Committed,
-    Unattributed,
     Compacted,
     Update,
     Progress,
@@ -106,6 +105,9 @@ internal sealed class SessionForeground(SessionEntry entry)
     private ForegroundEnding? ending;
     private bool requestFailed;
     private string? finalText;
+    // Only an authorized, started tool can supply this caption, including before a call attaches.
+    internal string? Activity => Volatile.Read(ref activity);
+    private string? activity;
     private readonly List<QueueItem> segmentInputs = [];
     private bool observedFromStart;
     private TaskCompletionSource<ForegroundEnding>? delegatedStop;
@@ -408,8 +410,6 @@ internal sealed class SessionForeground(SessionEntry entry)
                 continue;
             if (item.ForegroundInput is not null || item.ClientMessageId is not null)
                 Publish(kind, item, rows?[index]["__meta"]?["seq"]?.GetValue<long>());
-            else if (kind == ForegroundEventKind.Committed)
-                Publish(ForegroundEventKind.Unattributed); // This segment's answer can be mixed.
             index++;
         }
     }
@@ -464,6 +464,7 @@ internal sealed class SessionForeground(SessionEntry entry)
 
     internal void Progress(string? summary)
     {
+        Volatile.Write(ref activity, summary);
         if (Changed is null)
             return;
         lock (feed)
@@ -472,13 +473,14 @@ internal sealed class SessionForeground(SessionEntry entry)
 
     internal void Seal(ForegroundEnding result, bool llmFailed = false, ChatResult? response = null)
     {
-        var text = Changed is not null && response is { UsedTextRedaction: false, Terminal: false }
-            ? SessionAutoTitle.AssistantText(response.AssistantMessage) : null;
+        var text = Changed is not null && response is { Terminal: false }
+            ? SessionAutoTitle.AssistantText(response.UsedTextRedaction ? response.WireAssistant : response.AssistantMessage)
+            : null;
         entry.WithState(state =>
         {
             ending = state.Stopping ? ForegroundEnding.Cancelled : result;
             requestFailed = llmFailed;
-            finalText = text is { Length: > 0 and <= 1200 } ? text : null;
+            finalText = text;
         });
     }
 
@@ -503,6 +505,7 @@ internal sealed class SessionForeground(SessionEntry entry)
                 ticket = null;
             var id = turnId;
             turnId = null;
+            Volatile.Write(ref activity, null);
             var result = failed ? ForegroundEnding.Failed : ending ?? fallback;
             var modelFailure = requestFailed;
             requestFailed = false;

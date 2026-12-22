@@ -25,7 +25,7 @@ internal sealed partial class SessionToolExecutor(
     private long? foregroundBatch;
     private bool InTurnBatch => foregroundBatch is not null && ExternalRun is null;
     private ChatResult? traceBatch;
-    private bool redactedBatch;
+    private JsonArray? wireParts;
     internal bool BatchCompacted { get; private set; }
     private int policyUnavailable;
     private readonly List<TurnToolReceipt> turnReceipts = [];
@@ -853,6 +853,19 @@ internal sealed partial class SessionToolExecutor(
         );
     }
 
+    private string? AuthorizedCaption(ResolvedTool resolved)
+    {
+        if (wireParts is null)
+            return ToolActivity.CaptionSummary(resolved.Name, resolved.Args);
+        // A wrapper can resolve to a different tool, and its arguments may already
+        // contain restored values. Read only the original call's stated summary.
+        foreach (var part in wireParts.OfType<JsonObject>())
+            if (part["functionCall"] is JsonObject call && SessionWait.Text(call["id"]) == CurrentCallId
+                && call["args"] is JsonObject args)
+                return ToolActivity.CaptionSummary(SessionWait.Text(call["name"]), args);
+        return null;
+    }
+
     internal void TraceUnstarted(JsonObject call, TurnToolExecution result)
     {
         var traces = hosted.Registry.Traces;
@@ -865,7 +878,7 @@ internal sealed partial class SessionToolExecutor(
     {
         foregroundBatch = CompactCandidateBuilder.Number(canonicalAssistant["__meta"]?["seq"]);
         traceBatch = hosted.Registry.Traces is null ? null : result;
-        redactedBatch = result?.UsedTextRedaction == true;
+        wireParts = result?.UsedTextRedaction == true ? result.WireAssistant?["parts"] as JsonArray ?? [] : null;
         BatchCompacted = false;
     }
 
@@ -874,6 +887,7 @@ internal sealed partial class SessionToolExecutor(
         var sequence = foregroundBatch;
         foregroundBatch = null;
         traceBatch = null;
+        wireParts = null;
         if (sequence is long seq)
             await hosted.Compactor.DiscardUnpairedInContextAsync(seq);
     }
@@ -1150,8 +1164,7 @@ internal sealed partial class SessionToolExecutor(
                 approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended || FastRun is not null ? null : hosted.BeginTool(ToolRuntime(resolved));
-            if (runtimeLease is not null && !redactedBatch && hosted.LiveCall is not null
-                && ToolActivity.CaptionSummary(resolved.Name, resolved.Args) is { } summary)
+            if (runtimeLease is not null && AuthorizedCaption(resolved) is { } summary)
                 hosted.Entry.Foreground.Progress(summary);
             var overviewTool = sessions.Overview.ToolStarted(hosted, resolved, Programmatic);
             JsonNode? overviewResult = null;

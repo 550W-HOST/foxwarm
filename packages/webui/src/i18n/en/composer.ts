@@ -3,7 +3,7 @@ export default {
   'composer.live.connected': 'On call',
   'composer.live.dial': 'Live call',
   'composer.live.start': 'Call {session}?',
-  'composer.live.consent': '{service} receives your audio and any video you share. Calls with {model} are billed by time. Requests sent to this session, its replies, stop requests and any frames it captures are visible to people who can read the chat. Hanging up lets the work continue.',
+  'composer.live.consent': '{service} receives the session name, its brief, current activity and recent chat messages, along with your audio and any video you share. {model} is billed by call time. Requests you give this session, its replies, stop requests and any frames it captures are visible to anyone who can read the chat. Work continues after you hang up.',
   'composer.live.configure': 'To enable calls, set baseUrl and apiKey under live in the models YAML.',
   'composer.live.permission': 'Waiting for microphone access…',
   'composer.live.connecting': 'Connecting…',

@@ -168,6 +168,10 @@ public sealed record ChatResult(
     internal ModelStop? Stop { get; init; }
     internal bool UsedTextRedaction { get; init; }
 
+    // The pre-restoration assistant for Live answers and authorized tool captions.
+    // Never fall back to restored text on a redacting route.
+    internal JsonObject? WireAssistant { get; init; }
+
     // The provider-form result for explicitly traced content on a redacting leaf. Never persisted.
     internal ChatResult? TraceWireResult { get; init; }
 

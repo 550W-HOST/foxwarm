@@ -92,7 +92,9 @@ internal sealed partial class LiveCall : IDisposable
             stage = "create";
             using var connect = CancellationTokenSource.CreateLinkedTokenSource(Token);
             connect.CancelAfter(TimeSpan.FromSeconds(20));
-            var (answer, attach) = await LiveWire.CreateAsync(connection, sessions.Capabilities.Egress, offer, connect.Token);
+            var background = await LiveBackground.CaptureAsync(sessions, owner, connect.Token);
+            RequireCurrent();
+            var (answer, attach) = await LiveWire.CreateAsync(connection, sessions.Capabilities.Egress, offer, background, connect.Token);
             created = true;
             stage = "attach";
             await LiveWire.AttachAsync(upstream, connection, sessions.Capabilities.Egress, attach, connect.Token);
@@ -217,9 +219,7 @@ internal sealed partial class LiveCall : IDisposable
 
     private void Observe(ForegroundEvent value)
     {
-        if (value.Kind is ForegroundEventKind.Started or ForegroundEventKind.Selected
-            or ForegroundEventKind.Committed or ForegroundEventKind.Unattributed
-            or ForegroundEventKind.Progress or ForegroundEventKind.Ended
+        if (value.Kind is ForegroundEventKind.Committed or ForegroundEventKind.Progress or ForegroundEventKind.Ended
             && !inbox.Writer.TryWrite(value))
             _ = active.CancelAsync();
     }

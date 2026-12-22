@@ -288,6 +288,10 @@ internal static class SessionAutoTitle
         return RowKind.Metadata;
     }
 
+    internal static string? DirectUserText(HistoryMessage message) =>
+        message.Role == "user" && message.IsModelVisible && InputKind(message.Data) == RowKind.DirectInput
+            ? UserText(message.Data) : null;
+
     private static string UserText(JsonElement row)
     {
         var text = new StringBuilder();

@@ -57,6 +57,9 @@ internal static partial class SessionReplyExcerpt
         return null;
     }
 
+    internal static string? CommittedText(HistoryMessage message) =>
+        IsCommittedModelReply(message) ? ModelText(message.Data) : null;
+
     private static bool IsCommittedModelReply(HistoryMessage message)
     {
         if (message.Role is not ("model" or "assistant") || !message.IsModelVisible)

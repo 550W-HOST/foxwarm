@@ -29,7 +29,11 @@ export async function createLiveFixture(options = {}) {
     try {
       let raw = ''; for await (const chunk of request) raw += chunk
       const body = JSON.parse(raw)
-      if (request.url === '/v1/live/sessions') {
+      if (request.url === '/v1/classify' && options.classify) {
+        const entities = options.classify(body.text)
+        response.writeHead(entities ? 200 : 503, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ entities, offset_unit: 'utf8_bytes', input_bytes: Buffer.byteLength(body.text), input_tokens: body.text.length }))
+      } else if (request.url === '/v1/live/sessions') {
         assert.equal(request.headers.authorization, 'Bearer synthetic-live-key')
         offers.push(body)
         const answer = await peer.answer(body.transport.sdp)
@@ -60,7 +64,9 @@ export async function createLiveFixture(options = {}) {
   api.listen(0, '127.0.0.1'); await once(api, 'listening')
   const baseUrl = `http://127.0.0.1:${api.address().port}/v1`
   await writeFile(host.modelPath, JSON.stringify({
-    default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl, models: ['wire'] } },
+    default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl, models: ['wire'],
+      textRedaction: options.classify ? { enabled: true, endpoint: baseUrl + '/classify', threshold: 0.5 } : undefined,
+    } },
     live: { baseUrl, apiKey: 'synthetic-live-key' },
   }))
   if (options.prefix) options.publicRoot = host.origin + options.prefix + '/'

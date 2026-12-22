@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import WebSocket from 'ws'
 import sharp from 'sharp'
 import { createLiveFixture } from './liveCallFixture.mjs'
 import { until } from './mainHostFixture.mjs'
 
-const { host, peer, offers, requests, reports, connections, failures, route, cleanup } = await createLiveFixture()
+const address = 'pilot@example.test'
+let detectorDown = false
+const { host, peer, offers, requests, reports, connections, failures, route, cleanup } = await createLiveFixture({
+  classify(text) {
+    if (detectorDown) return null
+    return [...text.matchAll(/pilot@example\.test/g)].map(match => {
+      const start = Buffer.byteLength(text.slice(0, match.index))
+      return { label: 'private_email', score: 0.99, start, end: start + address.length }
+    })
+  },
+})
 const url = host.origin.replace('http:', 'ws:') + route + '/live'
 function connect(token = host.token, endpoint = url) {
   const socket = new WebSocket(endpoint, { headers: { authorization: 'Bearer ' + token } })
@@ -36,6 +48,8 @@ try {
   const [{ session, transport }] = offers
   assert.deepEqual(transport, { type: 'webrtc', sdp: 'synthetic-offer' })
   assert.equal(session.model, 'gpt-live-1.2'); assert.equal(session.store, false)
+  const background = () => JSON.parse(offers.at(-1).session.instructions.split('\n').at(-1))
+  assert.deepEqual(background(), { name: 'call' })
   assert.deepEqual(session.delegation, { type: 'client' })
   assert.deepEqual(session.client.data_channel, { allowed_client_events: [], allowed_server_events: [{ type: 'session.started' }, { type: 'session.closed' }] })
   assert.doesNotMatch(JSON.stringify(call.events), /opaque|synthetic-live-key|instructions/)
@@ -121,6 +135,67 @@ try {
   await fatal.wait('answer')
   peer.send({ type: 'error', error: { code: 'server_error' } })
   assert.equal((await fatal.wait('error')).code, 'upstream')
+  // A real redacting model route restores the email to local history, but Live
+  // only receives the wire answer and the authorized wire summary.
+  async function redial() {
+    const next = connect()
+    await next.wait('ready')
+    next.send({ type: 'offer', sdp: 'context-offer' })
+    await next.wait('answer')
+    return next
+  }
+  const guarded = await redial()
+  assert(background().recent.some(row => row.role === 'user' && row.text === 'Capture a frame.'))
+  assert.doesNotMatch(JSON.stringify(background()), /input_image|inlineData|functionResponse|live-stop|no live call|Stop that task/)
+  const answer = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
+  const marker = body => JSON.stringify(body.input).match(/\[\[PRIVATE_[0-9a-f]{16}\]\]/)?.[0]
+  const technical = 'Use `a/b` when x=3. '
+  await writeFile(join(host.work, 'brief.md'), 'Current contact: ' + address)
+  const bind = requests.length + 1
+  peer.respond = (body, i) => i === bind
+    ? [{ type: 'function_call', name: 'ctl', call_id: 'bind', arguments: JSON.stringify({ command: 'session brief brief.md' }) }]
+    : answer(technical + marker(body))
+  peer.input(' Check ' + address, 200); peer.delegate('idle', 400)
+  assert.equal((await peer.report('idle')).content, technical + '[redacted]')
+  assert((await history()).includes(technical + address))
+  guarded.send({ type: 'hangup' }); await guarded.wait('closed')
+
+  let finishEarlier
+  const earlier = new Promise(resolve => { finishEarlier = resolve })
+  const start = requests.length
+  const long = '第一段。' + '路径 /out 与 `tools`。'.repeat(30) + '操作成功。'
+  peer.respond = async (body, i) => {
+    const hidden = marker(body)
+    if (i === start + 1) return [{ type: 'function_call', name: 'run_script', call_id: 'activity',
+      arguments: JSON.stringify({ summary: 'Processing ' + hidden, code: 'return "not-a-caption"' }) }]
+    if (i === start + 2) { await earlier; return answer('Earlier unrelated work.') }
+    return answer(long + hidden)
+  }
+  assert.equal((await host.api('POST', route + '/message', { text: 'Begin ordinary work.' })).status, 202)
+  await until(() => requests.length === start + 2, 'chat tool ran')
+  const busy = await redial()
+  assert.equal(background().brief, 'Current contact: [redacted]')
+  assert.equal(background().activity, 'Processing [redacted]')
+  assert(background().recent.some(row => row.text === technical + '[redacted]'))
+  assert.doesNotMatch(JSON.stringify(background()), /not-a-caption|function_call|run_script/)
+  peer.input(' Tell me the status.', 300); peer.delegate('mixed', 500)
+  assert.match((await peer.report('mixed')).content, /Processing \[redacted\]/)
+  finishEarlier()
+  await until(() => busy.events.some(e => e.state === 'completed'), 'mixed terminal reply')
+  const mixed = reports.filter(e => e.delegation_id === 'mixed')
+  assert.equal(mixed.filter(e => e.type === 'session.commentary.append').length, 2)
+  const parts = mixed.slice(mixed.findIndex(e => e.type === 'session.commentary.append') + 1)
+  assert(parts.length > 1 && parts.slice(0, -1).every(e => e.type === 'session.thinking.append'))
+  assert.equal(parts.at(-1).type, 'session.commentary.append')
+  assert.equal(parts.map(e => e.content).join(''), long + '[redacted]')
+  assert.doesNotMatch(JSON.stringify(reports), /Earlier unrelated work|not-a-caption/)
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /Session background|activity.*Processing \[redacted\]/)
+  busy.send({ type: 'hangup' }); await busy.wait('closed')
+  detectorDown = true
+  const unavailable = await redial()
+  assert.deepEqual(background(), { name: 'call' })
+  unavailable.send({ type: 'hangup' }); await unavailable.wait('closed')
+  assert.doesNotMatch(JSON.stringify([offers, reports]), /pilot@example\.test|PRIVATE_|FW_SECRET/)
   assert.deepEqual(failures, [])
   assert.doesNotMatch(host.output, /synthetic-live-key|synthetic-offer|discarded-audio/)
   await host.stop()

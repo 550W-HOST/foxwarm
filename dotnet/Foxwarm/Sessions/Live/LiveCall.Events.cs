@@ -84,17 +84,21 @@ internal sealed partial class LiveCall
         }, attached.Token);
     }
 
-    private Task AppendAsync(string? id, string text, bool speak)
+    private async Task AppendAsync(string? id, string text, bool speak)
     {
-        RequireCurrent();
         id ??= transcript.LatestId;
         if (id is null)
-            return Task.CompletedTask;
-        return LiveWire.SendAsync(upstream, new JsonObject
+            return;
+        var parts = LiveText.Parts(text);
+        for (var i = 0; i < parts.Count; i++)
         {
-            ["type"] = speak ? "session.commentary.append" : "session.thinking.append",
-            ["event_id"] = Guid.NewGuid().ToString("N"), ["delegation_id"] = id, ["content"] = text,
-        }, Token);
+            RequireCurrent();
+            await LiveWire.SendAsync(upstream, new JsonObject
+            {
+                ["type"] = speak && i == parts.Count - 1 ? "session.commentary.append" : "session.thinking.append",
+                ["event_id"] = Guid.NewGuid().ToString("N"), ["delegation_id"] = id, ["content"] = parts[i],
+            }, Token);
+        }
     }
 
     private LiveReport Stop(string? id, string? words)

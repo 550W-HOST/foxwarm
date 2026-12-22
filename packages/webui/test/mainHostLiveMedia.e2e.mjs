@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createLiveFixture } from './liveCallFixture.mjs'
 import { until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { catalog } from './i18nCatalog.mjs'
 
 // Use real peers and RTP tracks; only the capture devices and remote service are synthetic.
 function installDevices() {
@@ -80,7 +81,14 @@ try {
   const screenshot = name => process.env.FOXWARM_E2E_SCREENSHOT_DIR && page.screenshot({ path: join(process.env.FOXWARM_E2E_SCREENSHOT_DIR, name + '.png'), captureBeyondViewport: false })
   const wait = selector => page.waitForSelector(selector, { visible: true })
   const press = async selector => { await wait(selector); await page.click(selector) }
-  const dial = async () => { await page.locator('[data-live-dial]:enabled').click(); await press('[data-confirm-dialog-confirm]') }
+  const dial = async (locale = 'en') => {
+    const copy = await catalog('composer', locale)
+    await page.locator('[data-live-dial]:enabled').click()
+    await wait('[data-confirm-dialog-confirm]')
+    const consent = copy.text('composer.live.consent', { service: '127.0.0.1', model: 'gpt-live-1.2' })
+    assert((await page.$eval('body', body => body.innerText)).includes(consent))
+    await page.click('[data-confirm-dialog-confirm]')
+  }
   const connected = '[data-live-state=connected]'
   const go = id => page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
   await go(sessionId)
@@ -178,7 +186,7 @@ try {
   await page.reload()
   await waitForWebUiReady(page)
   await wait('[data-simple-app] [data-live-dial]')
-  await dial(); await wait(connected)
+  await dial('zh-CN'); await wait(connected)
   await screenshot('live-simple')
   await press('[data-live-hangup]'); await wait('[data-live-state=ended]')
   assert.deepEqual(errors, []); assert.deepEqual(failures, [])
