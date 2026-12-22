@@ -9,7 +9,7 @@ import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Hist
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, Search, SquareTerminal, X } from 'lucide-react'
+import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer from './ChatComposer'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
@@ -362,6 +362,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [searchMatchId, setSearchMatchId] = useState<string | null>(null)
   const [searchNavigation, setSearchNavigation] = useState(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  // The Session options button when Search was opened from its menu, whose row is gone by the time
+  // Search closes. Null when the shortcut opened it.
+  const searchReturnFocusRef = useRef<HTMLElement | null>(null)
   const searchAppliedNavigationRef = useRef(0)
   // An exec-link jump that waits for its counterpart to mount owns the position, as a Search
   // navigation does: the commit that mounts the counterpart is not a reading-row prepend.
@@ -1408,6 +1411,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     searchHistoryIndexRef.current = null
     searchHistoryDraftRef.current = ''
     lastSearchQueryRef.current = ''
+    searchReturnFocusRef.current?.focus({ preventScroll: true })
+    searchReturnFocusRef.current = null
   }, [recordSearchHistory, searchQuery])
 
   const navigateSearchHistory = useCallback((direction: -1 | 1): boolean => {
@@ -1493,6 +1498,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     searchHistoryIndexRef.current = null
     searchHistoryDraftRef.current = ''
     lastSearchQueryRef.current = ''
+    searchReturnFocusRef.current = null
   }, [sessionId])
 
   // execId links between a background command's receipt and its completion event. A mounted
@@ -2313,11 +2319,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             {mobileUi && onNewSession && <button type="button" aria-label={t('chat.header.newSessionLabel')} title={t('chat.header.newSession')} disabled={creatingSession}
               onClick={async () => { if (creatingSession) return; setCreatingSession(true); try { await onNewSession() } finally { setCreatingSession(false) } }}
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"><SquarePen size={20} /></button>}
-            {!mobileUi && <button type="button" onClick={() => activateSearch()} aria-label={t('chat.header.find')} title={t('chat.header.find')} className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2 py-2 text-sm text-fw-text hover:bg-fw-hover dark:border-fw-border-strong dark:text-fw-text-strong dark:hover:bg-fw-hover">
-              <Search className="h-4 w-4" /><span className="foxwarm-chat-sm-label">{t('chat.header.findShort')}</span>
-            </button>}
             {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view,
-                and below the sm band (where Find drops its label) the Session options panel does instead. */}
+                and below the sm band the Session options panel does instead. */}
             {!mobileUi && <div className="foxwarm-chat-sm-up"><TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} /></div>}
             {!mobileUi && onOpenTerminal && (
               <button
@@ -2336,7 +2339,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 background: sessionRecord.asyncCompact !== false, change: updateCompactPrewarm,
               } : undefined}
               session={sessionRecord ? { id: sessionRecord.id, agent: sessionRecord.agent, aliases: sessionRecord.aliases, displayName: sessionDisplayName || sessionRecord.displayName } : undefined}
-              onFind={() => activateSearch()}
+              onFind={trigger => { searchReturnFocusRef.current = trigger; activateSearch() }}
               onOpenCode={memberNode?.target.services['vscode-fs'] ? () => headerLaunch?.onOpenCode(memberNode.target.id, memberNode.cwd) : onOpenCode}
               onOpenTerminal={memberNode?.target.services['vscode-pty'] ? () => headerLaunch?.onOpenTerminal(memberNode.target.id, memberNode.cwd) : onOpenTerminal}
               sendKeyMode={sendKeyMode}

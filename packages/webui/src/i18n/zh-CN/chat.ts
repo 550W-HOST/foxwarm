@@ -25,7 +25,6 @@ const zh: Translation<typeof en> = {
   'chat.header.newSession': '新建会话',
   'chat.header.newSessionLabel': '新建会话',
   'chat.header.find': '在对话中查找',
-  'chat.header.findShort': '查找',
   'chat.header.terminal': '终端',
   'chat.connection.stateUnavailable': '会话状态不可用，正在重试…',
   'chat.connection.connecting': '正在连接…',

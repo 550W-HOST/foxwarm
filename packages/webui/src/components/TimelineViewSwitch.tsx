@@ -12,7 +12,7 @@ const DETAILS = { detailed: 'sessionMenu.view.detailedDetail', grouped: 'session
 /**
  * The timeline view switch: the three views as icons that switch at once, each named in its tooltip
  * and accessible name, with the tooltip's second line saying what the view shows. The Chat header
- * shows it; below the header's label band the Session options panel shows it in a row instead.
+ * shows it; in a Chat narrower than 640px the Session options panel shows it in a row instead.
  */
 export default function TimelineViewSwitch({ view, onChange, size = 'default', attribute = 'data-timeline-view-switch' }: {
   view: TimelineView

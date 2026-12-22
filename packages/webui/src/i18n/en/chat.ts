@@ -24,7 +24,6 @@ export default {
   'chat.header.newSession': 'New session',
   'chat.header.newSessionLabel': 'Start a new session',
   'chat.header.find': 'Find in chat',
-  'chat.header.findShort': 'Find',
   'chat.header.terminal': 'Terminal',
   'chat.connection.stateUnavailable': 'Session state is unavailable. Retrying...',
   'chat.connection.connecting': 'Connecting...',

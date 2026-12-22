@@ -1,5 +1,6 @@
 // Original App with an owned normal Main: the desktop Chat header's parent link opens the parent Session,
-// and the Node label opens Code and terminal actions for the Session's Node and working directory.
+// the Node label opens Code and terminal actions for the Session's Node and working directory, and the
+// Session options menu opens Search.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -156,23 +157,22 @@ test('the Chat header links a child to its parent and offers its Node actions', 
     await page.click(`${viewSwitch} [data-timeline-view-switch="conversation"]`)
     await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${viewSwitch} [data-timeline-view-switch="conversation"]`)
 
-    // From the width at which Find drops its label, the header drops the switch and the Session options
-    // panel shows the views instead. Resizing moves the entry at once, with the panel still open.
+    // In a Chat narrower than 640px the header drops the switch and the Session options panel shows the
+    // views instead. Resizing moves the entry at once, with the panel still open.
     const menuViews = '[data-session-ui-settings-menu] [data-session-ui-timeline-view]'
-    const findLabel = '[data-chat-session-id="header-parent"] .foxwarm-chat-sm-label'
     const visible = selector => page.$eval(selector, element => element.checkVisibility())
     await page.click('[data-chat-session-id="header-parent"] button[aria-label="Open session options"]')
     await page.waitForSelector('[data-session-ui-settings-menu]', { visible: true })
-    assert.deepEqual([await visible(viewSwitch), await visible(findLabel), await visible(menuViews)], [true, true, false])
+    assert.deepEqual([await visible(viewSwitch), await visible(menuViews)], [true, false])
     await page.setViewport({ width: 800, height: 700 })
     await page.waitForFunction(selector => !document.querySelector(selector).checkVisibility(), {}, viewSwitch)
-    assert.deepEqual([await visible(findLabel), await visible(menuViews)], [false, true])
+    assert.equal(await visible(menuViews), true)
     assert.equal(await page.$eval(`${menuViews} [role="group"]`, element => element.getAttribute('aria-label')), 'Timeline view')
     await page.click(`${menuViews} [data-timeline-view="grouped"]`)
     await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${menuViews} [data-timeline-view="grouped"]`)
     await page.setViewport({ width: 1280, height: 800 })
     await page.waitForFunction(selector => document.querySelector(selector).checkVisibility(), {}, viewSwitch)
-    assert.deepEqual([await visible(findLabel), await visible(menuViews), await visible('[data-session-ui-settings-menu]')], [true, false, true])
+    assert.deepEqual([await visible(menuViews), await visible('[data-session-ui-settings-menu]')], [false, true])
     assert.deepEqual((await views()).map(view => view[3]), ['false', 'true', 'false'])
     await page.keyboard.press('Escape')
     await page.click(`${viewSwitch} [data-timeline-view-switch="conversation"]`)
@@ -307,6 +307,136 @@ test('the header follows Node changes after load, works from the keyboard and in
     throw error
   } finally {
     if (client) { client.kill('SIGKILL'); await once(client, 'exit').catch(() => {}) }
+    await fixture.cleanup()
+  }
+})
+
+test('Find opens from the Session options menu with focus in Search, and Ctrl+F still opens it', async () => {
+  const fixture = await createHostFixture('chat-header-find')
+  try {
+    await writeFile(fixture.modelPath, MODELS)
+    await fixture.start()
+    await createFamily(fixture)
+    const page = await fixture.openApp()
+    const chat = '[data-chat-session-id="header-parent"]'
+    const menu = '[data-session-ui-settings-menu]'
+    const trigger = `${chat} button[aria-expanded]:is([aria-label="Open session options"], [aria-label="打开会话选项"])`
+    const input = `${chat} [data-chat-search] input`
+    const focused = (target, selector) => target.waitForFunction(value => document.activeElement?.matches(value), {}, selector)
+    // Search is open with focus in its input, the menu is gone, and focus doesn't move back.
+    const searching = async target => {
+      await focused(target, input)
+      await sleep(150)
+      assert.deepEqual(await target.evaluate((menu, input) => [!!document.querySelector(menu), !!document.activeElement?.matches(input)], menu, input), [false, true])
+    }
+    const openMenu = async target => {
+      await target.waitForSelector(trigger, { visible: true })
+      await target.click(trigger)
+      await target.waitForSelector(`${menu} [data-session-action="find"]`, { visible: true })
+    }
+    const find = async target => {
+      await openMenu(target)
+      await target.click(`${menu} [data-session-action="find"]`)
+      await searching(target)
+    }
+    const ctrlF = async () => { await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control') }
+    const closed = () => page.waitForFunction(selector => !document.querySelector(selector), {}, `${chat} [data-chat-search]`)
+
+    // The header has no Find button at either width; the menu row names the shortcut.
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 700 }]) {
+      await page.setViewport(viewport)
+      await openSession(page, 'header-parent')
+      assert.deepEqual(await page.$$eval(`${chat} button`, buttons => buttons.filter(button => /find/i.test(button.textContent + button.ariaLabel)).length), 0)
+      await openMenu(page)
+      assert.equal(await page.$eval(`${menu} [data-session-action="find"] kbd`, element => element.textContent), 'Ctrl+F')
+      await page.click(`${menu} [data-session-action="find"]`)
+      await searching(page)
+      // The menu row is gone, so closing Search returns focus to the menu's button.
+      await page.keyboard.press('Escape')
+      await closed()
+      await focused(page, trigger)
+      assert.equal(await page.$eval(trigger, element => element.ariaExpanded), 'false')
+    }
+
+    // From the keyboard: open the menu, move to Find and choose it.
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${menu} [data-session-action="find"]`, { visible: true })
+    await page.keyboard.press('Tab')
+    await focused(page, '[data-session-action="find"]')
+    await page.keyboard.press('Enter')
+    await searching(page)
+    await page.click(`${chat} [data-chat-search] button[aria-label="Close search"]`)
+    await closed()
+    await focused(page, trigger)
+
+    // Ctrl+F takes the selected text, and closing leaves the menu's button alone.
+    await page.evaluate(selector => {
+      document.activeElement.blur()
+      getSelection().selectAllChildren(document.querySelector(selector))
+    }, `${chat} [data-content-header-title]`)
+    await ctrlF()
+    await searching(page)
+    assert.equal(await page.$eval(input, element => element.value), 'Release coordinator')
+    await page.keyboard.press('Escape')
+    await closed()
+    assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), trigger), false)
+    // With Search already open, Find in the menu focuses it again.
+    await ctrlF()
+    await searching(page)
+    await find(page)
+    await page.keyboard.press('Escape')
+    await closed()
+
+    // The popup and the embedded Chat have the same row.
+    const popup = await page.browser().newPage()
+    await popup.setViewport({ width: 1000, height: 760 })
+    await popup.goto(`${fixture.origin}/?foxwarmPopup=chat&foxwarmPopupVersion=1&sessionId=header-parent`, { waitUntil: 'networkidle0' })
+    await find(popup)
+    await shot(popup, 'find-popup')
+    await popup.close()
+    await page.bringToFront()
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe')
+      frame.id = 'find-leaf'
+      frame.src = '/?foxwarmEmbed=chat&foxwarmEmbedNonce=header-find-nonce-0001&sessionId=header-parent'
+      frame.style.cssText = 'position:fixed;left:0;top:0;width:790px;height:700px;z-index:9999;background:white'
+      document.body.append(frame)
+    })
+    const leaf = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'chat'), 'leaf Chat frame')
+    await find(leaf)
+    await page.evaluate(() => document.getElementById('find-leaf').remove())
+
+    if (shots) for (const locale of ['en', 'zh-CN']) for (const mode of ['light', 'dark']) for (const [name, viewport] of [['wide', { width: 1280, height: 800 }], ['narrow', { width: 800, height: 700 }]]) {
+      await page.setViewport(viewport)
+      await page.evaluate((locale, selection) => {
+        localStorage.setItem('foxwarm_locale_v1', locale)
+        localStorage.setItem('foxwarm_theme_selection_v3', selection)
+      }, locale, theme(mode))
+      await page.reload({ waitUntil: 'networkidle0' })
+      await openSession(page, 'header-parent')
+      await shot(page, `find-header-${name}-${mode}-${locale}`)
+      await openMenu(page)
+      await shot(page, `find-menu-${name}-${mode}-${locale}`)
+      await page.click(`${menu} [data-session-action="find"]`)
+      await searching(page)
+      if (mode === 'dark') await shot(page, `find-open-${name}-${locale}`)
+    }
+
+    // On a phone the sheet has the same row, without a shortcut.
+    await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'en'))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForFunction(() => !!window.foxwarmTest?.switchToSession)
+    await page.evaluate(() => window.foxwarmTest.switchToSession('header-parent'))
+    await openMenu(page)
+    assert.equal(await page.$(`${menu} [data-session-action="find"] kbd`), null)
+    await shot(page, 'find-menu-phone')
+    await page.click(`${menu} [data-session-action="find"]`)
+    await searching(page)
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
     await fixture.cleanup()
   }
 })

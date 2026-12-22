@@ -434,7 +434,6 @@ html.dark {
   pointer-events: none;
 }
 
-.foxwarm-chat-sm-label,
 .foxwarm-chat-md-label,
 .foxwarm-chat-lg-label,
 .foxwarm-chat-sm-up { display: none; }
@@ -446,7 +445,6 @@ html.dark {
 /* From the sm band a header control shows in the header (`sm-up`); below it the Session options
  * panel shows its stand-in (`below-sm`), so exactly one of the two is present at any width. */
 @container foxwarm-chat (min-width: 640px) {
-  .foxwarm-chat-sm-label { display: inline; }
   .foxwarm-chat-sm-up { display: contents; }
   .foxwarm-chat-below-sm { display: none; }
 }

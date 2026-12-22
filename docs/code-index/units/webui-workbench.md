@@ -75,7 +75,7 @@ Owns the layout tree, tab store, split resizing, directional collapse, tab/pane 
 | `replacePaneWithSplit(node, paneId, direction, newSibling, position)` | ~180–193 | Replaces a pane with a new split containing original + sibling |
 | `sanitizeTabsById(tabsById, root)` | ~195–276 | Removes orphaned and unsupported tabs not referenced in layout |
 | `workbenchShortcut(event, platform)` / `shortcutPlatform()` | workbenchShortcuts.ts | The workbench shortcut a keydown asks for under [D-webui-workbench-shortcuts](#d-webui-workbench-shortcuts), and the command-modifier platform (the Desktop host's, else the browser's) |
-| `workbenchShortcutLabel(shortcut, platform)` | workbenchShortcuts.ts | The sidebar, Session panel and search keys as the platform names them, for tooltips and menus |
+| `workbenchShortcutLabel(shortcut, platform)` | workbenchShortcuts.ts | The sidebar, Session panel, search and Find in chat keys as the platform names them, for tooltips and menus |
 | `terminalFocused(doc)` | workbenchShortcuts.ts | Focus is in a terminal, which keeps Ctrl/Cmd+K |
 | `isCloseWindowShortcut(event, platform)` / `installWindowShortcuts()` | workbenchShortcuts.ts | The Windows app's Ctrl+Shift+W, and its capture-phase listener for every root, which sends `close-window` |
 | `modalUiActive(doc)` / `isHistoryButton(button)` | workbenchShortcuts.ts | A shown modal dialog, or focus in a popover form, which turns the layout shortcuts off; the mouse's back and forward buttons |

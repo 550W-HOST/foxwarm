@@ -13,6 +13,7 @@ import TimelineViewSwitch from './TimelineViewSwitch'
 import { listenForUserNavigation } from '../appNavigation'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
 
 type SendKeyMode = 'modEnter' | 'enter'
@@ -29,7 +30,8 @@ interface SessionUiSettingsMenuProps {
   mobile?: boolean
   session?: SharedSession
   prewarm?: PrewarmSetting
-  onFind?: () => void
+  /** Opens Search in this Chat; gets the menu's button, where focus returns when Search closes. */
+  onFind: (trigger: HTMLElement | null) => void
   onOpenCode?: () => void
   onOpenTerminal?: () => void
   sendKeyMode: SendKeyMode
@@ -130,9 +132,11 @@ export default function SessionUiSettingsMenu({
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
   const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const toolCardTitles = useToolCardTitleMode()
+  const touch = usePrimaryPointerCoarse()
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const modifierLabel = modifierKeyLabel()
   const toggleRowClass = 'fw-panel-row flex w-full items-center justify-between px-2 py-1.5 text-left text-xs text-fw-text'
@@ -239,18 +243,19 @@ export default function SessionUiSettingsMenu({
   // One panel body for both placements: a popover under the button, a bottom sheet on a phone.
   const body = (
     <>
-          {(mobile || canShare || onOpenBrief) && <div className="border-b border-fw-border p-2">
+          <div className="border-b border-fw-border p-2">
             {[
               {key: 'brief', label: t('sessionPanel.brief'), icon: NotebookText, action: onOpenBrief},
-              {key: 'find', label: t('chat.header.find'), icon: Search, action: mobile ? onFind : undefined},
+              {key: 'find', label: t('chat.header.find'), icon: Search, action: () => onFind(triggerRef.current)},
               {key: 'share', label: t('members.share.action'), icon: Share2, action: canShare ? () => setSharing(true) : undefined},
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
               className="fw-panel-row flex min-h-fw-menu-item w-full items-center gap-3 px-3 text-left text-fw-control text-fw-text"><Icon size={16} />{label}
                 {key === 'brief' && briefUnread && <span className="ml-auto h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
+                {key === 'find' && !touch && <kbd className="ml-auto shrink-0 font-sans text-fw-caption text-fw-text-muted">{workbenchShortcutLabel('find-in-chat')}</kbd>}
               </button>)}
-          </div>}
+          </div>
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
             <div className="space-y-1">
@@ -355,6 +360,7 @@ export default function SessionUiSettingsMenu({
     <div ref={rootRef} className="relative">
       <button
         type="button"
+        ref={triggerRef}
         onClick={() => setOpen(current => !current)}
         className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
         title={t('sessionMenu.title')}
