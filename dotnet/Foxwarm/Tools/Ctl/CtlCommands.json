@@ -2057,7 +2057,7 @@
     },
     {
       "path": "node port-publish",
-      "summary": "Make a TCP port (UDP with --udp) that a service on the Node listens on reachable from the internet. Returns the public host and port, which the Provider assigns and keeps until you unpublish it. The service must listen on all interfaces (0.0.0.0), not only localhost. Anyone who knows the address can connect, so publish only services meant for that; for web pages use an HTTP preview instead. Defaults to the current Node; only some Providers support it.",
+      "summary": "Make a TCP port (UDP with --udp) that a service on the Node listens on reachable from the internet. Returns the public host and port, which the Provider assigns and keeps until you unpublish it. TCP and UDP of the same port share one public port number; publish each one you need. The service must listen on all interfaces (0.0.0.0), not only localhost. Anyone who knows the address can connect, so publish only services meant for that; for web pages use an HTTP preview instead. Defaults to the current Node; only some Providers support it.",
       "ingress": ["model"],
       "target": { "source": "node", "name": "port_publish" },
       "params": [
