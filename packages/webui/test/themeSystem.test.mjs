@@ -107,6 +107,11 @@ test('Fox Den keeps reading text at 4.5:1 and its warning color apart from the a
     }
     assert.ok(Math.abs(hue(colors.warning) - hue(colors.accent)) >= 20, `${mode} warning hue`)
   }
+  // Only Fox Den asks for themed Markdown; other manifests keep their exported shape.
+  for (const builtin of theme.BUILTIN_THEMES) {
+    for (const variant of Object.values(builtin.variants)) assert.equal(variant.composition.markdown, builtin === den ? 'themed' : undefined, builtin.id)
+  }
+  assert.equal(theme.parseThemeManifestJson(theme.serializeThemeManifest(den)).value.variants.dark.composition.markdown, 'themed')
 })
 
 test('built-in themes meet the manifest contrast checks', () => {

@@ -596,6 +596,35 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
   --tw-prose-pre-bg: var(--foxwarm-color-assistant-code-surface);
 }
 
+/* A theme that asks for themed Markdown replaces the typography plugin's grays, in both color modes
+ * (the selector outranks `dark:prose-invert`). Utilities such as `prose-p:text-fw-*` still apply. */
+html[data-foxwarm-markdown-colors="themed"] .foxwarm-markdown.prose {
+  --tw-prose-body: var(--foxwarm-color-text);
+  --tw-prose-lead: var(--foxwarm-color-text);
+  --tw-prose-headings: var(--foxwarm-color-text-strong);
+  --tw-prose-bold: var(--foxwarm-color-text-strong);
+  --tw-prose-links: var(--foxwarm-color-accent);
+  --tw-prose-kbd: var(--foxwarm-color-text-strong);
+  --tw-prose-quotes: var(--foxwarm-color-text-strong);
+  --tw-prose-counters: var(--foxwarm-color-text-muted);
+  --tw-prose-captions: var(--foxwarm-color-text-muted);
+  --tw-prose-bullets: var(--foxwarm-color-border-strong);
+  --tw-prose-hr: var(--foxwarm-color-border);
+  --tw-prose-quote-borders: var(--foxwarm-color-border);
+  --tw-prose-th-borders: var(--foxwarm-color-border-strong);
+  --tw-prose-td-borders: var(--foxwarm-color-border);
+}
+
+/* Inside a user bubble everything keeps the bubble's foreground. */
+html[data-foxwarm-markdown-colors="themed"] .foxwarm-markdown.prose.foxwarm-question-user-content {
+  --tw-prose-body: var(--foxwarm-color-user-text);
+  --tw-prose-headings: var(--foxwarm-color-user-text);
+  --tw-prose-bold: var(--foxwarm-color-user-text);
+  --tw-prose-counters: var(--foxwarm-color-user-text);
+  --tw-prose-bullets: var(--foxwarm-color-user-text);
+  --tw-prose-quotes: var(--foxwarm-color-user-text);
+}
+
 /* Inline code is marked by its own fill, not by quote characters (Typography's backticks are
  * disabled in tailwind.config.js). Padding and radius are the same on every Markdown surface.
  * Assistant replies, including communication cards, use the theme's inline-code fill, which the

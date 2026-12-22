@@ -76,6 +76,7 @@ function applySnapshot(next: ThemeRuntimeSnapshot): void {
   root.dataset.foxwarmSeparatorTreatment = variant.composition.separator
   root.dataset.foxwarmLabelTreatment = variant.composition.labels
   root.dataset.foxwarmIconTreatment = variant.composition.icons
+  root.dataset.foxwarmMarkdownColors = variant.composition.markdown || 'standard'
   root.dataset.foxwarmDisplayEffect = variant.displayEffect.kind
 
   const displayEffect = variant.displayEffect

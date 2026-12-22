@@ -48,7 +48,7 @@ Each variant is complete and contains:
 - `typography` — UI/message/code font stacks, bounded sizes, and line heights;
 - `shape` — bounded general plus role-specific message/card/control/tag/composer radii, card gap/inset, border width, and control height;
 - `effects` — bounded shadow, glow, press-offset, and transition values;
-- `composition` — bounded density, card, header, control, separator, label, and icon treatments;
+- `composition` — bounded density, card, header, control, separator, label, and icon treatments, plus an optional `markdown: "themed"` that draws Markdown bold, list markers, rules and body text from the theme's text and border colors instead of neutral grays;
 - `backgroundPattern` — `none`, `grid`, `dots`, `lines`, or `scanlines`, generated locally from semantic colors;
 - `displayEffect` — either `none` or a bounded CRT display treatment with validated scan, phosphor-mask, bloom, glass, vignette, reflection, and refresh-roll parameters;
 - `componentTreatment` — `standard` or `console`.

@@ -76,6 +76,9 @@ export type ThemeComposition = {
   separator: 'rail' | 'line' | 'segmented' | 'chevron' | 'chevron-right'
   labels: 'normal' | 'tracked' | 'uppercase'
   icons: 'compact' | 'standard'
+  /** `themed` draws Markdown's bold, markers, rules and body text from the theme's text and border
+   * colors; without it they keep the typography plugin's grays. */
+  markdown?: 'themed'
 }
 
 export type ThemeVariant = {
@@ -108,7 +111,7 @@ export type ThemeValidationResult =
 const ROOT_KEYS = new Set(['schemaVersion', 'id', 'name', 'description', 'author', 'variants'])
 const VARIANT_KEYS = new Set(['componentTreatment', 'colors', 'typography', 'shape', 'effects', 'composition', 'backgroundPattern', 'displayEffect'])
 const EFFECT_KEYS = new Set(['shadowColor', ...THEME_EFFECT_NUMBER_KEYS])
-const COMPOSITION_KEYS = new Set(['density', 'card', 'header', 'control', 'separator', 'labels', 'icons'])
+const COMPOSITION_KEYS = new Set(['density', 'card', 'header', 'control', 'separator', 'labels', 'icons', 'markdown'])
 const PATTERN_KEYS = new Set(['kind', 'sizePx', 'opacity'])
 const DISPLAY_EFFECT_KEYS = new Set([
   'kind', 'mask', 'bezel', 'scanPitchPx', 'scanOpacity', 'maskPitchPx', 'maskOpacity',
@@ -294,6 +297,7 @@ function normalizeVariant(value: unknown, path: string, errors: string[]): Theme
     separator: enumValue('separator', ['rail', 'line', 'segmented', 'chevron', 'chevron-right'], 'rail'),
     labels: enumValue('labels', ['normal', 'tracked', 'uppercase'], 'uppercase'),
     icons: enumValue('icons', ['compact', 'standard'], 'standard'),
+    ...(compositionRaw.markdown === undefined ? {} : { markdown: enumValue<'themed'>('markdown', ['themed'], 'themed') }),
   }
 
   const patternRaw = isRecord(raw.backgroundPattern) ? raw.backgroundPattern : {}
