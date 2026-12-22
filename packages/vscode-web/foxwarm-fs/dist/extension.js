@@ -1249,6 +1249,7 @@ var modelOverrideProperties = {
   ...modelDefaultProperties,
   pricing,
   asyncCompact: { type: "boolean", description: "Whether background compaction may use this provider or model. Model entries override the provider default." },
+  compactPrewarm: { enum: ["off", "busy", "always"], description: "Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default." },
   disallowEmptyResponse: { type: "boolean", description: "Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default." },
   streamContentInactivityTimeoutMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 6e4, description: "Streaming output inactivity timeout in milliseconds. Model overrides provider; default 60000. First-output timeout and explicit caller deadline remain independent. Safety buffering uses at least 600000." },
   effort: modelEffortConfig,
@@ -1345,6 +1346,7 @@ var providerObjectEntry = {
     effort: modelEffortConfig,
     historyReasoningField: modelOverrideProperties.historyReasoningField,
     asyncCompact: modelOverrideProperties.asyncCompact,
+    compactPrewarm: modelOverrideProperties.compactPrewarm,
     idleCompactMinutes: modelOverrideProperties.idleCompactMinutes,
     idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
     requestCompression: { enum: ["gzip", "br"], description: "Optional request-body compression." },
@@ -1371,7 +1373,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "compactPrewarm", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1379,7 +1381,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "compactPrewarm", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1423,6 +1425,37 @@ var MODELS_CONFIG_SCHEMA = {
     defaultEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for sessions without an override. Unsupported levels use the model default." },
     defaultChildModel: { type: "string", minLength: 1, description: "Model key for new child sessions when the parent has no child model override." },
     defaultChildEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for new child sessions when the parent has no child effort override." },
+    live: {
+      type: "object",
+      additionalProperties: false,
+      required: ["baseUrl"],
+      description: "Optional independent GPT-Live WebRTC connection. It does not inherit a conversation provider, chat fallback or routing settings; a missing API key makes Live unavailable.",
+      properties: {
+        baseUrl: { type: "string", pattern: "^https?://", description: "Absolute API root URL, without /live/sessions. Must use https except for a loopback address." },
+        apiKey: { type: "string", description: "Live API key. Keep this file private or use a ${secret:NAME} reference." },
+        model: { enum: ["gpt-live-1.2"], default: "gpt-live-1.2", description: "Supported Live model; defaults to gpt-live-1.2." },
+        iceServers: {
+          type: "array",
+          description: "Optional WebRTC ICE servers. Each entry accepts only urls, username and credential.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["urls"],
+            properties: {
+              urls: {
+                anyOf: [
+                  { type: "string", minLength: 1 },
+                  { type: "array", minItems: 1, items: { type: "string", minLength: 1 } }
+                ],
+                description: "STUN or TURN URL, or a list of them."
+              },
+              username: { type: "string", description: "Optional TURN username." },
+              credential: { type: "string", description: "Optional TURN credential. Accepts a ${secret:NAME} reference." }
+            }
+          }
+        }
+      }
+    },
     defaults: {
       type: "object",
       additionalProperties: false,
