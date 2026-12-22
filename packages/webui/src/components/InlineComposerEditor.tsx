@@ -401,7 +401,9 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   const insertPendingQuotes = useCallback(() => {
     const view = viewRef.current
     if (!view || disabledRef.current || !pendingQuotesRef.current.length) return
-    const range = retainedRange(view)
+    // The reader selected text in the timeline; a selection the draft kept is only a place to
+    // insert at, never something to replace.
+    const range = EditorSelection.cursor(retainedRange(view).head)
     view.focus()
     insertChips(view, pendingQuotesRef.current.splice(0), range)
   }, [insertChips])

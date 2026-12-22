@@ -46,8 +46,12 @@ before(async () => {
       row('user', [{ text: zh ? '<quote msg="140">如果这个席位是误加的，今天移除可以全额退回。</quote>\\n是误加的，请移除。\\n<quote block="B#12">旧任务已移除</quote>\\n这个还需要处理吗？' : '<quote msg="140">If the seat was added by mistake, removing it today refunds the full amount.</quote>\\nIt was a mistake, please remove it.\\n<quote block="B#12">the old job was removed</quote>\\nDoes this still need anything?\\n<quote msg="7">GONE-SOURCE ' + 'long excerpt '.repeat(60) + '</quote>\\n<quote msg="x">LOOKALIKE</quote>' }]),
       row('model', [{ text: zh ? '好的，已移除。旧任务不需要再处理。' : 'Done, the seat is removed. The old job needs nothing else.' }]),
       { role: 'user', parts: [{ text: 'UNSAVED-ROW' }], __meta: { timestamp: 1765001500000 } }]
+    // History that ends with a tool result: no reply came, or none yet.
+    if (params.get('until')) messages.splice(messages.findIndex(message => message.__meta.seq === Number(params.get('until'))) + 1)
     const queuedMessages = params.get('clean') ? [] : [{ role: 'user', parts: [{ text: 'QUEUED-ROW' }], __meta: { queuedPreview: true, queueType: 'user', clientMessageId: 'queued-1', timestamp: 1765001600000 } }]
-    if (params.get('clean')) messages.pop()
+    // Loaded, but Conversation leaves it out.
+    if (params.get('hidden')) messages.push({ role: 'user', parts: [{ system: '<foxwarm-system kind="session-settings-changed">\\nHIDDEN-ROW\\n</foxwarm-system>' }], __meta: { seq: 143, timestamp: 1765001550000 } })
+    if (params.get('clean') && !params.get('until')) messages.pop()
     const session = { id: 'fixture/quote', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: queuedMessages.length }, queueLength: queuedMessages.length, messageCount: messages.length, historyVersion: 1 }
     window.__sent = []
     window.fetch = async (input, init) => {
@@ -71,7 +75,7 @@ before(async () => {
     window.WebSocket = Socket
     window.__history = []
     const Page = () => <div style={{ display: 'flex', height: '100%' }}>
-      <div style={{ flex: 1, minWidth: 0, height: '100%' }}><Chat historyMode="active" sessionId="fixture/quote" canonicalSessionId="fixture/quote" sessionDisplayName={zh ? '账单问题' : 'Invoice question'} timelineView={params.get('view') || 'detailed'} showUsageBadge={false}
+      <div style={{ flex: 1, minWidth: 0, height: '100%' }}><Chat historyMode={params.get('historyMode') || 'active'} sessionId="fixture/quote" canonicalSessionId="fixture/quote" sessionDisplayName={zh ? '账单问题' : 'Invoice question'} timelineView={params.get('view') || 'detailed'} showUsageBadge={false}
         surface={params.get('surface') || 'workbench'} onOpenHistoryReference={params.get('history') ? (sessionId, reference) => window.__history.push(sessionId + ' ' + reference) : undefined} /></div>
       {!params.get('clean') && <p id="outside" style={{ width: 80 }}>Outside text</p>}
     </div>
@@ -96,7 +100,7 @@ async function mount(options = {}, viewport = DESKTOP) {
   await page.goto(`${fixtureUrl}/?${new URLSearchParams(options)}`, { waitUntil: 'load' })
   await page.evaluate(() => localStorage.clear())
   await page.goto(`${fixtureUrl}/?${new URLSearchParams(options)}`, { waitUntil: 'load' })
-  await page.waitForSelector('[data-quote-source="142"]')
+  await page.waitForSelector(`[data-quote-source="${options.until ? 137 : 142}"]`)
   await page.evaluate(() => document.fonts.ready)
   await wait(300)
 }
@@ -142,6 +146,26 @@ const draft = () => page.evaluate(() => JSON.parse(localStorage.getItem('compose
 const waitDraft = async predicate => { for (let i = 0; i < 40; i++) { if (predicate(await draft())) return; await wait(50) } assert.fail(JSON.stringify(await draft())) }
 const clickQuote = async () => { await barShown(); await page.click(`${BAR} [data-selection-action="quote"]`); await page.waitForSelector(CHIP) }
 const rowTop = source => page.$eval(`[data-quote-source="${source}"]`, element => Math.round(element.getBoundingClientRect().top - document.querySelector('.foxwarm-chat-messages').getBoundingClientRect().top))
+/** Scrolls until `phrase` ends 15px above the composer, then selects it. */
+const selectForLastLine = async phrase => {
+  await textBox(phrase)
+  await page.evaluate(phrase => {
+    const composer = document.querySelector('.foxwarm-chat-composer')
+    const top = composer.getBoundingClientRect().top + (parseFloat(getComputedStyle(composer).paddingTop) || 0)
+    const walker = document.createTreeWalker(document.querySelector('[data-quote-source="142"]'), NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const start = walker.currentNode.data.indexOf(phrase)
+      if (start < 0) continue
+      const range = document.createRange()
+      range.setStart(walker.currentNode, start)
+      range.setEnd(walker.currentNode, start + phrase.length)
+      document.querySelector('.foxwarm-chat-messages').scrollTop += range.getBoundingClientRect().bottom - (top - 15)
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+      return
+    }
+  }, phrase)
+}
 const shot = async name => { if (shots) await page.screenshot({ path: join(shots, name), captureBeyondViewport: false }) }
 
 test('selected text offers Quote past its end without disturbing the selection, and leaves with it', async () => {
@@ -263,6 +287,55 @@ test('quotes mix with text as whole chips at the caret, and send in place', asyn
   await page.waitForFunction(selector => document.querySelectorAll(selector).length === 0, {}, CHIP)
 })
 
+test('a quote never replaces text the draft still has selected', async () => {
+  await mount()
+  await page.click(EDITOR)
+  await page.keyboard.type('retain all of this')
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control')
+  await drag('removing it today refunds')
+  await clickQuote()
+  await waitDraft(segments => segments.some(segment => segment.type === 'quote'))
+  assert.deepEqual(await draft(), [{ type: 'text', text: 'retain all of this' }, { type: 'quote', reference: '140', text: 'removing it today refunds' }])
+})
+
+test('a tool result that ends the history can be quoted and found again', async () => {
+  for (const view of ['detailed', 'conversation']) for (const historyMode of ['active', 'continuous']) {
+    await mount({ until: '139', clean: '1', view, historyMode })
+    // In Conversation the result is inside the folded Activity.
+    if (view === 'conversation') {
+      await page.evaluate(() => localStorage.setItem('composer_draft_v1_fixture/quote', JSON.stringify({ version: 1, segments: [{ type: 'quote', id: 'q1', reference: '139', text: 'TOOL-OUTPUT' }] })))
+      await page.reload({ waitUntil: 'load' })
+      await page.waitForSelector('[data-quote-source="137"]')
+    } else {
+      await drag('TOOL-OUTPUT prorated')
+      await clickQuote()
+    }
+    await page.waitForSelector(CHIP)
+    await page.evaluate(() => { document.querySelector('.foxwarm-chat-messages').scrollTop = 0 })
+    await wait(200)
+    await page.click(`${CHIP} [data-composer-block-open]`)
+    await page.waitForSelector('.fw-exec-link-flash', { timeout: 5000 })
+    const flashed = await page.$eval('.fw-exec-link-flash', element => ({ key: element.dataset.chatMessageAnchorKey, top: element.getBoundingClientRect().top }))
+    assert.match(flashed.key, /-138$/, `${view} ${historyMode}: the call's row shows its result`)
+    assert.ok(flashed.top >= 0 && flashed.top < 820)
+    assert.equal(await page.$('[data-quote-source-gone]'), null)
+  }
+})
+
+test('a loaded source that the view leaves out is reported at once', async () => {
+  for (const historyMode of ['active', 'continuous']) {
+    await mount({ view: 'conversation', historyMode, hidden: '1' })
+    await page.evaluate(() => localStorage.setItem('composer_draft_v1_fixture/quote', JSON.stringify({ version: 1, segments: [{ type: 'quote', id: 'q1', reference: '143', text: 'HIDDEN-ROW' }] })))
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector(CHIP)
+    await wait(300)
+    assert.equal(await page.$('[data-quote-source="143"]'), null)
+    await page.click(`${CHIP} [data-composer-block-open]`)
+    await page.waitForSelector('[data-quote-source-gone]', { timeout: 3000 })
+    assert.equal(await page.$('.fw-exec-link-flash'), null)
+  }
+})
+
 test('a chip can be removed, and opens its source with a highlight', async () => {
   await mount()
   await drag('removing it today refunds')
@@ -304,6 +377,12 @@ test('a sent quote is a block in its place that leads to its source or says it i
   const sent = '[data-quote-source="141"]'
   const parts = await page.$eval(`${sent} pre`, element => [...element.children].map(child => child.dataset.messageQuoteBlock ?? child.textContent))
   assert.deepEqual(parts, ['140', 'It was a mistake, please remove it.', 'B#12', 'Does this still need anything?', '7', '<quote msg="x">LOOKALIKE</quote>'])
+  // Each quote sits closer to the reply under it than to the reply above it.
+  const gaps = await page.$eval(`${sent} pre`, element => {
+    const [, reply, quote, next] = [...element.children].map(child => child.getBoundingClientRect())
+    return { above: quote.top - reply.bottom, below: next.top - quote.bottom }
+  })
+  assert.ok(gaps.above >= gaps.below + 8, JSON.stringify(gaps))
   // A long excerpt is clipped and opens in place.
   const expand = await page.$$(`${sent} [data-message-quote-expand]`)
   assert.equal(expand.length, 1)
@@ -312,6 +391,9 @@ test('a sent quote is a block in its place that leads to its source or says it i
   await expand[0].click()
   assert.ok(await height() > before)
 
+  // Collapsed again, the first quote is clear of the floating scroll button.
+  await page.click(`${sent} [data-message-quote-expand]`)
+  await wait(100)
   await page.click(`${sent} [data-message-quote-block="140"] [data-message-quote-open]`)
   await page.waitForSelector('[data-quote-source="140"].fw-exec-link-flash')
   await page.click(`${sent} [data-message-quote-block="B#12"] [data-message-quote-open]`)
@@ -381,6 +463,18 @@ test('on touch the bar sits below the selection, clear of its handles, with a to
   await page.tap(`${CHIP} [data-composer-block-open]`)
   await page.waitForSelector('[data-quote-source="140"].fw-exec-link-flash')
   assert.ok(await rowTop('140') >= 60)
+})
+
+test('on touch, a selection just above the composer has the bar above it, off its text and handles', async () => {
+  await mount({ clean: '1' }, PHONE)
+  const phrase = 'Done, the seat is removed.'
+  await selectForLastLine(phrase)
+  await barShown()
+  const text = await textBox(phrase, false)
+  const bar = await page.$eval(BAR, element => element.getBoundingClientRect().toJSON())
+  assert.ok(bar.bottom <= text.top - 56, JSON.stringify({ bar, text }))
+  assert.ok(bar.top >= 60)
+  await shot('1-bar-phone-last-line.png')
 })
 
 test('screenshots', { skip: !shots }, async () => {

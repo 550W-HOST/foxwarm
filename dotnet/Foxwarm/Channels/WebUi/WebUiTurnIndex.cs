@@ -153,15 +153,54 @@ internal static partial class WebUiTurnIndex
     {
         if (!text.Contains("<quote ", StringComparison.Ordinal))
             return text;
-        var own = Quote().Replace(text, " ");
-        return string.IsNullOrWhiteSpace(own) ? Quote().Replace(text, "$1 ") : own;
+        var own = Quote().Replace(text, match => Reference(match) is null ? match.Value : " ");
+        return string.IsNullOrWhiteSpace(own)
+            ? Quote()
+                .Replace(
+                    text,
+                    match =>
+                        match.Groups["text"].Value is { Length: > 0 } quoted
+                            ? Unescape(quoted) + " "
+                            : Reference(match) + " "
+                )
+            : own;
     }
 
+    // The quote's reference; null for a pasted block or a range that doesn't ascend, which stay.
+    private static string? Reference(Match match)
+    {
+        if (match.Groups["block"] is { Success: true } block)
+            return block.Value;
+        if (match.Groups["start"] is not { Success: true } start)
+            return null;
+        if (match.Groups["end"] is not { Success: true } end)
+            return $"msg#{start.Value}";
+        return Parse(end) > Parse(start) ? $"msg#{start.Value}-{end.Value}" : null;
+
+        static long Parse(Group group) => long.Parse(group.Value, CultureInfo.InvariantCulture);
+    }
+
+    private static string Unescape(string text) =>
+        EscapedAmpersand().Replace(EscapedTag().Replace(text, "<"), "&");
+
+    // The wire form of packages/webui/src/messageQuote.ts. A pasted block matches first, so a tag
+    // inside it stays its content.
     [GeneratedRegex(
-        """<quote (?:msg|block)="[^"<>]{1,40}">(.*?)</quote>""",
-        RegexOptions.Singleline | RegexOptions.CultureInvariant
+        """
+            <pasted-text>(?:(?!<pasted-text>).)*?</pasted-text>
+            |<quote[ ](?:msg="(?<start>[1-9][0-9]{0,15})(?:-(?<end>[1-9][0-9]{0,15}))?"|block="(?<block>B\#[1-9][0-9]{0,15})")>(?<text>(?:(?!</?quote\b).)*)</quote>
+            """,
+        RegexOptions.Singleline
+            | RegexOptions.IgnorePatternWhitespace
+            | RegexOptions.CultureInvariant
     )]
     private static partial Regex Quote();
+
+    [GeneratedRegex(@"&lt;(?=/?quote\b)")]
+    private static partial Regex EscapedTag();
+
+    [GeneratedRegex(@"&amp;(?=(?:amp;)*lt;/?quote\b)")]
+    private static partial Regex EscapedAmpersand();
 
     /// <summary>The input's own words: wrapper bodies and text, without framing tags and quotes.</summary>
     internal static string Preview(JsonObject message)

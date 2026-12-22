@@ -910,20 +910,22 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [leaveBottomFollow, scrollToContextScrollbarAnchor, historyMode, messages])
 
   // Scrolls the first mounted row of a turn to the top. A turn row folded into an
-  // activity group resolves to the mounted row that contains it. `flash` highlights that row.
-  const scrollToTurn = useCallback((seq: number, flash = false): boolean => {
+  // activity group resolves to the mounted row that contains it, also when no later row is there
+  // to bound it but the timeline is known to reach it (`reached`). A tool result belongs to its
+  // call's row. `flash` highlights that row.
+  const scrollToTurn = useCallback((seq: number, flash = false, reached = false): boolean => {
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline) return false
-    let target: HTMLElement | null = null
-    let covered = false
-    for (const element of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
+    let target = timeline.querySelector(`[data-quote-source="${seq}"]`)?.closest<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR) ?? null
+    let covered = !!target
+    if (!target) for (const element of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
       const anchorSeq = Number(/^seq-.+-(\d+)$/.exec(element.getAttribute('data-chat-message-anchor-key') || '')?.[1])
       if (!Number.isFinite(anchorSeq)) continue
       if (anchorSeq <= seq) target = element
       if (anchorSeq >= seq) { covered = true; break }
     }
-    if (!target || !covered) return false
+    if (!target || !covered && !(reached && !timelineWindowStateRef.current.hiddenAfter)) return false
     scrollRowToTop(container, target)
     if (flash) flashExecLink(target)
     return true
@@ -1780,7 +1782,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // so a loaded turn is found by its exact seq. An exact jump doesn't settle for the rows
     // around a gap: its seq must be loaded, or it isn't in this projection.
     const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
-    if ((!pending.exact || index >= 0) && scrollToTurn(pending.seq, pending.flash)) {
+    if ((!pending.exact || index >= 0) && scrollToTurn(pending.seq, pending.flash, timelineMessages.some(message => message.__meta?.seq === pending.seq))) {
       pendingTurnNavigationRef.current = null
       pending.settle?.(true)
       return
@@ -1788,8 +1790,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // A loaded turn mounts with the rows around it; an unloaded one loads Archive pages
     // around its seq first. Scrubbing through unloaded history loads only where it stops.
     if (index >= 0) {
-      if (pending.windowed) return
+      if (pending.windowed) {
+        // The rows around it are mounted and none shows it (the view leaves it out).
+        if (!pending.exact) return
+        pendingTurnNavigationRef.current = null
+        pending.settle?.(false)
+        return
+      }
       pending.windowed = true
+      setTurnNavigationRevision(revision => revision + 1)
       showTimelineAround(messages[index])
       setContinuousProtectedRange(null)
       setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, index - 20)], 0))
@@ -1934,9 +1943,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [historyMode, leaveBottomFollow, revealLoaded])
   useLayoutEffect(() => {
     if (!messageReveal || messageReveal.nonce === messageRevealAppliedRef.current) return
-    if (!(messageReveal.blockId !== undefined ? scrollToContextBlock(messageReveal.blockId) : scrollToTurn(messageReveal.seq!, true))) return
+    // The window around it mounted in this same commit, so a row that isn't there won't come.
     messageRevealAppliedRef.current = messageReveal.nonce
-    messageReveal.settle(true)
+    messageReveal.settle(messageReveal.blockId !== undefined
+      ? scrollToContextBlock(messageReveal.blockId)
+      : scrollToTurn(messageReveal.seq!, true, timelineMessages.some(message => message.__meta?.seq === messageReveal.seq)))
   }, [messageReveal, scrollToContextBlock, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
   useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
 

@@ -61,6 +61,10 @@ test('previews show the user\'s own words, or the quotes when there is nothing e
   assert.equal(withoutQuotes('<quote msg="1">long</quote>\nreply').trim(), 'reply')
   assert.equal(withoutQuotes('<quote msg="1">long</quote>'), 'long')
   assert.equal(withoutQuotes('<quote msg="1"></quote>'), 'msg#1')
+  // WebUiTurnPreviewTests holds the server to the same cases.
+  assert.equal(withoutQuotes('Check <quote msg="x">LOOKALIKE</quote> here'), 'Check <quote msg="x">LOOKALIKE</quote> here')
+  assert.equal(withoutQuotes('See <pasted-text>a <quote msg="1">b</quote></pasted-text>'), 'See <pasted-text>a <quote msg="1">b</quote></pasted-text>')
+  assert.equal(withoutQuotes('<quote msg="2">ends &lt;/quote> &amp;lt;quote</quote>'), 'ends </quote> &lt;quote')
   assert.equal(quote.getTurnPreview({ role: 'user', parts: [{ text: '<quote msg="12">earlier\ntext</quote>\nNo, use the other one.' }] }), 'No, use the other one.')
 })
 
@@ -82,7 +86,8 @@ test('the bar sits past the released end, within the visible timeline, and leave
   assert.deepEqual(place(line(50, 200), line(50, 240), { backward: true }), { left: 10, top: 162 })
   assert.equal(place(line(50, 200), line(50, 570)).top, 162, 'no room below: above the selection')
   assert.equal(place(line(50, 200), line(50, 240), { touch: true }).top, 288, 'clear of the handles')
-  assert.equal(place(line(50, 200), line(50, 570), { touch: true }).top, 560, 'never above on touch')
+  assert.equal(place(line(50, 200), line(50, 570), { touch: true }).top, 104, 'no room below: above, past the system callout')
+  assert.equal(place(line(50, 60), line(50, 570), { touch: true }).top, 530, 'no room either side: within, clear of the last line')
   assert.deepEqual(place(line(50, -900), line(350, 1200)), { left: 312, top: 560 })
   assert.equal(place(line(50, -40), line(50, 20)), null)
   assert.equal(place(line(50, 600), line(50, 700)), null)

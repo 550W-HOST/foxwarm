@@ -123,9 +123,9 @@ export type Box = { left: number; top: number; right: number; bottom: number }
 /**
  * Where a bar beside a selection goes. With a mouse it sits past the end the pointer released:
  * below a selection made downwards, above one made upwards, on the other side when that one has
- * no room. On touch it is always below, clear of the system's own callout. A selection taller
- * than the visible timeline keeps the bar at the edge its hidden end lies beyond. Null when no
- * part of the selection is visible.
+ * no room. On touch it goes below, clear of the handles; without room there (the last message,
+ * just above the composer) it goes above, past the system's own callout. A selection that leaves
+ * neither has the bar within it, never on its last line. Null when no part of it is visible.
  */
 export function placeSelectionBar({ start, end, region, width, height, backward, touch }: {
   start: Box
@@ -137,16 +137,17 @@ export function placeSelectionBar({ start, end, region, width, height, backward,
   touch: boolean
 }): { left: number; top: number } | null {
   if (end.bottom <= region.top || start.top >= region.bottom) return null
-  // The selection handles hang below the last line on touch.
+  // On touch the handles hang below the last line, and the system callout sits above the first.
   const gap = touch ? 28 : 6
+  const gapAbove = touch ? 64 : 6
   const gutter = 8
   const at = (center: number, top: number) => ({
     left: Math.max(region.left + gutter, Math.min(center - width / 2, region.right - gutter - width)),
     top,
   })
   const below = end.bottom + gap + height <= region.bottom - 2 ? at(end.right, end.bottom + gap) : null
-  const above = start.top - gap - height >= region.top + 2 ? at(start.left, start.top - gap - height) : null
-  const placed = touch ? below : backward ? above ?? below : below ?? above
+  const above = start.top - gapAbove - height >= region.top + 2 ? at(start.left, start.top - gapAbove - height) : null
+  const placed = backward && !touch ? above ?? below : below ?? above
   if (placed) return placed
-  return backward && !touch ? at(start.left, region.top + gutter) : at(end.right, region.bottom - gutter - height)
+  return backward && !touch ? at(start.left, region.top + gutter) : at(end.right, Math.min(region.bottom, end.top) - gutter - height)
 }

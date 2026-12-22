@@ -63,7 +63,7 @@ export const MessageQuoteBlock = memo(function MessageQuoteBlock({ reference, te
   }, [open, text])
   const label = reference.startsWith('B#') ? t('timeline.quote.openBlock') : t('timeline.quote.open')
   return (
-    <blockquote data-message-quote-block={reference} className="foxwarm-message-quote my-1 flex min-w-0 max-w-full items-start gap-2 border-l-2 border-current pl-2 text-fw-control" style={{ lineHeight: '1.3em' }}>
+    <blockquote data-message-quote-block={reference} className="foxwarm-message-quote flex min-w-0 max-w-full items-start gap-2 border-l-2 border-current pl-2 text-fw-control" style={{ lineHeight: '1.3em' }}>
       <span className="min-w-0 flex-1">
         <span ref={textRef} data-message-quote-text className="block whitespace-pre-wrap [overflow-wrap:anywhere] opacity-85" style={open ? undefined : clampContentStyle(QUOTE_LINES)}>{text || formatQuoteReference(reference)}</span>
         {(clipped || expanded) && !reveal && <button type="button" data-search-exclude data-message-quote-expand aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
