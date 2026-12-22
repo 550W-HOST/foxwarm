@@ -38,6 +38,9 @@ const zh: Translation<typeof en> = {
   'sequence.loadEarlier': '加载更早的活动',
   'sequence.empty': '还没有会话活动。',
   'sequence.newest': '最新',
+  'sequence.view': '时间线视图',
+  'sequence.view.columns': '并排',
+  'sequence.view.waterfall': '瀑布图',
 }
 
 export default zh

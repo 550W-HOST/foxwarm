@@ -80,11 +80,33 @@ internal static class ArchiveSequenceProjection
             ["timing"] = Scalar(Path(message, "__meta", "llmRequestTiming")),
             ["visible"] = Scalar(Path(message, "modelVisible")),
             ["notice"] = Scalar(Path(message, "__meta", "noticeType")),
+            ["modelId"] = Scalar(Path(message, "__meta", "modelId")),
+            ["usage"] = Usage(Path(message, "__meta", "usage")),
+            ["segmentComplete"] = Scalar(Path(message, "__meta", "llmSegment", "complete")),
             ["text"] = Joined(texts, "", PreviewLength),
             ["phase"] = texts.Length == 0 ? null : Scalar(Path(texts[^1], "phase")),
             ["calls"] = calls,
         };
     }
+
+    private static JsonObject? Usage(JsonNode? usage) =>
+        usage is not JsonObject
+            ? null
+            : new JsonObject
+            {
+                ["cachedTokens"] = Scalar(Path(usage, "cachedTokens")),
+                ["inputTokens"] = Scalar(Path(usage, "inputTokens")),
+                ["outputTokens"] = Scalar(Path(usage, "outputTokens")),
+                ["cost"] = Scalar(Path(usage, "cost")),
+            };
+
+    /// <summary>
+    /// A stored projection as the reader uses it. Model rows inserted before the projection had
+    /// their model and usage are projected again from <paramref name="messageJson"/>.
+    /// </summary>
+    internal static JsonObject Read(string role, string sequenceData, string? messageJson) =>
+        JsonNode.Parse(messageJson is null ? sequenceData : Project(role, messageJson)) as JsonObject
+        ?? new JsonObject();
 
     private static JsonObject Ctl(JsonNode? args)
     {

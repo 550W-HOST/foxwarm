@@ -34,7 +34,7 @@ import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
 
 // The Timeline shares Chat rendering pieces; load them only when it is opened.
-const SessionSequenceView = lazy(() => import('./SessionSequenceView'))
+const SessionTimeline = lazy(() => import('./SessionTimeline'))
 
 export type SystemSection = SystemSectionId
 
@@ -611,7 +611,7 @@ export default function SystemView({
         {sessionsView === 'timeline' ? (
           <div className="space-y-4 pb-4">
             {sessionsHeaderRow}
-            <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionSequenceView currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
+            <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionTimeline currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
           </div>
         ) : (
           <SystemSessionsList

@@ -89,6 +89,57 @@ public sealed class PgArchiveRowsTests
     }
 
     [Fact]
+    public async Task Sequence_reads_take_the_model_and_usage_of_older_rows_from_their_message()
+    {
+        var (database, tenant) = await OpenAsync();
+        await using var _ = database;
+        static string Message(long seq, string text) =>
+            new JsonObject
+            {
+                ["role"] = "model",
+                ["parts"] = new JsonArray(new JsonObject { ["text"] = text }),
+                ["__meta"] = new JsonObject
+                {
+                    ["seq"] = seq,
+                    ["modelId"] = "demo/one",
+                    ["usage"] = new JsonObject { ["inputTokens"] = 5, ["outputTokens"] = 6, ["cost"] = 0.25 },
+                },
+            }.ToJsonString();
+        // Rows 1 and 2 were stored before the projection had these fields; row 2 quotes the key.
+        var texts = new[] { "old", "says \"modelId\": and \0", "new" };
+        tenant.Write(tx =>
+        {
+            for (var index = 0; index < texts.Length; index++)
+            {
+                var json = Message(index + 1, texts[index]);
+                var data = ArchiveSequenceProjection.Build("model", JsonNode.Parse(json)!.AsObject());
+                if (index < 2)
+                    foreach (var key in new[] { "modelId", "usage", "segmentComplete" })
+                        data.Remove(key);
+                tx.Execute(
+                    "INSERT INTO archive_messages (session_id, seq, agent, timestamp, role, message_json, sequence_data) VALUES ($1, $2, 'main', $3, 'model', $4, $5)",
+                    Session,
+                    index + 1L,
+                    index + 1d,
+                    json,
+                    data.ToJsonString()
+                );
+            }
+            return true;
+        });
+        using var reader = new PgArchiveStore(tenant).OpenSequenceReader()!;
+        var rows = reader.ReadRange(Session, new ArchiveSpan(Session, 1, 1, 3, 3), 1, 3).Rows;
+        Assert.Equal(3, rows.Count);
+        for (var index = 0; index < 3; index++)
+        {
+            Assert.Equal(texts[index], SessionWait.Text(rows[index].Data["text"]));
+            Assert.Equal("demo/one", SessionWait.Text(rows[index].Data["modelId"]));
+            Assert.Equal(0.25, SessionWait.Number(rows[index].Data["usage"]!["cost"]));
+            Assert.Null(rows[index].Data["usage"]!["cachedTokens"]);
+        }
+    }
+
+    [Fact]
     public async Task A_conflicting_row_fails_the_caller_transaction_and_leaves_nothing()
     {
         var (database, tenant) = await OpenAsync();

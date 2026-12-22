@@ -1044,7 +1044,7 @@ const toolIcons: Record<string, LucideIcon> = {
   'system-system': Info,
 }
 
-const getToolIcon = (name: string, fallback: LucideIcon = Wrench) => toolIcons[name] || fallback
+export const getToolIcon = (name: string, fallback: LucideIcon = Wrench) => toolIcons[name] || fallback
 
 export type ToolTagTone = 'neutral' | 'success' | 'error' | 'system'
 

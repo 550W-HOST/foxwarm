@@ -146,7 +146,12 @@ internal sealed partial class PgArchiveStore(TenantDb database) : IArchiveStore
         ConcurrentDictionary<string, SqliteArchiveSequence.SpanEntry> spans
     ) : IArchiveSequenceReader
     {
-        private const string Select = "SELECT seq, timestamp, role, sequence_data FROM archive_messages";
+        // Only a model row stored before the projection had its model reads the message too. The
+        // quoted key can't occur in the projection's text values, where quotes are escaped.
+        private const string Select =
+            "SELECT seq, timestamp, role, sequence_data,"
+            + " CASE WHEN role = 'model' AND strpos(sequence_data, '\"modelId\":') = 0 THEN message_json END"
+            + " FROM archive_messages";
 
         public ArchiveSpan? Span(SessionCatalog.SequenceSession session) =>
             database.Read(tx =>
@@ -276,7 +281,11 @@ internal sealed partial class PgArchiveStore(TenantDb database) : IArchiveStore
                         reader.GetInt64(0),
                         reader.GetDouble(1),
                         reader.GetString(2),
-                        JsonNode.Parse(reader.GetString(3)) as JsonObject ?? new JsonObject()
+                        ArchiveSequenceProjection.Read(
+                            reader.GetString(2),
+                            reader.GetString(3),
+                            reader.IsDBNull(4) ? null : reader.GetString(4)
+                        )
                     )
                 );
             return rows;

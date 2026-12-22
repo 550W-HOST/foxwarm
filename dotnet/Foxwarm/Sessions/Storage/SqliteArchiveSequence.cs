@@ -225,6 +225,13 @@ internal static partial class SqliteArchiveSequence
           'timing',json_extract(message_json,'$.__meta.llmRequestTiming'),
           'visible',json_extract(message_json,'$.modelVisible'),
           'notice',json_extract(message_json,'$.__meta.noticeType'),
+          'modelId',json_extract(message_json,'$.__meta.modelId'),
+          'usage',json(CASE WHEN json_type(message_json,'$.__meta.usage')='object' THEN json_object(
+            'cachedTokens',json_extract(message_json,'$.__meta.usage.cachedTokens'),
+            'inputTokens',json_extract(message_json,'$.__meta.usage.inputTokens'),
+            'outputTokens',json_extract(message_json,'$.__meta.usage.outputTokens'),
+            'cost',json_extract(message_json,'$.__meta.usage.cost')) END),
+          'segmentComplete',json_extract(message_json,'$.__meta.llmSegment.complete'),
           'text',(SELECT substr(group_concat(json_extract(message_json,{Part}||'.text'),''),1,{PreviewLength})
             FROM json_each(message_json,'$.parts') p
             WHERE json_type(message_json,{Part}||'.text')='text' AND json_type(message_json,{Part}||'.thinking') IS NULL),

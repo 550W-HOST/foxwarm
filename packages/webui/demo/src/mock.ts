@@ -212,6 +212,10 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     if (path === '/auth/methods') return json({ providers: [] })
     if (path === '/live/status') return json({ enabled: false, model: null, service: null })
     if (path === '/platform-usage') return json({}, 404)
+    // One Session's timers, from the recorded list of all.
+    const timerOwner = path === '/timers' && url.searchParams.get('sessionId')
+    const allTimers = timerOwner && snapshot.get['/timers']?.body
+    if (allTimers) return json({ ...allTimers, timers: (allTimers.timers || []).filter((timer: Json) => timer.sessionId === timerOwner) })
     const recorded = getIndex.get(path)?.get(sortedQuery(url.searchParams))
     if (recorded) return json(recorded.body, recorded.status)
 
@@ -313,6 +317,14 @@ export function createDemoServer(snapshot: DemoSnapshot) {
         ? binaryUrl(`path:${body?.path ?? ''}`)
         : binaryUrl(`api:${path.replace(/^\/sessions\/[^/]+/, '').replace(/\/download$/, '')}`)
       return target ? json({ url: target }) : json({ error: 'File unavailable' }, 404)
+    }
+    if (path === '/session-sequence' && body) {
+      const page = (index: number) => snapshot.post[`/session-sequence page ${index}`]
+      const first = page(0)
+      // Nothing changes in the demo, so a live request finds no new rows.
+      if (first && body.after) return json({ ...first.body, mode: 'incremental', sessions: [], peers: [], events: [], links: [], cursors: {} })
+      if (first && !body.before) return json(first.body)
+      for (let index = 1; page(index); index++) if (page(index - 1).body.next?.at === body.before?.at) return json(page(index).body)
     }
     const recorded = snapshot.post[`${path} ${rawBody}`]
     if (recorded) return json(recorded.body, recorded.status)

@@ -36,4 +36,7 @@ export default {
   'sequence.loadEarlier': 'Load earlier activity',
   'sequence.empty': 'No session activity yet.',
   'sequence.newest': 'Newest',
+  'sequence.view': 'Timeline view',
+  'sequence.view.columns': 'Columns',
+  'sequence.view.waterfall': 'Waterfall',
 } as const

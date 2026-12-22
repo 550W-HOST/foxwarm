@@ -30,6 +30,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-management](../units/webui-management.md) — Management Center navigation, split sections, editor ownership, old layouts and links.
 - [webui-system-view](../units/webui-system-view.md) — runtime and resource sections, bounded catalog and inspectors.
 - [webui-session-sequence](../units/webui-session-sequence.md) — System's Sessions Timeline: Session columns with paired deliveries.
+- [webui-session-waterfall](../units/webui-session-waterfall.md) — The Timeline's waterfall: model and tool calls along a time axis.
 - [webui-chat](../units/webui-chat.md) — per-session history, logical realtime events, sending/commands, ASR, and viewport state.
 - [webui-chat-viewport](../units/webui-chat-viewport.md) — scrolling, follow intent, and viewport state.
 - [webui-tasks](../units/webui-tasks.md) — read-only bounded task Table/Board, details, manual refresh and singleton/popup navigation.

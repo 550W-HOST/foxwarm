@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, RefreshCw } from 'lucide-react'
 import { CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX, openSessionAtSeq, updateChatBottomFollow, type ChatBottomFollowState } from '../chatViewportState'
 import { SessionMessageNamesContext } from './SessionMessageCard'
@@ -111,7 +111,7 @@ function ColumnHeader({ column, width, pinned, onOpen }: { column: SequenceColum
   )
 }
 
-export default function SessionSequenceView({ currentSession, onSelectSession }: { currentSession?: string; onSelectSession: (sessionId: string) => void }) {
+export default function SessionSequenceView({ currentSession, onSelectSession, viewSwitch }: { currentSession?: string; onSelectSession: (sessionId: string) => void; viewSwitch?: ReactNode }) {
   const { t } = useI18n()
   const pinned = currentSession || null
   const { data, paging, loading, error, loadNewest, loadOlder, trimOlder } = useSequencePaging()
@@ -421,7 +421,7 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
   return (
     <div className="flex min-w-0 flex-col gap-3" data-session-sequence>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-        <p className="text-xs text-fw-text-muted">{t('sequence.description')}</p>
+        {viewSwitch}
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {pinned ? (
             <SegmentedControl label={t('sequence.shown')} size="compact" attribute="data-sequence-shown" value={connectedOnly ? 'connected' : 'all'} onChange={value => setConnectedOnly(value === 'connected')}

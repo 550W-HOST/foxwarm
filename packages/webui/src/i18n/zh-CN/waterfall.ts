@@ -1,0 +1,40 @@
+import type en from '../en/waterfall'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'waterfall.label': '会话瀑布图',
+  'waterfall.keys': '方向键在行间移动，回车打开会话，Shift 加左右方向键沿时间移动。',
+  'waterfall.description': '沿时间轴显示各会话的模型调用和工具调用。',
+  'waterfall.rows': '会话与调用',
+  'waterfall.totals': '当前时段合计',
+  'waterfall.inView': '当前时段',
+  'waterfall.active': '运行 {duration}',
+  'waterfall.cost': '费用',
+  'waterfall.tokens': 'Token',
+  'waterfall.modelCallsTotal': '模型调用',
+  'waterfall.toolCallsTotal': '工具调用',
+  'waterfall.errors': '错误',
+  'waterfall.cached': '缓存 {tokens}',
+  'waterfall.soFar': '截至目前',
+  'waterfall.withoutCost': '{count} 次调用无费用记录',
+  'waterfall.withoutTokens': '{count} 次调用无用量记录',
+  'waterfall.modelCall': '模型调用',
+  'waterfall.modelCalls': '模型调用',
+  'waterfall.shortCalls': '{count} 次短调用',
+  'waterfall.models': '{count} 个模型',
+  'waterfall.costOwn': '自身 {cost}',
+  'waterfall.costInSessions': '{count} 个会话共 {cost}',
+  'waterfall.slowest': '最慢',
+  'waterfall.idle': '空闲',
+  'waterfall.idleTitle': '{from} 至 {to} 没有运行',
+  'waterfall.now': '现在',
+  'waterfall.quiet': '这段时间没有运行。',
+  'waterfall.expand': '展开{name}',
+  'waterfall.collapse': '收起{name}',
+  'waterfall.zoom': '缩放',
+  'waterfall.zoomIn': '放大',
+  'waterfall.zoomOut': '缩小',
+  'waterfall.spanTitle': '窗口内显示的时长',
+}
+
+export default zh

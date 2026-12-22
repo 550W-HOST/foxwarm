@@ -1,0 +1,37 @@
+# Unit: webui-session-waterfall
+
+Files: packages/webui/src/sessionWaterfall.ts, packages/webui/src/components/SessionWaterfallView.tsx, packages/webui/src/components/SessionTimeline.tsx, packages/webui/src/i18n/en/waterfall.ts, packages/webui/src/i18n/zh-CN/waterfall.ts, packages/webui/test/sessionWaterfall.e2e.mjs, packages/webui/test/fixtures/waterfallData.mjs
+Secondary files: packages/webui/src/sessionSequence.ts, packages/webui/src/components/useSequencePaging.ts, packages/webui/src/components/SystemView.tsx, packages/webui/src/index.css
+
+## Purpose
+
+Renders the Waterfall form of the Sessions Timeline defined by [D-session-waterfall-view](../threads/session-sequence-view.md#d-session-waterfall-view), over the pages and live updates of [`useSequencePaging`](./webui-session-sequence.md).
+
+## Function index
+
+| Symbol | Responsibility |
+|---|---|
+| `SessionTimeline` | Columns / Waterfall switch, remembered in `foxwarm.timeline.view`; the lazy entry `SystemView` loads |
+| `buildWaterfallModel` | Sessions with their calls in time order, nested under the nearest shown ancestor; running work from runtime state; `partial` text left out |
+| `buildTimeScale` | Time to pixel mapping: proportional segments and folded idle ones |
+| `timeTicks` | Clock-aligned ticks of the visible part |
+| `waterfallItems` | Calls or groups of short calls for one Session, by scale only |
+| `waterfallRows` | Rows for a time window, with the keep margin for rows already shown, collapsed Sessions and opened groups and scripts |
+| `waterfallTotals` | Counts and sums with how many calls lack a token count or cost |
+| `busyIntervals` / `intervalsMs` | Merged running time of a set of calls |
+| `SessionWaterfallView` | Following, zoom, drag, older-page loading, row virtualization, both scroll anchors, keyboard, totals |
+| `describe` / `Bars` | A row's icon, texts and figures, and its bars |
+
+## Behavior
+
+- One element scrolls both ways; the name cells and the axis are sticky. Bars, ticks and rows outside the visible part aren't rendered.
+- **Horizontal place:** while following, the end of the axis; otherwise the time in the middle of the window (or under the pointer when zooming) keeps its position while pages are prepended, folds change or the zoom changes.
+- **Vertical place:** a layout effect compares the rows before and after and adjusts the scroll position and a top spacer, both set directly on the elements in the same frame. At rest at the top while following, the tree simply starts at the top.
+- Order is stable: child Sessions sort by when they were created, not by the oldest loaded call.
+- Automatic loading of older pages stops after several pages that add no width and leaves "Load earlier activity".
+- **Keyboard:** the tree grid keeps focus and names the current row with `aria-activedescendant`. Up, Down, Page Up, Page Down, Home and End move; Right and Left expand, collapse and step in or out; Space toggles; Enter opens; Shift with Left or Right moves through time; + and - zoom. Ctrl with the wheel zooms, and dragging the bars with a mouse moves through time.
+- Running bars move unless reduced motion is requested.
+
+## Tests
+
+`sessionWaterfall.e2e.mjs` runs the view over a fictional hour of work: rows entering and leaving with the row being read in place, figures never over a bar and a stub for every crossing bar at each step, the folded idle stretch, totals with a missing price, own and subtree cost, groups and virtualization, keyboard, live growth, a phone, and the Connected filter. `FOXWARM_SCREENSHOT_DIR` saves screenshots.

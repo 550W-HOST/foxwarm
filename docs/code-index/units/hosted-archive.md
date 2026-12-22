@@ -40,7 +40,9 @@ PostgreSQL implementation of the [Archive](./storage-context.md#archive) and the
 
 - It reproduces SQLite's conversions: a boolean read as a scalar is 1 or 0; a number read as a scalar is its double value; objects and arrays are copied unchanged; a list over a missing path is empty, over a present non-container value one entry; text is cut by code points.
 - **One difference.** Where SQLite fails the whole read because a delivery or subcall list contains a bare string, the projection gives that entry null fields.
-- **Maintenance rule.** A change to the SQLite sequence `Select` needs the same change here, and stored rows keep the projection they were inserted with. ToolScript subcalls project every listed Session delivery; earlier single-delivery fields remain readable. `ArchiveSequenceProjectionTests` compares both over rows covering every extracted field.
+- **Maintenance rule.** A change to the SQLite sequence `Select` needs the same change here, and stored rows keep the projection they were inserted with.
+- **Older model rows.** Rows inserted before the projection had `modelId`, `usage` and `segmentComplete` are projected again from `message_json` when read (`ArchiveSequenceProjection.Read`), so their model and cost show without a migration; `sequence_data` of newer model rows always has the `modelId` key, which is how the reader tells them apart. Measured over a synthetic 936 MiB Archive (60,000 rows, model messages of 6–46 KB): a 400-row read takes a median of 50–55 ms instead of 4 ms, a 2,000-row read about 240 ms instead of 20 ms.
+- ToolScript subcalls project every listed Session delivery; earlier single-delivery fields remain readable. `ArchiveSequenceProjectionTests` compares both over rows covering every extracted field.
 
 ### D-hosted-archive-store
 

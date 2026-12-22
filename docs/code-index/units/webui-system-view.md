@@ -29,7 +29,7 @@ The system sections of [Management](./webui-management.md) explain how Foxwarm i
 ### Page and navigation
 
 - [Management](./webui-management.md#entry-and-visibility) owns navigation, actions, old links, saved layouts and leaves. Individual sections keep their own summaries and controls. Session links into Timers, Activity or the inspector carry the existing filters and selection. The responsive phone header and index belong to the [mobile shell](../threads/webui-mobile-shell.md#d-mobile-shell-presentation).
-- The Sessions Timeline renders [the session sequence view](./webui-session-sequence.md), lazily loaded because it shares Chat rendering pieces; it does not use the bounded catalog window.
+- The Sessions Timeline renders [the session sequence view](./webui-session-sequence.md) or the [waterfall](./webui-session-waterfall.md), lazily loaded because it shares Chat rendering pieces; it does not use the bounded catalog window.
 - The sole-tab title/actions row uses the shared [empty-header pane movement](./webui-workbench.md#d-workbench-pane-drag) boundary.
 - Cached/Input/Output rows and percentages use the shared [TokenUsageDetails](./webui-token-usage-details.md) renderer.
 

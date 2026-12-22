@@ -1,11 +1,11 @@
 # Unit: webui-session-sequence
 
 Files: packages/webui/src/sessionSequence.ts, packages/webui/src/components/SessionSequenceView.tsx, packages/webui/src/components/useSequencePaging.ts, packages/webui/src/components/SessionSequenceItems.tsx, packages/webui/test/sessionSequence.e2e.mjs
-Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/realtime.ts, packages/webui/src/components/SessionMessageCard.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/timelineTime.ts
+Secondary files: packages/webui/src/components/SessionTimeline.tsx, packages/webui/src/components/SystemView.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/realtime.ts, packages/webui/src/components/SessionMessageCard.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/timelineTime.ts
 
 ## Purpose
 
-Renders the System Sessions **Timeline** defined by [D-session-sequence-view](../threads/session-sequence-view.md#d-session-sequence-view) over `POST /api/session-sequence`.
+Renders the Columns form of the System Sessions **Timeline** (its other form is the [waterfall](./webui-session-waterfall.md)) defined by [D-session-sequence-view](../threads/session-sequence-view.md#d-session-sequence-view) over `POST /api/session-sequence`.
 
 ## Function index
 
