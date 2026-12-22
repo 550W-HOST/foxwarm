@@ -235,6 +235,8 @@ public sealed partial class LocalSessionTurnHost
                         var appended = await AppendHistoryMessageStrictAsync(assistant, usage);
                         result.FinalizeHistory(appended, entry.RecordBestEffortFailure);
                         batchAssistant = appended[^1];
+                        if (calls.Count == 0)
+                            entry.Foreground.Answer(result);
                         if (entry.AssistantCommitted is { } present)
                             await present(batchAssistant);
                     }

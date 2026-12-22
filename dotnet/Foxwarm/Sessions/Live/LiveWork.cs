@@ -47,7 +47,7 @@ internal sealed class LiveWork(
     internal (LiveReport Report, Task<ForegroundEnding>? Completion) Stop(string? id)
     {
         requireCurrent();
-        if (jobs.Count == 0 || stopping is not null)
+        if (latest is null || jobs.Count == 0 || stopping is not null)
             return (new(id, "unavailable", "The Session could not stop this work from the call.", true), null);
         var inputs = jobs.Values.Select(job => job.Ticket.Input).ToHashSet();
         var completion = entry.Foreground.StopDelegatedAsync(inputs, revoked);
@@ -70,15 +70,20 @@ internal sealed class LiveWork(
                 started = now;
                 lastProgress = now - 10000;
                 return job == latest ? new(job.Id, "running") : null;
+            case ForegroundEventKind.Answer when selected is not null && selected == latest && value.TurnId == turn:
+                busySince = null;
+                latest = null;
+                progress = null;
+                return new(selected.Id, "completed", SafeText(value.Text) ?? "The result is in chat.", true);
             case ForegroundEventKind.Progress when selected is not null && selected == latest
                 && value.TurnId == turn && stopping is null:
                 busySince = null;
-                if (value.Summary is null)
+                if (value.Text is null)
                 {
                     progress = null;
                     return new(selected.Id, "approval", "The Session needs approval in chat.", true);
                 }
-                progress = SafeText(value.Summary) ?? "The Session is still working.";
+                progress = SafeText(value.Text) ?? "The Session is still working.";
                 break;
             case ForegroundEventKind.Ended when value.End is { } end:
                 if (end.Ending == ForegroundEnding.Queued)
@@ -130,7 +135,7 @@ internal sealed class LiveWork(
         if (busySince is long since && now - since >= 3000 && latest is not null && stopping is null)
         {
             busySince = null;
-            var summary = SafeText(entry.Foreground.Activity);
+            var summary = SafeText(entry.Foreground.Activity?.Text);
             return new(latest.Id, selected == latest ? "running" : "received", summary is null
                 ? "The Session is busy. Your request has been received."
                 : "The Session is busy. Current activity: " + summary, true);
@@ -145,8 +150,7 @@ internal sealed class LiveWork(
 
     private LiveReport End(string id, ForegroundEnd end) => end.Ending switch
     {
-        ForegroundEnding.Completed => new(id, "completed",
-            SafeText(end.FinalText) ?? "The result is in chat.", true),
+        ForegroundEnding.Completed => new(id, "completed", "The result is in chat.", true),
         ForegroundEnding.Suspended => new(id, "waiting", "The Session is waiting; details are in chat.", true),
         ForegroundEnding.Cancelled => new(id, "stopped", "The Session stopped the work.", true),
         ForegroundEnding.Refusal => new(id, "failed", "The Session declined the request.", true),

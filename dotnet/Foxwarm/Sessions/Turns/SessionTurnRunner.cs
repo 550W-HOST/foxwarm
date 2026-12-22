@@ -354,15 +354,7 @@ public sealed class SessionTurnRunner
                     completed = false;
                     var result = await host.ChatAsync(turnId, providerShutdown.Token)
                         .ConfigureAwait(false);
-                    foreground.Seal(result switch
-                    {
-                        { Suspended: true } => ForegroundEnding.Suspended,
-                        { Terminal: true } => ForegroundEnding.Completed,
-                        { Stop: ModelStop.Refusal } => ForegroundEnding.Refusal,
-                        { Stop: ModelStop.MaxTokens } or { FinishReason: "length" }
-                            or { TruncatedStopReason: not null } => ForegroundEnding.MaxTokens,
-                        _ => ForegroundEnding.Completed,
-                    }, response: result);
+                    foreground.Seal(SessionForeground.Outcome(result));
                     completed = !result.Suspended;
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)

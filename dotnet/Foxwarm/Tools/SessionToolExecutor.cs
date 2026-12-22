@@ -1165,7 +1165,7 @@ internal sealed partial class SessionToolExecutor(
             var runtimeLease =
                 Programmatic || unattended || FastRun is not null ? null : hosted.BeginTool(ToolRuntime(resolved));
             if (runtimeLease is not null && AuthorizedCaption(resolved) is { } summary)
-                hosted.Entry.Foreground.Progress(summary);
+                hosted.Entry.Foreground.Progress(summary, fromWire: wireParts is not null);
             var overviewTool = sessions.Overview.ToolStarted(hosted, resolved, Programmatic);
             JsonNode? overviewResult = null;
             try

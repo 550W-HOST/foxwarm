@@ -113,7 +113,8 @@ public sealed class LiveCallTests
         internal readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly ConcurrentQueue<ForegroundEvent> Events = new();
 
-        internal Run(bool laterSegment = false, string answer = "early answer", SecretRedactor? secrets = null)
+        internal Run(bool laterSegment = false, string answer = "early answer", SecretRedactor? secrets = null,
+            Func<CancellationToken, Task<string>>? next = null)
         {
             Registry = new(new InMemorySessionAuthorityStore(), Chat);
             Entry = Registry.Add("s");
@@ -128,7 +129,7 @@ public sealed class LiveCallTests
                 await Release.Task.WaitAsync(token);
                 return answer;
             });
-            Chat.EnqueueResult("combined answer");
+            Chat.EnqueuePlan(next ?? (_ => Task.FromResult("combined answer")));
         }
 
         internal LiveReport[] Read()
@@ -178,6 +179,38 @@ public sealed class LiveCallTests
         Assert.Equal(2, run.Chat.Calls.Count);
         Assert.Contains("check nine", run.Chat.Calls[1].History.Last().ToJsonString());
         Assert.Null(run.Work.Stop("old").Completion);
+    }
+
+    [Fact]
+    public async Task A_call_speaks_its_committed_answer_before_later_chat_finishes_in_the_same_segment()
+    {
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = new Run(next: async token =>
+        {
+            started.SetResult();
+            await hold.Task.WaitAsync(token);
+            return "The build passed.";
+        });
+        run.Work.Submit(new("order", "When will it ship?"), false);
+        await run.Chat.FirstCallStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await run.Registry.Ingress.EnqueueAsync("s", QueueItem.UserText("How did the build go?"));
+        run.Release.SetResult();
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var reply = Assert.Single(run.Read(), report => report.Speak);
+            Assert.Equal("order", reply.Id);
+            Assert.Equal("early answer", reply.Text);
+            Assert.True(run.Entry.Snapshot().Busy);
+            run.Entry.Foreground.Progress("Verifying the build");
+            run.Read();
+            Assert.Null(run.Work.Progress(10000));
+        }
+        finally { hold.SetResult(); }
+        await run.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, run.Chat.Calls.Count);
+        Assert.DoesNotContain(run.Read(), report => report.Speak);
     }
 
     [Fact]

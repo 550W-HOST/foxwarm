@@ -9,10 +9,12 @@ import { until } from './mainHostFixture.mjs'
 
 const address = 'pilot@example.test'
 let detectorDown = false
+const detections = []
 const { host, peer, offers, requests, reports, connections, failures, route, cleanup } = await createLiveFixture({
   classify(text) {
+    detections.push(text)
     if (detectorDown) return null
-    return [...text.matchAll(/pilot@example\.test/g)].map(match => {
+    return [...text.matchAll(/(?:pilot|other)@example\.test/g)].map(match => {
       const start = Buffer.byteLength(text.slice(0, match.index))
       return { label: 'private_email', score: 0.99, start, end: start + address.length }
     })
@@ -150,12 +152,16 @@ try {
   const answer = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
   const marker = body => JSON.stringify(body.input).match(/\[\[PRIVATE_[0-9a-f]{16}\]\]/)?.[0]
   const technical = 'Use `a/b` when x=3. '
-  await writeFile(join(host.work, 'brief.md'), 'Current contact: ' + address)
+  // The known address straddles the chat cutoff. The second address is only
+  // in the brief, so the detector must see past that field's cutoff too.
+  const brief = 'Current contact: ' + 'x '.repeat(305) + 'other@example.test more'
+  await writeFile(join(host.work, 'brief.md'), brief)
   const bind = requests.length + 1
-  peer.respond = (body, i) => i === bind
-    ? [{ type: 'function_call', name: 'ctl', call_id: 'bind', arguments: JSON.stringify({ command: 'session brief brief.md' }) }]
-    : answer(technical + marker(body))
-  peer.input(' Check ' + address, 200); peer.delegate('idle', 400)
+  peer.respond = (body, i) => i === bind ? [
+    { type: 'function_call', name: 'ctl', call_id: 'bind', arguments: JSON.stringify({ command: 'session brief brief.md' }) },
+    { type: 'function_call', name: 'ctl', call_id: 'name', arguments: JSON.stringify({ command: `session rename "Mail ${marker(body)}"` }) },
+  ] : answer(technical + marker(body))
+  peer.input('w '.repeat(154) + address + ' and more', 200); peer.delegate('idle', 400)
   assert.equal((await peer.report('idle')).content, technical + '[redacted]')
   assert((await history()).includes(technical + address))
   guarded.send({ type: 'hangup' }); await guarded.wait('closed')
@@ -173,8 +179,22 @@ try {
   }
   assert.equal((await host.api('POST', route + '/message', { text: 'Begin ordinary work.' })).status, 202)
   await until(() => requests.length === start + 2, 'chat tool ran')
-  const busy = await redial()
-  assert.equal(background().brief, 'Current contact: [redacted]')
+  detectorDown = true
+  const unavailable = await redial()
+  assert.deepEqual(background(), { name: 'call', activity: 'Processing [redacted]' })
+  unavailable.send({ type: 'hangup' }); await unavailable.wait('closed')
+  detectorDown = false
+  const before = detections.length
+  const busy = connect()
+  await busy.wait('ready')
+  await until(() => detections.length > before, 'snapshot detection runs while gathering ICE')
+  busy.send({ type: 'offer', sdp: 'busy-offer' }); await busy.wait('answer')
+  assert.equal(detections.length, before + 1)
+  assert(!detections.at(-1).includes(address))
+  assert(detections.at(-1).includes('other@example.test'))
+  assert.equal(background().name, 'Mail [redacted]')
+  assert.match(background().brief, /\[redacted\]/)
+  assert(background().recent.some(row => row.role === 'user' && row.text.endsWith('[redacted] …')))
   assert.equal(background().activity, 'Processing [redacted]')
   assert(background().recent.some(row => row.text === technical + '[redacted]'))
   assert.doesNotMatch(JSON.stringify(background()), /not-a-caption|function_call|run_script/)
@@ -191,11 +211,7 @@ try {
   assert.doesNotMatch(JSON.stringify(reports), /Earlier unrelated work|not-a-caption/)
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /Session background|activity.*Processing \[redacted\]/)
   busy.send({ type: 'hangup' }); await busy.wait('closed')
-  detectorDown = true
-  const unavailable = await redial()
-  assert.deepEqual(background(), { name: 'call' })
-  unavailable.send({ type: 'hangup' }); await unavailable.wait('closed')
-  assert.doesNotMatch(JSON.stringify([offers, reports]), /pilot@example\.test|PRIVATE_|FW_SECRET/)
+  assert.doesNotMatch(JSON.stringify([offers, reports]), /pilot@|other@|PRIVATE_|FW_SECRET/)
   assert.deepEqual(failures, [])
   assert.doesNotMatch(host.output, /synthetic-live-key|synthetic-offer|discarded-audio/)
   await host.stop()

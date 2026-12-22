@@ -87,13 +87,13 @@ internal sealed partial class LiveCall : IDisposable
             {
                 ["type"] = "ready", ["iceServers"] = connection.IceServers?.DeepClone(),
             }, attached.Token);
+            // BrowserAsync is already listening for the offer while the browser gathers ICE.
+            var background = await LiveBackground.CaptureAsync(sessions, owner, Token);
             var offer = await offered.Task.WaitAsync(TimeSpan.FromSeconds(60), Token);
             RequireCurrent();
             stage = "create";
             using var connect = CancellationTokenSource.CreateLinkedTokenSource(Token);
             connect.CancelAfter(TimeSpan.FromSeconds(20));
-            var background = await LiveBackground.CaptureAsync(sessions, owner, connect.Token);
-            RequireCurrent();
             var (answer, attach) = await LiveWire.CreateAsync(connection, sessions.Capabilities.Egress, offer, background, connect.Token);
             created = true;
             stage = "attach";
@@ -219,7 +219,8 @@ internal sealed partial class LiveCall : IDisposable
 
     private void Observe(ForegroundEvent value)
     {
-        if (value.Kind is ForegroundEventKind.Committed or ForegroundEventKind.Progress or ForegroundEventKind.Ended
+        if (value.Kind is ForegroundEventKind.Committed or ForegroundEventKind.Progress
+            or ForegroundEventKind.Answer or ForegroundEventKind.Ended
             && !inbox.Writer.TryWrite(value))
             _ = active.CancelAsync();
     }

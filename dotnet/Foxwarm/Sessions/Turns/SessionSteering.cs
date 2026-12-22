@@ -57,6 +57,7 @@ public sealed partial class LocalSessionTurnHost
                 parent.AssistantMessage,
                 parent.Usage
             );
+            entry.Foreground.Answer(parent);
             if (output.Count > 0 && entry.AssistantCommitted is { } present)
                 await present(output[^1]);
         }

@@ -26,8 +26,7 @@ internal sealed record ForegroundEnd(
     bool Accepted,
     bool RequestFailed,
     long NextMessageSeq,
-    long EventSequence,
-    string? FinalText = null
+    long EventSequence
 );
 
 internal enum ForegroundEventKind
@@ -39,6 +38,7 @@ internal enum ForegroundEventKind
     Compacted,
     Update,
     Progress,
+    Answer,
     Ended,
 }
 
@@ -53,8 +53,10 @@ internal sealed record ForegroundEvent(
     ForegroundEnd? End = null,
     long? CompactVersion = null,
     long? CompletionSeq = null,
-    string? Summary = null
+    string? Text = null
 );
+
+internal sealed record ForegroundActivity(string Text, bool FromWire);
 
 // A clone of the queued item retains this identity. It is deliberately separate from an
 // editable WebUI client message ID, and contains no connection or cancellation capability.
@@ -104,10 +106,9 @@ internal sealed class SessionForeground(SessionEntry entry)
     private volatile string? turnId;
     private ForegroundEnding? ending;
     private bool requestFailed;
-    private string? finalText;
     // Only an authorized, started tool can supply this caption, including before a call attaches.
-    internal string? Activity => Volatile.Read(ref activity);
-    private string? activity;
+    internal ForegroundActivity? Activity => Volatile.Read(ref activity);
+    private ForegroundActivity? activity;
     private readonly List<QueueItem> segmentInputs = [];
     private bool observedFromStart;
     private TaskCompletionSource<ForegroundEnding>? delegatedStop;
@@ -462,25 +463,45 @@ internal sealed class SessionForeground(SessionEntry entry)
         }
     }
 
-    internal void Progress(string? summary)
+    internal void Progress(string? summary, bool fromWire = false)
     {
-        Volatile.Write(ref activity, summary);
+        Volatile.Write(ref activity, summary is null ? null : new ForegroundActivity(summary, fromWire));
         if (Changed is null)
             return;
         lock (feed)
-            Notify(new(++sequence, turnId, ForegroundEventKind.Progress, Summary: summary));
+            Notify(new(++sequence, turnId, ForegroundEventKind.Progress, Text: summary));
     }
 
-    internal void Seal(ForegroundEnding result, bool llmFailed = false, ChatResult? response = null)
+    internal static ForegroundEnding Outcome(ChatResult result) => result switch
     {
-        var text = Changed is not null && response is { Terminal: false }
-            ? SessionAutoTitle.AssistantText(response.UsedTextRedaction ? response.WireAssistant : response.AssistantMessage)
-            : null;
+        { Suspended: true } => ForegroundEnding.Suspended,
+        { Terminal: true } => ForegroundEnding.Completed,
+        { Stop: ModelStop.Refusal } => ForegroundEnding.Refusal,
+        { Stop: ModelStop.MaxTokens } or { FinishReason: "length" }
+            or { TruncatedStopReason: not null } => ForegroundEnding.MaxTokens,
+        _ => ForegroundEnding.Completed,
+    };
+
+    // A single processor segment can commit several answers. Publish a settled
+    // reply before any following inputs are committed, including native steering.
+    internal void Answer(ChatResult response)
+    {
+        if (Changed is null || response.Terminal || response.ContinueTurn
+            || Outcome(response) != ForegroundEnding.Completed
+            || response.ConfirmedSteeringParent && response.FinishReason != "stop")
+            return;
+        var text = SessionAutoTitle.AssistantText(response.UsedTextRedaction ? response.WireAssistant : response.AssistantMessage);
+        if (!string.IsNullOrWhiteSpace(text))
+            lock (feed)
+                Notify(new(++sequence, turnId, ForegroundEventKind.Answer, Text: text));
+    }
+
+    internal void Seal(ForegroundEnding result, bool llmFailed = false)
+    {
         entry.WithState(state =>
         {
             ending = state.Stopping ? ForegroundEnding.Cancelled : result;
             requestFailed = llmFailed;
-            finalText = text;
         });
     }
 
@@ -498,7 +519,7 @@ internal sealed class SessionForeground(SessionEntry entry)
 
     internal void End(ForegroundEnding fallback, bool failed = false)
     {
-        var (id, current, result, modelFailure, text) = entry.WithState(_ =>
+        var (id, current, result, modelFailure) = entry.WithState(_ =>
         {
             var current = ticket is { Claimed: true } ? ticket : null;
             if (current is not null)
@@ -510,23 +531,20 @@ internal sealed class SessionForeground(SessionEntry entry)
             var modelFailure = requestFailed;
             requestFailed = false;
             ending = null;
-            var text = finalText;
-            finalText = null;
             segmentInputs.Clear();
             delegatedStop?.TrySetResult(result);
             delegatedStop = null;
-            return (id, current, result, modelFailure, text);
+            return (id, current, result, modelFailure);
         });
         if (current is not null || id is not null && Changed is not null)
-            Finish(current, id, result, modelFailure, text);
+            Finish(current, id, result, modelFailure);
     }
 
     private void Finish(
         ForegroundTicket? current,
         string? id,
         ForegroundEnding result,
-        bool modelFailure = false,
-        string? text = null
+        bool modelFailure = false
     )
     {
         var next = entry.WithState(state => state.NextMessageSeq);
@@ -540,8 +558,7 @@ internal sealed class SessionForeground(SessionEntry entry)
                 current?.Accepted == true,
                 modelFailure,
                 next,
-                ++sequence,
-                text
+                ++sequence
             );
             Notify(
                 new(sequence, id, ForegroundEventKind.Ended, end.InputId, end.InputSeq, End: end)
