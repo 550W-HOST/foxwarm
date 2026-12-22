@@ -32,6 +32,10 @@ Sessions can [propose changes to shared files](./proposals.md#shared-skill-propo
 
 `skills/web-search/SKILL.md` declares `ctl skill run web-search --args @args`; `skills/web-search/search.py` sends one self-contained public `query` through [ToolScript's one-shot request](./toolscript.md#d-toolscript-one-shot-parts) with `web_search=True`. Before authorization `ToolScriptModelKey` selects an explicit `model`, otherwise the `web-search` key (a [string alias](./model-configuration.md#d-config-string-alias-kind) can point to a search-capable model), otherwise the Session selection. Only a missing implicit key triggers fallback. A selected model without a native search declaration fails before any request reaches the provider. The result is `{answer, sources}` with an empty list when the provider supplied no usable citations. See [search fallback](../threads/web-search-citations.md#d-skills-web-search-fallback-boundary). `WebSearchSkillTests` covers selection and native tool dispatch; `HostedStartupTests.Platform` covers the hosted run and charge.
 
+## Bundled website publishing
+
+`skills/website-deploy/SKILL.md` is instructions only: it publishes a site to the user's own Cloudflare account with Workers static assets and a pinned Wrangler. Its token handling relies on an `ask_user` [secret question](./session-questions.md) and `exec`'s `secretEnv` ([secret thread](../threads/secret-references-and-redaction.md)); installation and builds run without the token, and publishing runs from a directory outside the project. It uses no master Node, so its text is the same in both deployment modes.
+
 ## Skill access
 
 **User decisions (2026-11-25).** Whether an Agent may use a skill is decided by the existing rules on the `skill` and `run_skill` builtins, matched by `skillName` and `agentName`; the ordinary capability has no separate skill configuration and no `source` (global, local, inherited) matcher (U7). A local skill that shadows a global one runs with the caller's own authority, so a name grant reaching it gives nothing new.
