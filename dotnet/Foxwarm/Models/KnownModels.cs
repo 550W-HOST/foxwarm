@@ -24,7 +24,9 @@ internal sealed record KnownModelSettings(
     KnownEffortSettings? Effort = null,
     JsonObject? Pricing = null,
     bool? PerMessageEffort = null,
-    string? HistoryReasoningField = null
+    string? HistoryReasoningField = null,
+    // Request behaviour of documented Anthropic models, not a models.yaml option.
+    bool? DropMismatchedThinking = null
 )
 {
     internal JsonObject ToJson()
@@ -61,7 +63,8 @@ internal sealed record KnownModelSettings(
             Effort: Effort ?? baseSettings.Effort,
             Pricing: Pricing ?? baseSettings.Pricing,
             PerMessageEffort: PerMessageEffort ?? baseSettings.PerMessageEffort,
-            HistoryReasoningField: HistoryReasoningField ?? baseSettings.HistoryReasoningField
+            HistoryReasoningField: HistoryReasoningField ?? baseSettings.HistoryReasoningField,
+            DropMismatchedThinking: DropMismatchedThinking ?? baseSettings.DropMismatchedThinking
         );
     }
 }
@@ -790,6 +793,11 @@ internal sealed partial class KnownModels
             "perMessageEffort",
             label + ".perMessageEffort"
         );
+        var dropMismatchedThinking = OptionalBool(
+            settings,
+            "dropMismatchedThinking",
+            label + ".dropMismatchedThinking"
+        );
         KnownEffortSettings? effort = null;
         if (settings.ContainsKey("effort"))
         {
@@ -830,7 +838,8 @@ internal sealed partial class KnownModels
             Effort: effort,
             Pricing: pricing,
             PerMessageEffort: perMessageEffort,
-            HistoryReasoningField: reasoningField
+            HistoryReasoningField: reasoningField,
+            DropMismatchedThinking: dropMismatchedThinking
         );
     }
 

@@ -569,6 +569,10 @@ internal sealed partial class HostModels
         )
         {
             MissingSecrets = connection.MissingSecrets,
+            DropsMismatchedThinking =
+                type == "anthropic"
+                && builtin?.DropMismatchedThinking == true
+                && endpointService?.SupportsFeature("dropMismatchedThinking") == true,
             DisplayName = match.Model?.Name,
             Resolution = resolution,
             WsSettings = wsSettings.Overlay(model, type),

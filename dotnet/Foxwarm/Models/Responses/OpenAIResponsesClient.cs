@@ -45,6 +45,7 @@ public sealed record ResponsesClientOptions(
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal AnthropicMessageThreads.Attempt? MessageThread { get; init; }
     internal bool PerMessageEffort { get; init; }
+    internal bool DropMismatchedThinking { get; init; }
     internal string? HistoryBaseEffort { get; init; }
     internal string? FastThreadEffort { get; init; }
     internal ModelInteractionDiagnostics.Interaction.Attempt? Diagnostics { get; init; }

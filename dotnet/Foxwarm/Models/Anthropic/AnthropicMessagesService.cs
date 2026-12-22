@@ -93,6 +93,12 @@ internal sealed class AnthropicMessagesService(
         var requestOptions = effort
             ? AnthropicMessageEffort.MergeBetaHeader(headers, options)
             : options;
+        if (options.DropMismatchedThinking && AnthropicThinkingBinding.Uses(body))
+            requestOptions = AnthropicMessageEffort.MergeBetaHeader(
+                headers,
+                requestOptions,
+                AnthropicThinkingBinding.Beta
+            );
         if (threaded)
             requestOptions = AnthropicMessageEffort.MergeBetaHeader(
                 headers,

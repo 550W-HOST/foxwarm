@@ -44,6 +44,9 @@ internal sealed record ConcreteHostModel(
         HostModels.Text(Configuration, "compactPrewarm") ?? "off";
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
     internal bool IsPlatform { get; init; }
+
+    // Anthropic requests ask the API to drop thinking whose prefix changed instead of failing.
+    internal bool DropsMismatchedThinking { get; init; }
     internal IReadOnlyList<string> MissingSecrets { get; init; } = [];
 
     internal void RequireSecrets()

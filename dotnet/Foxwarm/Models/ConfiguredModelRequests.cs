@@ -100,6 +100,7 @@ internal static class ConfiguredModelRequests
             KeepReasoningOnError =
                 model.Configuration["keepReasoningOnError"]?.GetValue<bool>() == true,
             PerMessageEffort = MessageEffort.Configured(model),
+            DropMismatchedThinking = model.DropsMismatchedThinking,
             WsSettings = model.WsSettings,
             BaseUri = model.BaseUri,
             RequestModel = model.UpstreamModelId,
