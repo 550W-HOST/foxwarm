@@ -16,7 +16,7 @@ import { screenshotDir } from './screenshots.mjs'
 // FOXWARM_SCREENSHOT_DIR=<dir> also writes the gallery of every theme and mode there.
 const webui = new URL('..', import.meta.url).pathname
 const shots = screenshotDir(import.meta.url)
-const THEMES = ['foxwarm.default', 'foxwarm.foxwarm', 'foxwarm.paper', 'foxwarm.seaglass', 'foxwarm.vector', 'foxwarm.catppuccin', 'foxwarm.550a', 'foxwarm.550a-mono']
+const THEMES = ['foxwarm.default', 'foxwarm.foxwarm', 'foxwarm.fox-den', 'foxwarm.paper', 'foxwarm.seaglass', 'foxwarm.vector', 'foxwarm.catppuccin', 'foxwarm.550a', 'foxwarm.550a-mono']
 const DESKTOP = { width: 1440, height: 1000, deviceScaleFactor: 1 }
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
 let browser, page, server, origin

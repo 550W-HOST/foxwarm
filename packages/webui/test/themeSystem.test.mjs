@@ -82,6 +82,33 @@ test('V2 preferences seed both V3 choices without migrating or erasing V2 custom
   assert.equal(theme.readThemeSelection(storage).darkThemeId, 'foxwarm.vector')
 })
 
+test('Fox Den keeps reading text at 4.5:1 and its warning color apart from the accent', () => {
+  const luminance = color => [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16) / 255)
+    .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0)
+  const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05)
+  const hue = color => {
+    const [r, g, b] = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16))
+    const max = Math.max(r, g, b), span = max - Math.min(r, g, b)
+    return 60 * (max === r ? ((g - b) / span + 6) % 6 : max === g ? (b - r) / span + 2 : (r - g) / span + 4)
+  }
+  const den = theme.BUILTIN_THEMES.find(builtin => builtin.id === 'foxwarm.fox-den')
+  for (const [mode, { colors }] of Object.entries(den.variants)) {
+    const pairs = [
+      ...['surface', 'surfaceRaised', 'surfaceSunken', 'canvas', 'sidebarSurface', 'tabBarSurface', 'hover', 'selected'].flatMap(surface => [['text', surface], ['textMuted', surface]]),
+      ['accent', 'surface'], ['accent', 'sidebarSurface'], ['accentText', 'accent'], ['userText', 'userSurface'], ['codeText', 'codeSurface'],
+      ...['info', 'success', 'warning', 'danger', 'tool'].flatMap(role => [[role, 'surface'], [role, `${role}Surface`]]),
+      ...['Comment', 'String', 'Number', 'Keyword', 'Literal', 'Tag', 'Attribute', 'Property'].map(role => [`syntax${role}`, 'codeSurface']),
+      ['diffAddedText', 'diffAddedSurface'], ['diffRemovedText', 'diffRemovedSurface'],
+    ]
+    for (const [foreground, background] of pairs) {
+      const ratio = contrast(colors[foreground], colors[background])
+      assert.ok(ratio >= 4.5, `${mode} ${foreground} on ${background}: ${ratio.toFixed(2)}`)
+    }
+    assert.ok(Math.abs(hue(colors.warning) - hue(colors.accent)) >= 20, `${mode} warning hue`)
+  }
+})
+
 test('built-in themes meet the manifest contrast checks', () => {
   for (const builtin of theme.BUILTIN_THEMES) {
     const result = theme.validateThemeManifest(builtin)

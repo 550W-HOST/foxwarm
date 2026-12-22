@@ -6,10 +6,11 @@ Theme packages and the active selection are stored in the current browser. They 
 
 ## Built-ins
 
-Foxwarm ships eight immutable built-ins, including distinct visual families and a Default-style warm palette:
+Foxwarm ships nine immutable built-ins, including distinct visual families and a Default-style warm palette:
 
 - `foxwarm.default` — the standard Foxwarm appearance.
 - `foxwarm.foxwarm` — Foxwarm: Default's layout, typography, and geometry with warm-neutral light surfaces, neutral-charcoal dark surfaces, and restrained fox-orange emphasis.
+- `foxwarm.fox-den` — Fox Den: the foxwarm.net homepage as a workbench. Cream rooms in a sandy earth frame by day, with a sky-blue tab strip; a lamp-lit burrow by night. Fox orange marks actions, lantern gold warnings, berry red errors, and shapes are soft and rounded.
 - `foxwarm.550a` — a dense monospace console with a red accent, green tool activity, blue system information, amber warnings, violet special content, and a subtle grid.
 - `foxwarm.550a-mono` — 550A Mono: restrained machine-console instrumentation with pale industrial housings, graphite equipment bays, rectilinear panel seams, and a single red sensor beacon.
 - `foxwarm.paper` — a warm outlined parchment/editorial theme with serif reading text.
