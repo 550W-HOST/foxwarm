@@ -1606,16 +1606,16 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   pointer-events: auto;
 }
 
+/* A quote belongs to the reply under it: more room above it than below. */
+.foxwarm-message-quote { margin-block: 4px; }
+:not(.foxwarm-message-quote) + .foxwarm-message-quote { margin-top: 14px; }
+
 @media (hover: none) {
   .foxwarm-user-action-buttons {
     opacity: 1;
   }
 
-  /* A quote belongs to the reply under it: more room above it than below. */
-.foxwarm-message-quote { margin-block: 4px; }
-:not(.foxwarm-message-quote) + .foxwarm-message-quote { margin-top: 14px; }
-
-/* Sent version stays visible on touch; the message reference and Quote appear with a tap on the row. */
+  /* Sent version stays visible on touch; the message reference and Quote appear with a tap on the row. */
   [data-search-row]:not(:hover, :focus-within) .foxwarm-user-action-buttons :is([data-message-reference-copy], [data-message-quote]) {
     visibility: hidden;
   }
