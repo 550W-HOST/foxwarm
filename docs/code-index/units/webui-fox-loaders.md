@@ -69,7 +69,7 @@ Fatal bootstrap recovery uses a compact 88px fox, centered heading/action row, a
 
 ## Verification
 
-`startupPreload.e2e.mjs` checks the inline step's chunk lists in the built `index.html`, and in Chromium under a deployment prefix:
+`startupPreload.e2e.mjs` checks that the inline step in the built `index.html` lists exactly the chunks that the mode root, the workbench and the catalogs import statically beyond the entry's own, read from the emitted code because the bundler regroups and renames shared chunks. In Chromium it checks under a deployment prefix:
 
 - the catalog preload follows the browser language and the stored choice;
 - popup and embedded URLs and a remembered simple-mode or identity start emit no workbench preload.
