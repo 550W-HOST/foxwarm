@@ -27,22 +27,22 @@ providers:
     baseUrl: https://api.anthropic.com
     apiKey: your-anthropic-key
     models:
-      - claude-opus-5-5
+      - claude-opus-5-6
       - claude-fable-5-2
-      - claude-sonnet-5-5
+      - claude-sonnet-5-6
       - claude-haiku-5-5
 
   sticky:
     providerType: session-hash
     targets:
       - openai/gpt-6.3-astra
-      - anthropic/claude-opus-5-5
+      - anthropic/claude-opus-5-6
 
   resilient:
     providerType: failover
     targets:
       - openai/gpt-6.1-terra
-      - anthropic/claude-opus-5-5
+      - anthropic/claude-opus-5-6
     failureThreshold: 5
     cooldownMs: 600000
 ```

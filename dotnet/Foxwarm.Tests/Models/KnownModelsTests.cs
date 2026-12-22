@@ -449,6 +449,23 @@ public sealed class KnownModelsTests
         Assert.Equal(HostModels.Efforts, unknownLeaf.AllowedEfforts);
     }
 
+    [Theory]
+    [InlineData("claude-opus-5-6", "claude-opus-5.6")]
+    [InlineData("claude-sonnet-5-6", "claude-sonnet-5.6")]
+    public void Shipped_claude_5_6_rows_default_to_medium_effort(string id, string dotted)
+    {
+        var table = KnownModels.Default;
+        Assert.Contains(id, table.FindService("anthropic")!.RecommendedModels);
+        foreach (var name in new[] { id, dotted })
+        {
+            var match = table.Match(name);
+            Assert.Equal(id, match.Model!.Id);
+            Assert.Equal(["low", "medium", "high", "xhigh", "max"], match.Settings!.Effort!.Allowed);
+            Assert.Equal("medium", match.Settings.Effort.Default);
+            Assert.True(match.Settings.PerMessageEffort);
+        }
+    }
+
     [Fact]
     public void Exact_older_model_row_does_not_inherit_perMessageEffort_from_family_metadata()
     {

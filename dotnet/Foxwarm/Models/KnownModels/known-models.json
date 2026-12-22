@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "asOf": "2026-12-15",
+  "asOf": "2026-12-22",
   "models": [
     {
       "id": "claude-fable-5",
@@ -240,6 +240,64 @@
           "input": 10,
           "cached": 0.2,
           "output": 40
+        }
+      }
+    },
+    {
+      "id": "claude-opus-5-6",
+      "service": "anthropic",
+      "name": "Claude Opus 5.6",
+      "family": "claude-opus",
+      "released": "2026-12-21",
+      "window": 1000000,
+      "outputLimit": 128000,
+      "settings": {
+        "contextLimit": 400000,
+        "maxOutput": 128000,
+        "imageInput": true,
+        "effort": {
+          "allowed": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        },
+        "pricing": {
+          "input": 5,
+          "cached": 0.2,
+          "output": 20
+        }
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "service": "anthropic",
+      "name": "Claude Sonnet 5.6",
+      "family": "claude-sonnet",
+      "released": "2026-12-21",
+      "window": 1000000,
+      "outputLimit": 128000,
+      "settings": {
+        "contextLimit": 400000,
+        "maxOutput": 128000,
+        "imageInput": true,
+        "effort": {
+          "allowed": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        },
+        "pricing": {
+          "input": 2.5,
+          "cached": 0.1,
+          "output": 10
         }
       }
     },
@@ -524,6 +582,35 @@
           "input": 3,
           "cached": 0.15,
           "output": 15
+        }
+      }
+    },
+    {
+      "id": "gemini-helium",
+      "service": "google",
+      "name": "Gemini Helium",
+      "family": "gemini",
+      "released": "2026-12-18",
+      "window": 1048576,
+      "outputLimit": 65536,
+      "settings": {
+        "contextLimit": 400000,
+        "maxOutput": 65536,
+        "imageInput": true,
+        "audioInput": true,
+        "effort": {
+          "allowed": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "default": "high"
+        },
+        "pricing": {
+          "input": 1.5,
+          "cached": 0.075,
+          "output": 7.5
         }
       }
     },

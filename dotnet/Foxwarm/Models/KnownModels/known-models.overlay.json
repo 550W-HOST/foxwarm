@@ -411,9 +411,9 @@
       "gpt-6-luna"
     ],
     "anthropic": [
-      "claude-opus-5-5",
+      "claude-opus-5-6",
       "claude-fable-5-2",
-      "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
       "claude-haiku-5-5"
     ],
     "google": [
@@ -442,6 +442,12 @@
     ]
   },
   "aliases": {
+    "claude-opus-5-6": [
+      "claude-opus-5.6"
+    ],
+    "claude-sonnet-5-6": [
+      "claude-sonnet-5.6"
+    ],
     "claude-opus-5-5": [
       "claude-opus-5.5"
     ],
@@ -459,6 +465,24 @@
     ]
   },
   "modelOverrides": {
+    "claude-opus-5-6": {
+      "settings": {
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "medium"
+        },
+        "perMessageEffort": true
+      }
+    },
+    "claude-sonnet-5-6": {
+      "settings": {
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "medium"
+        },
+        "perMessageEffort": true
+      }
+    },
     "claude-fable-5-2": {
       "settings": {
         "perMessageEffort": true

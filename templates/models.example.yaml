@@ -18,7 +18,7 @@ providers:
   anthropic:
     service: anthropic
     apiKey: your-anthropic-key
-    models: [claude-opus-5-5, claude-fable-5-2, claude-sonnet-5-5, claude-haiku-5-5]
+    models: [claude-opus-5-6, claude-fable-5-2, claude-sonnet-5-6, claude-haiku-5-5]
 
   # An alias: a short name for one model.
   fast: openai/gpt-6.1-terra
