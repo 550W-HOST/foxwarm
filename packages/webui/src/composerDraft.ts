@@ -1,4 +1,5 @@
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from './pastedText'
+import { parseQuoteReference, serializeQuote, type QuoteReference } from './messageQuote'
 
 export type ComposerTextSegment = { type: 'text'; text: string }
 export type ComposerPastedTextSegment = { type: 'pasted-text'; id: string; text: string }
@@ -9,7 +10,8 @@ export type ComposerAttachmentSegment = {
   mimeType: string
   size: number
 }
-export type ComposerDraftSegment = ComposerTextSegment | ComposerPastedTextSegment | ComposerAttachmentSegment
+export type ComposerQuoteSegment = { type: 'quote'; id: string; reference: QuoteReference; text: string }
+export type ComposerDraftSegment = ComposerTextSegment | ComposerPastedTextSegment | ComposerAttachmentSegment | ComposerQuoteSegment
 export type ComposerDraft = { version: 1; segments: ComposerDraftSegment[] }
 
 const DRAFT_VERSION = 1
@@ -26,6 +28,7 @@ export function normalizeComposerDraftSegments(segments: readonly ComposerDraftS
       continue
     }
     if (segment.type === 'pasted-text') normalized.push({ type: 'pasted-text', id: segment.id, text: segment.text })
+    else if (segment.type === 'quote') normalized.push({ type: 'quote', id: segment.id, reference: segment.reference, text: segment.text })
     else normalized.push({ type: 'attachment', ref: segment.ref, name: segment.name, mimeType: segment.mimeType, size: segment.size })
   }
   return normalized.length > 0 ? normalized : [{ type: 'text', text: '' }]
@@ -43,6 +46,7 @@ export function serializeComposerDraft(draft: ComposerDraft): string {
   return draft.segments.map(segment => {
     if (segment.type === 'text') return segment.text
     if (segment.type === 'pasted-text') return `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`
+    if (segment.type === 'quote') return serializeQuote(segment.reference, segment.text)
     return `<attachment-ref ref="${segment.ref}" />`
   }).join('')
 }
@@ -78,8 +82,8 @@ export function removeSubmittedDraft(current: ComposerDraft, submitted: Composer
       const text = (actual as ComposerTextSegment).text
       if (index < sent.length - 1 ? text !== expected.text : !text.startsWith(expected.text)) return null
       if (index === sent.length - 1) rest = [{ type: 'text', text: text.slice(expected.text.length) }, ...rest]
-    } else if (expected.type === 'pasted-text') {
-      if ((actual as ComposerPastedTextSegment).id !== expected.id || (actual as ComposerPastedTextSegment).text !== expected.text) return null
+    } else if (expected.type === 'pasted-text' || expected.type === 'quote') {
+      if ((actual as ComposerPastedTextSegment | ComposerQuoteSegment).id !== expected.id || (actual as ComposerPastedTextSegment | ComposerQuoteSegment).text !== expected.text) return null
     } else if ((actual as ComposerAttachmentSegment).ref !== expected.ref) return null
   }
   const following = serializeComposerDraft(makeComposerDraft(rest))
@@ -112,7 +116,8 @@ function isStructuredDraft(value: unknown): value is ComposerDraft {
     if (!segment || typeof segment !== 'object' || Array.isArray(segment)) return false
     const item = segment as Partial<ComposerDraftSegment>
     if (item.type === 'text') return typeof item.text === 'string'
-    if (item.type === 'pasted-text') return (
+    if (item.type === 'quote' && (typeof item.reference !== 'string' || !parseQuoteReference(item.reference))) return false
+    if (item.type === 'pasted-text' || item.type === 'quote') return (
       typeof item.id === 'string'
       && item.id.length > 0
       && item.id.length <= 160

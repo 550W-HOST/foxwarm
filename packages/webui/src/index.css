@@ -96,6 +96,9 @@
   .fw-button-danger:hover:not(:disabled) { @apply bg-fw-danger-surface; }
   .fw-button-compact { @apply h-fw-control-compact px-2.5; }
   .fw-button-icon { @apply aspect-square px-0; }
+  /* An action in the bar beside selected text: menu-row height, on the bar's raised surface. */
+  .fw-selection-action { @apply h-auto min-h-fw-menu-item px-2.5 text-fw-text-strong; border-radius: var(--foxwarm-menu-item-radius); }
+  .fw-selection-action:hover:not(:disabled) { background: var(--foxwarm-menu-highlight); }
 }
 
 /*
@@ -1608,8 +1611,8 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
     opacity: 1;
   }
 
-  /* Sent version stays visible on touch; the message reference appears with a tap on the row. */
-  [data-search-row]:not(:hover, :focus-within) .foxwarm-user-action-buttons [data-message-reference-copy] {
+  /* Sent version stays visible on touch; the message reference and Quote appear with a tap on the row. */
+  [data-search-row]:not(:hover, :focus-within) .foxwarm-user-action-buttons :is([data-message-reference-copy], [data-message-quote]) {
     visibility: hidden;
   }
 }
@@ -2509,6 +2512,7 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-diff-preview .foxwarm-
 }
 
 html .foxwarm-composer-pasted-text-chip[data-composer-block-selected],
+html .foxwarm-composer-quote-chip[data-composer-block-selected],
 html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   background-color: var(--foxwarm-color-accent-surface-strong) !important;
   border-color: var(--foxwarm-color-accent-border) !important;

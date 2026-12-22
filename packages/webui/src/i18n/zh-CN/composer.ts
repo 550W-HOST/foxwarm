@@ -163,6 +163,8 @@ const zh: Translation<typeof en> = {
   'composer.delivery.noWakeDescription': '在下一步读到；不会唤醒空闲或等待中的会话',
   'composer.pasted.edit': '编辑粘贴的文本，{count} 个字符',
   'composer.pasted.remove': '移除粘贴的文本块',
+  'composer.quote.open': '跳到被引用的消息：{text}',
+  'composer.quote.remove': '移除引用',
   'composer.attachment.reattachRequiredTitle': '{name} · 需要重新附加',
   'composer.attachment.label': '附件 {name}',
   'composer.attachment.labelReattach': '附件 {name}，需要重新附加',

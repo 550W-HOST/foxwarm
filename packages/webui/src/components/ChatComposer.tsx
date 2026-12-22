@@ -4,8 +4,9 @@ import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from
 import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import type { ReactNode, Ref } from 'react'
+import type { QuoteReference } from '../messageQuote'
 import { ArrowUp, BellOff, ChevronUp, Hourglass, Mic, Paperclip, Phone, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
@@ -53,6 +54,8 @@ import {
 } from '../composerDraft'
 import { useI18n } from '../i18n/react'
 import { loadCommandCopy, localizeCommands, type CommandCopy } from '../i18n/commandCopy'
+
+export type InsertQuote = (reference: QuoteReference, text: string) => void
 
 interface ChatComposerProps {
   compactModelSelector?: boolean
@@ -110,6 +113,10 @@ interface ChatComposerProps {
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
   onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }) => Promise<SendResult>
+  /** Receives the function that puts a quote at the draft's caret and moves the focus there. */
+  insertQuoteRef?: Ref<InsertQuote>
+  /** Shows the message or summary a quote in the draft came from. */
+  onOpenQuote?: (reference: QuoteReference) => void
   /** Offers the delivery choices (without waking, when idle) beside Send. */
   sendDeliveryChoices?: boolean
   onCreateStreamingTranscriber: (options: {
@@ -176,6 +183,8 @@ const ChatComposer = memo(function ChatComposer({
   aboveInput,
   answersQuestion = false,
   onSend,
+  insertQuoteRef,
+  onOpenQuote,
   sendDeliveryChoices = false,
   onCreateStreamingTranscriber,
 }: ChatComposerProps) {
@@ -224,6 +233,7 @@ const ChatComposer = memo(function ChatComposer({
   const [dismissedSlashQuery, setDismissedSlashQuery] = useState<string | null>(null)
 
   const editorRef = useRef<InlineComposerEditorHandle>(null)
+  useImperativeHandle(insertQuoteRef, () => (reference, text) => editorRef.current?.insertQuote(reference, text), [])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const commandKeyDownRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const draftRef = useRef(draft)
@@ -1145,6 +1155,7 @@ const ChatComposer = memo(function ChatComposer({
           }))}
           resolveAttachmentFile={(ref) => getMessageAttachmentFile(sessionId, ref)}
           onReattachFile={reattachFile}
+          onOpenQuote={onOpenQuote}
           onCompositionPresenceChange={setPendingCompositionText}
           onCommandKeyDown={handleCommandKeyDownBridge}
         />

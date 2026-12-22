@@ -161,6 +161,8 @@ export default {
   'composer.delivery.noWakeDescription': "Read at its next step; won't wake an idle or waiting Session",
   'composer.pasted.edit': { one: 'Edit pasted text, {count} character', other: 'Edit pasted text, {count} characters' },
   'composer.pasted.remove': 'Remove pasted text block',
+  'composer.quote.open': 'Go to quoted message: {text}',
+  'composer.quote.remove': 'Remove quote',
   'composer.attachment.reattachRequiredTitle': '{name} · Reattach required',
   'composer.attachment.label': 'Attachment {name}',
   'composer.attachment.labelReattach': 'Attachment {name}, reattach required',

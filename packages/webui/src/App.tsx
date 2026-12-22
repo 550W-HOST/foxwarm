@@ -1919,6 +1919,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     ;(window as any).foxwarmTest = helper
   }, [focusedActiveTab, sessions])
 
+  const openSearchTabRef = useRef(openSearchTab)
+  openSearchTabRef.current = openSearchTab
+  const openHistoryReference = useCallback((sessionId: string, reference: string) => openSearchTabRef.current(`sessionId=${sessionId} ${reference}`, { submit: true }), [])
+
   const renderTabContent = (tab: WorkbenchTab, onBack?: () => void, visible = true) => {
     const sourcePaneId = findPaneContainingTab(root, tab.id)?.id
     const briefActions = { onOpenMessage: openSessionAtMessage, onOpenTask: openTask, onOpenCodeFile: isMember() ? undefined : openPanelFile, onOpenCodeCommit: isMember() ? undefined : openCodeCommit }
@@ -1958,6 +1962,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onOpenCodeCommit={isMember() ? undefined : openCodeCommit}
           onOpenModelSettings={isMember() ? undefined : openModelSettings}
           onOpenSession={openChatTab}
+          onOpenHistoryReference={openHistoryReference}
           briefActions={canWork(sessionRecord?.agent) ? { ...briefActions, openPane: () => openBrief(sessionRecord?.id || tab.sessionId, sourcePaneId) } : undefined}
           sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
           onToggleSessionPanel={isMobile || isMember() ? undefined : toggleSessionPanel}

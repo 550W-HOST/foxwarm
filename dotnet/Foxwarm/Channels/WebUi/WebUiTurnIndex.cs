@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Channels.WebUi;
@@ -14,7 +15,7 @@ namespace Foxwarm.Channels.WebUi;
 /// turns. Classification reuses <see cref="TurnInitiator"/>, the reading the activity index
 /// records for every tool call.
 /// </summary>
-internal static class WebUiTurnIndex
+internal static partial class WebUiTurnIndex
 {
     internal const int PreviewLength = 160;
 
@@ -130,8 +131,8 @@ internal static class WebUiTurnIndex
 
     private static bool Framing(JsonObject part) =>
         SessionWait.Text(part["system"]) is { } system
-        && SessionSequenceProjection.ParseWrapper(system) is
-            { Tag: "foxwarm-system", Body.Length: 0 } wrapper
+        && SessionSequenceProjection.ParseWrapper(system)
+            is { Tag: "foxwarm-system", Body.Length: 0 } wrapper
         && wrapper.Attributes.GetValueOrDefault("kind") is "time" or "session" or "channel-mode";
 
     private static string? WrapperType(JsonObject message)
@@ -139,13 +140,30 @@ internal static class WebUiTurnIndex
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
             if (
                 SessionWait.Text(part["system"]) is { } system
-                && SessionSequenceProjection.ParseWrapper(system) is { Tag: "foxwarm-message" } wrapper
+                && SessionSequenceProjection.ParseWrapper(system)
+                    is { Tag: "foxwarm-message" } wrapper
             )
                 return wrapper.Attributes.GetValueOrDefault("type");
         return null;
     }
 
-    /// <summary>The input's own words: wrapper bodies and text, without framing tags.</summary>
+    // A turn shows what its sender wrote, not the messages quoted in it; a message of only
+    // quotes shows their text. The browser's withoutQuotes does the same.
+    private static string WithoutQuotes(string text)
+    {
+        if (!text.Contains("<quote ", StringComparison.Ordinal))
+            return text;
+        var own = Quote().Replace(text, " ");
+        return string.IsNullOrWhiteSpace(own) ? Quote().Replace(text, "$1 ") : own;
+    }
+
+    [GeneratedRegex(
+        """<quote (?:msg|block)="[^"<>]{1,40}">(.*?)</quote>""",
+        RegexOptions.Singleline | RegexOptions.CultureInvariant
+    )]
+    private static partial Regex Quote();
+
+    /// <summary>The input's own words: wrapper bodies and text, without framing tags and quotes.</summary>
     internal static string Preview(JsonObject message)
     {
         var text = new StringBuilder();
@@ -153,14 +171,13 @@ internal static class WebUiTurnIndex
         {
             var value = SessionWait.Text(part["text"]);
             if (SessionWait.Text(part["system"]) is { } system)
-                value = SessionSequenceProjection.ParseWrapper(system) is { } wrapper
-                    ? wrapper.Body
-                    : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal)
-                        ? null
-                        : system;
+                value =
+                    SessionSequenceProjection.ParseWrapper(system) is { } wrapper ? wrapper.Body
+                    : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal) ? null
+                    : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
-            text.Append(' ').Append(value);
+            text.Append(' ').Append(WithoutQuotes(value));
             if (text.Length > PreviewLength * 4)
                 break;
         }

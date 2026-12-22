@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, Bell, Copy, GitFork, Inbox, LayoutList, ListTree, MessagesSquare, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Archive, Bell, Copy, GitFork, Inbox, LayoutList, ListTree, MessagesSquare, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, TextQuote, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from '../components/ContextMenu'
 import Select, { type SelectOption } from '../components/Select'
 import MultiSelect from '../components/MultiSelect'
@@ -8,6 +8,7 @@ import FormDialog from '../components/FormDialog'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { StatusBadge } from '../components/StatusBadge'
 import EmptyState from '../components/EmptyState'
+import { SelectionActionBar } from '../components/SelectionActionBar'
 import { useI18n } from '../i18n/react'
 import { setLocalePreference } from '../i18n'
 import { setThemeSelection, useTheme } from '../theme'
@@ -263,6 +264,7 @@ function useSessionMenu(): ContextMenuEntry[] {
 }
 
 function MenusSection() {
+  const { t } = useI18n()
   const entries = useSessionMenu()
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [open, setOpen] = useState(true)
@@ -274,6 +276,9 @@ function MenusSection() {
             aria-expanded={open} onClick={() => setOpen(value => !value)}><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button>
           <ContextMenu open={open && !!anchor} anchor={anchor} trigger={anchor} preferredPlacement="bottom-start" entries={entries} title="Ship the proration fix" onClose={() => setOpen(false)} />
         </div>
+      </Specimen>
+      <Specimen name="selection-actions" label="Actions beside selected text">
+        <SelectionActionBar label={t('timeline.quote.selection')} actions={[{ id: 'quote', label: t('timeline.quote.action'), icon: <TextQuote size={14} aria-hidden="true" />, run: () => {} }]} />
       </Specimen>
     </Section>
   )

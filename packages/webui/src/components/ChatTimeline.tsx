@@ -74,7 +74,9 @@ import { useCodeLinkMenu } from './CodeLinkMenu'
 import { withLeadingExecLink } from './execLinks'
 import ThreadLineButton from './ThreadLineButton'
 import PastedTextBlock from './PastedTextBlock'
-import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN, parsePastedTextSegments, type PastedTextSegment } from '../pastedText'
+import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from '../pastedText'
+import { parseUserTextSegments, type UserTextSegment } from '../messageQuote'
+import { MessageQuoteBlock, QuoteMessageButton, quoteSource } from './MessageQuote'
 import { formatTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { formatUsdCost } from '../usageCost'
 import type { SessionSearchMatch } from './chatSessionSearch'
@@ -500,14 +502,14 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
   const channel = !!channelType && channelType !== 'webui'
   const activeRefs = new Set<string>()
   for (const part of parts) {
-    for (const segment of parsePastedTextSegments(getPartDisplayText(part))) {
+    for (const segment of parseUserTextSegments(getPartDisplayText(part))) {
       if (segment.kind !== 'text') continue
       for (const match of segment.text.matchAll(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g)) activeRefs.add(match[1])
     }
   }
   parts.forEach((part, partIndex) => {
     let attachmentOffset = 1
-    for (const segment of parsePastedTextSegments(getPartDisplayText(part))) {
+    for (const segment of parseUserTextSegments(getPartDisplayText(part))) {
       if (segment.kind !== 'text') continue
       for (const line of segment.text.split('\n')) {
         const descriptorText = line.trim()
@@ -544,7 +546,7 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
 
 export function stripGeneratedDescriptorLines(text: string, correlations: Map<string, AttachmentCorrelation>): string {
   const descriptors = new Map([...correlations.values()].map(item => [item.descriptorText, item]))
-  return parsePastedTextSegments(text).map(segment => segment.kind === 'pasted-text'
+  return parseUserTextSegments(text).map(segment => segment.kind === 'quote' ? segment.raw : segment.kind === 'pasted-text'
     ? `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`
     : segment.text.split('\n').filter((line, index, lines) => {
       if (descriptors.has(line.trim())) return false
@@ -592,9 +594,10 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
   const literalText = conversationText?.literalText ?? false
   const wrapper = conversationText?.wrapper
   const segments = useMemo(() => {
-    const output: Array<PastedTextSegment | { kind: 'attachment'; ref: string; name: string; number: number }> = []
-    for (const segment of parsePastedTextSegments(text)) {
-      if (segment.kind === 'pasted-text') { output.push(segment); continue }
+    type Shown = UserTextSegment | { kind: 'attachment'; ref: string; name: string; number: number }
+    const output: Shown[] = []
+    for (const segment of parseUserTextSegments(text)) {
+      if (segment.kind !== 'text') { output.push(segment); continue }
       let cursor = 0
       for (const match of segment.text.matchAll(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g)) {
         const index = match.index || 0
@@ -606,7 +609,14 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
       }
       if (cursor < segment.text.length) output.push({ kind: 'text', text: segment.text.slice(cursor) })
     }
-    return output
+    // A quote is a block of its own, so the line break the user typed beside it is already there.
+    return output.flatMap((segment, index): Shown[] => {
+      if (segment.kind !== 'text') return [segment]
+      let own = segment.text
+      if (output[index - 1]?.kind === 'quote') own = own.replace(/^[^\S\n]*\n/, '')
+      if (output[index + 1]?.kind === 'quote') own = own.replace(/\n[^\S\n]*$/, '')
+      return own ? [{ ...segment, text: own }] : []
+    })
   }, [correlations, text])
   const pastedOrdinalBySegment = useMemo(() => {
     let ordinal = 0
@@ -636,6 +646,8 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                   else if (open) open.click()
                   else tile?.scrollIntoView({block: 'nearest', inline: 'nearest'})
                 }}>{t('composer.attachment.chip', { number: segment.number })}</button>
+            : segment.kind === 'quote'
+            ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} text={segment.text} reveal={searchReveal} />
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (
@@ -895,6 +907,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </IconToggleButton>
       {reference && <MessageReferenceButton reference={reference} />}
+      {reference && <QuoteMessageButton seq={message.__meta!.seq!} surface=".foxwarm-assistant-message-card" />}
       <SentVersionButton targets={sentVersionTargets([{ meta: message.__meta }])} />
     </div>
   )
@@ -1075,7 +1088,7 @@ const MessageRow = memo(function MessageRow({
   const displayedParts = surface === 'ordinary' ? ordinaryParts : groupedParts
   const hasUserBody = textLikeParts.some(part => {
     const text = stripGeneratedDescriptorLines(getPartDisplayText(part), attachmentCorrelations)
-    return parsePastedTextSegments(text).some(segment => segment.kind === 'pasted-text' || segment.text
+    return parseUserTextSegments(text).some(segment => segment.kind !== 'text' || segment.text
       .replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (tag, ref: string) => attachmentCorrelations.has(ref) ? 'FILE' : tag)
       .split('\n').some(line => !!line.trim() && (row.literalUserText && !!part.text || showUserMessageMetadata || !parseFoxwarmMetadataLine(line.trim()))))
   })
@@ -1122,6 +1135,7 @@ const MessageRow = memo(function MessageRow({
   return (
     <div
       data-search-row={messageKey}
+      data-quote-source={quoteSource(msg)}
       data-chat-history-start-key={nestedDepth === 0 ? getMessageViewportAnchorKey(msg) || undefined : undefined}
       className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
       data-chat-message-anchor-key={suppressAnchor ? undefined : anchorKey}
@@ -1149,6 +1163,7 @@ const MessageRow = memo(function MessageRow({
           {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
             {userReference || userSentVersion ? <div data-search-exclude className={`foxwarm-user-action-buttons absolute bottom-0 ${otherAuthor ? 'left-full ml-1.5' : 'right-full mr-1.5'} flex gap-0.5 opacity-0 transition-opacity`}>
               {userReference && <MessageReferenceButton reference={userReference} />}
+              {userReference && <QuoteMessageButton seq={msg.__meta!.seq!} surface=".foxwarm-user-message-bubble" />}
               {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
             </div> : null}
             {textLikeParts.map((part, partIdx) => {
@@ -1397,7 +1412,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
         onClick={() => { prepare(); onToggle(identityKey,false); requestAnimationFrame(() => toggleRef.current?.focus({preventScroll:true})) }}>
         <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
       </button>}
-      {showPreview && <div data-conversation-preview data-search-row={row.key} className="min-w-0">
+      {showPreview && <div data-conversation-preview data-search-row={row.key} data-quote-source={quoteSource(preview.message)} className="min-w-0">
         <AssistantTextCard sessionId={rowProps.sessionId} conversation text={preview.message.parts[preview.partIndex].text || ''} message={preview.message} searchPartIndex={preview.partIndex} searchReveal={rowProps.searchTarget?.rowKey === row.key} onOpenCodeCommit={rowProps.onOpenCodeCommit} onOpenCodeFile={rowProps.onOpenCodeFile} />
       </div>}
     </div>

@@ -18,7 +18,7 @@ import {
 import { readPersistedRequestTiming, deriveRequestTimings, type DerivedRequestTiming, type DurationSample } from '../usageTiming'
 import { readTextRedaction, sameTextRedaction, type TextRedactionTurn } from '../textRedaction'
 import { getContextScrollbarAnchorKey, getMessageStableKey, getMessageViewportAnchorKey } from '../chatViewportState'
-import { parsePastedTextSegments } from '../pastedText'
+import { parseUserTextSegments } from '../messageQuote'
 import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
@@ -278,7 +278,7 @@ const isHeavySystemLikeMessage = (message: Message): boolean => {
     message.parts.some((part) => !!part.system && !isLightweightStructuredSystem(part.system)) ||
     message.parts.some((part) => !!part.text && (
       message.role === 'user'
-        ? parsePastedTextSegments(part.text).some((segment) => segment.kind === 'text' && segment.text.split('\n').some(isHeavySystemTextLine))
+        ? parseUserTextSegments(part.text).some((segment) => segment.kind === 'text' && segment.text.split('\n').some(isHeavySystemTextLine))
         : part.text.split('\n').some(isHeavySystemTextLine)
     ))
   )

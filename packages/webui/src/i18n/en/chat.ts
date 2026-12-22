@@ -42,6 +42,7 @@ export default {
   'chat.history.loadEarlier': 'Load earlier messages',
   'chat.history.loadNewer': 'Load newer messages',
   'chat.queued.label': 'Queued messages',
+  'chat.quote.gone': 'The quoted message is no longer shown in this conversation.',
   'chat.scrollTop': 'Scroll to top',
   'chat.scrollBottom': 'Scroll to bottom',
   'chat.header.back': 'Back',

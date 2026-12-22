@@ -1,4 +1,4 @@
-import { parsePastedTextSegments } from '../pastedText'
+import { parseUserTextSegments } from '../messageQuote'
 import { isHeavySystemTextLine, isLightweightStructuredSystem, parseFoxwarmMetadataLine, type Message } from './chatShared'
 import { receivedSessionCommunication } from './sessionCommunications'
 
@@ -21,8 +21,8 @@ export const getConversationInputKind = (message: Message): 'activity' | 'user' 
   if (textParts.length === 0) return message.parts.some(part => part.inlineData || part.inlineDataRef || part.inlineDataUnavailable) ? 'user' : 'activity'
   if (textParts.length !== 1) return 'user'
   const text = textParts[0].text!.trim()
-  // Pasted blocks and inline/fenced/quoted examples are ordinary user content.
-  if (parsePastedTextSegments(text).some(segment => segment.kind === 'pasted-text')) return 'user'
+  // Quotes, pasted blocks and inline/fenced/quoted examples are ordinary user content.
+  if (parseUserTextSegments(text).some(segment => segment.kind !== 'text')) return 'user'
   const opening = text.match(/^(<foxwarm-(?:system|message)\b[^>]*>)(?:\r?\n|$)/i)?.[1]
   const tag = opening ? parseFoxwarmMetadataLine(opening) : null
   if (tag && !tag.closing && (text === opening || text.endsWith(`</${tag.tagName}>`))) {

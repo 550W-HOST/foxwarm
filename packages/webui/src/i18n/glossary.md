@@ -27,6 +27,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Search | 搜索 | Website |
 | Go to (a search result group) / Recent / Match (count) | 转到 / 最近 / 匹配 | Accepted, 2026-12-15 (global search) |
 | Message reference (`msg#N`) | 引用 | Accepted, 2026-12-15 (global search; as in `historySearch`) |
+| Quote (a message or selected text) | 引用 | User, 2026-12-22 |
 | Open at message | 在消息处打开 | Accepted, 2026-12-15 (Search tab) |
 | Topic / Conversation (Simple mode search) | 话题 / 对话 | Accepted, 2026-12-15 (global search; 话题 as in `simple`) |
 | Pages (global search group: Management sections, their settings, workbench pages) | 页面 | Proposed, 2026-12-20 (global search) |

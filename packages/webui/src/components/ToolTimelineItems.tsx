@@ -45,6 +45,7 @@ import { withLeadingExecLink } from './execLinks'
 import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import ThreadLineButton from './ThreadLineButton'
+import { quoteSource } from './MessageQuote'
 import { formatCompactDuration } from '../usageTiming'
 import type { SessionSearchMatch } from './chatSessionSearch'
 import { getLegacyEditLineCounts } from './legacyEditCounts'
@@ -1125,7 +1126,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           <div className="space-y-1">
             {header(true)}
             {approvalNotice}
-            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || showRunning) && <div ref={resultFade.ref} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{showRunning ? t('tools.running') : responsePreview}</div>}
+            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || showRunning) && <div ref={resultFade.ref} data-quote-source={responseMessage && quoteSource(responseMessage)} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{showRunning ? t('tools.running') : responsePreview}</div>}
             {!hideCollapsedContent && hasToolScriptProgress && <ToolScriptSubCallsTags subCalls={toolScriptSubCalls!} neutralSuccess={neutralSuccess} />}
           </div>
         </div>
@@ -1135,7 +1136,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           {approvalNotice && <div className="mt-1">{approvalNotice}</div>}
 
           {(hasResponseContent || hasToolScriptProgress || showRunning) && (
-            <div className="foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 min-w-0 max-w-full cursor-default pr-2" onClick={(e) => e.stopPropagation()}>
+            <div data-quote-source={responseMessage && quoteSource(responseMessage)} className="foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 min-w-0 max-w-full cursor-default pr-2" onClick={(e) => e.stopPropagation()}>
               {showRunning && <div className="text-fw-text">{t('tools.running')}</div>}
               {hasResponseContent && !hasToolScriptProgress && (
                 <div className="text-fw-text">

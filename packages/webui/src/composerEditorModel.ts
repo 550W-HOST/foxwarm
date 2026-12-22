@@ -1,7 +1,7 @@
 // CodeMirror state model for the composer.
 //
 // The document text is the canonical serialized draft (`serializeComposerDraft`).
-// Pasted-text and attachment segments are chips: ranges in `composerChipField` that own
+// Pasted-text, quote and attachment segments are chips: ranges in `composerChipField` that own
 // the exact wrapper/marker text and carry the segment metadata. Only ranges in
 // the field are chips, so hand-typed or pasted wrapper syntax stays ordinary
 // text. A change never edits inside a chip: it is widened to the whole chip,
@@ -16,9 +16,10 @@ import {
   type ComposerDraft,
   type ComposerDraftSegment,
   type ComposerPastedTextSegment,
+  type ComposerQuoteSegment,
 } from './composerDraft'
 
-export type ComposerChipSegment = ComposerAttachmentSegment | ComposerPastedTextSegment
+export type ComposerChipSegment = ComposerAttachmentSegment | ComposerPastedTextSegment | ComposerQuoteSegment
 export type ComposerChip = { from: number; to: number; segment: ComposerChipSegment; revision: number }
 type ChipUpdate = { from: number; segment: ComposerChipSegment; previous: ComposerChipSegment }
 

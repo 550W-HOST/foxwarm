@@ -21,6 +21,7 @@ A collection of small, reusable React UI components and utility functions for th
 - `NodeTargetSelect` — Shared capability-aware Code/terminal node selector, built on `Select`
 - `Select` — The WebUI's only choice control ([D-webui-shared-select](#d-webui-shared-select)): `field` takes its look from the adjacent inputs' classes, `toolbar` is the compact filter control; options are `{ value, label, disabled?, detail?, tag?, keywords?, group? }`; `searchable` adds a search field for long lists
 - `MultiSelect` — Several choices from a list; see [webui-multi-select](./webui-multi-select.md)
+- `SelectionActionBar` — the bar of actions beside selected text ([message quotes](./webui-message-quote.md)).
 - `ComponentGallery` — The development-only [component gallery](#component-gallery)
 - `reduceSelectKey` / `typeaheadIndex` / `stepEnabledIndex` — Pure keyboard model of the desktop list (`selectKeyboard.ts`)
 - `createSelectFilter` / `foldSearchText` — The searchable Select's filter (`selectSearch.ts`): every query word must occur in an option's label, detail, tag or keywords, ignoring case and diacritics (the minus sign matches `-`); matches keep the options' order

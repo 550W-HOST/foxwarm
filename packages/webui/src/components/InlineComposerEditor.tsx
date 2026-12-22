@@ -9,6 +9,7 @@ import {
   type ComposerAttachmentSegment,
   type ComposerDraft,
   type ComposerPastedTextSegment,
+  type ComposerQuoteSegment,
 } from '../composerDraft'
 import {
   addComposerChips,
@@ -22,8 +23,10 @@ import {
   snapOutsideChips,
   updateComposerChip,
   type ComposerChip,
+  type ComposerChipSegment,
 } from '../composerEditorModel'
 import { countPastedTextCharacters, getPastedTextPreview } from '../pastedText'
+import { formatQuoteReference, type QuoteReference } from '../messageQuote'
 import { PastedTextModal } from './PastedTextBlock'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
@@ -39,6 +42,8 @@ export interface InlineComposerEditorHandle {
   focus: () => void
   flushForSubmit: () => ComposerDraft
   insertAttachments: (files: File[], point?: { x: number; y: number }) => void
+  /** Puts a quote at the retained caret and the focus after it; while input is locked (recording) it waits. */
+  insertQuote: (reference: QuoteReference, text: string) => void
   openAttachment: (ref: string) => void
   removeAttachment: (ref: string) => void
   replaceDraft: (draft: ComposerDraft, focusEnd?: boolean) => void
@@ -63,6 +68,7 @@ interface InlineComposerEditorProps {
   onAttachFiles: (files: File[]) => ComposerAttachmentSegment[]
   resolveAttachmentFile: (ref: string) => File | undefined
   onReattachFile: (ref: string, file: File) => void
+  onOpenQuote?: (reference: QuoteReference) => void
   onCommandKeyDown: (event: KeyboardEvent) => boolean
   onCompositionPresenceChange?: (hasText: boolean) => void
 }
@@ -75,12 +81,24 @@ const composerEdit = Annotation.define<boolean>()
 const composerDisabled = Facet.define<boolean, boolean>({ combine: values => values.some(Boolean) })
 const chipEnvironment = Facet.define<{ current: ChipEnvironment }, { current: ChipEnvironment } | null>({ combine: values => values[0] || null })
 
-const CHIP_SELECTOR = '[data-composer-pasted-text-id], [data-composer-attachment-ref]'
+const CHIP_SELECTOR = '[data-composer-pasted-text-id], [data-composer-attachment-ref], [data-composer-quote-id]'
+const chipElementKey = (element: HTMLElement) => element.dataset.composerAttachmentRef || element.dataset.composerPastedTextId || element.dataset.composerQuoteId || ''
+
+const SVG = 'http://www.w3.org/2000/svg'
+/** The TextQuote icon of the Quote actions, for the chip's plain DOM. */
+function quoteIcon(): SVGElement {
+  const icon = document.createElementNS(SVG, 'svg')
+  for (const [name, value] of Object.entries({ width: '13', height: '13', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'shrink-0' })) icon.setAttribute(name, value)
+  const path = document.createElementNS(SVG, 'path')
+  path.setAttribute('d', 'M17 5H3M21 12H8M21 19H8M3 12v7')
+  icon.append(path)
+  return icon
+}
 
 function chipKey(chip: ComposerChip): string {
   return chip.segment.type === 'attachment'
     ? `attachment:${chip.segment.ref}:${chip.revision}`
-    : `pasted:${chip.segment.id}:${chip.revision}:${chip.segment.text.length}`
+    : `${chip.segment.type}:${chip.segment.id}:${chip.revision}:${chip.segment.text.length}`
 }
 
 class ComposerChipWidget extends WidgetType {
@@ -98,6 +116,7 @@ class ComposerChipWidget extends WidgetType {
     chip.setAttribute('role', 'group')
     chip.tabIndex = -1
     if (segment.type === 'pasted-text') this.renderPastedText(chip, segment)
+    else if (segment.type === 'quote') this.renderQuote(chip, segment)
     else this.renderAttachment(chip, segment, view.state.facet(chipEnvironment)?.current.resolveAttachmentFile(segment.ref))
     this.applyState(chip)
     return chip
@@ -116,29 +135,41 @@ class ComposerChipWidget extends WidgetType {
 
   private renderPastedText(chip: HTMLElement, segment: ComposerPastedTextSegment) {
     const count = countPastedTextCharacters(segment.text)
-    chip.className = 'foxwarm-composer-pasted-text-chip foxwarm-pasted-text-block mx-0.5 inline-flex max-w-[min(24rem,100%)] items-center gap-1.5 rounded-md border border-fw-accent-border/60 bg-fw-accent-surface px-2 py-0.5 align-middle text-left text-xs leading-5 text-fw-accent shadow-sm hover:bg-fw-accent-surface-strong focus:outline-none focus:ring-2 focus:ring-fw-focus-ring dark:bg-fw-accent-surface-strong/25 dark:hover:bg-fw-accent-surface-strong/40'
     chip.dataset.composerPastedTextId = segment.id
     const icon = document.createElement('span')
     icon.className = 'shrink-0'
     icon.setAttribute('aria-hidden', 'true')
     icon.textContent = '▤'
-    const preview = document.createElement('span')
-    preview.className = 'foxwarm-composer-pasted-text-preview min-w-0 truncate'
-    preview.textContent = getPastedTextPreview(segment.text)
     const counter = document.createElement('span')
     counter.className = 'foxwarm-composer-pasted-text-count shrink-0 text-fw-text-muted'
     counter.textContent = formatCount(count)
+    this.renderTextChip(chip, 'foxwarm-composer-pasted-text-chip', icon, getPastedTextPreview(segment.text), t('composer.pasted.edit', { count }), t('composer.pasted.remove'), counter)
+  }
+
+  private renderQuote(chip: HTMLElement, segment: ComposerQuoteSegment) {
+    chip.dataset.composerQuoteId = segment.id
+    const preview = segment.text ? getPastedTextPreview(segment.text) : formatQuoteReference(segment.reference)
+    this.renderTextChip(chip, 'foxwarm-composer-quote-chip', quoteIcon(), preview, t('composer.quote.open', { text: preview }), t('composer.quote.remove'))
+    chip.title = segment.text || preview
+  }
+
+  /** One line of the chip's text that opens it, and a remove button. */
+  private renderTextChip(chip: HTMLElement, kind: string, icon: Element, text: string, openLabel: string, removeLabel: string, trailing?: Element) {
+    chip.className = `${kind} foxwarm-pasted-text-block mx-0.5 inline-flex max-w-[min(24rem,100%)] items-center gap-1.5 rounded-md border border-fw-accent-border/60 bg-fw-accent-surface px-2 py-0.5 align-middle text-left text-xs leading-5 text-fw-accent shadow-sm hover:bg-fw-accent-surface-strong focus:outline-none focus:ring-2 focus:ring-fw-focus-ring dark:bg-fw-accent-surface-strong/25 dark:hover:bg-fw-accent-surface-strong/40`
+    const preview = document.createElement('span')
+    preview.className = 'foxwarm-composer-pasted-text-preview min-w-0 truncate'
+    preview.textContent = text
     const open = document.createElement('button')
     open.type = 'button'
     open.className = 'inline-flex min-w-0 items-center gap-1.5 rounded text-left focus:outline-none focus:ring-2 focus:ring-fw-focus-ring'
     open.dataset.composerBlockOpen = 'true'
-    open.setAttribute('aria-label', t('composer.pasted.edit', { count }))
-    open.append(icon, preview, counter)
+    open.setAttribute('aria-label', openLabel)
+    open.append(icon, preview, ...(trailing ? [trailing] : []))
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.className = 'ml-1 shrink-0 rounded px-1 text-fw-text-muted hover:text-fw-danger focus:outline-none focus:ring-2 focus:ring-fw-focus-ring'
     remove.dataset.composerBlockRemove = 'true'
-    remove.setAttribute('aria-label', t('composer.pasted.remove'))
+    remove.setAttribute('aria-label', removeLabel)
     remove.textContent = '×'
     chip.append(open, remove)
   }
@@ -262,8 +293,8 @@ const historyBindings = keymap.of([
   { key: 'Mod-Shift-z', run: redo, preventDefault: true },
 ])
 
-function newPastedTextId(): string {
-  return globalThis.crypto?.randomUUID?.() || `paste-${Date.now()}-${Math.random().toString(16).slice(2)}`
+function newChipId(): string {
+  return globalThis.crypto?.randomUUID?.() || `chip-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
 const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineComposerEditorProps>(function InlineComposerEditor({
@@ -276,14 +307,15 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   onAttachFiles,
   resolveAttachmentFile,
   onReattachFile,
+  onOpenQuote,
   onCommandKeyDown,
   onCompositionPresenceChange,
 }, forwardedRef) {
   useI18n()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
-  const callbacksRef = useRef({ onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, resolveAttachmentFile })
-  callbacksRef.current = { onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, resolveAttachmentFile }
+  const callbacksRef = useRef({ onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, onOpenQuote, resolveAttachmentFile })
+  callbacksRef.current = { onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, onOpenQuote, resolveAttachmentFile }
   const disabledRef = useRef(disabled)
   disabledRef.current = disabled
   const placeholderRef = useRef(placeholder)
@@ -338,7 +370,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   }, [emit, setCompositionPresence])
   const applyRemovalsRef = useRef(() => {})
 
-  const insertChips = useCallback((view: EditorView, segments: (ComposerAttachmentSegment | ComposerPastedTextSegment)[], range = view.state.selection.main) => {
+  const insertChips = useCallback((view: EditorView, segments: ComposerChipSegment[], range = view.state.selection.main) => {
     if (segments.length === 0) return
     view.dispatch({ ...insertChipsSpec(view.state, segments, range.from, range.to), annotations: isolateHistory.of('full') })
   }, [])
@@ -356,14 +388,27 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
 
   const openChip = useCallback((chip: ComposerChip) => {
     if (disabledRef.current) return
+    if (chip.segment.type === 'quote') { callbacksRef.current.onOpenQuote?.(chip.segment.reference); return }
     openChipKeyRef.current = chip.segment.type === 'attachment' ? chip.segment.ref : chip.segment.id
     if (chip.segment.type === 'attachment') setActiveAttachmentRef(chip.segment.ref)
     else setActiveBlockId(chip.segment.id)
   }, [])
 
+  /** The selection the editor kept, or the end of a draft whose caret was never placed. */
+  const retainedRange = (view: EditorView) => caretWasPlacedRef.current ? view.state.selection.main : EditorSelection.cursor(view.state.doc.length)
+
+  const pendingQuotesRef = useRef<ComposerQuoteSegment[]>([])
+  const insertPendingQuotes = useCallback(() => {
+    const view = viewRef.current
+    if (!view || disabledRef.current || !pendingQuotesRef.current.length) return
+    const range = retainedRange(view)
+    view.focus()
+    insertChips(view, pendingQuotesRef.current.splice(0), range)
+  }, [insertChips])
+
   const insertAttachmentsAt = useCallback((view: EditorView, files: File[], point?: { x: number; y: number }) => {
     if (disabledRef.current || files.length === 0) return
-    let range = caretWasPlacedRef.current ? view.state.selection.main : EditorSelection.cursor(view.state.doc.length)
+    let range = retainedRange(view)
     if (point) {
       const pos = view.posAtCoords(point, false)
       range = EditorSelection.cursor(snapOutsideChips(view.state, pos))
@@ -414,7 +459,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
           return true
         }
         if (!canConvertPasteToBlock(text)) return false
-        insertChips(view, [{ type: 'pasted-text', id: newPastedTextId(), text }])
+        insertChips(view, [{ type: 'pasted-text', id: newChipId(), text }])
         return true
       },
       // Dropped files become attachments through the composer's drop target;
@@ -548,6 +593,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     mountedDraftIdRef.current = draftId
     caretWasPlacedRef.current = false
     focusAfterTranscriptionRef.current = false
+    pendingQuotesRef.current = []
     resetState(value)
   }, [draftId, resetState, value])
 
@@ -562,7 +608,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       focusAfterTranscriptionRef.current = false
       view.focus()
     }
-  }, [disabled, disabledCompartment])
+    if (!disabled) insertPendingQuotes()
+  }, [disabled, disabledCompartment, insertPendingQuotes])
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: placeholderCompartment.reconfigure(placeholderAttributes(placeholder)) })
@@ -645,6 +692,10 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       const view = viewRef.current
       if (view) insertAttachmentsAt(view, files, point)
     },
+    insertQuote: (reference, text) => {
+      pendingQuotesRef.current.push({ type: 'quote', id: newChipId(), reference, text })
+      insertPendingQuotes()
+    },
     openAttachment: ref => {
       const chip = findChip(ref)
       if (chip) openChip(chip)
@@ -665,14 +716,14 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     beginTranscription,
     updateTranscription,
     endTranscription,
-  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, openChip, removeChip, resetState, updateTranscription])
+  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, insertPendingQuotes, openChip, removeChip, resetState, updateTranscription])
 
   const handleClick = useCallback((event: React.MouseEvent) => {
     const view = viewRef.current
     const button = event.target instanceof Element ? event.target.closest('button') : null
     const element = button?.closest<HTMLElement>(CHIP_SELECTOR)
     if (!view || !button || !element || disabledRef.current) return
-    const chip = findChip(element.dataset.composerAttachmentRef || element.dataset.composerPastedTextId || '')
+    const chip = findChip(chipElementKey(element))
     if (!chip) return
     event.preventDefault()
     if (button.dataset.composerBlockRemove) removeChip(view, chip)
@@ -685,7 +736,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     const key = openChipKeyRef.current
     requestAnimationFrame(() => {
       const button = [...(hostRef.current?.querySelectorAll<HTMLElement>(CHIP_SELECTOR) || [])]
-        .find(element => (element.dataset.composerAttachmentRef || element.dataset.composerPastedTextId) === key)
+        .find(element => chipElementKey(element) === key)
         ?.querySelector<HTMLButtonElement>('[data-composer-block-open]')
       if (button) button.focus()
       else viewRef.current?.focus()

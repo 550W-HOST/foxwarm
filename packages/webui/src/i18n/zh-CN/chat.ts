@@ -40,6 +40,7 @@ const zh: Translation<typeof en> = {
   'chat.history.loadEarlier': '加载更早的消息',
   'chat.history.loadNewer': '加载更新的消息',
   'chat.queued.label': '排队中的消息',
+  'chat.quote.gone': '当前对话中已不再显示被引用的消息。',
   'chat.scrollTop': '滚动到顶部',
   'chat.scrollBottom': '滚动到底部',
   'chat.header.back': '返回',

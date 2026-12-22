@@ -1,7 +1,7 @@
 import { useMemberNode } from '../useMemberNode'
 import { canWork, isMember } from '../memberAccess'
 import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
-import { sessionAgent } from '../agentTransfers'
+import { sessionAgent, useAgentFrozen } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { getClientMessageId } from '../chatHistoryState'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
@@ -11,7 +11,10 @@ import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } 
 import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
-import ChatComposer from './ChatComposer'
+import ChatComposer, { type InsertQuote } from './ChatComposer'
+import { MessageQuoteContext, type MessageQuoteController } from './MessageQuote'
+import TimelineSelectionBar from './SelectionActionBar'
+import { formatQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
 import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
@@ -125,6 +128,12 @@ function getSelectedFindText(): string | null {
   return text || null
 }
 
+/** Places a row at the top of the visible timeline, below an overlaying header (scroll-padding-top). */
+function scrollRowToTop(container: HTMLElement, row: HTMLElement): void {
+  const inset = Math.max(8, parseFloat(getComputedStyle(container).scrollPaddingTop) || 0)
+  container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top - inset
+}
+
 // Capture immediately before React mutates the old history DOM, not when a request starts.
 class HistoryCommit extends Component<{ revision: unknown; beforeCommit: () => void; children: ReactNode }> {
   getSnapshotBeforeUpdate(previous: Readonly<{ revision: unknown }>) {
@@ -215,6 +224,8 @@ interface ChatProps {
   onOpenSession?: (sessionId: string) => void
   /** A Session a command opened (`/session new`); without it Chat uses `onOpenSession`. */
   onOpenCommandSession?: (sessionId: string, parentSessionId: string | null, agentId: string | null) => void
+  /** Shows a message or summary the timeline no longer holds (`msg#N`, `B#N`); without it Chat says so. */
+  onOpenHistoryReference?: (sessionId: string, reference: string) => void
   /** A known Session's display name, for the header's parent link. */
   resolveSessionName?: (sessionId: string) => string | null | undefined
   /** Code and terminal launch from the header's Node label. */
@@ -246,7 +257,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, onOpenCommandSession, resolveSessionName, nodeLaunch, briefActions, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -913,8 +924,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       if (anchorSeq >= seq) { covered = true; break }
     }
     if (!target || !covered) return false
-    container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 8
+    scrollRowToTop(container, target)
     if (flash) flashExecLink(target)
+    return true
+  }, [])
+  const scrollToContextBlock = useCallback((blockId: number): boolean => {
+    const container = messagesContainerRef.current
+    const target = committedTimelineRef.current?.querySelector<HTMLElement>(`[data-chat-message-anchor-key^="ctx-block-"][data-chat-message-anchor-key$="-${blockId}"]`)
+    if (!container || !target) return false
+    scrollRowToTop(container, target)
+    flashExecLink(target)
     return true
   }, [])
 
@@ -1894,8 +1913,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // reaches an Archive sequence its projection holds, like the turn scrollbar; active history
   // shows only a loaded message. Either way the jump settles once: shown (the row reached is
   // highlighted briefly) or not, which sends the caller to the History view.
-  const [messageReveal, setMessageReveal] = useState<{ seq: number; nonce: number; settle: (shown: boolean) => void } | null>(null)
+  const [messageReveal, setMessageReveal] = useState<{ seq?: number; blockId?: number; nonce: number; settle: (shown: boolean) => void } | null>(null)
   const messageRevealAppliedRef = useRef(0)
+  const revealLoaded = useCallback((target: { seq: number } | { blockId: number }, matches: (message: Message) => boolean, settle: (shown: boolean) => void) => {
+    const index = messages.findIndex(matches)
+    if (index < 0) { settle(false); return }
+    leaveBottomFollow()
+    showTimelineAround(messages[index])
+    if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
+    setMessageReveal(current => ({ ...target, nonce: (current?.nonce ?? 0) + 1, settle }))
+  }, [leaveBottomFollow, messages, showFullTimeline, showTimelineAround])
   const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => {
     if (historyMode === 'continuous') {
       leaveBottomFollow()
@@ -1903,20 +1930,44 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       setTurnNavigationRevision(revision => revision + 1)
       return
     }
-    const index = messages.findIndex(message => message.__meta?.seq === seq)
-    if (index < 0) { settle(false); return }
-    leaveBottomFollow()
-    showTimelineAround(messages[index])
-    if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
-    setMessageReveal(current => ({ seq, nonce: (current?.nonce ?? 0) + 1, settle }))
-  }, [historyMode, leaveBottomFollow, messages, showFullTimeline, showTimelineAround])
+    revealLoaded({ seq }, message => message.__meta?.seq === seq, settle)
+  }, [historyMode, leaveBottomFollow, revealLoaded])
   useLayoutEffect(() => {
     if (!messageReveal || messageReveal.nonce === messageRevealAppliedRef.current) return
-    if (!scrollToTurn(messageReveal.seq, true)) return
+    if (!(messageReveal.blockId !== undefined ? scrollToContextBlock(messageReveal.blockId) : scrollToTurn(messageReveal.seq!, true))) return
     messageRevealAppliedRef.current = messageReveal.nonce
     messageReveal.settle(true)
-  }, [messageReveal, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
+  }, [messageReveal, scrollToContextBlock, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
   useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
+
+  // Quotes (D-webui-message-quote): the timeline puts them in the composer; a quote, in the draft
+  // or in a sent message, leads back to its source like a global search hit.
+  const insertQuoteRef = useRef<InsertQuote>(null)
+  const agentFrozen = useAgentFrozen(sessionMissing ? null : ownerAgent)
+  const canQuote = !readOnly && !sessionMissing && !agentFrozen
+  const insertQuote = useCallback<InsertQuote>((reference, text) => insertQuoteRef.current?.(reference, text), [])
+  const [quoteSourceGone, setQuoteSourceGone] = useState(false)
+  useEffect(() => { setQuoteSourceGone(false) }, [sessionId])
+  useEffect(() => {
+    if (!quoteSourceGone) return
+    const timer = window.setTimeout(() => setQuoteSourceGone(false), 5000)
+    return () => window.clearTimeout(timer)
+  }, [quoteSourceGone])
+  const openQuoteRef = useRef<(reference: QuoteReference) => void>(() => {})
+  openQuoteRef.current = reference => {
+    const target = parseQuoteReference(reference)
+    if (!target) return
+    setQuoteSourceGone(false)
+    const settle = (shown: boolean) => {
+      if (shown) return
+      if (onOpenHistoryReference) onOpenHistoryReference(viewportSessionId, formatQuoteReference(reference))
+      else setQuoteSourceGone(true)
+    }
+    if (target.kind === 'message') revealMessage(target.start, settle)
+    else revealLoaded({ blockId: target.id }, message => message.__meta?.contextBlock?.id === target.id, settle)
+  }
+  const openQuote = useCallback((reference: QuoteReference) => openQuoteRef.current(reference), [])
+  const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote }), [canQuote, insertQuote, openQuote])
 
   useEffect(() => {
     const content = messagesContentRef.current
@@ -2264,6 +2315,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     <SessionQuestionsContext.Provider value={readOnlyQuestions ?? sessionQuestions}>
     <QuestionCardRevealContext.Provider value={questionCards}>
     <ReviewBlockContext.Provider value={reviewBlock}>
+    <MessageQuoteContext.Provider value={quoteController}>
     <div ref={chatRootRef} data-chat-session-id={sessionId} data-chat-surface={workbench ? undefined : surface} style={readOnly ? { ['--chat-composer-offset' as string]: '3rem' } : undefined} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
       {workbench && <ContentHeader
@@ -2540,6 +2592,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           </div>
         </div>
         <div className="foxwarm-display-effect-overlay" aria-hidden="true" />
+        {quoteSourceGone && <div role="status" data-quote-source-gone className="fw-popover absolute left-1/2 z-20 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 px-3 py-2 text-fw-control" style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 0.5rem)' }}>{t('chat.quote.gone')}</div>}
         {/* Neutral floating buttons: they sit over messages and cards, so they don't compete with them. */}
         {showScrollTopButton && (
           <button
@@ -2618,6 +2671,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sendKeyMode={sendKeyMode}
         onHeightChange={handleComposerHeightChange}
         onSend={sendFromComposer}
+        insertQuoteRef={insertQuoteRef}
+        onOpenQuote={openQuote}
         sendDeliveryChoices={!webUiIdentityMode && workbench}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
@@ -2649,7 +2704,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           onClose={handleCloseDebugInfo}
         />
       )}
+      {canQuote && <TimelineSelectionBar containerRef={messagesContainerRef} composerRootRef={chatRootRef} resetKey={sessionId} onQuote={insertQuote} />}
     </div>
+    </MessageQuoteContext.Provider>
     </ReviewBlockContext.Provider>
     </QuestionCardRevealContext.Provider>
     </SessionQuestionsContext.Provider>
@@ -2666,6 +2723,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   && prev.onOpenCodeCommit === next.onOpenCodeCommit
   && prev.briefActions === next.briefActions
   && prev.onOpenModelSettings === next.onOpenModelSettings
+  && prev.onOpenHistoryReference === next.onOpenHistoryReference
   && prev.sendKeyMode === next.sendKeyMode
   && prev.historyMode === next.historyMode
   && prev.timelineView === next.timelineView

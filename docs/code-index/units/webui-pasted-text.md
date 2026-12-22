@@ -9,7 +9,7 @@ Provides the exact user-text wrapper parser and compact read-only history presen
 
 ## Key exports
 
-- `parsePastedTextSegments(text)` — returns ordered ordinary/pasted segments only when every recognized wrapper is complete and non-nested.
+- `parsePastedTextSegments(text)` — returns ordered ordinary/pasted segments only when every recognized wrapper is complete and non-nested. User text goes through `parseUserTextSegments`, which adds [quotes](./webui-message-quote.md#wire-form) and keeps this rule for pasted blocks.
 - `getPastedTextPreview(text, maxCharacters?)` — returns the bounded first non-empty display line.
 - `countPastedTextCharacters(text)` — counts Unicode code points for the visible character count.
 - `PastedTextBlock` — renders the inline history preview/count trigger and owns its read-only modal lifetime.
