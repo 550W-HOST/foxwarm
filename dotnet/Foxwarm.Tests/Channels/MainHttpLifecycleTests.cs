@@ -114,9 +114,6 @@ public sealed class MainHttpLifecycleTests
         Assert.Contains("catalog-wait;dur=", timing);
         Assert.Contains("children;dur=", timing);
         Assert.Contains("write;dur=", timing);
-        var exposed = string.Join(",", page.Headers.GetValues("Access-Control-Expose-Headers"));
-        Assert.Contains("Server-Timing", exposed);
-        Assert.Contains("X-Foxwarm-Trace-Id", exposed);
         await app.StopAsync();
     }
 

@@ -17,21 +17,23 @@ interface RequestTiming {
 
 function report(request: RequestTiming, failed = false) {
   const { resource, start, headersAt, status, traceId, server, method, signal } = request
-  if (signal?.aborted) return
-  const end = resource?.responseEnd || headersAt || performance.now()
+  const timeout = signal?.aborted && signal.reason?.name === 'TimeoutError'
+  if (signal?.aborted && !timeout) return
+  const end = resource?.responseEnd || performance.now()
   const total = Math.max(end, headersAt ?? 0) - start
-  if (!failed && total < slowMs) return
+  if (!failed && !timeout && total < slowMs) return
   const timings = Object.fromEntries(Array.from((server ?? '').matchAll(/([\w-]+);dur=([\d.]+)/g),
     ([, key, value]) => [key, Number(value)]))
   const first = resource?.responseStart || headersAt
   const sent = resource?.requestStart
-  const path = new URL(request.url).pathname
+  const path = new URL(request.url).pathname.replace(/(\/setup\/secrets\/)[^/]+/, '$1<name>')
   const ms = (value?: number) => value == null ? null : Math.max(0, Math.round(value))
-  console.warn(`[Foxwarm HTTP] ${method} ${path} ${status ?? 'network error'} ${ms(total)}ms trace=${traceId ?? '-'}`, {
-    totalMs: ms(total), serverMs: timings.server ?? null,
+  const result = timeout ? 'timeout' : failed && status && status < 400 ? 'body interrupted' : status ?? 'network error'
+  console.warn(`[Foxwarm HTTP] ${method} ${path} ${result} ${ms(total)}ms trace=${traceId ?? '-'}`, {
+    status, totalMs: ms(total), serverMs: timings.front ?? timings.server ?? null,
     queueAndConnectMs: sent ? ms(sent - start) : null,
-    networkToHeadersMs: sent && first && timings.server != null ? ms(first - sent - timings.server) : null,
-    downloadMs: first && resource ? ms(end - first) : null,
+    networkToHeadersMs: sent && first && (timings.front ?? timings.server) != null ? ms(first - sent - (timings.front ?? timings.server)) : null,
+    downloadMs: first ? ms(end - first) : null,
     headersDispatchMs: headersAt && resource?.responseStart ? ms(headersAt - resource.responseStart) : null,
     stagesMs: timings, traceId,
   })
@@ -42,9 +44,9 @@ export function installHttpDiagnostics(api: string) {
   const prefix = new URL(api + '/', location.origin).href
   const original = window.fetch.bind(window)
   const pending = new Set<RequestTiming>()
-  const finish = (request: RequestTiming) => {
+  const finish = (request: RequestTiming, interrupted = false) => {
     clearTimeout(request.timeout)
-    if (pending.delete(request)) report(request, (request.status ?? 0) >= 400)
+    if (pending.delete(request)) report(request, interrupted || (request.status ?? 0) >= 400)
   }
   const observer = typeof PerformanceObserver === 'undefined' ? null : new PerformanceObserver(list => {
     for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
@@ -85,13 +87,29 @@ export function installHttpDiagnostics(api: string) {
         pending.delete(request)
       } else if (request.resource || !observer || !response.body) finish(request)
       else {
-        // Some engines omit resource timing on a blocked/aborted transfer.
+        // A failed body read may have neither a resource entry nor a failed fetch:
+        // fetch already resolved at headers. Observe the reads the caller actually makes.
+        for (const method of ['json', 'text', 'arrayBuffer', 'blob', 'formData'] as const) {
+          const read = response[method].bind(response) as () => Promise<unknown>
+          Object.defineProperty(response, method, { configurable: true, writable: true, value: async () => {
+            clearTimeout(request.timeout)
+            try {
+              const value = await read()
+              if (pending.has(request)) request.timeout = setTimeout(() => finish(request), 100)
+              return value
+            } catch (error) {
+              finish(request, true)
+              throw error
+            }
+          } })
+        }
+        // Unread error responses and engines that omit timing still need a verdict.
         request.timeout = setTimeout(() => finish(request), response.ok ? 30000 : 1000)
       }
       return response
     } catch (error) {
       pending.delete(request)
-      if (!(error instanceof DOMException && error.name === 'AbortError')) report(request, true)
+      if (request.signal?.aborted || !(error instanceof DOMException && error.name === 'AbortError')) report(request, true)
       throw error
     }
   }

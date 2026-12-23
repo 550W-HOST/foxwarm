@@ -1136,7 +1136,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     pendingChatRef.current = request
     setPendingChatNavigation({sessionId,paneId,title:sessionTitle(sessionId),showLoader:false})
     const loader = window.setTimeout(() => { if (pendingChatRef.current === request) setPendingChatNavigation(value => value ? {...value,showLoader:true} : value) },120)
-    const deadline = window.setTimeout(() => controller.abort(),8000)
+    const deadline = window.setTimeout(() => controller.abort(new DOMException('History deadline', 'TimeoutError')), 8000)
     // An ACP tail already is a display page. Its Chat requests older rows only for a saved
     // anchor or an explicit navigation; a missing list row never blocks the handoff.
     const target = sessions.find(session => session.id === sessionId || session.aliases?.includes(sessionId))

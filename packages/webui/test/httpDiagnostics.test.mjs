@@ -13,6 +13,7 @@ test('API diagnostics join body completion to headers, omit queries, and skip ca
   const window = { fetch: async (url, init) => {
     init?.signal?.throwIfAborted()
     now += 250
+    if (url.includes('cut')) return new Response(new ReadableStream({ start(controller) { controller.error(new Error('cut')) } }))
     return new Response('body', { status: url.includes('failure') ? 403 : 200, headers: {
       'X-Foxwarm-Trace-Id': String(now), 'Server-Timing': 'server;dur=123.4, build;dur=100',
       'Content-Type': url.includes('feed') ? 'text/event-stream' : 'application/json',
@@ -46,4 +47,10 @@ test('API diagnostics join body completion to headers, omit queries, and skip ca
   complete('/prefix/api/feed', 750, 9000)
   await assert.rejects(window.fetch(url, { signal: AbortSignal.abort() }), { name: 'AbortError' })
   assert.equal(warnings.length, 2)
+  const deadline = AbortSignal.abort(new DOMException('History deadline', 'TimeoutError'))
+  await assert.rejects(window.fetch(url, { signal: deadline }), { name: 'TimeoutError' })
+  assert.match(warnings[2][0], /timeout/)
+  await assert.rejects((await window.fetch('/prefix/api/setup/secrets/cut')).text(), /cut/)
+  assert.match(warnings[3][0], /body interrupted/)
+  assert.doesNotMatch(JSON.stringify(warnings[3]), /cut/)
 })

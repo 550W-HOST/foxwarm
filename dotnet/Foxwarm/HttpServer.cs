@@ -196,7 +196,7 @@ internal sealed class HttpServer
             : null;
         phases?.Mark("httpCode");
         app.Lifetime.ApplicationStopping.Register(sessions.BeginShutdown);
-        app.Use((HttpContext context, RequestDelegate next) => HttpRequestTrace.InvokeAsync(context, next, sessions.Traces));
+        app.Use(HttpRequestTrace.InvokeAsync);
         app.Use(
             async (context, next) =>
             {
@@ -242,7 +242,10 @@ internal sealed class HttpServer
             app.Use(async (context, next) =>
             {
                 if (previewRoutes.Owns(context))
+                {
+                    HttpRequestTrace.MarkProxy();
                     await previewRoutes.HandleAsync(context);
+                }
                 else
                     await next();
             });
