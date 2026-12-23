@@ -41,6 +41,8 @@ export default {
   'approvals.decisionFailed': 'The decision could not be sent.',
   'approvals.alreadySettled': 'This request was already settled.',
   'approvals.onNode': 'on {node}',
+  'approvals.cloudflare': 'Give {agent} a Cloudflare credential for this command on {node} to publish {project} in the {account} account?',
+  'approvals.cloudflareScope': 'This credential can also change or delete other Workers in this account.',
   'approvals.inputStage': 'Approve reading this file first. The change itself may need a second approval.',
   'approvals.reads': 'Reads',
   'approvals.alsoCovers': 'Also covers',

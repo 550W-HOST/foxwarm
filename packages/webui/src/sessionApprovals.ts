@@ -24,6 +24,7 @@ export interface ToolApprovalRecord {
   argsPreview?: string
   argsTruncated?: true
   facts?: {
+    connection?: { provider: 'cloudflare'; agent: string; project: string; accountName: string; accountId: string }
     paths?: Array<{ arg?: string; raw?: string; resolved?: string; node?: string }>
     nodeTargets?: string[]
     sessionTarget?: { id?: string; agent?: string; parent?: string }

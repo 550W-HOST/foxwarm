@@ -43,6 +43,8 @@ const zh: Translation<typeof en> = {
   'approvals.decisionFailed': '无法发送审批决定。',
   'approvals.alreadySettled': '此请求已处理。',
   'approvals.onNode': '在 {node} 上',
+  'approvals.cloudflare': '允许 {agent} 在 {node} 上运行这条命令时使用 Cloudflare 凭据，向账号「{account}」发布 {project} 吗？',
+  'approvals.cloudflareScope': '这份凭据也能改动或删除该账号里的其他 Workers。',
   'approvals.inputStage': '请先批准读取此文件。修改本身可能还需要再次审批。',
   'approvals.reads': '读取',
   'approvals.alsoCovers': '同时涵盖',

@@ -123,6 +123,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
   const [detailsOpen, setDetailsOpen] = useState(false)
   useEffect(() => { setDetailsOpen(false) }, [record.id])
   const plainSummary = approvalPlainSummary(record)
+  const connection = record.facts?.connection
   const details = (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -185,6 +186,13 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {detailsOpen && <div data-approval-details-body className="mt-1.5 min-w-0 rounded-md border border-fw-border-muted px-2.5 py-2">{details}</div>}
         </>
       ) : details}
+      {connection?.provider === 'cloudflare' && (
+        <div className="mt-2 min-w-0 space-y-1 break-words text-fw-control text-fw-text-strong">
+          <p>{t('approvals.cloudflare', { agent: connection.agent, node: record.tool.executionNode ?? '', project: connection.project, account: connection.accountName })}</p>
+          <p className="break-all font-mono text-fw-small text-fw-text-muted">{connection.accountId}</p>
+          <p className="text-fw-warning">{t('approvals.cloudflareScope')}</p>
+        </div>
+      )}
       {record.canDecide === false ? (
         <div className="mt-3 text-xs text-fw-text-muted">{t('approvals.waitingForApprover')}</div>
       ) : (

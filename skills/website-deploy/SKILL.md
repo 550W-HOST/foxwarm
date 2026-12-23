@@ -1,6 +1,6 @@
 ---
 name: website-deploy
-description: Publish a website from the workspace, either static files or a built app such as Vite, to the user's own Cloudflare account and return its URL. Use when the user asks to deploy, publish, host or put a site online. Needs a Cloudflare API token that the user creates.
+description: Publish a website from the workspace, either static files or a built app such as Vite, to the user's own Cloudflare account and return its URL. Use when the user asks to deploy, publish, host or put a site online.
 ---
 
 # Publish a website to Cloudflare
@@ -19,7 +19,7 @@ Use `ask_user` and wait for the answer:
 
 ## 1. Build, without the token
 
-Never pass `secretEnv` to dependency installation or a build.
+Leave `connection` and `secretEnv` out of installation, builds and dry runs.
 
 - **Plain static files:** nothing to build.
 - **Vite and similar:** `npm ci` (`npm install` without a lockfile), then `npm run build`. The output is usually `dist/`.
@@ -33,7 +33,9 @@ npx -y wrangler@4.177.0 --version
 
 ## 2. Credential
 
-First look for a stored token with `ctl secret list`. If there is none, ask the user to create one, and receive it through an `ask_user` secret question named `cloudflare-api-token` (it can only be answered in the WebUI). Never accept it in chat, write it to a file or put it in a command. Tell the user:
+When `exec` offers `connection`, run `ctl connection list`. For the chosen account, use `exec(command="...", connection={"id":"<connection ID>","project":"<Worker name>"})` on each step marked **token**. Each command needs administrator approval. If rejected, stop. For a broken connection, ask the administrator to reconnect.
+
+**Without a usable connection**, look for a stored token with `ctl secret list`. If there is none, ask the user to create one, and receive it through an `ask_user` secret question named `cloudflare-api-token` (it can only be answered in the WebUI). Never accept it in chat, write it to a file or put it in a command. Tell the user:
 
 1. Open <https://dash.cloudflare.com/profile/api-tokens>, choose **Create Token**, then a custom token ([Cloudflare's guide](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)).
 2. Add only **Account › Workers Scripts › Edit** (publishing) and **Account › Account Settings › Read** (listing account names).
@@ -41,13 +43,13 @@ First look for a stored token with `ctl secret list`. If there is none, ask the 
 
 A stored name can't be asked for again. To replace a bad token, use a new name such as `cloudflare-api-token-2`. If a stored secret isn't one you asked this user for, confirm before using it.
 
-Commands that need the token get it only like this:
+Pass a stored token only like this:
 
 ```
 exec(command="...", secretEnv={"CLOUDFLARE_API_TOKEN": "cloudflare-api-token"})
 ```
 
-If `exec` offers no `secretEnv` on this Node, stop and tell the user; there is no other safe way to pass the token.
+If neither option is available on this Node, stop and tell the user.
 
 ## 3. Publish
 
@@ -76,7 +78,7 @@ Replace `site/` with a fresh copy on each publish. Everything in it becomes publ
 
 In `publish/<name>/`, with `W="npx --offline -y wrangler@4.177.0"`:
 
-1. **Accounts** (token): `$W whoami`. Then confirm account and name with the user.
+1. **Account:** use the connection’s account or, for a stored token, `$W whoami` (token). Confirm account and name with the user.
 2. **Check** (no token): `$W deploy --dry-run --autoconfig=false`.
 3. **Name** (token), before the first publish: `$W deployments list --name <name>`. `code: 10007` means the name is free. A listing means the project exists, and publishing would overwrite it: unless you published it yourself (this directory has `published.txt`), ask first.
 4. **Publish** (token): `$W deploy --strict --autoconfig=false`.
