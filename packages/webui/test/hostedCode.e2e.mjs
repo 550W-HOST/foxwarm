@@ -106,11 +106,29 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     await page.click(`${nodeRow} [data-nodes-row-name]`)
     const path = await page.$(`${nodeRow} [data-nodes-path]`)
     await path.click({ clickCount: 3 }); await path.type(work)
+    // Distinguish a response that Chrome hasn't finished consuming from an HTTP failure.
+    const scripts = new Map()
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/vscode-web/') && path.endsWith('.js')) scripts.set(request, { path, started: Date.now() })
+    })
+    page.on('requestfinished', request => scripts.delete(request))
+    page.on('requestfailed', request => {
+      if (scripts.has(request)) console.error('Code script failed:', scripts.get(request).path, request.failure()?.errorText)
+      scripts.delete(request)
+    })
     await page.click(`${nodeRow} [data-nodes-path-open="code"]`)
     const tabId = 'vscode-web:' + node
     await page.waitForSelector(`[data-tab-id="${tabId}"]`)
     const code = await until(() => page.frames().find(frame => { const url = new URL(frame.url() || 'about:blank'); return url.pathname.endsWith('/vscode-web/') && url.searchParams.get('nodeId') === node }), 'the Node Code frame', 30_000)
-    await code.waitForSelector('.monaco-workbench', { timeout: 60_000 })
+    try {
+      await code.waitForSelector('.monaco-workbench', { timeout: 60_000 })
+    } catch (error) {
+      console.error('Code workbench pending scripts:', [...scripts].map(([request, { path, started }]) => ({
+        path, status: request.response()?.status() ?? 'awaiting headers', elapsedMs: Date.now() - started,
+      })))
+      throw error
+    }
     await code.waitForFunction(() => [...document.querySelectorAll('.explorer-folders-view .monaco-list-row')].some(row => row.textContent.includes('notes.txt')), { timeout: 60_000 })
     assert.equal(await page.$('[data-tab-id="vscode-web:master"]'), null)
 
