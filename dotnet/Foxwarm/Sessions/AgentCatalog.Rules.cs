@@ -172,10 +172,10 @@ internal sealed partial class AgentCatalog
             raw = metadata[agent] is JsonObject row && row.ContainsKey("rules")
                 ? row["rules"]?.DeepClone()
                 : null;
-        return ExpandedRuleCount(agent, raw);
+        return ExpandedRuleCount(agent, raw) ?? 0;
     }
 
-    private int ExpandedRuleCount(string agent, JsonNode? raw)
+    private int? ExpandedRuleCount(string agent, JsonNode? raw)
     {
         if (raw is null)
             return 0;
@@ -184,11 +184,11 @@ internal sealed partial class AgentCatalog
         try
         {
             var policy = ResolveCachedRuleLayer(agent, raw);
-            return (policy.Value["rules"] as JsonArray)?.Count ?? 0;
+            return (policy.Value["rules"] as JsonArray)?.Count;
         }
         catch (InvalidDataException)
         {
-            return 0;
+            return null;
         }
     }
 
