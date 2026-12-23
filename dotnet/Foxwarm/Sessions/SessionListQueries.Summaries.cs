@@ -58,8 +58,8 @@ internal sealed partial class SessionListQueries
     {
         if (visible is not null) return Summary([.. visible.Values]);
         var (summary, costCount) = await Catalog.QueryAsync(() => (Catalog.Summary(out var count), count));
-        var local = runtime.LocalProjections();
-        var live = await runtime.ProjectionsAsync(local.Select(Id).ToArray());
+        var local = snapshot?.Local ?? runtime.LocalProjections();
+        var live = await PresentAsync(local.Select(Id).ToArray());
         AdjustSummary(summary, live, await Catalog.QueryAsync(() => Persisted(live.Select(Id).ToArray())), costCount);
         return summary;
     }
@@ -70,7 +70,7 @@ internal sealed partial class SessionListQueries
 
     public Task<Dictionary<string, DescendantActivity>> DescendantActivityAsync(string[] ids)
     {
-        var local = runtime.LocalProjections();
+        var local = snapshot?.Local ?? runtime.LocalProjections();
         if (visible is not null)
             return Task.FromResult(ids.Distinct().ToDictionary(id => id, id => new DescendantActivity(
                 Descendants(id).Count(row => row.Busy), Descendants(id).Count(row => row.Waiting))));
@@ -148,7 +148,7 @@ internal sealed partial class SessionListQueries
     )
     {
         using var timing = HttpRequestTrace.Measure("search");
-        var rows = searchable ?? await runtime.SearchRowsAsync();
+        var rows = searchable ?? await runtime.Manager.SearchRowsAsync(snapshot);
         IEnumerable<SessionSearchRow> candidates = rows;
         if (agent is not null)
             candidates = candidates.Where(row => row.Agent == agent);

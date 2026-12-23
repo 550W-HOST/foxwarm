@@ -88,6 +88,17 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     internal string FilePath => Path.Combine(root, "state", "catalog.sqlite");
 
     public bool Exists => File.Exists(FilePath);
+    // Invalidation only announces the latest committed counter. It needs neither a
+    // database read nor the writer gate while another mutation is still preparing.
+    internal string PublishedRevision
+    {
+        get
+        {
+            lock (publication)
+                return instance + ":" + revision;
+        }
+    }
+
     public string Revision
     {
         get

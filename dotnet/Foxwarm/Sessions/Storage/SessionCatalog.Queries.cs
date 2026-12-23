@@ -11,7 +11,7 @@ internal sealed partial class SessionCatalog
 {
     public string[] RestartIds()
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             using var command = Command(
@@ -31,7 +31,7 @@ internal sealed partial class SessionCatalog
     // condition keeps the lookup on the question presence index.
     public string[] PendingApprovalIds()
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             using var command = Command(
@@ -48,7 +48,7 @@ internal sealed partial class SessionCatalog
 
     public string[] RecentWaitIds(long activityCutoff)
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             const string sql =
@@ -77,7 +77,7 @@ internal sealed partial class SessionCatalog
 
     public long Count(string? agent = null, string? parent = null)
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             return Convert.ToInt64(
@@ -105,7 +105,7 @@ internal sealed partial class SessionCatalog
         string? parent = null
     )
     {
-        lock (gate)
+        using (ReadGate())
         {
             var terms = new List<string>();
             var args = new List<object?>();
@@ -142,7 +142,7 @@ internal sealed partial class SessionCatalog
     /// <summary>Unarchived top-level Sessions of one Agent, most recent first.</summary>
     public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
     {
-        lock (gate)
+        using (ReadGate())
             return Rows(
                     $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0{EmptyFilter(empty)} ORDER BY recent_rank,session_id LIMIT $p1",
                     agent,
@@ -157,7 +157,7 @@ internal sealed partial class SessionCatalog
     /// </summary>
     public string[] SubtreeQuestionSessions(string root, int limit)
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql =
@@ -467,7 +467,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
 
     public JsonObject Summary(out long costCount)
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql =
@@ -498,7 +498,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
 
     public Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts()
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var result = new Dictionary<string, (int Total, int Active, int Queued)>(
@@ -543,7 +543,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
     /// <summary>Latest message time of each Agent's Sessions (milliseconds), from the agent/recency index.</summary>
     public Dictionary<string, double> AgentLastActivity()
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var result = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -562,7 +562,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
     /// <summary>Sessions per current Node, from the maintained node count table.</summary>
     public JsonArray NodeCounts()
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             const string sql =
@@ -585,7 +585,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
 
     public JsonArray AgentCounts()
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             const string sql = "SELECT agent,session_count FROM catalog_agent_count ORDER BY agent";
@@ -614,7 +614,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
         int offset = 0
     )
     {
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql =
@@ -673,7 +673,7 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
     {
         if (candidates.Length == 0)
             return new(StringComparer.Ordinal);
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql =
@@ -705,7 +705,7 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         var result = roots.ToDictionary(id => id, _ => default(DescendantActivity), StringComparer.Ordinal);
         if (roots.Length == 0)
             return result;
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var busyList = Parameters(busy.Length);

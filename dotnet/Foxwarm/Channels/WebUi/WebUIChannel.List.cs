@@ -163,7 +163,8 @@ internal sealed partial class WebUIChannel
                             );
                         var grouping = SessionListQueries.Grouping(BodyText(body, "group"));
                         var mode = SessionListQueries.Mode(BodyText(body, "mode"));
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var result = await view.ExactAsync(
                             SessionListQueries.Ids(body["ids"]),
                             body["includePaths"]?.GetValue<bool>() == true
@@ -417,7 +418,8 @@ internal sealed partial class WebUIChannel
                     {
                         SessionListQueries.Keys(body.Select(pair => pair.Key), "ids");
                         var ids = SessionListQueries.Ids(body["ids"]);
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var activity = await view.DescendantActivityAsync(ids);
                         return new JsonObject
                         {
@@ -470,7 +472,8 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_SEARCH_INVALID",
                             "scope must be topics."
                         );
-                    return await (await ListViewAsync(request)).SearchAsync(
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    return await (await ListViewAsync(request, snapshot)).SearchAsync(
                         query,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
                         SessionListQueries.Offset(Query(request.Query, "offset")),
@@ -491,7 +494,8 @@ internal sealed partial class WebUIChannel
                         "childLimit",
                         "cursor"
                     );
-                    var view = await ListViewAsync(request);
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    var view = await ListViewAsync(request, snapshot);
                     var agent = Query(request.Query, "agent");
                     var roots = await view.PageAsync(
                         "time",

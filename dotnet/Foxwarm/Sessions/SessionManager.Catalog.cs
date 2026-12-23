@@ -43,7 +43,7 @@ internal sealed partial class SessionManager
     {
         get
         {
-            var persisted = Catalog.Revision;
+            var persisted = Catalog is SessionCatalog file ? file.PublishedRevision : Catalog.Revision;
             lock (presentationGate)
                 return persisted + ":" + volatileSequence;
         }
