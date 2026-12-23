@@ -107,8 +107,11 @@ internal sealed partial class SessionManager
             ["createdAt"] = now,
             ["origin"] = origin.Kind,
             ["tool"] = RecordTool(resolved),
-            ["summary"] = required.CallFacts?.ReplacedRules?["count"] is { } ruleCount
-                ? $"Replace all rules for Agent `{shown["agentName"]}`. Current rule count: {ruleCount}."
+            ["summary"] = required.CallFacts?.ReplacedRules is { } rulesToReplace
+                ? $"Replace all rules for Agent `{shown["agentName"]}`. "
+                    + (rulesToReplace["count"] is { } ruleCount
+                        ? $"Current rule count: {ruleCount}."
+                        : "Current rules: unavailable.")
                 : SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
         };
         if (origin.GrantId is not null)
