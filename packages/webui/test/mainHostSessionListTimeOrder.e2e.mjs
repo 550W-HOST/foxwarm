@@ -40,6 +40,7 @@ async function seedOrderedTree(data, now = Date.now()) {
   await add('lead-active-b', 'Check the sidebar order', now - 5 * 60 * 1000, { parentSessionId: 'lead' })
   await add('triage', 'Weekly triage', now - 3 * HOUR, { sidebarOrder: 1000 })
   await add('notes', 'Meeting notes', now - HOUR)
+  await add('triage-old', 'Older issue', now - 48 * HOUR, { parentSessionId: 'triage' })
   await writeFile(join(data, 'state/sessions.json'), JSON.stringify({ sessions: rows }))
 }
 
@@ -84,7 +85,7 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
 
     const limited = await fixture.api('GET', '/api/sessions?limit=2')
     assert.equal(limited.body.sessions.length, 2)
-    assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, 29)
+    assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, 30)
     assert.equal((await fixture.api('GET', '/api/sessions?limit=101')).status, 400)
 
     const page = await fixture.openApp()
@@ -145,11 +146,10 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
 
     // Keep a second branch open while lead owns 23 rows. Each structural refresh
     // must publish even as revisions change between its independent requests.
-    assert.equal((await fixture.api('POST', '/api/sessions/notes/move', { parentSessionId: 'triage' })).status, 200)
     const disclosure = `${LIST} [data-session-id="triage"] button[aria-expanded="false"]`
     await page.waitForSelector(disclosure)
     await page.click(disclosure)
-    await page.waitForSelector(`${LIST} [data-session-id="notes"]`)
+    await page.waitForSelector(`${LIST} [data-session-id="triage-old"]`)
     await page.evaluate(() => { window.branchRequests.length = 0 })
     const added = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'added' })
     await page.waitForSelector(`${LIST} [data-session-id="${added.body.sessionId}"]`, { timeout: 5000 })
@@ -158,8 +158,6 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     assert.ok(requests.length > 0 && requests.length <= 4, JSON.stringify(requests))
     assert.ok(requests.every(([, parents]) => parents.length === 1 && !parents[0].cursor))
     await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent(added.body.sessionId))
-    await fixture.api('POST', '/api/sessions/notes/move', { parentSessionId: null })
-    await page.waitForSelector(`${LIST} [data-session-id="triage"] button[aria-expanded="true"]`, { hidden: true })
 
     // The collapsed rail lists its roots by activity too.
     await page.click('button[aria-label="Collapse sidebar"]')
