@@ -3,6 +3,26 @@
 export default {
   'toolAuthorization.description': 'Rules that decide which tools Agents and connected clients can use.',
   'toolAuthorization.absent': 'No policy yet. Agents can use every tool their own rules allow; connected clients can’t use any.',
+  // First setup: a draft that leaves configuration changes to chosen Agents.
+  'toolAuthorization.management.open': 'Choose management Agents…',
+  'toolAuthorization.management.help': 'Let only the Agents you choose change configuration, models and tool authorization. You can also write your own policy below.',
+  'toolAuthorization.management.review': 'Review the draft below, then save it.',
+  'toolAuthorization.management.unsaved': 'To use this template, cancel your unsaved edits first.',
+  'toolAuthorization.management.title': 'Choose management Agents',
+  'toolAuthorization.management.description': 'Only these Agents will be able to use tools that change configuration, models and tool authorization.',
+  'toolAuthorization.management.agents': 'Management Agents',
+  'toolAuthorization.management.add': 'Add an Agent…',
+  'toolAuthorization.management.others': 'All other Agents lose this access, including Agents created later, even by a management Agent.',
+  'toolAuthorization.management.rules': 'Management Agents can change any Agent’s rules. Other Agents can still restrict themselves and manage the rules of Agents created from them.',
+  'toolAuthorization.management.scope': 'Nothing else is restricted. Agents that can run commands or write files on master can still edit the configuration files there; add rules for master to prevent that.',
+  'toolAuthorization.management.draft': 'This creates a draft in the editor. Nothing changes until you save it.',
+  'toolAuthorization.management.submit': 'Create draft',
+  'toolAuthorization.management.loadError': 'Couldn’t load the Agents. Close this and try again.',
+  // Comments and the denial reason inside the generated YAML.
+  'toolAuthorization.management.yaml.order': 'First match wins, so keep the management Agents above the deny.',
+  'toolAuthorization.management.yaml.allow': 'Agents that can change configuration, models and tool authorization.',
+  'toolAuthorization.management.yaml.deny': 'Everyone else, including Agents created later.',
+  'toolAuthorization.management.yaml.reason': 'Only management Agents can change configuration, models and tool authorization.',
   // The reason is the server's own text.
   'toolAuthorization.invalid': 'The saved policy is invalid, so Agents can’t respond and no tool can run until it’s fixed: {error}',
   'toolAuthorization.examples.start': "To use a rule, remove the # from rules: and from that rule's lines.",

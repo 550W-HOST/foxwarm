@@ -155,6 +155,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Transport (an MCP server's) | 传输方式 | Proposed |
 | Header (HTTP request) / Bearer token | 请求头 / Bearer 令牌 | Proposed |
 | Policy (tool authorization) / expanded rules | 策略 / 展开后的规则 | Proposed |
+| Management Agent (may change configuration, models and tool authorization) | 管理 Agent | Proposed (tool authorization) |
 | Detected values / Dismiss (a detection) | 检测到的值 / 忽略 | Proposed |
 | Older / Newer / Latest · Live (Logs) | 较早 / 较新 / 最新 · 实时 | Proposed |
 | Ready / Exited (a terminal) | 就绪 / 已退出 | Proposed |

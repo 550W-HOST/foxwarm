@@ -9,6 +9,7 @@ import { yamlErrorPosition, yamlSaveError, YamlSaveError, type YamlErrorPosition
 import SimpleCodeEditor from './SimpleCodeEditor'
 import SetupLoadState from './SetupLoadState'
 import SaveBar from './SaveBar'
+import ManagementAgentsDialog from './ManagementAgentsDialog'
 import { RuleList, pill } from './SystemAgentLayers'
 
 type PolicyState = {
@@ -97,6 +98,28 @@ defaultAction: allow
 `
 }
 
+// An ordinary policy: only the chosen Agents may write configuration. The deny has no caller, so it
+// covers Agents created later; everything else keeps the default.
+function managementPolicy(agents: string[]) {
+  return `version: 1
+defaultAction: allow
+
+# ${t('toolAuthorization.management.yaml.order')}
+rules:
+  # ${t('toolAuthorization.management.yaml.allow')}
+  - id: management-agents-config
+    agent: [${agents.map(agent => JSON.stringify(agent)).join(', ')}]
+    op: config.write
+    action: allow
+
+  # ${t('toolAuthorization.management.yaml.deny')}
+  - id: deny-config-write
+    op: config.write
+    action: deny
+    reason: ${JSON.stringify(t('toolAuthorization.management.yaml.reason'))}
+`
+}
+
 // Setup > Authorization: the complete global tool authorization policy in the schema-aware YAML
 // editor. Every save carries the revision the text was loaded from; the server refuses it when the
 // active policy changed meanwhile, and the panel then offers to reload.
@@ -114,6 +137,9 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
   const [previewing, setPreviewing] = useState(false)
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  // The draft the management template wrote; until it is edited, choosing again replaces it.
+  const [generated, setGenerated] = useState<{ text: string; agents: string[] } | null>(null)
   const textRef = useRef(text)
   const editRevisionRef = useRef(0)
   const baseRevisionRef = useRef<string | null>(null)
@@ -295,6 +321,15 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
     setPreview(savedPreview(policy))
   }
 
+  const generatedDraft = generated !== null && text === generated.text
+  const canUseTemplate = !saving && (text === loadedTextRef.current || generatedDraft)
+  const useManagementTemplate = (agents: string[]) => {
+    const next = managementPolicy(agents)
+    setGenerated({ text: next, agents })
+    updateText(next)
+    setChoosing(false)
+  }
+
   const handleSaveShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!active
       || event.key.toLowerCase() !== 's'
@@ -324,7 +359,16 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
           </p>
         )}
         {policy && !policy.exists && (
-          <p data-authorization-absent className="mt-2 text-sm text-fw-text-muted">{t('toolAuthorization.absent')}</p>
+          <>
+            <p data-authorization-absent className="mt-2 text-fw-control text-fw-text-muted">{t('toolAuthorization.absent')}</p>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button type="button" data-authorization-management disabled={!canUseTemplate} onClick={() => setChoosing(true)} className="fw-button fw-button-compact">{t('toolAuthorization.management.open')}</button>
+              <p data-authorization-management-help className="min-w-0 flex-[1_1_16rem] text-fw-small text-fw-text-muted">
+                {t(generatedDraft ? 'toolAuthorization.management.review' : canUseTemplate || saving ? 'toolAuthorization.management.help' : 'toolAuthorization.management.unsaved')}
+              </p>
+            </div>
+            {choosing && <ManagementAgentsDialog initial={generatedDraft ? generated.agents : []} onChoose={useManagementTemplate} onClose={() => setChoosing(false)} />}
+          </>
         )}
         {policy?.error && (
           <p role="alert" data-authorization-invalid className="mt-2 break-words text-fw-control text-fw-danger">{t('toolAuthorization.invalid', { error: policy.error })}</p>
