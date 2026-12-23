@@ -94,9 +94,21 @@ test('Foxwarm is the default and first; the former Default keeps its ID as Class
   storage.setItem('themeMode', 'dark')
   assert.equal(theme.readThemeSelection(storage).colorMode, 'dark')
   assert.equal(storage.getItem(KEY), null)
-  storage.setItem('foxwarm_ui_theme_style_v1', '550a')
-  assert.equal(theme.readThemeSelection(storage).lightThemeId, 'foxwarm.550a')
-  assert.ok(storage.getItem(KEY))
+})
+
+test('the first theme setting migrates: its default is Classic, not the new default', () => {
+  for (const [style, id] of [['default', 'foxwarm.default'], ['550a', 'foxwarm.550a']]) {
+    const storage = new MemoryStorage()
+    storage.setItem('foxwarm_ui_theme_style_v1', style)
+    storage.setItem('themeMode', 'dark')
+    const migrated = selection(id, id, { colorMode: 'dark' })
+    assert.deepEqual(theme.readThemeSelection(storage), migrated)
+    assert.deepEqual(JSON.parse(storage.getItem(KEY)), migrated)
+  }
+  const unknown = new MemoryStorage()
+  unknown.setItem('foxwarm_ui_theme_style_v1', 'other')
+  assert.equal(theme.readThemeSelection(unknown).lightThemeId, 'foxwarm.foxwarm')
+  assert.equal(unknown.getItem(KEY), null)
 })
 
 test('stored V3 selections keep their themes; two different ones mean separate themes', () => {

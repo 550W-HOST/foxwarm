@@ -115,6 +115,22 @@ test('a first visit starts in the default theme, with no other color before it',
   }
 })
 
+test('a browser with the first theme setting starts in Classic, in the app and on the sign-in page', async () => {
+  for (const file of ['', 'login.html']) {
+    const context = await browser.createBrowserContext()
+    try {
+      const page = await context.newPage()
+      await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }])
+      await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_ui_theme_style_v1', 'default'))
+      await page.goto(origin + PREFIX + file)
+      await page.waitForFunction(() => document.documentElement.dataset.foxwarmTheme)
+      assert.equal(await page.$eval('html', root => root.dataset.foxwarmTheme), 'foxwarm.default', file || 'app')
+      assert.equal(await page.$eval('html', root => getComputedStyle(root).backgroundColor), 'rgb(243, 244, 246)', file || 'app')
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_theme_selection_v3')).darkThemeId), 'foxwarm.default')
+    } finally { await context.close() }
+  }
+})
+
 test('an account login records the Cloud space for the next start', async () => {
   session = { role: 'admin', accountId: 'a1', features: {} }
   const { context, page } = await open({ cloud: false })

@@ -1,4 +1,4 @@
-import { BUILTIN_THEMES, DEFAULT_THEME_ID } from './builtins'
+import { BUILTIN_THEMES, DEFAULT_THEME_ID, THEME_550A_ID, THEME_CLASSIC_ID } from './builtins'
 import {
   parseThemeManifestJson,
   serializeThemeManifest,
@@ -120,10 +120,11 @@ export function readThemeSelection(storage: ThemeStorage | null | undefined): Th
     ? legacyMode as ThemeColorMode
     : 'auto'
   const legacyStyle = safeGet(storage, LEGACY_THEME_STYLE_STORAGE_KEY)
-  const themeId = legacyStyle === '550a' ? 'foxwarm.550a' : DEFAULT_THEME_ID
+  const legacyThemeId = legacyStyle === '550a' ? THEME_550A_ID : legacyStyle === 'default' ? THEME_CLASSIC_ID : undefined
+  const themeId = legacyThemeId ?? DEFAULT_THEME_ID
   const selection: ThemeSelection = { version: 3, themeId, lightThemeId: themeId, darkThemeId: themeId, separateThemes: false, colorMode }
-  // Only a real choice is stored, so the default stays distinguishable from choosing the same theme.
-  if (legacyStyle === '550a') safeSet(storage, THEME_SELECTION_STORAGE_KEY, JSON.stringify(selection))
+  // Only a stored choice migrates, so the default stays distinguishable from choosing the same theme.
+  if (legacyThemeId) safeSet(storage, THEME_SELECTION_STORAGE_KEY, JSON.stringify(selection))
   return selection
 }
 

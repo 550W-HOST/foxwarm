@@ -55,7 +55,7 @@ Defines the portable, browser-local WebUI theme contract, built-in registry, per
 
 - `foxwarm_theme_selection_v3` — `{ version: 3, themeId, lightThemeId, darkThemeId, colorMode }`; `themeId` is the last active choice retained for compatibility. V1/V2 selection keys are read-only migration inputs.
 - `foxwarm_custom_themes_v3` — bounded validated version-3 custom manifest registry; older registry keys remain preserved and are not read as V3 packages.
-- `themeMode`, `foxwarm_ui_theme_style_v1` — read-only legacy migration inputs.
+- `themeMode`, `foxwarm_ui_theme_style_v1` — read-only legacy migration inputs. The style value `default` migrates to Classic and `550a` to 550A, each for both modes.
 
 ### D-compact-theme-gallery
 
