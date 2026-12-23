@@ -45,22 +45,20 @@ export async function uploadReferencedFiles(
   return uploaded
 }
 
-const PREVIEW_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+// The server's image input formats and size limit (ImageInputPolicy); anything else is an ordinary file there.
+const IMAGE_INPUT_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/heic', 'image/heif', 'image/tiff'])
+const MAX_IMAGE_INPUT_BYTES = 32 * 1024 * 1024
 
-/** Image bytes by attachment ref for the pending send row; other formats wait for the server's copy. */
-export async function readPreviewImages(attachments: readonly ReferencedFile[], uploaded: readonly UploadedReferencedFile[]): Promise<Map<string, { mimeType: string; data: string }>> {
-  const images = new Map<string, { mimeType: string; data: string }>()
+export const isImageInput = (mimeType: string, size: number): boolean => IMAGE_INPUT_TYPES.has(mimeType) && size <= MAX_IMAGE_INPUT_BYTES
+
+/** Object URLs by attachment ref for the pending send row; the caller revokes them when the row goes. */
+export function createPreviewImages(attachments: readonly ReferencedFile[], uploaded: readonly UploadedReferencedFile[]): Map<string, { mimeType: string; data: string; url: string }> {
+  const images = new Map<string, { mimeType: string; data: string; url: string }>()
   for (const { ref, mimeType } of uploaded) {
     const file = attachments.find(item => item.ref === ref)?.file
-    if (!file || !PREVIEW_IMAGE_TYPES.has(mimeType)) continue
-    const url = await new Promise<string>(resolve => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result))
-      reader.onerror = () => resolve('')
-      reader.readAsDataURL(file)
-    })
-    const data = url.slice(url.indexOf(',') + 1)
-    if (url && data) images.set(ref, { mimeType, data })
+    // Formats the browser can't draw wait for the server's converted copy.
+    if (!file || !isImageInput(mimeType, file.size) || /heic|heif|tiff/.test(mimeType)) continue
+    images.set(ref, { mimeType, data: '', url: URL.createObjectURL(file) })
   }
   return images
 }

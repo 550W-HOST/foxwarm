@@ -8,7 +8,7 @@ import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../co
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
-import { Component, memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer, { type InsertQuote } from './ChatComposer'
@@ -34,6 +34,7 @@ import ProcessingStatus, { canContinueSession, QueuedMessageStatus } from './Pro
 import { isEffortChangeMessage, isInternalTimelineMessage, type Message } from './chatShared'
 import { buildStreamingAssistantMessage } from '../streamingAssistantDraft'
 import { useChatConversationSync } from './useChatConversationSync'
+import { WebUiImageSessionContext } from './ImageParts'
 import { isRuntimeStateInactiveName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import SessionDebugModal from './SessionDebugModal'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
@@ -2329,6 +2330,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Committed and queued rows name senders and resolve file links from the same messages.
   const contextMessages = useMemo(() => queuedMessages.length ? [...messages, ...queuedMessages] : messages, [messages, queuedMessages])
 
+  // A member reads image blobs only through a Session's own route, also for rows the realtime
+  // connection delivers with the global blob path.
+  const outerImageSessionId = useContext(WebUiImageSessionContext)
+  const imageSessionId = outerImageSessionId ?? (isMember() ? sessionId : null)
+
   const renderQueuedFooter = (alignment: 'left' | 'right') => <QueuedMessageStatus
     count={queueFooterCount}
     disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping}
@@ -2338,6 +2344,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   />
 
   return (
+    <WebUiImageSessionContext.Provider value={imageSessionId}>
     <SessionQuestionsContext.Provider value={readOnlyQuestions ?? sessionQuestions}>
     <QuestionCardRevealContext.Provider value={questionCards}>
     <ReviewBlockContext.Provider value={reviewBlock}>
@@ -2736,6 +2743,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     </ReviewBlockContext.Provider>
     </QuestionCardRevealContext.Provider>
     </SessionQuestionsContext.Provider>
+    </WebUiImageSessionContext.Provider>
   )
 }, (prev, next) => (
   prev.sessionId === next.sessionId &&

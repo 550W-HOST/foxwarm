@@ -20,7 +20,7 @@ import { applyModelStreamEvent, applyModelStreamSnapshot, reconcileCommittedMode
 import { isSessionRuntimeActive, type SessionRuntimeState } from '../sessionRuntimeState'
 import { shouldAppendOptimisticMessage } from '../utils/chatOptimistic'
 import { buildReferencedAttachmentParts } from '../attachmentRefs'
-import { MessageSendError, postReferencedMessage, readPreviewImages, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { MessageSendError, createPreviewImages, isImageInput, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
 import { findOwnAuthor } from './ownMessage'
 import { classifySendError, type SendResult } from '../sendFailure'
 import { notifyAgentsChanged } from '../agentTransfers'
@@ -216,6 +216,18 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const queuedMessages = timelineState.queuedMessages
   // Browser-owned rows for sends made while the Session is busy; same pending-ID records as optimistic rows.
   const [localQueuedSends, setLocalQueuedSends] = useState<Message[]>([])
+  // A pending row's object URLs live as long as the row; the server's row has its own image.
+  const previewUrlsRef = useRef(new Set<string>())
+  useEffect(() => {
+    if (!previewUrlsRef.current.size) return
+    const shown = new Set([...messages, ...localQueuedSends].flatMap(message => message.parts.map(part => part.inlineData?.url)))
+    for (const url of previewUrlsRef.current) {
+      if (shown.has(url)) continue
+      URL.revokeObjectURL(url)
+      previewUrlsRef.current.delete(url)
+    }
+  }, [localQueuedSends, messages])
+  useEffect(() => () => { for (const url of previewUrlsRef.current) URL.revokeObjectURL(url) }, [])
   // Queue snapshot current when the server accepted each busy send; any newer snapshot is authoritative for it.
   const acceptedLocalQueueRef = useRef(new Map<string, Message[]>())
   const blockExpansionCache = useMemo(() => new Map<number, Promise<Message[]>>(), [sessionId])
@@ -1342,14 +1354,18 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       name: file.filename,
       mimeType: file.mimeType,
       size: file.size,
-      kind: file.mimeType.startsWith('image/') ? 'image' : 'file',
+      kind: isImageInput(file.mimeType, files.find(item => item.ref === file.ref)?.file.size ?? 0) ? 'image' : 'file',
     } as const))
 
     if (requestText) {
       parts.push({ text: requestText })
     }
 
-    const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays, await readPreviewImages(files, uploadedFiles))
+    const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays, createPreviewImages(files, uploadedFiles))
+    for (const part of previewParts) {
+      const url = (part as MessagePart).inlineData?.url
+      if (url) previewUrlsRef.current.add(url)
+    }
     const author = findOwnAuthor(messagesRef.current)
 
     const held = isHeldDelivery(delivery) && !isSlashCommand

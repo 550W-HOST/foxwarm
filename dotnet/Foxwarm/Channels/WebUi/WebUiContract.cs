@@ -1,10 +1,11 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Channels.WebUi;
 
-internal static class WebUiContract
+internal static partial class WebUiContract
 {
     public static JsonObject Session(
         SessionSnapshot snapshot,
@@ -237,24 +238,45 @@ internal static class WebUiContract
         return parts;
     }
 
-    // Cuts long text and closes the blocks the cut left open, so the preview renders them as
-    // history will.
+    // Cuts long text without leaving half a tag, closes the blocks the cut left open and keeps
+    // the attachment references behind it, so the preview renders as history will.
     private static string TruncateQueuedPreviewText(string text)
     {
         if (text.Length <= 4000)
             return text;
-        var head = text[..4000];
-        var result = head;
+        var cut = 4000;
+        var tag = text.LastIndexOf('<', cut - 1);
+        if (tag >= 0 && text.IndexOf('>', tag) >= cut && PreviewTag().IsMatch(text, tag))
+            cut = tag;
+        var result = text[..cut];
         foreach (var (open, close) in new[] { ("<pasted-text>", "</pasted-text>"), ("<quote ", "</quote>") })
-            if (head.LastIndexOf(open, StringComparison.Ordinal) > head.LastIndexOf(close, StringComparison.Ordinal))
+            if (result.LastIndexOf(open, StringComparison.Ordinal) > result.LastIndexOf(close, StringComparison.Ordinal))
                 result += close;
+        // Only references outside pasted blocks name attachments.
+        var kept = AttachmentReference().Matches(PastedBlock().Replace(result, "")).Select(match => match.Value);
+        var lost = AttachmentReference()
+            .Matches(PastedBlock().Replace(text, ""))
+            .Select(match => match.Value)
+            .Except(kept)
+            .ToArray();
         result += "\n… [preview truncated]";
+        if (lost.Length > 0)
+            result += "\n" + string.Concat(lost);
         var trimmed = text.TrimEnd();
         foreach (var close in new[] { "\n</foxwarm-message>", "\n</foxwarm-system>" })
             if (trimmed.EndsWith(close, StringComparison.Ordinal))
                 result += close;
         return result;
     }
+
+    [GeneratedRegex(@"\G</?(?:pasted-text|quote|attachment-ref|foxwarm-[a-z]+)\b")]
+    private static partial Regex PreviewTag();
+
+    [GeneratedRegex("<pasted-text>.*?</pasted-text>", RegexOptions.Singleline)]
+    private static partial Regex PastedBlock();
+
+    [GeneratedRegex("<attachment-ref\\s+ref=\"attachment[1-9][0-9]*\"\\s*/>")]
+    private static partial Regex AttachmentReference();
 
     private static JsonObject QueueHistoryAppend(SessionRuntimeEvent entry)
     {

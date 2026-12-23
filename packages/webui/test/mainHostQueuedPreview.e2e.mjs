@@ -9,6 +9,7 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { deflateSync, crc32 } from 'node:zlib'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const shots = process.env.FOXWARM_SCREENSHOT_DIR
 const observe = process.env.FOXWARM_QUEUE_OBSERVE === '1'
@@ -39,10 +40,28 @@ const model = createServer(async (request, response) => {
   let raw = ''; for await (const chunk of request) raw += chunk
   const input = JSON.parse(raw).input
   const all = JSON.stringify(input)
+  const event = value => response.write('data: ' + JSON.stringify(value) + '\n\n')
+  // A reply after a file read, streamed and then held, so its file link is read while streaming.
+  if (all.includes('LINK-STREAM')) {
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (!input.some(row => row.type === 'function_call_output')) {
+      response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [call('read-notes', 'read', { filePath: 'notes.md' })], usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
+      return
+    }
+    const item = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `See [the notes](${join(fixture.work, 'notes.md')}) now.` }] }
+    event({ type: 'response.output_item.added', output_index: 0, item: { ...item, content: [] } })
+    event({ type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: item.content[0].text })
+    await hold('link')
+    event({ type: 'response.output_item.done', output_index: 0, item })
+    response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [item], usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
+    return
+  }
   const asked = input.some(row => row.type === 'function_call_output' && row.call_id === 'ask')
   let output
   if (all.includes('ASK-NOW') && !asked) output = [call('ask', 'ask_user', { afterAsk: 'continue', questions: [{ question: 'Which colour should the report use?', options: [{ label: 'Blue' }, { label: 'Green' }] }] })]
   else if (all.includes('ASK-NOW') && !input.some(row => row.role === 'user' && JSON.stringify(row.content).includes('Blue'))) { await hold('answer'); output = reply('Noted.') }
+  else if (all.includes('HOLD-MEMBER') && !all.includes('member picture')) { await hold('member'); output = reply('First done.') }
+  else if (all.includes('HOLD-FILES') && !all.includes('big file')) { await hold('files'); output = reply('First done.') }
   else if (all.includes('HOLD-NAMES') && !all.includes('hello from Alice')) { await hold('names'); output = reply('First done.') }
   else if (all.includes('HOLD-SEND') && !all.includes('see this picture')) { await hold('send'); output = reply('First done.') }
   else output = reply('All done.')
@@ -98,6 +117,7 @@ try {
   await appendFile(join(fixture.data, 'state/config.yaml'), `access:
   identities:
     alice: {token: synthetic-alice, surfaces: {webui: {sessions: [queued-senders]}}}
+    mia: {token: synthetic-mia, surfaces: {webui: {role: member, agents: [main]}}}
 `)
   await fixture.start()
   const create = async name => {
@@ -140,7 +160,8 @@ try {
   await message.continue()
   page.off('request', intercept)
   await page.setRequestInterception(false)
-  const waiting = await until(async () => { const seen = await row(page, queued, 'see this picture'); return seen && (observe || seen.image?.loaded && !seen.image.src.startsWith('data:')) && seen }, 'queued image')
+  check(sending.image?.src.startsWith('blob:'), 'the pending row shows the local file without reading it: ' + sending.image?.src.slice(0, 20))
+  const waiting = await until(async () => { const seen = await row(page, queued, 'see this picture'); return seen && (observe || seen.image?.loaded && !seen.image.src.startsWith('blob:') && !seen.image.src.startsWith('data:')) && seen }, 'queued image')
   check(waiting.count === 1, 'one queued row')
   check(JSON.stringify(sending.tile) === JSON.stringify(waiting.tile), 'the tile keeps its size from sending to queued')
   check(sending.height === waiting.height, 'the bubble keeps its height from sending to queued')
@@ -168,6 +189,20 @@ try {
   const theirs = await until(() => row(page, queued, 'hello from Alice'), 'queued message of another sender')
   check(theirs.source === 'alice', 'the queued row names its sender: ' + theirs.source)
   await capture(page, 'sender-queued')
+  if (shots) {
+    // The other timeline views and the dark theme, while the message still waits.
+    for (const view of ['Grouped', 'Detailed']) {
+      await page.click(`[aria-label="${view}"]`)
+      await sleep(600)
+      await page.screenshot({ path: join(shots, `sender-queued-${view.toLowerCase()}.png`), captureBeyondViewport: false })
+    }
+    await page.click('[aria-label="Conversation"]')
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+    await sleep(900)
+    await page.screenshot({ path: join(shots, 'sender-queued-dark.png'), captureBeyondViewport: false })
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+    await sleep(600)
+  }
   const scoped = await (await fetch(fixture.origin + senders.route + '/history', { headers: { authorization: 'Bearer synthetic-alice' } })).json()
   check(!JSON.stringify(scoped).includes('"sender"'), 'a scoped viewer gets no sender fields')
   check(await page.$(queued), 'still queued while the Session works')
@@ -193,6 +228,71 @@ try {
   check(answeredDone.count === 1, 'one committed answer')
   same(answered, answeredDone, 'answer')
   await capture(page, 'answer-history')
+
+  // A file link in a reply that is still streaming.
+  await writeFile(join(fixture.work, 'notes.md'), '# Notes\n')
+  const links = await create('queued-link')
+  await open(links)
+  await send(links, 'LINK-STREAM')
+  await held('link')
+  await page.waitForFunction(scope => document.querySelector(scope)?.textContent.includes('the notes'), {}, committed)
+  await sleep(500)
+  check(await page.$(`${committed} .foxwarm-code-link`), 'the file link of a streaming reply opens')
+  gate('link').release()
+
+  // Attachments the server takes as ordinary files read as files from the first moment.
+  const files = await create('queued-files')
+  await open(files)
+  await send(files, 'HOLD-FILES')
+  await held('files')
+  const big = join(fixture.root, 'big.png')
+  await writeFile(big, Buffer.concat([png(4, 4), Buffer.alloc(33 * 1024 * 1024)]))
+  const [bigChooser] = await Promise.all([page.waitForFileChooser(), page.click('[aria-label="Attach files"]')])
+  await bigChooser.accept([big])
+  await page.waitForSelector('[data-composer-attachment-ref]')
+  await page.click('.cm-content')
+  await page.keyboard.type(' big file')
+  await page.setRequestInterception(true)
+  let posted33
+  const interceptBig = request => { if (request.method() === 'POST' && request.url().endsWith('/message')) posted33 = request; else void request.continue() }
+  page.on('request', interceptBig)
+  await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control')
+  await until(() => posted33, 'message request with a large file')
+  const bigSending = await until(() => row(page, queued, 'big file'), 'pending row of a large file')
+  check(!bigSending.image, 'an oversized image is a file while it is sent')
+  await posted33.continue()
+  page.off('request', interceptBig)
+  await page.setRequestInterception(false)
+  gate('files').release()
+
+  // A member in the workbench reads images only through the Session's own route.
+  const memberSession = await create('queued-member')
+  const context = await page.browser().createBrowserContext()
+  const member = await context.newPage()
+  member.on('pageerror', error => errors.push(error.message))
+  await member.setViewport({ width: 1100, height: 820 })
+  await member.goto(fixture.origin, { waitUntil: 'networkidle0' })
+  await member.waitForSelector('input[type="password"]'); await member.type('input[type="password"]', 'synthetic-mia'); await member.click('button[type="submit"]')
+  await waitForWebUiReady(member)
+  await member.waitForFunction(() => window.foxwarmTest?.switchToSession)
+  await member.evaluate(id => window.foxwarmTest.switchToSession(id), memberSession.id)
+  await member.waitForSelector('[aria-label="Attach files"]', { visible: true })
+  await sleep(400)
+  await send(memberSession, 'HOLD-MEMBER')
+  await held('member')
+  const [memberChooser] = await Promise.all([member.waitForFileChooser(), member.click('[aria-label="Attach files"]')])
+  await memberChooser.accept([file])
+  await member.waitForSelector('[data-composer-attachment-ref]')
+  await member.click('.cm-content')
+  await member.keyboard.type(' member picture')
+  await member.keyboard.down('Control'); await member.keyboard.press('Enter'); await member.keyboard.up('Control')
+  const loaded = scope => until(async () => (await row(member, scope, 'member picture'))?.image?.loaded, `member image in ${scope}`, 8000).catch(() => false)
+  check(await loaded(queued), 'a member sees the queued image')
+  gate('member').release()
+  await until(async () => !(await member.$(queued)) && await row(member, committed, 'member picture'), 'committed member message')
+  await sleep(1000)
+  check(await loaded(committed), 'a member still sees the image once it is history')
+  await context.close()
   assert.deepEqual(errors, [])
 } catch (error) {
   failed = true

@@ -219,6 +219,8 @@ export interface MessagePart {
   inlineData?: {
     data: string
     mimeType: string
+    /** An object URL of the browser's own file, on a pending send row only. */
+    url?: string
   }
   inlineDataUnavailable?: {
     mimeType?: string

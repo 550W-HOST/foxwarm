@@ -165,6 +165,24 @@ public sealed class WebUiQueuedPreviewParityTests
         Assert.EndsWith("\n… [preview truncated]\n</foxwarm-message>", SessionWait.Text(parts[1]!["system"]));
     }
 
+    [Fact]
+    public void Truncated_previews_keep_attachment_references_and_no_tag_fragments()
+    {
+        const string first = "<attachment-ref ref=\"attachment1\"/>";
+        const string second = "<attachment-ref ref=\"attachment2\" />";
+        static string Cut(string text) =>
+            SessionWait.Text(WebUiContract.SanitizeQueuedPreviewParts([new JsonObject { ["text"] = text }])[0]!["text"])!;
+
+        var pasted = Cut("<pasted-text>" + new string('a', 5000) + "<attachment-ref ref=\"attachment9\"/></pasted-text> " + first + second);
+        Assert.EndsWith("</pasted-text>\n… [preview truncated]\n" + first + second, pasted);
+        // The cut falls inside a tag.
+        var split = Cut(new string('a', 3990) + first + " tail");
+        Assert.Equal(new string('a', 3990) + "\n… [preview truncated]\n" + first, split);
+        var closing = Cut("<pasted-text>" + new string('a', 3980) + "</pasted-text> tail " + new string('b', 100));
+        Assert.DoesNotContain("</paste</pasted-text>", closing);
+        Assert.Equal(1, closing.Split("</pasted-text>").Length - 1);
+    }
+
     // Commit adds only its sequence, time and model-facing wrapper attributes.
     private static void AssertSame(JsonObject queued, JsonObject committed, int before)
     {

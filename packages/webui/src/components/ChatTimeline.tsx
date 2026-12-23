@@ -114,7 +114,7 @@ interface ChatTimelineProps {
   /** Supplied by Chat from full committed history, never inferred from a viewport or nested slice. */
   currentHistoryMessages?: readonly Message[]
   historyMessages?: readonly Message[]
-  /** Loaded and queued rows together: what sender names and file links are decided from. */
+  /** Loaded and queued rows together: what sender names, and a queued timeline's file links, come from. */
   contextMessages?: readonly Message[]
   activityDetails?: boolean
   runtimeState?: import('../sessionRuntimeState').SessionRuntimeState
@@ -1552,8 +1552,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const showWebUiAuthor = useMemo(() => hasMultipleAuthors(loadedHistory), [loadedHistory])
   // File links resolve against the complete loaded history, plus any visible draft rows.
   const linkBaseMessages = useMemo(() => {
-    if (contextMessages) return contextMessages
-    if (!historyMessages) return messages
+    if (!historyMessages) return contextMessages ?? messages
     const loaded = new Set(historyMessages)
     const extra = messages.filter(message => !loaded.has(message))
     return extra.length ? [...historyMessages, ...extra] : historyMessages

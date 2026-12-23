@@ -25,7 +25,7 @@ export function splitGeneratedAttachmentName(name: string): { ref: string; origi
 }
 
 /** `images` holds the bytes of the browser's own attachments, so a pending send shows them before the server has them. */
-export function buildReferencedAttachmentParts(text: string, attachments: readonly AttachmentDisplay[], images?: ReadonlyMap<string, { mimeType: string; data: string }>): Array<Record<string, unknown>> {
+export function buildReferencedAttachmentParts(text: string, attachments: readonly AttachmentDisplay[], images?: ReadonlyMap<string, { mimeType: string; data: string; url?: string }>): Array<Record<string, unknown>> {
   const output: Array<Record<string, unknown>> = text ? [{ text }] : []
   for (const attachment of attachments) {
     output.push({

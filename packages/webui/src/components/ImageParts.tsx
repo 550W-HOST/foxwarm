@@ -21,7 +21,7 @@ export function imagePartSource(part: MessagePart, webUiSessionId: string | null
   if (imageUrl && webUiSessionId && part.inlineDataRef?.blobId) {
     imageUrl.pathname = makeApiUrl(`/sessions/${encodeURIComponent(webUiSessionId)}/blobs/${encodeURIComponent(part.inlineDataRef.blobId)}`).pathname
   }
-  return imageUrl?.toString() || (part.inlineData ? `data:${part.inlineData.mimeType};base64,${part.inlineData.data}` : null)
+  return imageUrl?.toString() || part.inlineData?.url || (part.inlineData ? `data:${part.inlineData.mimeType};base64,${part.inlineData.data}` : null)
 }
 
 export function ImageItem({ part, label, imageClassName = 'max-w-[300px] max-h-[200px]' }: { part: MessagePart; label: string; imageClassName?: string }) {
