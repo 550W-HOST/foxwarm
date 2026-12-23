@@ -4,18 +4,28 @@ const docs = (page: string) => docsPath('zh', page);
 
 export const landingZh = {
   meta: {
-    title: 'Foxwarm — 从一台电脑，到你自己的 AI 云',
-    description: 'Foxwarm 是开源的 AI Agent 平台：可以作为桌面应用在一台电脑上运行，可以部署在服务器上，连接你的电脑、手机、聊天软件和各种设备，也可以为团队或客户搭建多租户服务。'
+    title: 'Foxwarm — 出门前交代一句，几台机器接着干',
+    description: 'Foxwarm 是开源、自部署的 AI Agent 平台。装在你自己的服务器上，接入你的几台机器；用手机派活，Agent 在各台机器上动手，你规定要先问的操作会停下来等你批准。'
   },
   nav: { features: '工作方式', collaboration: '协作', devices: '设备', permissions: '权限', secrets: '密钥' },
   hero: {
-    eyebrow: '开源 AI Agent 平台',
-    title: ['从一台电脑，', '到你自己的 ', 'AI 云。'],
-    lede: '在电脑上运行 Agent，或部署到服务器，用手机调度多台设备。你还可以为团队和客户搭建自己的多租户平台。',
+    eyebrow: '开源、自部署，给手里有几台机器的开发者',
+    title: ['出门前交代一句，', '几台机器', '接着干。'],
+    lede: 'Foxwarm 装在你自己的服务器上，Agent 直接在你的各台机器上干活。用手机派活、看结果；你规定要先问的操作，它会停下来等你批准。',
     actions: { desktop: '下载桌面版', server: '部署服务器', demo: '浏览在线演示' },
-    facts: ['MIT 许可', '自选模型', '自管权限'], demoNote: '演示工作区为只读回放，可查看会话和工具调用。'
+    facts: ['MIT 许可', '自选模型', '自管权限'], demoNote: '在线演示是只读回放，可查看会话和工具调用。'
+  },
+  recording: {
+    beats: ['手机上交代一句', '两台机器同时开工', '重启线上服务，先问你', '结果发回手机'],
+    play: '播放',
+    pause: '暂停',
+    note: '真实运行，等待部分已加速。Tidepool 是虚构项目。',
+    description: '录屏：在手机上发出“官网报 502，查一下原因。顺便在构建机上把 1.8 的测试跑一遍。”Foxwarm 开了两个子会话，一个在 web-server 上查日志和配置，另一个同时在 build-box 上跑测试。查到原因后，需要在线上服务器运行重启命令，会话停下来等批准；在手机上点“批准”后，命令执行，手机收到原因、处理结果和测试结果。'
   },
   scale: {
+    eyebrow: '部署规模',
+    heading: ['从一台电脑，', '到你自己的 AI 云。'],
+    lede: '在电脑上运行 Agent，或部署到服务器，用手机调度多台设备。你还可以为团队和客户搭建自己的多租户平台。',
     label: '选择规模',
     pause: '暂停动画',
     play: '播放动画',

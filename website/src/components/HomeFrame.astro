@@ -35,6 +35,7 @@ const other: Lang = lang === 'en' ? 'zh' : 'en';
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32x32.png" sizes="32x32" />
     <ThemeInit />
+    <slot name="head" />
   </head>
   <body>
     <SiteHeader lang={lang} path={strings[lang].path} languageHref={strings[other].path}>

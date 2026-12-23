@@ -1,0 +1,158 @@
+---
+// The hero recording: one real run filmed on a phone and a desktop at the same time (website/recording).
+// Both videos share one timeline; the page lays them out, frames them and writes the captions, so nothing
+// but the product is inside the picture. Without scripting, with reduced motion or with data saving on,
+// the posters stay and nothing is downloaded until the visitor asks for it.
+import type { Lang } from '../../i18n/home';
+import type { LandingStrings } from '../../i18n/landing.zh';
+
+interface Props { lang: Lang; t: LandingStrings['recording'] }
+const { lang, t } = Astro.props;
+
+const files = import.meta.glob<string>('../../assets/hero/*/*.{mp4,webp}', { query: '?url', import: 'default', eager: true });
+const timelines = import.meta.glob<{ duration: number; beats: number[]; stills: number[]; panes: { left: number; width: number }[] }>('../../assets/hero/*/timeline.json', { import: 'default', eager: true });
+const file = (name: string) => files[`../../assets/hero/${lang}/${name}`];
+const timeline = timelines[`../../assets/hero/${lang}/timeline.json`];
+const screens = [
+  { id: 'desktop', width: 1000, height: 636 },
+  { id: 'phone', width: 390, height: 700 }
+] as const;
+const themes = ['light', 'dark'] as const;
+// Phones show one of the desktop's two panes at a time.
+const [first, second] = timeline.panes;
+const panes = `--pane:${first.width / 1000};--pane-ratio:${first.width}/636;--first:${-first.left / 10}%;--second:${-(second.left + second.width - first.width) / 10}%`;
+// The recorded title bars cut the Node names short, so the page names the two machines above their panes.
+const machines = ['web-server', 'build-box'];
+const ends = [...timeline.beats.slice(1), timeline.duration];
+---
+<figure class="rec" data-recording data-beat="0" data-timeline={JSON.stringify(timeline)} aria-describedby="rec-description">
+  <ol class="rec-beats">
+    {t.beats.map((beat, index) => (
+      <li>
+        <button type="button" data-rec-beat={index} style={`--from:${timeline.beats[index]};--to:${ends[index]}`}>
+          <span class="rec-number" aria-hidden="true">{index + 1}</span>
+          <span>{beat}</span>
+        </button>
+      </li>
+    ))}
+  </ol>
+  <div class="rec-stage" style={panes}>
+    {screens.map(({ id, width, height }) => (
+      <div class={`rec-device rec-${id}`} aria-hidden="true">
+        <div class="rec-screen" style={`aspect-ratio:${width}/${height}`}>
+          <div class="rec-pan">
+            {themes.map(theme => <img class={`rec-poster rec-${theme}`} src={file(`${id}-${theme}.webp`)} width={width} height={height} alt="" loading="lazy" fetchpriority={id === 'phone' ? 'high' : 'auto'} decoding="async" />)}
+            <video muted playsinline loop disablepictureinpicture preload="none" tabindex="-1" width={width} height={height} data-rec-video={id}
+              data-light={file(`${id}-light.mp4`)} data-dark={file(`${id}-dark.mp4`)}></video>
+          </div>
+        </div>
+        {id === 'desktop' && machines.map((name, index) => <span class="rec-machine" style={`--at-pane:${(timeline.panes[index].left + first.width / 2) / 10}%`}>{name}</span>)}
+      </div>
+    ))}
+  </div>
+  <figcaption>
+    <button type="button" class="rec-toggle" data-rec-toggle data-play={t.play} data-pause={t.pause} hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="rec-icon-pause" d="M8.5 5.5v13M15.5 5.5v13" /><path class="rec-icon-play" d="M8 5.5v13l10.5-6.5z" /></svg>
+      <span>{t.play}</span>
+    </button>
+    <small>{t.note}</small>
+    <p class="visually-hidden" id="rec-description">{t.description}</p>
+  </figcaption>
+</figure>
+
+<script>
+  type Timeline = { duration: number; beats: number[]; stills: number[] };
+  const root = document.querySelector<HTMLElement>('[data-recording]');
+  if (root) {
+    const { duration, beats, stills } = JSON.parse(root.dataset.timeline!) as Timeline;
+    const videos = [...root.querySelectorAll<HTMLVideoElement>('[data-rec-video]')];
+    const lead = videos.find(video => video.dataset.recVideo === 'phone')!;
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-rec-beat]')];
+    const toggle = root.querySelector<HTMLButtonElement>('[data-rec-toggle]')!;
+    const label = toggle.querySelector('span')!;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches || !!connection?.saveData;
+    let wanted = !quiet, visible = false, loaded = '', frame = 0;
+
+    const theme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    const beatAt = (time: number) => beats.findLastIndex(start => start <= time + .01);
+    const show = (time: number) => {
+      root.style.setProperty('--at', time.toFixed(2));
+      const beat = String(Math.max(0, beatAt(time)));
+      if (root.dataset.beat !== beat || !root.hasAttribute('data-started')) {
+        root.dataset.beat = beat;
+        buttons.forEach((button, index) => index === Number(beat) ? button.setAttribute('aria-current', 'step') : button.removeAttribute('aria-current'));
+      }
+    };
+    const ready = (video: HTMLVideoElement, state: number) => video.readyState >= state ? Promise.resolve() : new Promise<void>(done => {
+      const check = () => { if (video.readyState >= state) { video.removeEventListener('canplay', check); video.removeEventListener('loadeddata', check); done(); } };
+      video.addEventListener('canplay', check); video.addEventListener('loadeddata', check);
+    });
+    // Fetches the current theme's two videos and moves them to the same moment.
+    const load = async (time = lead.currentTime) => {
+      const name = theme();
+      if (loaded !== name) {
+        loaded = name;
+        root.removeAttribute('data-started');
+        for (const video of videos) {
+          video.src = video.dataset[name]!;
+          video.preload = 'auto';
+          video.load();
+        }
+      }
+      await Promise.all(videos.map(video => ready(video, 1)));
+      for (const video of videos) if (Math.abs(video.currentTime - time) > .02) video.currentTime = time;
+      await Promise.all(videos.map(video => ready(video, 3)));
+      if (loaded !== name) return;
+      show(time);
+      root.setAttribute('data-started', '');
+    };
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      show(lead.currentTime);
+      // The phone leads. The desktop is nudged only when it drifts visibly, and never across the loop point.
+      for (const video of videos) if (video !== lead) {
+        const drift = Math.abs(video.currentTime - lead.currentTime);
+        if (drift > .2 && drift < duration - 1 && !video.seeking) video.currentTime = lead.currentTime;
+      }
+    };
+    const update = async () => {
+      const running = wanted && visible && !document.hidden;
+      label.textContent = (wanted ? toggle.dataset.pause : toggle.dataset.play)!;
+      toggle.toggleAttribute('data-playing', wanted);
+      if (!running) {
+        cancelAnimationFrame(frame); frame = 0;
+        for (const video of videos) video.pause();
+        return;
+      }
+      await load();
+      if (!wanted || !visible || document.hidden || frame) return;
+      try {
+        await Promise.all(videos.map(video => video.play()));
+        if (!frame) tick();
+      } catch {
+        // The browser refused to start it by itself; the button still can.
+        wanted = false;
+        void update();
+      }
+    };
+    toggle.hidden = false;
+    toggle.addEventListener('click', () => { wanted = !wanted; void update(); });
+    buttons.forEach((button, index) => button.addEventListener('click', async () => {
+      await load(wanted ? beats[index] : stills[index]);
+      if (wanted) void update();
+    }));
+    document.addEventListener('visibilitychange', () => void update());
+    new MutationObserver(() => {
+      if (!loaded || loaded === theme()) return;
+      cancelAnimationFrame(frame); frame = 0;
+      const time = lead.currentTime;
+      void load(time).then(update);
+    }).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    const watch = () => new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; void update(); }, { threshold: .25 }).observe(root.querySelector('.rec-stage')!);
+    // The page comes first: nothing is fetched before it has loaded.
+    if (document.readyState === 'complete') watch();
+    else addEventListener('load', () => setTimeout(watch, 200), { once: true });
+    void update();
+  }
+</script>

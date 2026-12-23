@@ -85,6 +85,21 @@ test('site links, anchors and recorded demo links resolve in the production buil
   assert.deepEqual(missing, []);
 });
 
+test('the hero recording ships every view, small enough for a homepage', async () => {
+  for (const locale of ['', '/zh']) {
+    const home = await read(target(`${locale}/`));
+    const { duration, beats, stills } = JSON.parse(/data-timeline="([^"]+)"/.exec(home)[1].replaceAll('&quot;', '"').replaceAll('&#34;', '"'));
+    assert.ok(duration >= 20 && duration <= 30, `${locale}/ recording lasts ${duration}s`);
+    assert.deepEqual([beats.length, stills.length, beats[0]], [4, 4, 0]);
+    for (const theme of ['light', 'dark']) {
+      const videos = [...home.matchAll(new RegExp(`data-${theme}="([^"]+\\.mp4)"`, 'g'))].map(match => match[1]);
+      assert.equal(videos.length, 2, `${locale}/ ${theme} videos`);
+      const sizes = await Promise.all(videos.map(async file => (await stat(path.join(dist, file))).size));
+      assert.ok(sizes.reduce((sum, size) => sum + size) < 2_000_000, `${locale}/ ${theme} videos are ${sizes.join(' + ')} bytes`);
+    }
+  }
+});
+
 test('installer files and app download routes are usable at their public paths', async () => {
   for (const source of ['install-foxwarm.sh', 'install-foxwarm.ps1', 'docker/seccomp-chromium.json']) {
     assert.deepEqual(await readFile(path.join(dist, path.basename(source))), await readFile(path.join(repository, source)));
