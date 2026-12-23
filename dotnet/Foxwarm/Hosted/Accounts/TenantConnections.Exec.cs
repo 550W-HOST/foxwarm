@@ -81,6 +81,6 @@ internal sealed partial class TenantConnections : ICommandConnections
                 ["CLOUDFLARE_API_TOKEN"] = value.AccessToken,
             };
         }
-        catch (AccountError error) { throw new ConnectionTools.ConnectionError(error.Message); }
+        catch (AccountError error) { throw new ConnectionTools.ConnectionError(error.Message, approved: true); }
     }
 }

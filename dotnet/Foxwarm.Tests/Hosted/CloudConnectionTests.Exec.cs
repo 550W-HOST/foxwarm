@@ -102,6 +102,8 @@ public sealed partial class CloudConnectionTests
             Assert.Contains("published:" + Target, response.ToJsonString());
             Cloudflare.Safe(response.ToJsonString());
             await f.Call("disconnect", saved.Reference);
+            Assert.Empty((await f.Call("list")).Data["connections"]!.AsArray());
+            Assert.Equal("none", (string?)f.Connections.Available(Agent)["reason"]);
         }
         await f.TakeOverAsync("two");
         await using (var next = await Start(f, target.Path))
@@ -116,6 +118,47 @@ public sealed partial class CloudConnectionTests
         await using var last = await Start(f, target.Path);
         Assert.False(last.Manager.Secrets!.Redactor.IsKnownValue(Cloudflare.Access + "0"));
         Assert.Equal(0L, f.Tenant.Read(tx => tx.Scalar("SELECT count(*) FROM tenant_connections")));
+    }
+
+    [Theory]
+    [InlineData("short")]
+    [InlineData("network")]
+    [InlineData("stop")]
+    public async Task ApprovedPublishCancelledBeforeProviderDispatch(string failure)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var target = new TempDirectory();
+        await using var f = await Fixture.OpenAsync();
+        var saved = await f.Confirm(await f.Candidate());
+        f.Peer.Expires = failure == "short" ? 300 : 3600;
+        f.Peer.DropResponse = failure == "network";
+        if (failure == "stop") f.Peer.Block = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var runtime = await Start(f, target.Path);
+        using var stop = new CancellationTokenSource();
+        var run = runtime.Tools.ExecuteAttributedAsync(new()
+        {
+            ["id"] = "publish", ["name"] = "exec", ["args"] = Publish(saved),
+        }, stop.Token);
+        await Decide(runtime, Assert.Single(await Pending(runtime, run)));
+        if (failure == "stop")
+        {
+            await f.Peer.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            stop.Cancel();
+        }
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(10));
+        if (f.Peer.Block is { } blocked)
+        {
+            blocked.SetResult();
+            // Stop cancels the caller's wait, not an in-flight shared renewal.
+            await f.Connections.AccessAsync(saved.Id, saved.Version, Agent, default);
+        }
+        Assert.False(Directory.Exists(Path.Combine(target.Path, "exec")));
+        var record = Assert.Single(Records(runtime));
+        Assert.Equal("cancelled", (string?)record["status"]);
+        Assert.Equal("administrator", (string?)record["approvedBy"]!["kind"]);
+        Assert.Equal("cancelled", (string?)result.Approval!["status"]);
+        Assert.Equal(failure == "stop" ? "tool_call_cancelled" : "connection_unavailable", (string?)result.Response!["code"]);
+        Assert.Contains("not started", (string?)result.Response["error"]);
     }
 
     [Theory]
@@ -270,6 +313,7 @@ public sealed partial class CloudConnectionTests
             return;
         }
         Assert.Equal(1, f.Peer.Renewals);
+        Assert.Single(Records(runtime), record => (string?)record["status"] == "approved");
         if (scenario == "background")
         {
             for (var i = 0; i < 50 && runtime.Manager.RunningExecs(owner).Any(); i++)

@@ -560,6 +560,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                         ct.ThrowIfCancellationRequested();
                         beforeLaunch?.Invoke();
                         hardCancellation.ThrowIfCancellationRequested();
+                        if (connectionEnvironment is not null)
+                            ToolApprovalScope.Current!.Dispatched = true;
                     },
                     hardCancellation
                 );

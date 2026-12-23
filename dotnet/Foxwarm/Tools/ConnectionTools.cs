@@ -64,7 +64,7 @@ internal static class ConnectionTools
         return result;
     }
 
-    internal sealed class ConnectionError(string code) : ToolAuthorizationDeniedException(code switch
+    private static string Explanation(string code) => code switch
     {
         _ when Reconnect(code) => "Ask an administrator to reconnect Cloudflare before publishing.",
         "not_allowed" => "This Agent cannot use that Cloudflare connection.",
@@ -73,7 +73,10 @@ internal static class ConnectionTools
         "cloudflare_rate_limited" or "cloudflare_connect_failed" => "Cloudflare couldn't be reached or is limiting requests. Try again later.",
         "connection_changed" or "connection_not_found" => "The Cloudflare connection changed. Check `ctl connection list` before publishing.",
         _ => "Could not obtain a Cloudflare credential. Check `ctl connection list` before publishing.",
-    })
+    };
+
+    internal sealed class ConnectionError(string code, bool approved = false) : ToolAuthorizationDeniedException(
+        (approved ? "The command was not started. " : "") + Explanation(code))
     {
         internal override string ErrorType => "connection_unavailable";
         internal override JsonObject ResultFields => Explain(new() { ["provider"] = "cloudflare" }, code);

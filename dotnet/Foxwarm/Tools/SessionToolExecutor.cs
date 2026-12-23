@@ -721,7 +721,7 @@ internal sealed partial class SessionToolExecutor(
                 JsonNode? response;
                 try
                 {
-                    response = await ExecuteCoreAsync(call, token, span);
+                    response = await ExecuteCoreAsync(call, token, span, scope);
                 }
                 catch when (scope is { Grant: not null, Dispatched: false })
                 {
@@ -1045,11 +1045,11 @@ internal sealed partial class SessionToolExecutor(
     private async Task<JsonNode?> ExecuteCoreAsync(
         JsonObject functionCall,
         CancellationToken cancellationToken,
-        Activity? span
+        Activity? span,
+        ToolApprovalScope scope
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var dispatched = false;
         try
         {
             if (!unattended)
@@ -1159,10 +1159,10 @@ internal sealed partial class SessionToolExecutor(
             // A user correction may have arrived while resolving the Node or awaiting approval.
             FastRun?.RequireAllowed(resolved);
             BroadcastVerboseToolStart(functionCall);
-            dispatched = true;
+            // Connection exec may still wait for a credential. Its dispatch point is the
+            // Provider handoff, after renewal and the final cancellation checks.
+            scope.Dispatched = scope.Connection is null;
             span?.SetTag("foxwarm.tool.started", true);
-            if (ToolApprovalScope.Current is { } approvalScope)
-                approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended || FastRun is not null ? null : hosted.BeginTool(ToolRuntime(resolved));
             if (runtimeLease is not null && AuthorizedCaption(resolved) is { } summary)
@@ -1238,7 +1238,7 @@ internal sealed partial class SessionToolExecutor(
                     ? "process shutdown"
                     : hosted.Entry.ToolCancellationSource;
             return ToolFailure.Result(
-                dispatched
+                scope.Dispatched
                     ? $"Tool request canceled by {source} after dispatch. Started effects may have occurred and were not reversed."
                     : $"Tool call was not started because {source} cancelled it; it was not executed.",
                 "tool_call_cancelled"
