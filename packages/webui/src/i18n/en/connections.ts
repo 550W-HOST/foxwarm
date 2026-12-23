@@ -62,6 +62,7 @@ export default {
   'connections.card.notAllowedHint': 'Add it to a connection in Connected services.',
   'connections.card.paused': 'The Cloudflare connection is paused',
   'connections.card.pausedHint': 'Resume it in Connected services.',
+  'connections.card.inBrowser': 'Cloudflare can’t be connected in the desktop app. Sign in to this space in your browser, open this conversation and connect from here.',
   'connections.card.open': 'Open Connected services',
   'connections.card.continue': 'Continue',
   'connections.card.continueMessage': 'Cloudflare is connected. Please continue.',

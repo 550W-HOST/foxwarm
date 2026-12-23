@@ -108,7 +108,7 @@ function ManagedCard({ host, answered }: { host: ConnectionCardHost; answered: b
 
   const title = t(state === 'none' ? 'connections.card.needed' : 'connections.card.reconnect')
   const obstacle = connectObstacle(data)
-  if (obstacle) return <Card state={state} title={title} detail={t(obstacle)} action={<ConnectionObstacleAction obstacle={obstacle} />} />
+  if (obstacle) return <Card state={state} title={title} detail={t(obstacle === 'connections.inBrowser' ? 'connections.card.inBrowser' : obstacle)} action={<ConnectionObstacleAction obstacle={obstacle} />} />
   if (state === 'none') return <Card state={state} title={title} detail={t('connections.emptyHint')} error={error}
     action={<button type="button" data-connection-connect className="fw-button fw-button-primary" disabled={connecting} onClick={() => void start()}>{t('connections.connect')}</button>} />
   // With several, only the administrator knows which one to use.

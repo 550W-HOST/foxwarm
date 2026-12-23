@@ -63,6 +63,7 @@ const zh: Translation<typeof en> = {
   'connections.card.notAllowedHint': '请在“已连接的服务”中把它加入连接。',
   'connections.card.paused': 'Cloudflare 连接已暂停',
   'connections.card.pausedHint': '可以在“已连接的服务”中恢复。',
+  'connections.card.inBrowser': 'Desktop 应用里不能连接 Cloudflare。请在浏览器中登录此空间，打开这个对话，再从这里连接。',
   'connections.card.open': '打开已连接的服务',
   'connections.card.continue': '继续',
   'connections.card.continueMessage': 'Cloudflare 已连接，请继续。',

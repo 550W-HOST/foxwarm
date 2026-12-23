@@ -609,7 +609,7 @@ test('the card shows what is wrong now and the step that helps', async () => {
   } finally { await page.close() }
   page = await open({ path: chat(id), desktop: true })
   try {
-    await waitText(page, card('none'), en.text('connections.inBrowser'))
+    await waitText(page, card('none'), en.text('connections.card.inBrowser'))
     assert.equal(await page.$(`${CARD} [data-connection-connect]`), null)
   } finally { await page.close() }
   reset({ member: true })
