@@ -54,6 +54,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
     }
 
     internal TenantDb Database { get; }
+    internal Accounts.TenantConnections? Connections { get; set; }
     internal CancellationToken GenerationLost { get; init; }
     internal Func<Task>? RestartForTransfer { get; init; }
     internal Foxwarm.Models.PlatformBudget? PlatformBudget { get; set; }
@@ -76,6 +77,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
         }
         finally
         {
+            Connections?.Dispose();
             await logs.StopAsync().ConfigureAwait(false);
             s3Client?.Dispose();
             singleAttemptBlobClient?.Dispose();

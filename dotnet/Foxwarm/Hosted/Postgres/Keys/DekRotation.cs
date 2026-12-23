@@ -109,6 +109,7 @@ internal sealed partial class HostedKeyRing
                             : oauth
                     )
                 );
+            Accounts.TenantConnections.Rotate(tx, keys, next);
             RotateCredentials(tx, keys, next);
             var material = next.ExportForWrapping();
             var (nonce, wrapped) = current.Wrap(tx.TenantId, next.KeyId, material);

@@ -11,7 +11,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Foxwarm.Hosted.Accounts;
 
-internal sealed class AccountServer(AccountSite site, AccountStore store, Dictionary<string, AccountOAuth> providers, HttpAssets? assets = null, string? pagePrefix = null)
+internal sealed partial class AccountServer(AccountSite site, AccountStore store, Dictionary<string, AccountOAuth> providers, HttpAssets? assets = null, string? pagePrefix = null,
+    CloudflareRegistration? cloudflare = null)
 {
     private const string SessionCookie = "__Host-foxwarm_account";
     private const string FlowCookie = "__Host-foxwarm_oauth";
@@ -35,7 +36,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
             var root = ConfigurationYaml.Parse(DeploymentConfiguration.ReadText(path).TrimStart('\uFEFF'), "deployment configuration");
             var site = AccountSite.Read(root);
             var settings = root["accounts"]!.AsObject();
-            if (settings.Any(pair => pair.Key is not ("port" or "url" or "github" or "google" or "trustedProxies"))
+            if (settings.Any(pair => pair.Key is not ("port" or "url" or "github" or "google" or "trustedProxies" or "cloudflare"))
                 || SessionWait.Number(settings["port"]) is not { } port || port != Math.Truncate(port) || port is < 1 or > 65535)
                 throw new InvalidDataException("accounts needs port (1..65535), url, github and google.");
             var endpoint = new IPEndPoint(IPAddress.Parse(HttpServerSettings.ListenAddress(root["bot"]?["httpHost"])), (int)port);
@@ -50,7 +51,8 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
             // The pages are fixed static files from the WebUI distribution, like the operator console.
             var dist = HttpAssets.WebUiDirectory(HostPaths.Capture());
             var server = new AccountServer(site, store, providers,
-                dist is null ? null : new HttpAssets(Path.GetDirectoryName(dist)!), Path.GetFileName(dist) + "/accounts/");
+                dist is null ? null : new HttpAssets(Path.GetDirectoryName(dist)!), Path.GetFileName(dist) + "/accounts/",
+                CloudflareRegistration.Read(settings, site.Origin));
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
             builder.WebHost.UseKestrel(options =>
@@ -94,7 +96,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
         Path = "/", HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, MaxAge = lifetime,
     };
 
-    private async Task DispatchAsync(HttpContext context)
+    internal async Task DispatchAsync(HttpContext context)
     {
         var request = context.Request;
         var response = context.Response;
@@ -153,6 +155,15 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
         var path = (request.Path.Value ?? "").Split('/');
         switch (request.Method, path)
         {
+            case ("GET", ["", "connections", "cloudflare", "start" or "callback"]) when cloudflare is not null:
+                return ConnectionPage(response);
+            case ("POST", ["", "connections", "cloudflare", "start" or "callback"]) when cloudflare is not null:
+            {
+                clients.Check("connection", client, 120);
+                var account = await Session() ?? throw new AccountError(401, "unauthorized");
+                Limit("connection", account);
+                return await ConnectionAsync(context, cloudflare, account, path[3] == "callback", token);
+            }
             case ("GET", ["", "signin"]):
             {
                 clients.Check("signin", client, 120);

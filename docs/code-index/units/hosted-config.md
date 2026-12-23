@@ -28,7 +28,7 @@ A hosted tenant's configuration and secrets live in the database, beside an oper
 
 The runtimes host owns the deployment `mesh.port` and reads `FOXWARM_ADVERTISE_ADDRESS` and `FOXWARM_MESH_SECRET_FILE` for its [replica mesh](./hosted-forwarding.md#d-hosted-mesh-authentication). The single-tenant host keeps its public forwarding address until cutover.
 
-`accounts` is deployment-only. The replicas and operator read [the HTTPS apex](./hosted-accounts.md#process-and-configuration) and remove the block before tenant configuration is merged. Only the accounts service opens the OAuth secret files.
+`accounts` is deployment-only. The replicas and operator read [the HTTPS apex](./hosted-accounts.md#process-and-configuration) and remove the block before tenant configuration is merged. Only the accounts service opens the sign-in OAuth secret files. Only hosted tenant runtimes open the separate [Cloudflare connection client secret](./hosted-connections.md).
 
 `previewDomain` is a deployment path: the DNS suffix of [Node HTTP previews](./node-previews.md#identity-persistence-and-hostnames), unset by default (feature off). It may not contain the tenant WebUI's URL host.
 

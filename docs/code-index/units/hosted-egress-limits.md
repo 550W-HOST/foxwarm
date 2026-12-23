@@ -72,6 +72,7 @@ Preview limits: `previews` (32), `previewStreams` (32) and `previewIdleSeconds` 
 | Outbound MCP without OAuth (`McpClient.PlainHttp`) | Mcp | `HttpClientHandler` defaults |
 | MCP resource requests with OAuth (`McpOAuthService.ResourceTransport`) | Mcp | `SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }` |
 | OAuth discovery and tokens (`McpOAuthHttp.PinnedClientAsync`) | Mcp | pinned `SocketsHttpHandler`, 15 s connect timeout, the base connector |
+| [Cloudflare token, account and revocation endpoints](./hosted-connections.md) | Connection | Hosted only; no cookies or redirects, 15 s timeout |
 | Telegram, Matrix, WeWork, Weixin (`ChannelHttpClients`, one client per type per runtime instead of a process-wide static) | Channel | `HttpClientHandler` defaults, no client timeout |
 | QQ Bot API (`QQBotChannel.CreateHttp`), QQ Bot gateway and WeWork WebSockets | Channel | `SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }`; WebSockets connect without an invoker |
 | ASR proxy and its stream | Deployment | `HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }` |

@@ -15,6 +15,7 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
 {
     private readonly PgInstanceCredentials? credentials;
     private readonly TenantAccounts? accounts;
+    private readonly TenantConnections? connections;
     private readonly string? reservedOperatorHost;
 
     // Every tenant serving the WebUI answers the sign-in page's methods request, with or without
@@ -39,7 +40,10 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
         signInMethods = webUiEnabled;
         if (webUiEnabled && storage is PostgresStorageContext tenant
             && server is { AccountsOrigin: { } origin, Slug: { } slug })
+        {
             accounts = new(tenant.Database, origin, slug, server.PublicUrl.Port);
+            connections = tenant.Connections;
+        }
     }
 
     public HttpCredential? Credential { get; }
@@ -63,6 +67,7 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
                 () => AccountServer.Json(accounts?.Methods() ?? new JsonObject { ["hosted"] = true })
             );
         accounts?.Register(app, access);
+        connections?.Register(app);
     }
 
     public bool IsPublicAuthRoute(HttpRequest request) =>
