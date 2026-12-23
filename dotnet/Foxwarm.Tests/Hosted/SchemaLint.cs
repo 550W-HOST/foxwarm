@@ -17,7 +17,7 @@ internal static class SchemaLint
     private static readonly string[] AccountTables =
     [
         "accounts", "account_identities", "account_oauth_flows", "account_sessions", "account_applications",
-        "tenant_members", "tenant_member_invites", "account_signin_grants",
+        "tenant_members", "tenant_member_invites", "account_signin_grants", "account_connection_flows",
     ];
 
     internal static readonly string[] ClusterTables =

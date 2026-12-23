@@ -59,6 +59,20 @@ public sealed class SchemaMigratorTests
     }
 
     [Fact]
+    public async Task ConnectionsExtendTheAccountSchemaWithoutBlockingThePreviousReader()
+    {
+        var old = SchemaMigrator.Embedded.Where(m => m.Version <= 1306).ToArray();
+        var current = SchemaMigrator.Embedded.Where(m => m.Version <= 1307).ToArray();
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync(migrated: false);
+        var owner = db.OpenOwner();
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, old);
+        var applied = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, current);
+        Assert.Equal(1307, Assert.Single(applied).Version);
+        await SchemaMigrator.RequireCompatibleAsync(db.OpenApp(), old);
+        await SchemaMigrator.RequireCompatibleAsync(db.OpenApp(), current);
+    }
+
+    [Fact]
     public async Task ProviderRetirementRequiresMigrationButAllowsThePreviousReaderToRestart()
     {
         var old = SchemaMigrator.Embedded.Where(m => m.Version <= 1202).ToArray();

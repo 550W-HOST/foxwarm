@@ -71,6 +71,7 @@ public sealed class TenantTableIsolationTests
         new("text_redaction_known", "id, data, seq", "'id', 'data', 1"),
         new("config_documents", "name, text, sha256", "'config', '{}', sha256('{}'::bytea)"),
         new("tenant_keys", "key_id, kek_id, nonce, wrapped", "'key', 'kek', repeat('x', 12)::bytea, repeat('x', 48)::bytea"),
+        new("tenant_connections", "id, provider, key_id, data", "gen_random_uuid(), 'cloudflare', 'key', 'ciphertext'"),
         new("instance_credentials", "name, nonce, value", "'http-token', repeat('x', 12)::bytea, 'fixture'"),
         new("blob_objects", "store, key, byte_length, chunk_count, sha256", "'images', 'key', 1, 1, sha256('x'::bytea)"),
         new("blob_manifest_intents", "destination,key,tokens,upload_id", "'test','key',ARRAY['root'],gen_random_uuid()"),

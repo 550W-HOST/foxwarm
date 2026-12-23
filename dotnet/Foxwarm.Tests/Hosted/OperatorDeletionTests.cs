@@ -429,6 +429,11 @@ public sealed class OperatorDeletionTests
         Before("archive_effects_metadata", "archive_messages");
         Before("vector_documents", "archive_branches");
         Before("vector_checkpoints", "archive_branches");
+        Before("tenant_connections", "tenant_keys");
+        db.Write(tx => tx.Execute("""
+            INSERT INTO tenant_connections(id,provider,key_id,data)
+                SELECT gen_random_uuid(),'cloudflare',key_id,'sealed' FROM tenant_keys
+            """));
         await db.WriteAsync(
             (tx, ct) =>
                 tx.ExecuteAsync(
