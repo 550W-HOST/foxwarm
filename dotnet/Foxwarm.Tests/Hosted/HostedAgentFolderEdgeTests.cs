@@ -329,6 +329,31 @@ public sealed class HostedAgentFolderEdgeTests(ITestOutputHelper output)
         throw new TimeoutException("No pending approval appeared.");
     }
 
+    [Fact]
+    public async Task Global_rule_management_needs_the_Agent_folder_candidate_read()
+    {
+        await using var store = await HostedAgentStoreTests.StoreFixture.Create(store: true, databaseConfig: true);
+        await store.Manager.CreateAgentAsync("peer", createMainSession: false);
+        foreach (var rules in new[]
+        {
+            """[{"action":"deny","op":"env.read","node":{"exact":"@agent"}}]""",
+            """[{"action":"deny","op":"env.read","node":{"exact":"master"}}]""",
+            """[{"action":"deny","op":"env.read","path":{"within":"${agent.dir}"}}]""",
+            """[{"action":"deny","tool":"read","path":{"allWithin":"${agent.dir}"}}]""",
+        })
+        {
+            await store.Manager.SetAgentRulesAsync("main", JsonNode.Parse(rules)!);
+            var denied = await store.Call("set_agent_rules", new() { ["agentName"] = "peer", ["rules"] = new JsonArray() });
+            Assert.Equal("tool_authorization_denied", denied.FailureCode());
+        }
+        await store.Manager.SetAgentRulesAsync("main", JsonNode.Parse("""
+            [{"action":"allow","op":"env.read","node":{"exact":"@agent"},"path":{"within":"${agent.dir}"}},
+             {"action":"deny","op":"env.read"}]
+            """)!);
+        var allowed = await store.Call("set_agent_rules", new() { ["agentName"] = "peer", ["rules"] = new JsonArray() });
+        Assert.Null(allowed.FailureMessage());
+    }
+
     // Finding 7: a staged approval checks each read with its own resource's files: the active
     // policy's read and the candidate's read ask separately, and each approved call runs.
     [Theory]

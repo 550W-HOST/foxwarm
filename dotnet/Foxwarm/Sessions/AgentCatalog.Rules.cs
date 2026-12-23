@@ -157,6 +157,14 @@ internal sealed partial class AgentCatalog
         }
     }
 
+    internal JsonObject ReplacementFacts(string agent)
+    {
+        JsonNode? raw;
+        lock (stateGate)
+            raw = metadata[agent]?["rules"]?.DeepClone();
+        return new() { ["digest"] = RuleLayerDigest(raw), ["count"] = ExpandedRuleCount(agent, raw) };
+    }
+
     internal int ExpandedRuleCount(string agent)
     {
         JsonNode? raw;
@@ -164,6 +172,11 @@ internal sealed partial class AgentCatalog
             raw = metadata[agent] is JsonObject row && row.ContainsKey("rules")
                 ? row["rules"]?.DeepClone()
                 : null;
+        return ExpandedRuleCount(agent, raw);
+    }
+
+    private int ExpandedRuleCount(string agent, JsonNode? raw)
+    {
         if (raw is null)
             return 0;
         if (raw is JsonArray array)

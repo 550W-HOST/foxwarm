@@ -14,7 +14,7 @@ Phase 2 of [tool operation authorization](./tool-operation-authorization.md#deli
   - Admitted bytes are captured, and the effect consumes them; they are never re-read.
 - **B. Plan assessment.** The plan is derived from normalized arguments, prospective facts and admitted inputs. Every obligation with known facts is assessed: the primary request, concrete sub-requests, policy probes, and retained final requests such as each cascade member.
   - One call approval lists every asking obligation and operation.
-  - Its fingerprints bind each request's identity, raw arguments and facts, and from phase 3 the operations operation rules decide; normalized arguments are not bound, because handlers do not consume them yet. Admitted input bytes are consumed, never re-read.
+  - Its fingerprints bind each request's identity, raw arguments and facts, including the operations that operation rules decide and the target layer snapshot for [global rule management](./session-domain.md#agent-creator-metadata-and-admission). Normalized arguments are not bound, because handlers do not consume them yet. Admitted input bytes are consumed, never re-read.
 - **C. Final requests.** Each owner boundary re-evaluates its retained requests against **current policy and current facts**, inside the existing registry, configuration and timer lanes. The grant is consulted only when that evaluation asks. It covers the ask only if B approved an identical request: same identity, raw arguments and facts.
   - A deny always stops, including a deny installed while the call waited.
   - A new or changed ask fails closed with `tool_approval_unavailable`, before the protected effect.
