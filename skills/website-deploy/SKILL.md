@@ -80,8 +80,19 @@ In `publish/<name>/`, with `W="npx --offline -y wrangler@4.177.0"`:
 
 1. **Account:** use the connection’s account or, for a stored token, `$W whoami` (token). Confirm account and name with the user.
 2. **Check** (no token): `$W deploy --dry-run --autoconfig=false`.
-3. **Name** (token), before the first publish: `$W deployments list --name <name>`. `code: 10007` means the name is free. A listing means the project exists, and publishing would overwrite it: unless you published it yourself (this directory has `published.txt`), ask first.
-4. **Publish** (token): `$W deploy --strict --autoconfig=false`.
+3. **Publish** (token): check the name and deploy in one `exec` so the administrator approves once. Substitute the same Worker name as in `wrangler.jsonc`:
+
+```sh
+W="npx --offline -y wrangler@4.177.0"
+if result=$($W deployments list --name '<name>' 2>&1); then
+  test -f published.txt || { echo 'Worker already exists. Ask before overwriting.' >&2; exit 1; }
+elif ! printf '%s\n' "$result" | grep -Eq 'code: 10007([^0-9]|$)'; then
+  printf '%s\n' "$result" >&2; exit 1
+fi
+$W deploy --strict --autoconfig=false
+```
+
+If the Worker already exists, ask whether to overwrite it. Only after the user agrees, run the deploy command alone (token).
 
 It succeeded only if the output shows the `https://<name>.<subdomain>.workers.dev` URL. Save that URL in `publish/<name>/published.txt`, check it with `curl -I` (a new address can take a few minutes) and give it to the user.
 

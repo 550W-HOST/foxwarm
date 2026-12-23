@@ -189,7 +189,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
       {connection?.provider === 'cloudflare' && (
         <div className="mt-2 min-w-0 space-y-1 break-words text-fw-control text-fw-text-strong">
           <p>{t('approvals.cloudflare', { agent: connection.agent, node: record.tool.executionNode ?? '', project: connection.project, account: connection.accountName })}</p>
-          <p className="break-all font-mono text-fw-small text-fw-text-muted">{connection.accountId}</p>
+          <p className="break-all font-mono text-fw-small text-fw-text-muted">{t('approvals.cloudflareAccountId', { id: connection.accountId })}</p>
           <p className="text-fw-warning">{t('approvals.cloudflareScope')}</p>
         </div>
       )}

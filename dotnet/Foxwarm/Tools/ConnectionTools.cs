@@ -70,7 +70,7 @@ internal static class ConnectionTools
         "not_allowed" => "This Agent cannot use that Cloudflare connection.",
         "paused" => "This Cloudflare connection is paused.",
         "cloudflare_invalid_client" => "The Cloudflare client configuration needs attention from the service operator.",
-        "cloudflare_rate_limited" or "cloudflare_connect_failed" => "Could not reach Cloudflare or hit a rate limit. Try again later.",
+        "cloudflare_rate_limited" or "cloudflare_connect_failed" => "Cloudflare couldn't be reached or is limiting requests. Try again later.",
         "connection_changed" or "connection_not_found" => "The Cloudflare connection changed. Check `ctl connection list` before publishing.",
         _ => "Could not obtain a Cloudflare credential. Check `ctl connection list` before publishing.",
     })
