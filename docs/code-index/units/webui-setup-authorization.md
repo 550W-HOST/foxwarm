@@ -18,7 +18,7 @@ The Tool authorization section of [Setup](./webui-setup-view.md): the global pol
 ## Function index
 
 - `ToolAuthorizationPanel` — loads and saves the policy with its revision, offers Reload after a refusal and reports the absent or unusable active file.
-- `managementPolicy` (`ToolAuthorizationPanel.tsx`) — writes the management Agents template's YAML; `ManagementAgentsDialog` picks its Agents and states its scope.
+- `managementPolicy` (`ToolAuthorizationPanel.tsx`) — writes the management Agents template's YAML; `ManagementAgentsDialog` picks its Agents, dropping ones deleted since the draft and adding the ID to a differing display name, and states its scope.
 
 ## Design Decisions
 

@@ -81,6 +81,7 @@ try {
   await writeFile(fixture.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:' + provider.address().port, apiKey: 'synthetic-management-policy', models: ['wire'] } } }))
   await fixture.start()
   const main = await addSession('main'), ops = await addAgent('ops', 'Operations'), worker = await addAgent('worker')
+  await addAgent('ops-b', 'Operations')
 
   page = await fixture.openApp()
   await page.setViewport({ width: 1440, height: 900 })
@@ -110,6 +111,33 @@ try {
   await page.click(dialog + ' .fw-button:not([data-form-dialog-submit])')
   await page.waitForSelector(dialog, { hidden: true })
   assert.equal(await readEditor(), starter)
+
+  // An Agent deleted after it was drafted is no longer chosen, so it can't be the only one.
+  assert.equal((await fixture.api('POST', '/api/agents', { agentId: 'gone' })).status, 201)
+  await page.click(open)
+  await enabled('[data-management-agents] button')
+  await toggle('gone'); await closeList()
+  await page.click(submit)
+  await until(async () => (await readEditor()).includes('agent: ["gone"]'), 'draft of a deleted Agent')
+  const removed = await fixture.api('DELETE', '/api/agents/gone', { confirmAgentId: 'gone' })
+  assert.equal(removed.status, 200, JSON.stringify(removed.body))
+  await page.click(open)
+  await enabled('[data-management-agents] button')
+  assert.equal(await page.$('[data-multi-select-chip]'), null)
+  await enabled(submit, false)
+  await capture('dialog-deleted')
+
+  // Agents with the same display name are told apart by ID, also by the remove buttons.
+  await toggle('ops', 'ops-b'); await closeList()
+  const chips = () => page.$$eval('[data-multi-select-chip]', nodes => nodes.map(node => [node.textContent, node.querySelector('button').getAttribute('aria-label')]))
+  assert.deepEqual(await chips(), [['Operations (ops)', 'Remove Operations (ops)'], ['Operations (ops-b)', 'Remove Operations (ops-b)']])
+  await capture('dialog-same-name')
+  await page.click('[aria-label="Remove Operations (ops-b)"]')
+  assert.deepEqual((await chips()).map(([label]) => label), ['Operations (ops)'])
+  await page.click(dialog + ' .fw-button:not([data-form-dialog-submit])')
+  await page.waitForSelector(dialog, { hidden: true })
+  await page.click('#setup-panel-authorization [data-save-bar-cancel]')
+  await enabled(open)
 
   // The draft is ordinary YAML; choosing again replaces only the untouched draft.
   await page.click(open)
