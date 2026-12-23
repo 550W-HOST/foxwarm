@@ -279,13 +279,13 @@ internal sealed class DesktopFrame
             bar.ButtonInactiveForegroundColor = null;
             return;
         }
-        var foreground = dark ? Color.FromArgb(255, 0xf3, 0xf4, 0xf6) : Color.FromArgb(255, 0x11, 0x18, 0x27);
+        var foreground = dark ? Color.FromArgb(255, 0xf0, 0xf1, 0xf3) : Color.FromArgb(255, 0x2f, 0x25, 0x1f);
         bar.ButtonForegroundColor = foreground;
         bar.ButtonHoverForegroundColor = foreground;
         bar.ButtonPressedForegroundColor = foreground;
         bar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(0x1f, 0xff, 0xff, 0xff) : Color.FromArgb(0x14, 0x00, 0x00, 0x00);
         bar.ButtonPressedBackgroundColor = dark ? Color.FromArgb(0x33, 0xff, 0xff, 0xff) : Color.FromArgb(0x24, 0x00, 0x00, 0x00);
-        bar.ButtonInactiveForegroundColor = dark ? Color.FromArgb(255, 0x9c, 0xa3, 0xaf) : Color.FromArgb(255, 0x6b, 0x72, 0x80);
+        bar.ButtonInactiveForegroundColor = dark ? Color.FromArgb(255, 0xaa, 0xad, 0xb5) : Color.FromArgb(255, 0x75, 0x62, 0x53);
     }
 
     // WinRT AccessibilitySettings needs a CoreWindow; desktop windows read the system parameter.

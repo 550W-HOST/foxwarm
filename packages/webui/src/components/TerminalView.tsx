@@ -123,6 +123,8 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
       fontSize: initialFontSize,
       convertEol: false,
       scrollback: 5000,
+      // Light themes keep a dark terminal, where their ANSI colors, made for light surfaces, are too dark.
+      minimumContrastRatio: 4.5,
       theme: terminalThemeFromSnapshot(getThemeSnapshot()),
     })
     const syncTheme = () => { term.options.theme = terminalThemeFromSnapshot(getThemeSnapshot()) }

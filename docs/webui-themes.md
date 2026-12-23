@@ -1,15 +1,15 @@
 # WebUI Themes
 
-Foxwarm WebUI themes are portable JSON files. Open **Management Center → Appearance** to browse preview cards. Click a card to apply it to its Light/Dark slot; use its separate preview control to inspect its light/dark variants, apply it to either mode, or export it. Custom themes can also be deleted there. Import validates the file and opens its preview before applying. There is no clone action because the UI does not include a theme editor. **Auto** uses independently selected Light and Dark themes; manual **Light** or **Dark** uses the corresponding choice. The compact global settings menu exposes the same color-mode control for quick access and no theme-family/file operations.
+Foxwarm WebUI themes are portable JSON files. Open **Management Center → Appearance** to browse preview cards. Click a card to use that theme; use its separate preview control to inspect its light and dark variants, apply it, or export it. Custom themes can also be deleted there. Import validates the file and opens its preview before applying. There is no clone action because the UI does not include a theme editor. One theme serves both light and dark: in **Auto** each card shows its light and dark halves. Check **Use different themes for light and dark** to choose them separately. The compact global settings menu exposes the same color-mode control for quick access and no theme-family/file operations.
 
 Theme packages and the active selection are stored in the current browser. They do not modify Foxwarm server configuration and do not follow an Agent or Session to another browser.
 
 ## Built-ins
 
-Foxwarm ships nine immutable built-ins, including distinct visual families and a Default-style warm palette:
+Foxwarm ships nine immutable built-ins, in this order:
 
-- `foxwarm.default` — the standard Foxwarm appearance.
-- `foxwarm.foxwarm` — Foxwarm: Default's layout, typography, and geometry with warm-neutral light surfaces, neutral-charcoal dark surfaces, and restrained fox-orange emphasis.
+- `foxwarm.foxwarm` — Foxwarm, the default: warm-neutral light surfaces, neutral-charcoal dark surfaces, and restrained fox-orange emphasis.
+- `foxwarm.default` — Classic: the same layout, typography, and geometry in cool grays with a blue accent. It was the default, named Default, before 0.13.0; its ID is unchanged.
 - `foxwarm.fox-den` — Fox Den: the foxwarm.net homepage as a workbench. Cream rooms in a sandy earth frame by day, with a sky-blue tab strip; a lamp-lit burrow by night. Fox orange marks actions, lantern gold warnings, berry red errors, and shapes are soft and rounded.
 - `foxwarm.550a` — a dense monospace console with a red accent, green tool activity, blue system information, amber warnings, violet special content, and a subtle grid.
 - `foxwarm.550a-mono` — 550A Mono: restrained machine-console instrumentation with pale industrial housings, graphite equipment bays, rectilinear panel seams, and a single red sensor beacon.
@@ -67,7 +67,7 @@ Theme files are declarative data. Foxwarm rejects:
 - out-of-range numeric values;
 - oversized files and an oversized local custom-theme registry.
 
-Validation also reports warnings for important low-contrast text/surface pairs. Import validates the entire file before changing browser storage. An existing custom ID requires explicit replacement. Deleting the selected custom theme activates Default atomically.
+Validation also reports warnings for important low-contrast text/surface pairs. Import validates the entire file before changing browser storage. An existing custom ID requires explicit replacement. Deleting the selected custom theme activates Foxwarm atomically.
 
 ## Runtime behavior
 
@@ -77,10 +77,12 @@ Semantic theme tokens style the WebUI and are adapted to xterm.js, CodeMirror, a
 
 ## Troubleshooting
 
-If a custom theme is malformed, Foxwarm skips it and keeps built-in themes available. If the selected theme no longer exists, the runtime falls back to Default. Use **Management Center → Appearance → Export** before replacing or deleting a custom theme that you want to preserve.
+If a custom theme is malformed, Foxwarm skips it and keeps built-in themes available. If the selected theme no longer exists, the runtime falls back to Foxwarm. Use **Management Center → Appearance → Export** before replacing or deleting a custom theme that you want to preserve.
 
 ## Color-mode choices and upgrade behavior
 
-Light and Dark theme IDs are browser-local independent choices. Auto follows the system color scheme and activates the corresponding family and variant; editing or previewing the other choice does not switch the current appearance. Manual Light and Dark keep both stored choices and select the appropriate one. Export includes both complete variants, regardless of the variant being previewed.
+By default one theme serves both modes, and choosing a theme in Auto, Light or Dark changes both. With **Use different themes for light and dark** checked, Auto shows a Light and a Dark column, and manual Light or Dark changes only its own choice. Clearing the checkbox uses the theme currently shown for both. Auto follows the system color scheme. The checkbox state is stored with the selection; browsers whose light and dark themes already differ start with it checked. Export includes both complete variants, regardless of the variant being previewed.
 
-V3 uses isolated `foxwarm_theme_selection_v3` and `foxwarm_custom_themes_v3` storage. Existing V1/V2 selection preferences seed both choices with the previous theme ID; this migrates a preference, not a portable manifest. Older custom packages remain preserved under their original keys but are not given guessed V3 roles. Missing or unavailable choices render Default without silently rewriting either stored choice. Deleting a custom theme resets only slots referencing it.
+V3 uses isolated `foxwarm_theme_selection_v3` and `foxwarm_custom_themes_v3` storage. Existing V1/V2 selection preferences seed both choices with the previous theme ID; this migrates a preference, not a portable manifest. Older custom packages remain preserved under their original keys but are not given guessed V3 roles. Missing or unavailable choices render Foxwarm without silently rewriting either stored choice. Deleting a custom theme resets only the modes that used it.
+
+A browser without a stored choice uses Foxwarm. Versions before 0.13.0 stored the former default theme on the first visit even if no theme was ever chosen, so browsers that already used the WebUI keep it, now named Classic. Choose Foxwarm in Appearance to switch.

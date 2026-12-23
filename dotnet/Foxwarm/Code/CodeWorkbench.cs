@@ -433,7 +433,7 @@ internal sealed partial class CodeWorkbench
         var (color, dark) = InitialThemeFromCookie(context);
         if (color is not null)
             return $"<style id=\"foxwarm-code-initial-theme\" class=\"initialShellColors\">:root,body{{color-scheme:{(dark ? "dark" : "light")};background-color:{color}}}</style>";
-        return "<style id=\"foxwarm-code-initial-theme\" class=\"initialShellColors\">:root,body{color-scheme:light dark;background-color:#f3f4f6}@media (prefers-color-scheme:dark){:root,body{background-color:#111827}}</style>";
+        return "<style id=\"foxwarm-code-initial-theme\" class=\"initialShellColors\">:root,body{color-scheme:light dark;background-color:#f6f3ef}@media (prefers-color-scheme:dark){:root,body{background-color:#24262a}}</style>";
     }
 
     private static readonly string WorkbenchTemplate = ReadResource("workbench.html")

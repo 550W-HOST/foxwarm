@@ -609,9 +609,9 @@ html[data-foxwarm-markdown-colors="themed"] .foxwarm-markdown.prose {
   --tw-prose-quotes: var(--foxwarm-color-text-strong);
   --tw-prose-counters: var(--foxwarm-color-text-muted);
   --tw-prose-captions: var(--foxwarm-color-text-muted);
-  --tw-prose-bullets: var(--foxwarm-color-border-strong);
+  --tw-prose-bullets: var(--foxwarm-color-text-subtle);
   --tw-prose-hr: var(--foxwarm-color-border);
-  --tw-prose-quote-borders: var(--foxwarm-color-border);
+  --tw-prose-quote-borders: var(--foxwarm-color-border-strong);
   --tw-prose-th-borders: var(--foxwarm-color-border-strong);
   --tw-prose-td-borders: var(--foxwarm-color-border);
 }
@@ -624,6 +624,12 @@ html[data-foxwarm-markdown-colors="themed"] .foxwarm-markdown.prose.foxwarm-ques
   --tw-prose-counters: var(--foxwarm-color-user-text);
   --tw-prose-bullets: var(--foxwarm-color-user-text);
   --tw-prose-quotes: var(--foxwarm-color-user-text);
+  --tw-prose-hr: color-mix(in srgb, var(--foxwarm-color-user-text) 45%, transparent);
+  --tw-prose-pre-code: var(--foxwarm-color-user-text);
+  --tw-prose-pre-bg: rgb(0 0 0 / 0.18);
+  --tw-prose-quote-borders: color-mix(in srgb, var(--foxwarm-color-user-text) 45%, transparent);
+  --tw-prose-th-borders: color-mix(in srgb, var(--foxwarm-color-user-text) 45%, transparent);
+  --tw-prose-td-borders: color-mix(in srgb, var(--foxwarm-color-user-text) 30%, transparent);
 }
 
 /* Inline code is marked by its own fill, not by quote characters (Typography's backticks are
@@ -3063,7 +3069,35 @@ html[data-foxwarm-theme] .collapsed-session-tile {
 .theme-thumb-assistant { position: absolute; left: 11%; top: 61%; width: 61%; height: 2px; border-radius: 1px; background: var(--foxwarm-color-assistant-text); opacity: .32; }
 .theme-thumb-tool { position: absolute; left: 11%; bottom: 10%; width: 32%; height: 13%; border-radius: min(3px, var(--foxwarm-card-radius-px)); background: var(--foxwarm-color-tool-surface); border: 1px solid var(--foxwarm-color-tool-border); }
 .theme-thumb-composer { margin: 0 9% 9%; border: 1px solid var(--foxwarm-color-border); border-radius: min(4px, var(--foxwarm-composer-radius-px)); background: var(--foxwarm-color-input); }
-@container foxwarm-theme-manager (max-width: 420px) { .theme-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* A single set of cards: three to a row, two on phones. */
+.theme-choice-columns:not(.theme-choice-paired) .theme-card-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+@container foxwarm-theme-manager (max-width: 420px) {
+  .theme-choice-columns .theme-card-grid.theme-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* One theme's light and dark halves, cut along a diagonal from (62%, 0) to (38%, 100%). Each half
+ * draws its own sidebar, bubble and text inside its side of the cut; the dark sidebar follows it. */
+.theme-split { position: relative; }
+.theme-half { position: absolute; inset: 0; background: var(--foxwarm-color-canvas); }
+/* Light ends just under the cut, so no light edge shows around the dark half. */
+.theme-half-light { clip-path: polygon(0 0, calc(62% + 1px) 0, calc(38% + 1px) 100%, 0 100%); }
+.theme-half-dark { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
+.theme-half > * { position: absolute; }
+.theme-half-tabs { inset: 0 0 auto; height: 13%; background: var(--foxwarm-color-tab-bar-surface); }
+.theme-half-sidebar { inset: 0 auto 0 0; width: 15%; background: var(--foxwarm-color-sidebar-surface); }
+.theme-half-accent { left: 4%; top: 24%; width: 7px; height: 7px; border-radius: 2px; background: var(--foxwarm-color-accent); }
+.theme-half-selected { left: 3.5%; top: 43%; width: 8%; height: 9%; border-radius: 3px; background: var(--foxwarm-color-selected); }
+.theme-half-user { left: 27%; top: 24%; width: 23%; height: 19%; border-radius: min(5px, var(--foxwarm-message-radius-px)); background: var(--foxwarm-color-user-surface); }
+.theme-half-assistant { left: 20%; top: 54%; width: 24%; height: 2px; border-radius: 1px; background: var(--foxwarm-color-assistant-text); opacity: .4; }
+.theme-half-tool { left: 20%; top: 65%; width: 15%; height: 10%; border: 1px solid var(--foxwarm-color-tool-border); border-radius: min(3px, var(--foxwarm-card-radius-px)); background: var(--foxwarm-color-tool-surface); }
+.theme-half-composer { left: 20%; top: 83%; width: 17%; height: 9%; border: 1px solid var(--foxwarm-color-border); border-radius: min(4px, var(--foxwarm-composer-radius-px)); background: var(--foxwarm-color-input); }
+.theme-half-dark .theme-half-sidebar { inset: 0; width: auto; clip-path: polygon(62% 0, 77% 0, 53% 100%, 38% 100%); }
+.theme-half-dark .theme-half-accent { left: 60.5%; }
+.theme-half-dark .theme-half-selected { left: 55%; }
+.theme-half-dark .theme-half-user { left: 74%; width: 20%; }
+.theme-half-dark .theme-half-assistant { left: 68%; width: 26%; }
+.theme-half-dark .theme-half-tool { left: 65.5%; width: 17%; }
+.theme-half-dark .theme-half-composer { left: 61%; width: 33%; }
 
 /* Conversation replies are prose, not another thread card. Other timeline modes keep their chrome. */
 .foxwarm-assistant-message-card.foxwarm-conversation-reply {

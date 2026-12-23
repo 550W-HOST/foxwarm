@@ -16,6 +16,7 @@ export function useTheme() {
     ...snapshot,
     setThemeId: (themeId: string) => setThemeSelection({ themeId }),
     setThemeForMode: (mode: 'light' | 'dark', themeId: string) => setThemeSelection(mode === 'light' ? { lightThemeId: themeId } : { darkThemeId: themeId }),
+    setSeparateThemes: (separateThemes: boolean) => setThemeSelection({ separateThemes }),
     setColorMode: (colorMode: typeof snapshot.selection.colorMode) => setThemeSelection({ colorMode }),
     installTheme,
     removeTheme,

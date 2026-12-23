@@ -96,7 +96,7 @@ export default async function management(t) {
     })
     await step(`appearance ${locale}`, async () => {
       await section(page, 'appearance')
-      await shot(page, { journey: 'J10', step: 'appearance', caption: 'Appearance: instance name and icon, language, light and dark themes' })
+      await shot(page, { journey: 'J10', step: 'appearance', caption: 'Appearance: instance name and icon, language, and the theme used for light and dark' })
     })
     if (zh) continue
     await step('manage-search', async () => {

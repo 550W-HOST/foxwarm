@@ -15,7 +15,9 @@ export const LEGACY_THEME_STYLE_STORAGE_KEY = 'foxwarm_ui_theme_style_v1'
 export const MAX_CUSTOM_THEMES = 32
 
 export type ThemeStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-export type ThemeSelection = { version: 3; themeId: string; lightThemeId: string; darkThemeId: string; colorMode: ThemeColorMode }
+/** `separateThemes`: light and dark are chosen apart. Without it both IDs are the same theme. */
+export type ThemeSelection = { version: 3; themeId: string; lightThemeId: string; darkThemeId: string; separateThemes: boolean; colorMode: ThemeColorMode }
+export type ThemeSelectionUpdate = Partial<Omit<ThemeSelection, 'version'>>
 export type ThemeSummary = { id: string; name: string; description?: string; author?: string; builtIn: boolean }
 export type ThemeRegistrySnapshot = {
   themes: readonly ThemeManifest[]
@@ -45,7 +47,48 @@ function normalizeSelection(value: unknown): ThemeSelection | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const raw = value as Record<string, unknown>
   if (raw.version !== 3 || typeof raw.themeId !== 'string' || typeof raw.lightThemeId !== 'string' || typeof raw.darkThemeId !== 'string' || !COLOR_MODES.has(raw.colorMode as ThemeColorMode)) return null
-  return { version: 3, themeId: raw.themeId, lightThemeId: raw.lightThemeId as string, darkThemeId: raw.darkThemeId as string, colorMode: raw.colorMode as ThemeColorMode }
+  return {
+    version: 3,
+    themeId: raw.themeId,
+    lightThemeId: raw.lightThemeId,
+    darkThemeId: raw.darkThemeId,
+    // Selections stored before the option existed have no flag: two different themes imply it.
+    separateThemes: raw.separateThemes === true || raw.lightThemeId !== raw.darkThemeId,
+    colorMode: raw.colorMode as ThemeColorMode,
+  }
+}
+
+/**
+ * Applies a change to a selection. While one theme serves both modes, choosing a theme for either
+ * mode chooses it for both. Turning `separateThemes` off keeps `displayedThemeId`, the theme on
+ * screen; two different IDs in one update turn it on.
+ */
+export function updateThemeSelection(
+  current: ThemeSelection,
+  update: ThemeSelectionUpdate,
+  { systemPrefersDark, displayedThemeId }: { systemPrefersDark: boolean; displayedThemeId: string },
+): ThemeSelection {
+  const colorMode = update.colorMode ?? current.colorMode
+  const dark = colorMode === 'auto' ? systemPrefersDark : colorMode === 'dark'
+  let lightThemeId = update.lightThemeId ?? (dark ? undefined : update.themeId)
+  let darkThemeId = update.darkThemeId ?? (dark ? update.themeId : undefined)
+  const pair = lightThemeId !== undefined && darkThemeId !== undefined && lightThemeId !== darkThemeId
+  const separateThemes = update.separateThemes ?? (pair || current.separateThemes)
+  if (!separateThemes) {
+    const shared = (dark ? darkThemeId ?? lightThemeId : lightThemeId ?? darkThemeId)
+      ?? (current.separateThemes ? displayedThemeId : undefined)
+    lightThemeId = shared
+    darkThemeId = shared
+  }
+  lightThemeId ??= current.lightThemeId
+  darkThemeId ??= current.darkThemeId
+  return { version: 3, themeId: dark ? darkThemeId : lightThemeId, lightThemeId, darkThemeId, separateThemes, colorMode }
+}
+
+/** A selection without `themeId`: every mode that used it falls back to the default theme. */
+export function withoutTheme(current: ThemeSelection, themeId: string): ThemeSelection {
+  const kept = (id: string) => id === themeId ? DEFAULT_THEME_ID : id
+  return { ...current, themeId: kept(current.themeId), lightThemeId: kept(current.lightThemeId), darkThemeId: kept(current.darkThemeId) }
 }
 
 export function readThemeSelection(storage: ThemeStorage | null | undefined): ThemeSelection {
@@ -65,7 +108,7 @@ export function readThemeSelection(storage: ThemeStorage | null | undefined): Th
     try {
       const raw = JSON.parse(previousSelection) as Record<string, unknown>
       if (raw.version === version && typeof raw.themeId === 'string' && COLOR_MODES.has(raw.colorMode as ThemeColorMode)) {
-        const migrated: ThemeSelection = { version: 3, themeId: raw.themeId, lightThemeId: raw.themeId, darkThemeId: raw.themeId, colorMode: raw.colorMode as ThemeColorMode }
+        const migrated: ThemeSelection = { version: 3, themeId: raw.themeId, lightThemeId: raw.themeId, darkThemeId: raw.themeId, separateThemes: false, colorMode: raw.colorMode as ThemeColorMode }
         safeSet(storage, THEME_SELECTION_STORAGE_KEY, JSON.stringify(migrated))
         return migrated
       }
@@ -77,14 +120,10 @@ export function readThemeSelection(storage: ThemeStorage | null | undefined): Th
     ? legacyMode as ThemeColorMode
     : 'auto'
   const legacyStyle = safeGet(storage, LEGACY_THEME_STYLE_STORAGE_KEY)
-  const selection: ThemeSelection = {
-    version: 3,
-    themeId: legacyStyle === '550a' ? 'foxwarm.550a' : DEFAULT_THEME_ID,
-    lightThemeId: legacyStyle === '550a' ? 'foxwarm.550a' : DEFAULT_THEME_ID,
-    darkThemeId: legacyStyle === '550a' ? 'foxwarm.550a' : DEFAULT_THEME_ID,
-    colorMode,
-  }
-  safeSet(storage, THEME_SELECTION_STORAGE_KEY, JSON.stringify(selection))
+  const themeId = legacyStyle === '550a' ? 'foxwarm.550a' : DEFAULT_THEME_ID
+  const selection: ThemeSelection = { version: 3, themeId, lightThemeId: themeId, darkThemeId: themeId, separateThemes: false, colorMode }
+  // Only a real choice is stored, so the default stays distinguishable from choosing the same theme.
+  if (legacyStyle === '550a') safeSet(storage, THEME_SELECTION_STORAGE_KEY, JSON.stringify(selection))
   return selection
 }
 
