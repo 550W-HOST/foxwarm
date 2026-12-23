@@ -264,12 +264,12 @@ const layerPill = (rules: unknown[], allowlist = isAllowlistLayer(rules)) =>
   allowlist ? pill(translate('systemAgents.pill.allowlist'), 'warning') : rules.length ? pill(translate('systemAgents.pill.rules', { count: rules.length }), 'neutral') : pill(translate('systemAgents.pill.noRules'), 'muted')
 
 /**
- * Who may replace an Agent's layer: administrators, Sessions of its strict creator ancestors and
- * Agents that may write the global policy.
+ * The creator ancestors whose Sessions may replace an Agent's layer, if any. The introduction names
+ * who may change every layer.
  */
 function whoMayChange(agents: Map<string, AgentRegistryEntry>, id: string) {
   const ancestors = (agents.get(id)?.creatorChain || [id]).slice(0, -1)
-  return ancestors.length ? translate('systemAgents.rules.changedByAncestors', { names: joinNames(ancestors) }) : translate('systemAgents.rules.changedByAdmins')
+  return ancestors.length ? translate('systemAgents.rules.changedByAncestors', { names: joinNames(ancestors) }) : null
 }
 
 type InstallationPolicy = { rules: unknown[]; selfOnlyRules?: number[]; defaultAction: string; scripted?: boolean; error?: string } | { loadError: string }
@@ -299,14 +299,14 @@ function useInstallationPolicy() {
   return policy
 }
 
-function ReadOnlyLayer({ name, title, kind, who, action, children }: { name: string; title: ReactNode; kind: ReactNode; who: string; action: ReactNode; children: ReactNode }) {
+function ReadOnlyLayer({ name, title, kind, who, action, children }: { name: string; title: ReactNode; kind: ReactNode; who?: string | null; action: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
     <li className="rounded-lg border border-fw-border bg-fw-surface-sunken/60 px-3 py-2" data-rule-layer={name}>
       <div className="flex items-center justify-between gap-2">
         <button type="button" onClick={() => setOpen(value => !value)} aria-expanded={open} className="flex min-w-0 items-start gap-1.5 text-left">
           {open ? <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fw-text-muted" /> : <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fw-text-muted" />}
-          <span className="min-w-0"><span className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-fw-text-strong">{title} {kind}</span><span className="mt-0.5 block text-[11px] text-fw-text-muted">{who}</span></span>
+          <span className="min-w-0"><span className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-fw-text-strong">{title} {kind}</span>{who ? <span className="mt-0.5 block text-[11px] text-fw-text-muted">{who}</span> : null}</span>
         </button>
         {action}
       </div>
@@ -453,7 +453,6 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
       <ol className="space-y-2">
         <ReadOnlyLayer name="installation" title={<><ShieldCheck className="h-3.5 w-3.5 text-fw-text-muted" />{t('systemAgents.rules.installation')}</>}
           kind={!installation ? null : 'loadError' in installation ? pill(t('common.unavailable'), 'muted') : installation.error ? pill(t('systemAgents.pill.invalid'), 'danger') : <>{installation.scripted ? pill(t('systemAgents.pill.script'), 'neutral') : null}{layerPill(installation.rules, installation.defaultAction === 'deny')}</>}
-          who={t('systemAgents.rules.changedInSetup')}
           action={onOpenSetupAuthorization ? <button type="button" data-rule-installation-setup className={linkButton} onClick={onOpenSetupAuthorization}>{t('systemAgents.rules.editInSetup')}<ChevronRight className="h-3 w-3" /></button> : null}>
           {!installation ? <div className="text-xs text-fw-text-muted">{t('common.loading')}</div>
             : 'loadError' in installation ? <div role="alert" className="text-xs text-fw-danger">{installation.loadError}</div>
@@ -480,7 +479,7 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
               {isScriptRuleLayer(agent.rules) ? pill(t('systemAgents.pill.script'), 'neutral') : null}
               {agent.rulesError ? pill(t('systemAgents.pill.invalid'), 'danger') : layerPill(ownExpanded)}
             </div>
-            <div className="mt-0.5 text-[11px] text-fw-text-muted">{whoMayChange(byId, agent.id)}</div>
+            {chain.length > 1 ? <div className="mt-0.5 text-[11px] text-fw-text-muted">{whoMayChange(byId, agent.id)}</div> : null}
           </div>
           <OwnLayerEditor agent={agent} onSave={onSave} />
         </li>

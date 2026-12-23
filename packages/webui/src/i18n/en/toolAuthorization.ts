@@ -14,7 +14,7 @@ export default {
   'toolAuthorization.management.add': 'Add an Agent…',
   'toolAuthorization.management.others': 'All other Agents lose this access, including Agents created later, even by a management Agent.',
   'toolAuthorization.management.rules': 'Management Agents can change any Agent’s rules. Other Agents can still restrict themselves and manage the rules of Agents created from them.',
-  'toolAuthorization.management.scope': 'Nothing else is restricted. Agents that can run commands or write files on master can still edit the configuration files there; add rules for master to prevent that.',
+  'toolAuthorization.management.scope': 'This template only restricts configuration writes. Agents whose commands or file writes on master can reach the configuration files can still edit them directly; add rules for that access to prevent it.',
   'toolAuthorization.management.draft': 'This creates a draft in the editor. Nothing changes until you save it.',
   'toolAuthorization.management.submit': 'Create draft',
   'toolAuthorization.management.loadError': 'Couldn’t load the Agents. Close this and try again.',

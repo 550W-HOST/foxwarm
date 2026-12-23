@@ -14,7 +14,7 @@ const zh: Translation<typeof en> = {
   'toolAuthorization.management.add': '添加 Agent…',
   'toolAuthorization.management.others': '其他所有 Agent 都会失去这项权限，包括以后创建的 Agent，即使由管理 Agent 创建也一样。',
   'toolAuthorization.management.rules': '管理 Agent 可以修改任何 Agent 的规则。其他 Agent 仍可收紧自身权限，并管理由自己创建的 Agent 及其下级的规则。',
-  'toolAuthorization.management.scope': '其他操作不受限制。能在 master 上执行命令或写入文件的 Agent 仍可直接修改那里的配置文件；要防止这种情况，请为 master 添加规则。',
+  'toolAuthorization.management.scope': '此模板只限制配置写入。如果 Agent 在 master 上执行命令或写入文件时有权改动配置文件，仍可直接修改；要防止这种情况，请为这类访问添加规则。',
   'toolAuthorization.management.draft': '这会在编辑器中生成草稿，保存后才会生效。',
   'toolAuthorization.management.submit': '生成草稿',
   'toolAuthorization.management.loadError': '无法加载 Agent。请关闭后重试。',

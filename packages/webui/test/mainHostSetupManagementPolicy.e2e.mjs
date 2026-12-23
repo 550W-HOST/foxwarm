@@ -195,8 +195,17 @@ try {
   const agents = await catalog('systemAgents', 'en')
   await page.waitForSelector('[data-rule-management]')
   assert.equal(await page.$eval('[data-rule-management]', node => node.textContent), agents.text('systemAgents.rules.management'))
-  assert.match(await page.$eval('[data-rule-layer="own"]', node => node.innerText), /agents that can change Tool authorization/)
+  assert.match(await page.$eval('[data-rule-layer="own"]', node => node.innerText), /Sessions of main can change these rules/)
   await capture('agent-rules')
+  await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await waitForWebUiReady(page)
+  await chooseManagementSection(page, 'agents')
+  await page.waitForSelector('[data-architecture-agent-id="child"]')
+  await page.click('[data-architecture-agent-id="child"]')
+  await page.click('[data-agent-tab="rules"]')
+  await page.waitForSelector('[data-rule-layer="own"]')
+  await capture('agent-rules-zh')
 
   // Chinese, dark, on a phone: the whole flow through Save, which installs the policy.
   await fixture.stop()
