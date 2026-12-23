@@ -64,6 +64,9 @@ try {
 
   // The panel opens a stored memory file through the Agent files workspace.
   await page.click('[data-status-session-panel]')
+  // Tasks load independently above Files. Let both task rows take their space before
+  // measuring a click, or the memory link's former center can hit the changed PDF.
+  await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 2)
   const memory = '[data-session-panel-file="/main/memory/report.txt"] a'
   await page.waitForSelector(memory)
   await page.click(memory)
