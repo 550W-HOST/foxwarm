@@ -48,6 +48,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `secret.use` | name (`secret: {anyOf, owned}`) | — | `SecretFactsAsync` (secret domain) |
 | `secret.manage` | name | — | `add_secret.name`; each `ask_user` secret-question name |
 | `secret.list` | — | — | `list_secrets` |
+| `connection.list` | — | — | `list_connections` in [configured spaces](./hosted-connections.md) |
 | `mcp.call` | server and tool (`mcp`) | — | MCP identity |
 | `mcp.list` | — | — | `list_mcp_servers` |
 | `mcp.manage` | server | — | `mcp_config`; `add_secret` `fromConfig` MCP rewrites |
@@ -92,7 +93,7 @@ Notation:
 | Capability | Effects (operations) | Obligations; subsumed work |
 | --- | --- | --- |
 | `node:read` / `node:write` / `node:edit` | `env.read` / `env.write` / `env.write` per file | P |
-| `node:exec` | `env.exec(node, cwd)`; `[secret.use]` per `secretEnv` | P |
+| `node:exec` | `env.exec(node, cwd)`; `[secret.use]` per `secretEnv` | P; a hosted `connection` additionally requires administrator approval outside the rule set |
 | `node:browser_*`; custom Node tool; MCP tool | `env.browser`; `env.tool`; `mcp.call` | P |
 | `node:port_list`, `node:port_preview` ([Node HTTP previews](./node-previews.md)) | `env.tool(node, nodeTool)` of the target Node | P |
 | `node:port_publish`, `node:port_unpublish`, `node:port_list_published` ([published ports](./dotnet-node-providers.md#published-ports)) | `env.tool(node, nodeTool)` of the target Node | P |
@@ -135,6 +136,7 @@ Notation:
 | `explain_tool_authorization` | `config.read(tool-rules)`; `[session.view(probe)]` | P; S policy and candidate reads; S `view_session` of each probed Session other than the caller |
 | `add_secret` | `secret.manage(name)`; `[secret.use(name)]` when referenced; with `fromConfig`, `[config.write]` per rewritten configuration file and `[mcp.manage]` per rewritten MCP server | P; S `filePath` read on its Node; S `fromConfig` source reads; S `deleteFile` as `node:edit` with the delete patch on the file's Node |
 | `list_secrets` / `list_mcp_servers` | `secret.list` / `mcp.list` | P |
+| `list_connections` | `connection.list` | P |
 | `mcp_config` | `mcp.manage(server)`, `[secret.use]` | P |
 | `mcp_notifications` | `mcp.subscribe(server, action)` | P; R reception recheck |
 

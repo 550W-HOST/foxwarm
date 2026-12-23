@@ -18,6 +18,7 @@ public sealed partial class OperationDeclarationCoverageTests
             .Manager.ToolRegistry.Entries.Select(entry =>
                 (entry.Source, Name: entry.Definition["name"]!.GetValue<string>())
             )
+            .Append((Source: "builtin", Name: (string)ConnectionTools.ListDefinition()["name"]!))
             .ToArray();
         foreach (var (source, name) in registered)
         {

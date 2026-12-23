@@ -19,6 +19,7 @@ internal sealed partial class NodeProviderRegistry
     );
     private readonly PendingWriteRefs pending;
     private readonly bool grantFiltered;
+    private readonly int? connectionTenant;
     private readonly RuntimeTimeZone? clock;
 
     internal NodeProviderRegistry(
@@ -26,12 +27,14 @@ internal sealed partial class NodeProviderRegistry
         JsonObject? configuration = null,
         PendingWriteRefs? pending = null,
         TenantProviders? tenant = null,
-        RuntimeTimeZone? clock = null
+        RuntimeTimeZone? clock = null,
+        int? connectionTenant = null
     )
     {
         this.native = native;
         this.clock = clock;
         grantFiltered = tenant is not null;
+        this.connectionTenant = connectionTenant;
         this.pending = pending ?? new();
         forwardEvent = value => ServiceReceived?.Invoke(value);
         forwardDisconnect = (generation, reason) =>
@@ -386,7 +389,11 @@ internal sealed partial class NodeProviderRegistry
         return definitions;
     }
 
-    private static JsonArray PrimitiveDefinitions(JsonObject descriptor)
+    internal bool ConnectionTarget(string node) => grantFiltered && connectionTenant is int tenantId
+        && IsProviderNode(node) && providers.TryGetValue(node.Split('/')[0], out var driver)
+        && driver.TenantId == tenantId && driver.ResourceNamespace is not null;
+
+    private JsonArray PrimitiveDefinitions(JsonObject descriptor)
     {
         if (SessionWait.Text(descriptor["availability"]) != "ready")
             return [];
@@ -400,7 +407,8 @@ internal sealed partial class NodeProviderRegistry
             );
         if (descriptor["exec"]?.GetValue<bool>() == true)
         {
-            var exec = LocalExecManager.Definitions()[0]!.DeepClone();
+            var exec = LocalExecManager.Definitions(descriptor["execEnv"]?.GetValue<bool>() == true
+                && ConnectionTarget(descriptor["id"]!.GetValue<string>()))[0]!.DeepClone();
             if (descriptor["execEnv"]?.GetValue<bool>() != true)
                 exec["parameters"]!["properties"]!.AsObject().Remove("secretEnv");
             definitions.Add(exec);

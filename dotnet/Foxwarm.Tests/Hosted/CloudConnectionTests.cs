@@ -59,7 +59,7 @@ public sealed partial class CloudConnectionTests
         choice["accountId"] = Target;
         var saved = await f.Call("confirm", choice);
         Assert.Equal(Target, (string?)saved.Data["accountId"]);
-        await f.Call("confirm", choice, status: 404);
+        Assert.Equal("invalid_candidate", (string?)(await f.Call("confirm", choice, status: 403)).Data["code"]);
         Assert.Equal(0L, await f.Db.ScalarAsync("SELECT count(*) FROM account_connection_flows"));
     }
 
@@ -123,7 +123,8 @@ public sealed partial class CloudConnectionTests
         var prior = f.Tenant.Read(tx => (byte[])tx.Scalar("SELECT data FROM tenant_connections")!);
         Cloudflare.Safe(Encoding.UTF8.GetString(prior));
         f.Peer.Block = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<(string, string)> Get(CancellationToken ct = default) => f.Connections.AccessAsync(saved.Id, saved.Version, Agent, ct);
+        f.Peer.Expires = 3600;
+        Task<(string, string, DateTimeOffset)> Get(CancellationToken ct = default) => f.Connections.AccessAsync(saved.Id, saved.Version, Agent, ct);
         var first = Get();
         await f.Peer.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var other = Get();
@@ -140,7 +141,7 @@ public sealed partial class CloudConnectionTests
         await f.TakeOverAsync("two");
         var rotated = f.Tenant.Read(tx => (byte[])tx.Scalar("SELECT data FROM tenant_connections")!);
         Assert.NotEqual(renewed, rotated);
-        Assert.Equal(Cloudflare.Access + "2", (await Get()).Item2);
+        Assert.Equal(Cloudflare.Access + "1", (await Get()).Item2);
         var exportedGrant = f.Tenant.Read(tx => (byte[])tx.Scalar("SELECT data FROM tenant_connections")!);
         await f.Db.ExecuteOwnerAsync("UPDATE tenants SET state='suspended'; UPDATE tenant_leases SET state='released'");
         using var dir = new TempDirectory();
@@ -182,6 +183,7 @@ public sealed partial class CloudConnectionTests
         await using var f = await Fixture.OpenAsync();
         var saved = await f.Confirm(await f.Candidate());
         f.Peer.IssueRefresh = false;
+        f.Peer.Expires = 3600;
         for (var index = 0; index < 2; index++)
             Assert.Equal(Cloudflare.Access + "1", (await f.Connections.AccessAsync(saved.Id, saved.Version, Agent, default)).AccessToken);
         Assert.Equal(1, f.Peer.Renewals);
@@ -193,6 +195,7 @@ public sealed partial class CloudConnectionTests
     {
         await using var f = await Fixture.OpenAsync();
         f.Peer.IssueRefresh = false;
+        f.Peer.Expires = 3600;
         var saved = await f.Confirm(await f.Candidate());
         Assert.False((bool)saved.Data["refreshable"]!);
         Assert.Equal(Target, (await f.Connections.AccessAsync(saved.Id, saved.Version, Agent, default)).AccountId);

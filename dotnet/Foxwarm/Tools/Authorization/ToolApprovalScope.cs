@@ -61,6 +61,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
 
     // The call the gate authorizes, for attribution of the checks made on its behalf.
     internal ResolvedTool? Primary { get; set; }
+    internal JsonObject? Connection { get; set; }
 
     // Input bytes admitted before the plan was derived, which the effect consumes instead of
     // reading again. Keyed by input kind and path.
@@ -140,6 +141,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
             ["secrets"] = Facts(request.Secrets, name => JsonValue.Create(name)),
             ["ownedSecrets"] = Facts(request.OwnedSecrets, name => JsonValue.Create(name)),
             ["operations"] = Facts(request.Operations, OperationFact),
+            ["connection"] = request.Connection?.DeepClone(),
         };
 
     // An operation with every fact operation rules read: its resources and attributes (the

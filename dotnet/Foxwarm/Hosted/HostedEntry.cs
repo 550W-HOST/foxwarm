@@ -290,6 +290,9 @@ internal static class HostedEntry
                     PlatformBudget = tenant.PlatformBudget,
                 }
             );
+            // Disabling new grants must not unmask output from a previous owner.
+            if (tenant.Connections is null)
+                new Accounts.ConnectionRedaction(tenant.Database, opened).Attach(configuration.Secrets);
             if (deployment.Platform is not null) await configuration.SeedAppAsync(token);
         }
         catch (Exception error)
@@ -334,6 +337,7 @@ internal static class HostedEntry
                         await configuration.Documents.ReadAsync(ConfigDocumentName.WebUi, token)
                     ),
                     Limits = limits,
+                    Connections = tenant.Connections,
                     AgentTransferAdmissions = deployment.AgentTransferAdmissions,
                     OperatorPrompt = deployment.OperatorPrompt,
                 },

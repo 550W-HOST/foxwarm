@@ -839,6 +839,7 @@ internal static partial class OperationDeclarations
             [Call(Op("secret.list"))],
             [Primary()]
         ),
+        Simple("builtin:list_connections", Op("connection.list")),
         Simple("builtin:list_mcp_servers", Op("mcp.list")),
         Declare(
             "builtin:mcp_config",

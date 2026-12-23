@@ -396,6 +396,7 @@ public sealed class CtlCommandTests
                 entry => entry.Definition["name"]!.GetValue<string>(),
                 StringComparer.Ordinal
             );
+        registered.Add("list_connections", new(ConnectionTools.ListDefinition(), "builtin", false, null!));
         // Model commands call their target with these arguments; commands of other ingresses only
         // name the capability their own dispatch is checked as.
         foreach (

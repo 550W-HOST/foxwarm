@@ -116,6 +116,7 @@ internal sealed partial class SessionToolExecutor(
                     files,
                     ExecutionNode,
                     token,
+                    resolved.Args.ContainsKey("connection") ? ApprovalWorkingDirectory(resolved) : null,
                     observe: assessment =>
                     {
                         observed = assessment;
@@ -1359,7 +1360,7 @@ internal sealed partial class SessionToolExecutor(
         var backend = await registry.Providers!.AdmitExecAsync(
             resolved.ExecutionNode,
             token,
-            environment: resolved.Args.ContainsKey("secretEnv")
+            environment: resolved.Args.ContainsKey("secretEnv") || resolved.Args.ContainsKey("connection")
         );
         string? observed = null;
         var response = await hosted.Executor.ExecuteAsync(
@@ -1371,6 +1372,9 @@ internal sealed partial class SessionToolExecutor(
             cancellationSource: () => hosted.Entry.ToolCancellationSource,
             observePlacement: ObservePlacement,
             backend: backend,
+            connectionEnvironment: resolved.Args.ContainsKey("connection")
+                ? (cwd, ct) => ConnectionTools.EnvironmentAsync(sessions, hosted, resolved, cwd, ct)
+                : null,
             providerCwd: ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null,
             beforeLaunch: () =>
             {
@@ -1841,6 +1845,9 @@ internal sealed partial class SessionToolExecutor(
                     ),
                 token
             );
+        handlers["list_connections"] = (owner, args, _) => args.Count == 0
+            ? Task.FromResult(capabilities.Connections!.Available(owner.Hosted.Agent))
+            : throw new InvalidDataException("connection list takes no arguments.");
         handlers["list_secrets"] = (owner, args, token) =>
             owner.Manager.ListSecretsAsync(
                 owner.Hosted,

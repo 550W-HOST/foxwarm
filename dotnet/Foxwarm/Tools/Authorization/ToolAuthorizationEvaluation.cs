@@ -47,7 +47,8 @@ internal sealed record ToolAuthorizationRequest(
     // The operations operation rules decide, with their facts, when the assessment derived
     // them (or a host call stated them, such as a ToolScript model request). Null derives them
     // from the request itself when a layer has operation rules.
-    IReadOnlyList<AuthorizationOperation>? Operations = null
+    IReadOnlyList<AuthorizationOperation>? Operations = null,
+    JsonObject? Connection = null
 );
 
 internal enum ToolAuthorizationEffect
@@ -139,17 +140,17 @@ internal sealed record AuthorizationAssessment(
     // Deny in any layer wins; otherwise any asking layer requires approval.
     internal ToolAuthorizationEffect Effect =>
         Denied is not null ? ToolAuthorizationEffect.Deny
-        : Asking.Count > 0 ? ToolAuthorizationEffect.Ask
+        : Request.Connection is not null || Asking.Count > 0 ? ToolAuthorizationEffect.Ask
         : ToolAuthorizationEffect.Allow;
 
-    internal ToolApprovalOptions Approval => ToolApprovalOptions.Combine(Asking);
+    internal ToolApprovalOptions Approval => ToolApprovalOptions.Combine(Asking, Request.Connection is not null);
 }
 
 // Combined options of every asking layer: the shortest deadline, and only identities that every
 // asking layer admits. The administrator may always decide.
 internal sealed record ToolApprovalOptions(long? TimeoutSeconds, IReadOnlyList<string> Approvers)
 {
-    internal static ToolApprovalOptions Combine(IEnumerable<AuthorizationLayerDecision> asking)
+    internal static ToolApprovalOptions Combine(IEnumerable<AuthorizationLayerDecision> asking, bool adminOnly = false)
     {
         long? timeout = null;
         HashSet<string>? approvers = null;
@@ -168,7 +169,7 @@ internal sealed record ToolApprovalOptions(long? TimeoutSeconds, IReadOnlyList<s
             else
                 approvers.IntersectWith(admitted);
         }
-        return new(timeout, (approvers ?? []).Order(StringComparer.Ordinal).ToArray());
+        return new(timeout, adminOnly ? [] : (approvers ?? []).Order(StringComparer.Ordinal).ToArray());
     }
 
     internal JsonObject ToJson()

@@ -143,7 +143,7 @@ internal sealed class CloudflareClient(CloudflareRegistration registration, stri
         var start = DateTimeOffset.UtcNow;
         var result = await SendAsync(request, token, tokenEndpoint: true);
         if (!string.Equals(SessionWait.Text(result["token_type"]), "Bearer", StringComparison.OrdinalIgnoreCase)
-            || SessionWait.Text(result["access_token"]) is not { Length: > 0 } access
+            || SessionWait.Text(result["access_token"]) is not { Length: >= Secrets.SecretStore.MinimumRedactableLength } access
             || access.Any(c => c <= ' ' || c > '~')
             || result.ContainsKey("scope") && SessionWait.Text(result["scope"]) is null
             || SessionWait.Number(result["expires_in"]) is not { } seconds || seconds is <= 0 or > int.MaxValue)

@@ -211,7 +211,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             models.ConfigurationOwner?.AppConfiguration["nodeProviders"] as JsonObject,
             pendingWrites,
             Capabilities.Providers,
-            Clock
+            Clock,
+            Capabilities.Connections?.TenantId
         );
         Nodes.Changed += () => TopologyChanged?.Invoke();
         var workspaceRoot = Path.GetFullPath(workspace);
@@ -368,8 +369,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in Foxwarm.Nodes.NodeToolDefinitions.All())
             definitions.Add(definition?.DeepClone());
         if (LocalExecManager.IsSupported)
-            foreach (var definition in LocalExecManager.Definitions())
+            foreach (var definition in LocalExecManager.Definitions(Capabilities.Connections is not null))
                 definitions.Add(definition?.DeepClone());
+        if (Capabilities.Connections is not null)
+            definitions.Add(ConnectionTools.ListDefinition());
         definitions.Add(ArtifactToolDefinition.Definition());
         definitions.Add(ArchiveRecallTool.Definition());
         foreach (var definition in ArchiveControlTools.Definitions())
@@ -409,7 +412,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             definitions.Add(definition?.DeepClone());
         definitions.Add(CompactToolDefinition.Definition());
         definitions.Add(CompactPrompt.ToolDefinition());
-        foreach (var definition in UnifiedToolDefinitions.All())
+        foreach (var definition in UnifiedToolDefinitions.All(Capabilities.Connections is not null))
             definitions.Add(definition?.DeepClone());
         mcp = new Foxwarm.McpClient(
             Capabilities.Egress,
@@ -436,6 +439,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         secrets = models.ConfigurationOwner?.Secrets;
         if (secrets is { } owned)
         {
+            Capabilities.Connections?.Attach(owned);
             mcp.Configuration.SecretLookup = owned.Lookup;
             owned.AddSource("mcp", () => McpSecretLiterals(mcp));
             tools.Redaction = (result, sessionId) => owned.Redact(result, "tool-output", sessionId);

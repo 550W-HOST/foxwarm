@@ -33,6 +33,7 @@ public sealed partial class ToolAuthorizationEffectsTests
             NodeForest: new(new Dictionary<string, string?> { ["root"] = null, ["child"] = "root" }),
             Secrets: ["key"],
             OwnedSecrets: ["key"],
+            Connection: new JsonObject { ["version"] = "approved" },
             Operations:
             [
                 new AuthorizationOperation(

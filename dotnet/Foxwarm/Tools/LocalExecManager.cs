@@ -456,7 +456,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         string? providerCwd = null,
         Action? beforeLaunch = null,
         CancellationToken hardCancellation = default,
-        Action<JsonObject>? observePlacement = null
+        Action<JsonObject>? observePlacement = null,
+        Func<string?, CancellationToken, Task<IReadOnlyDictionary<string, string>>>? connectionEnvironment = null
     )
     {
         if (backend is null && !MainLocal)
@@ -472,6 +473,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             || args.Count
                 - (args.ContainsKey("summary") ? 1 : 0)
                 - (args.ContainsKey("secretEnv") ? 1 : 0)
+                - (connectionEnvironment is not null ? 1 : 0)
                 is < 1
                     or > 3
             || Text(args, "command") is not string command
@@ -530,6 +532,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         ExecRecord record;
         try
         {
+            if (connectionEnvironment is not null)
+                environment = await connectionEnvironment(cwd, ct);
             record = backend is null
                 ? await StartNativeAsync(
                     sessionId,

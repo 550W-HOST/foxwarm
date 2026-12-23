@@ -136,7 +136,13 @@ public sealed partial class CloudConnectionTests
         if (fault == "invalid_client") Assert.Equal("cloudflare_invalid_client", error.Message);
         handler.Fault = null;
         if (retry) await Access();
-        else await Assert.ThrowsAsync<AccountError>(Access);
+        else
+        {
+            await Assert.ThrowsAsync<AccountError>(Access);
+            var reason = fault == "invalid_grant" ? "grant_rejected" : "refresh_unknown";
+            Assert.Equal(reason, (string?)connections.Available(Agent)["reconnectReason"]);
+            Assert.Equal(reason, (string?)(await f.Call("list")).Data["connections"]![0]!["reconnectReason"]);
+        }
         Assert.Equal(retry ? 2 : 1, handler.Attempts);
         Assert.Equal(retry ? 1 : 0, f.Peer.Renewals);
     }

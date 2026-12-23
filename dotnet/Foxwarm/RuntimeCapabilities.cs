@@ -64,6 +64,7 @@ internal sealed record RuntimeCapabilities(
     internal string? OperatorPrompt { get; init; }
 
     internal Nodes.TenantProviders? Providers { get; init; }
+    internal Tools.ICommandConnections? Connections { get; init; }
 
     internal static RuntimeCapabilities File { get; } =
         new(true, true, true, true, true, true, true);

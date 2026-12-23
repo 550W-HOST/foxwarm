@@ -509,7 +509,7 @@ internal sealed partial class SessionManager
             request = request with { Operations = operations };
         else if (hasOperationRules)
             request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy) };
-        return new(
+        var assessment = new AuthorizationAssessment(
             request,
             layers
                 .Select(layer => new AuthorizationLayerDecision(
@@ -522,6 +522,18 @@ internal sealed partial class SessionManager
         {
             SecretsUnknown = secretsUnknown,
         };
+        if (assessment.Denied is null && resolved is { Source: "node", Name: "exec" }
+            && resolved.Args.ContainsKey("connection"))
+        {
+            if (Capabilities.Connections is not { } connections || Secrets is null
+                || !NodeProviders.ConnectionTarget(resolved.ExecutionNode)
+                || ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
+                throw new ToolAuthorizationDeniedException("Connections require a sandbox Node in this space.");
+            await NodeProviders.AdmitExecAsync(resolved.ExecutionNode, token, environment: true);
+            var facts = ConnectionTools.Approval(connections, resolved.Args, owner.Agent);
+            assessment = assessment with { Request = request with { Connection = facts } };
+        }
+        return assessment;
     }
 
     // Those of the named secrets that the Agent owns. An unreadable store grants nothing.

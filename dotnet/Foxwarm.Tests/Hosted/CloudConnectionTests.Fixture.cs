@@ -15,7 +15,7 @@ public sealed partial class CloudConnectionTests
     private const string Apex = "cloud.example.test";
     private const string Host = "default." + Apex;
     private const string Other = "second." + Apex;
-    private const string Agent = "writer";
+    private const string Agent = "main";
     private static readonly string Target = new('a', 32);
     private static readonly CloudflareRegistration Client = new(new("https://" + Apex), "test-client", ["account-settings.read", "workers-scripts.write", "offline_access"], null, false);
     private static readonly AccountSite Site = new(Client.Origin, "https://{slug}." + Apex + "/mount", null, null);

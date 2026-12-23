@@ -85,6 +85,10 @@
       "summary": "Install configuration and explain tool authorization."
     },
     {
+      "name": "connection",
+      "summary": "Find connections for publishing."
+    },
+    {
       "name": "secret",
       "summary": "Store and list secrets."
     },
@@ -4335,6 +4339,14 @@
           "help": "Configuration fields that currently hold the same literal credential; repeat for several. Each field is changed to refer to the new secret, which belongs to the instance rather than your Agent."
         }
       ]
+    },
+    {
+      "path": "connection list",
+      "summary": "List Cloudflare connections and accounts this Agent can use for Workers publishing.",
+      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval. An empty list includes the reason.",
+      "ingress": ["model"],
+      "target": { "source": "builtin", "name": "list_connections" },
+      "params": []
     },
     {
       "path": "secret list",

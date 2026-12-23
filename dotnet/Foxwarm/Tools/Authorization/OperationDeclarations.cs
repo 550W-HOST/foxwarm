@@ -169,6 +169,7 @@ internal static partial class OperationDeclarations
         new("secret.use", ["secret"], []),
         new("secret.manage", ["secret"], []),
         new("secret.list", [], []),
+        new("connection.list", [], []),
         new("mcp.call", ["mcp"], []),
         new("mcp.list", [], []),
         new("mcp.manage", ["mcp"], []),

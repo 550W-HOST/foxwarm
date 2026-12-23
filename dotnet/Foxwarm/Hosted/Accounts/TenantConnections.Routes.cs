@@ -145,7 +145,7 @@ internal sealed partial class TenantConnections
         RequireLogin(tx, login, value.Authority);
         tx.Execute("DELETE FROM tenant_connections WHERE id=$1", id);
         if (account is null) return new JsonObject();
-        if (Invalid(tx, value)) throw new AccountError(409, "reconnect_required");
+        if (ReconnectReason(tx, id, value) is not (null or "insufficient_lifetime")) throw new AccountError(409, "reconnect_required");
         if (!value.Accounts.Any(item => item.Id == account)) throw new AccountError(400, "invalid_account");
         if (pending.Replacement is { } target) CheckVersion(Get(tx, target), pending.PriorVersion!.Value);
         var saved = value with { Account = account, Pending = null, Agents = SelectAgents(tx, names) };

@@ -21,7 +21,7 @@ operation = request["operation"]
 body = request.get("request", {})
 root.mkdir(parents=True, exist_ok=True)
 with (root / "calls.jsonl").open("a") as log:
-    event = {"operation": operation, "request": {k: v for k, v in body.items() if k != "contentBase64"}}
+    event = {"operation": operation, "request": {k: v for k, v in body.items() if k not in ("contentBase64", "env")}}
     if "contentBase64" in body:
         event["writeBytes"] = len(base64.b64decode(body["contentBase64"]))
     event["environmentLeak"] = "FOXWARM_PROVIDER_SECRET" in os.environ
