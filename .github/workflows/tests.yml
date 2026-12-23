@@ -425,11 +425,11 @@ jobs:
 
   chromium:
     needs: [code-resources, native-test-resources]
-    name: Chromium fixtures (${{ matrix.shard }}/2)
+    name: Chromium fixtures (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ubuntu-24.04
     # Shards reuse pinned resources; managed outputs remain checkout-local.
     timeout-minutes: 120
@@ -506,7 +506,7 @@ jobs:
           LD_LIBRARY_PATH: ${{ runner.temp }}/heif-test/prefix/lib
           FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
-        run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/2 --workers=2
+        run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=2
       # The hosted Code browser path needs the hosted fixtures beside the Chromium preparation
       # above (Code assets installed beside the Main build); one shard runs it.
       - name: Restore hosted fixtures
