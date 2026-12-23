@@ -17,6 +17,12 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         internal CatalogRead(object gate)
         {
             this.gate = gate;
+            if (Monitor.IsEntered(gate))
+            {
+                Monitor.Enter(gate);
+                read = default;
+                return;
+            }
             using (HttpRequestTrace.Measure("catalog-wait"))
                 Monitor.Enter(gate);
             read = HttpRequestTrace.Measure("catalog-read");

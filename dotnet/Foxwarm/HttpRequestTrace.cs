@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Foxwarm.Channels.WebUi;
-using Foxwarm.Telemetry;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Foxwarm;
@@ -9,12 +8,26 @@ namespace Foxwarm;
 // never put request targets (which can carry credentials) or identity data in these fields.
 internal sealed class HttpRequestTrace
 {
+    internal sealed record Identity(string Id);
+    internal const string MeshHeader = "Foxwarm-Mesh-Trace";
     private const string TraceHeader = "X-Foxwarm-Trace-Id";
     private const int SlowMilliseconds = 1000;
     private readonly long start = Stopwatch.GetTimestamp();
     private readonly Dictionary<string, double> durations = new();
     private static readonly AsyncLocal<HttpRequestTrace?> current = new();
     private long resultStart;
+    private bool proxy;
+
+    internal static void MarkProxy()
+    {
+        if (current.Value is { } trace) trace.proxy = true;
+    }
+
+    internal static void Routed()
+    {
+        if (current.Value is { } trace)
+            trace.durations["routing"] = Stopwatch.GetElapsedTime(trace.start).TotalMilliseconds;
+    }
 
     internal static IResult Json(IResult result)
     {
@@ -43,9 +56,9 @@ internal sealed class HttpRequestTrace
             durations[name] = durations.GetValueOrDefault(name) + ms;
     }
 
-    private string Timing(double elapsed, bool detail)
+    private string Timing(double elapsed, bool detail, bool front = false)
     {
-        var total = FormattableString.Invariant($"server;dur={elapsed:F1}");
+        var total = (front ? "front" : "server") + FormattableString.Invariant($";dur={elapsed:F1}");
         if (!detail) return total;
         if (resultStart != 0)
             total += FormattableString.Invariant($", write;dur={Stopwatch.GetElapsedTime(resultStart).TotalMilliseconds:F1}");
@@ -54,19 +67,27 @@ internal sealed class HttpRequestTrace
                 FormattableString.Invariant($", {pair.Key};dur={pair.Value:F1}")));
     }
 
-    internal static async Task InvokeAsync(HttpContext context, RequestDelegate next, FoxwarmTraces? traces)
+    internal static Task InvokeAsync(HttpContext context, RequestDelegate next) => RunAsync(context, next, false);
+
+    internal static Task FrontAsync(HttpContext context, RequestDelegate next) => RunAsync(context, next, true);
+
+    private static async Task RunAsync(HttpContext context, RequestDelegate next, bool front)
     {
         var trace = new HttpRequestTrace();
-        using var span = traces?.StartHttp();
+        var features = context.Features;
         var id = Activity.Current?.TraceId ?? default;
-        var traceId = (id == default ? ActivityTraceId.CreateRandom() : id).ToHexString();
+        var traceId = features.Get<Identity>()?.Id ?? (id == default ? ActivityTraceId.CreateRandom() : id).ToHexString();
+        features.Set(new Identity(traceId));
         var response = context.Response;
+        // A bodyless tenant response starts on the front after the tenant HttpContext
+        // has been disposed. Only the transport and the request features survive.
+        var transport = features.GetRequiredFeature<IHttpResponseFeature>();
         response.OnStarting(() =>
         {
-            var admin = context.Features.Get<BrowserPrincipal>()?.Administrator == true;
-            response.Headers[TraceHeader] = traceId;
-            response.Headers.AppendCommaSeparatedValues("Access-Control-Expose-Headers", TraceHeader, "Server-Timing");
-            response.Headers["Server-Timing"] = trace.Timing(Stopwatch.GetElapsedTime(trace.start).TotalMilliseconds, admin);
+            var headers = transport.Headers;
+            headers[TraceHeader] = traceId;
+            var admin = features.Get<BrowserPrincipal>()?.Administrator == true;
+            headers.Append("Server-Timing", trace.Timing(Stopwatch.GetElapsedTime(trace.start).TotalMilliseconds, front || admin, front));
             return Task.CompletedTask;
         });
         var bytes = new CountedResponse(context.Features.GetRequiredFeature<IHttpResponseBodyFeature>());
@@ -92,15 +113,14 @@ internal sealed class HttpRequestTrace
             current.Value = previous;
             var elapsed = Stopwatch.GetElapsedTime(trace.start).TotalMilliseconds;
             var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched";
-            span?.SetTag("http.route", route);
-            span?.SetTag("http.response.status_code", response.StatusCode);
-            if (elapsed >= SlowMilliseconds && !context.RequestAborted.IsCancellationRequested
+            if (elapsed >= SlowMilliseconds && !trace.proxy
+                && !context.Request.Path.StartsWithSegments("/node/transfer")
                 && response.StatusCode != 101 && !HttpMethods.IsConnect(context.Request.Method)
                 && response.ContentType?.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) != true
                 && response.ContentType?.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase) != true
                 && !response.Headers.ContainsKey("Content-Disposition"))
             {
-                Console.Error.WriteLine($"Slow HTTP trace={traceId} {context.Request.Method} {route} status={response.StatusCode} bytes={bytes.Written} {trace.Timing(elapsed, true)}");
+                Console.Error.WriteLine($"Slow HTTP trace={traceId} {context.Request.Method} {route} status={response.StatusCode} bytes={bytes.Written} disconnected={context.RequestAborted.IsCancellationRequested} {trace.Timing(elapsed, true, front)}");
             }
         }
     }

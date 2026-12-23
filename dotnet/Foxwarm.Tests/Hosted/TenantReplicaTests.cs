@@ -285,6 +285,8 @@ public sealed partial class TenantReplicaTests
         Assert.Equal(f.Replica.Replica, await f.OwnerAsync("beta"));
         using var unknown = await f.GetAsync("nobody");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Single(unknown.Headers.GetValues("X-Foxwarm-Trace-Id"));
+        Assert.Contains("front;dur=", Assert.Single(unknown.Headers.GetValues("Server-Timing")));
         Assert.Equal("", await unknown.Content.ReadAsStringAsync());
     }
 
