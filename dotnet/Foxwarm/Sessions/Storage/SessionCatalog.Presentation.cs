@@ -43,9 +43,7 @@ internal sealed partial class SessionCatalog
                 var operation = prepare();
                 using var admission = BeforePresentationMutation?.Invoke(operation.Rows);
                 WriteRowsLocked(operation.Rows);
-                Execute(db!, "COMMIT");
-                if (operation.Rows.Length > 0)
-                    revision++;
+                Commit(operation.Rows.Length > 0);
                 result = new(
                     operation.Result,
                     operation.Rows.Select(row => Text(row["id"])!).ToArray()

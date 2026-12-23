@@ -8,6 +8,8 @@ Serves bounded Session history/replay, list/search/pagination, architecture/tree
 
 ## Stable methods and callers
 
+For the file backend, `/sidebar`, `/children` and `/group-pages` capture model settings first, then use one [catalog WAL snapshot](./session-catalog-schema.md) plus one copy of the live overlay and its sequence for the complete bounded projection. They release the snapshot before JSON serialization or network backpressure can hold a checkpoint open. The snapshot supplies presentation data only; member binding and row authorization still check current access against the live catalog. Hosted Postgres uses its existing query scopes.
+
 History routes use `SessionRuntime`/Archive context readers for exact owner/history operations and return explicit `VECTOR_DISABLED` for unsupported Vector-backed history. List routes await `SessionListQueries`, which uses `SessionCatalog.Page`, `Children`, `Scopes`, and bounded replay helpers; they do not hydrate cold catalog members or rebuild active history from Archive.
 
 ## Contract and side effects

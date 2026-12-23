@@ -15,7 +15,7 @@ internal sealed partial class SessionListQueries
     internal async Task<SessionListQueries> RestrictAsync(
         Func<SessionSearchRow, bool> allows, Func<string, bool> workAgent, Action<string> require)
     {
-        var rows = (await runtime.SearchRowsAsync()).Where(allows).ToDictionary(row => row.Id);
+        var rows = (await runtime.Manager.SearchRowsAsync(snapshot)).Where(allows).ToDictionary(row => row.Id);
         visible = rows;
         check = require;
         foreach (var row in rows.Values)
@@ -55,8 +55,8 @@ internal sealed partial class SessionListQueries
 
     private async Task<JsonObject[]> PresentAsync(string[] ids, bool includeLocal = false)
     {
-        if (visible is null) return await runtime.ProjectionsAsync(ids, includeLocal);
-        var rows = await runtime.ProjectionsAsync(ids.Where(visible.ContainsKey).ToArray());
+        if (visible is null) return await runtime.Manager.CatalogPresentationsAsync(ids, includeLocal, snapshot);
+        var rows = await runtime.Manager.CatalogPresentationsAsync(ids.Where(visible.ContainsKey).ToArray(), false, snapshot);
         foreach (var dto in rows)
         {
             var id = Id(dto);

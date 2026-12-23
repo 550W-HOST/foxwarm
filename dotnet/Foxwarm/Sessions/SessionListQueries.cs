@@ -12,8 +12,9 @@ internal sealed class SessionListQueryException(string code, string message) : E
 internal sealed partial class SessionListQueries
 {
     private readonly SessionRuntime runtime;
-    private ISessionCatalogStore Catalog => runtime.Catalog;
-    public string Revision => runtime.PresentationRevision;
+    private readonly SessionListSnapshot? snapshot;
+    private ISessionCatalogStore Catalog => snapshot?.Catalog ?? runtime.Catalog;
+    public string Revision => snapshot?.Revision ?? runtime.PresentationRevision;
 
     private readonly Func<long> clock;
 
@@ -23,8 +24,9 @@ internal sealed partial class SessionListQueries
     /// <summary>The largest initial child window. It has no minimum: a branch without recent children opens empty.</summary>
     internal const int RecentChildWindowMax = 5;
 
-    public SessionListQueries(SessionRuntime runtime, Func<long>? clock = null)
+    public SessionListQueries(SessionRuntime runtime, Func<long>? clock = null, SessionListSnapshot? snapshot = null)
     {
+        this.snapshot = snapshot;
         this.runtime = runtime;
         this.clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }

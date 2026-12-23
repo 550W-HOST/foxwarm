@@ -1304,6 +1304,46 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
 public sealed class FileSessionCatalogContractTests(ITestOutputHelper output)
     : SessionCatalogContractTests(output)
 {
+    [Fact]
+    public async Task List_snapshot_keeps_rows_counts_and_revision_while_writes_commit()
+    {
+        using var temp = new TempDirectory();
+        using var catalog = new SessionCatalog(temp.Path);
+        catalog.Upsert([SessionCatalogTests.Row("root", 10), SessionCatalogTests.Row("child", 9, "root")]);
+        var before = catalog.Revision;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        catalog.BeforePresentationMutation = _ =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            return null!;
+        };
+        var writer = Task.Factory.StartNew(() => catalog.Pin("child", true), TaskCreationOptions.LongRunning);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        using var view = catalog.OpenListSnapshot();
+        try
+        {
+            Assert.Equal(before, view.Revision);
+            Assert.Single(view.Page("time", 10, null, true, null).Rows);
+            Assert.False(writer.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await writer;
+        }
+        Assert.Equal(before, view.Revision);
+        Assert.Equal(1, view.Children([("root", null)], "time", 10, null).Single().Total);
+        Assert.Single(view.Page("time", 10, null, true, null).Rows);
+        Assert.True(catalog.Get("child")!["pinned"]!.GetValue<bool>());
+        using var after = catalog.OpenListSnapshot();
+        Assert.NotEqual(before, after.Revision);
+        Assert.Equal(catalog.Revision, after.Revision);
+        Assert.Equal(0, after.Children([("root", null)], "time", 10, null).Single().Total);
+        Assert.Equal(2, after.Page("time", 10, null, true, null).Rows.Length);
+    }
+
     private protected override CatalogUnderTest Create()
     {
         var temp = new TempDirectory();

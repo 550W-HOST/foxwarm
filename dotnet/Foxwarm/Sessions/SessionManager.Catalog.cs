@@ -6,8 +6,36 @@ using Foxwarm.Storage;
 
 namespace Foxwarm.Sessions;
 
+internal sealed record SessionListSnapshot(
+    SessionCatalog Catalog, JsonObject[] Local, string Revision, HostModels Models
+) : IDisposable
+{
+    public void Dispose() => Catalog.Dispose();
+}
+
 internal sealed partial class SessionManager
 {
+    internal async Task<SessionListSnapshot?> OpenListSnapshotAsync()
+    {
+        if (Catalog is not SessionCatalog file) return null;
+        // Resolve the document before pinning a WAL snapshot. The bounded file queries
+        // then run synchronously and release the reader before writing the HTTP body.
+        HostModels configuration;
+        using (HttpRequestTrace.Measure("models"))
+            configuration = await models.CaptureAsync().ConfigureAwait(false);
+        var reader = file.OpenListSnapshot();
+        try
+        {
+            lock (presentationGate)
+                return new(reader, LocalProjections(), reader.Revision + ":" + volatileSequence, configuration);
+        }
+        catch
+        {
+            reader.Dispose();
+            throw;
+        }
+    }
+
     private readonly object presentationGate = new();
     private readonly Dictionary<string, JsonObject> localVisible = new(StringComparer.Ordinal);
     private long volatileSequence;
@@ -419,28 +447,33 @@ internal sealed partial class SessionManager
         return render is null ? [] : render(models.Capture());
     }
 
-    internal async Task<JsonObject[]> CatalogPresentationsAsync(string[]? ids, bool includeLocal)
+    internal async Task<JsonObject[]> CatalogPresentationsAsync(
+        string[]? ids, bool includeLocal, SessionListSnapshot? view = null
+    )
     {
         Func<HostModels, JsonObject[]>? render;
         using (HttpRequestTrace.Measure("prepare"))
-            render = await Catalog.QueryAsync(() => PreparePresentations(ids, includeLocal)).ConfigureAwait(false);
+            render = await (view?.Catalog ?? Catalog).QueryAsync(() => PreparePresentations(ids, includeLocal, view)).ConfigureAwait(false);
         if (render is null) return [];
         HostModels snapshot;
         using (HttpRequestTrace.Measure("models"))
-            snapshot = await models.CaptureAsync().ConfigureAwait(false);
+            snapshot = view?.Models ?? await models.CaptureAsync().ConfigureAwait(false);
         using (HttpRequestTrace.Measure("build"))
             return render(snapshot);
     }
 
     // Collect catalog and archive data first. Rendering uses the model configuration, which
     // can read its own tenant documents; it must run outside the catalog transaction and gate.
-    private Func<HostModels, JsonObject[]>? PreparePresentations(string[]? ids, bool includeLocal)
+    private Func<HostModels, JsonObject[]>? PreparePresentations(
+        string[]? ids, bool includeLocal, SessionListSnapshot? view = null
+    )
     {
+        var catalog = view?.Catalog ?? Catalog;
         var all = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        var rows = ids is null ? Catalog.List() : ids.Distinct(StringComparer.Ordinal).Chunk(200).SelectMany(Catalog.GetMany);
+        var rows = ids is null ? catalog.List() : ids.Distinct(StringComparer.Ordinal).Chunk(200).SelectMany(catalog.GetMany);
         foreach (var row in rows)
             all[SessionCatalog.Text(row["id"])!] = row;
-        var current = LocalProjections();
+        var current = view?.Local ?? LocalProjections();
         var currentMain = new Dictionary<string, JsonObject>(all, StringComparer.Ordinal);
         if (includeLocal)
             foreach (
@@ -449,7 +482,7 @@ internal sealed partial class SessionManager
                     .Where(id => !currentMain.ContainsKey(id))
                     .Chunk(200)
             )
-            foreach (var row in Catalog.GetMany(chunk))
+            foreach (var row in catalog.GetMany(chunk))
                 currentMain[SessionCatalog.Text(row["id"])!] = row;
         foreach (var local in current)
         {
@@ -468,17 +501,17 @@ internal sealed partial class SessionManager
         var subtreeTimes = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var chunk in all.Keys.Chunk(200))
         {
-            foreach (var pair in Catalog.SubtreeTimes(chunk))
+            foreach (var pair in catalog.SubtreeTimes(chunk))
                 subtreeTimes[pair.Key] = pair.Value;
-            foreach (var pair in Catalog.Scopes(chunk))
+            foreach (var pair in catalog.Scopes(chunk))
                 scopes[pair.Key] = pair.Value;
-            foreach (var pair in Catalog.ChildCounts(chunk))
+            foreach (var pair in catalog.ChildCounts(chunk))
                 childCounts[pair.Key] = pair.Value;
         }
         var archive = HttpRequestTrace.Measure("archive");
         var sequences = Storage.Archive.SequenceCounts(all.Keys.ToArray());
         archive.Dispose();
-        var ancestry = PresentationAncestry(all, current);
+        var ancestry = PresentationAncestry(all, current, catalog);
         return snapshot => all
             .Values.Select(row =>
             {
@@ -522,7 +555,8 @@ internal sealed partial class SessionManager
 
     private Dictionary<string, SessionMetadata> PresentationAncestry(
         Dictionary<string, JsonObject> supplied,
-        JsonObject[] current
+        JsonObject[] current,
+        ISessionCatalogStore catalog
     )
     {
         var records = new Dictionary<string, JsonObject>(supplied, StringComparer.Ordinal);
@@ -546,13 +580,13 @@ internal sealed partial class SessionManager
             var next = new List<string>();
             foreach (var chunk in pending.Where(seen.Add).Chunk(200))
             {
-                var resolved = Catalog.ResolveMany(chunk);
+                var resolved = catalog.ResolveMany(chunk);
                 var ids = resolved
                     .Values.Select(row => SessionCatalog.Text(row["sessionId"]))
                     .OfType<string>()
                     .Distinct(StringComparer.Ordinal)
                     .ToArray();
-                foreach (var row in Catalog.GetMany(ids))
+                foreach (var row in catalog.GetMany(ids))
                 {
                     var id = SessionCatalog.Text(row["id"])!;
                     if (local.TryGetValue(id, out var hot))
@@ -586,12 +620,13 @@ internal sealed partial class SessionManager
     /// owner's live values, from one catalog read and no projection. The model keys follow the
     /// presentation: the effective model key (the default when none is set) and the child default.
     /// </summary>
-    internal async Task<SessionSearchRow[]> SearchRowsAsync()
+    internal async Task<SessionSearchRow[]> SearchRowsAsync(SessionListSnapshot? view = null)
     {
-        var local = LocalProjections()
+        var local = (view?.Local ?? LocalProjections())
             .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
-        var rows = await Catalog.QueryAsync(() => Catalog.List()).ConfigureAwait(false);
-        var catalog = await models.CaptureAsync().ConfigureAwait(false);
+        var store = view?.Catalog ?? Catalog;
+        var rows = await store.QueryAsync(() => store.List()).ConfigureAwait(false);
+        var catalog = view?.Models ?? await models.CaptureAsync().ConfigureAwait(false);
         var agentNames = new Dictionary<string, string?>(StringComparer.Ordinal);
         string? AgentName(string agent) =>
             agentNames.TryGetValue(agent, out var name) ? name : agentNames[agent] = agents.DisplayName(agent);
@@ -601,8 +636,8 @@ internal sealed partial class SessionManager
                 var row = main;
                 if (local.TryGetValue(SessionCatalog.Text(main["id"])!, out var hot))
                 {
-                    SessionCatalog.OverlayMain(hot, main);
-                    row = hot;
+                    row = view is null ? hot : (JsonObject)hot.DeepClone();
+                    SessionCatalog.OverlayMain(row, main);
                 }
                 var meta = Metadata(row);
                 var external = ExternalRuntimeState.IsExternalKind(meta.Runtime);
