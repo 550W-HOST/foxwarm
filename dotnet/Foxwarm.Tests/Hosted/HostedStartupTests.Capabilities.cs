@@ -316,15 +316,16 @@ public sealed partial class HostedStartupTests
         var runtime = (MainHostRuntime)replica.Runtimes[0];
         var authorization = runtime.Host.Sessions.Authorization;
         string? RuleId() => authorization.LoadCeiling()?.Value["rules"]?[0]?["id"]?.GetValue<string>();
+        await WaitUntilAsync(() => replica.Inner.OperatorVersion > 0, TimeSpan.FromSeconds(5), "the replica subscribed to operator changes");
         Assert.Equal("first", RuleId());
         await OperatorAsync(
             database,
             "UPDATE operator_documents SET text = $1, generation = generation + 1 WHERE name = 'ceiling.hosted'",
             "version: 1\nrules:\n  - id: second\n    tool: {source: node, name: exec}\n    action: ask\n"
         );
-        Assert.Equal("first", RuleId());
-        runtime.OperatorDocumentsChanged();
-        Assert.Equal("second", RuleId());
+        // The trigger may have delivered the invalidation before the UPDATE returned.
+        // Exercise the replica's real listener instead of racing it with a second signal.
+        await WaitUntilAsync(() => RuleId() == "second", TimeSpan.FromSeconds(5), "the new ceiling reached the runtime");
         replica.Stop.Cancel();
         Assert.Equal(HostedExit.Stopped, await replica.Run.WaitAsync(TimeSpan.FromSeconds(60)));
     }
