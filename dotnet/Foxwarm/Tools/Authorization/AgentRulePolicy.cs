@@ -9,6 +9,32 @@ internal static class AgentRulePolicy
     internal static bool HasLocalLayer(JsonNode? value) =>
         value is JsonArray { Count: > 0 } or JsonObject;
 
+    internal static bool RestrictsSelf(ToolAuthorizationPolicy current, ToolAuthorizationPolicy replacement)
+    {
+        var before = current.Value["rules"]!.AsArray();
+        if (before.Count == 0)
+            return true;
+        var after = replacement.Value["rules"]!.AsArray();
+        var added = after.Count - before.Count;
+        if (added < 0 || after.Take(added).Any(rule => (string?)rule!["action"] != "deny"))
+            return false;
+        for (var i = 0; i < before.Count; i++)
+        {
+            var oldRule = before[i]!;
+            var newRule = after[i + added]!;
+            // Only omitted IDs are position-dependent. Keep every authored field, including
+            // approval restrictions and disabled rules, in the normalized suffix comparison.
+            if (current.SourceRules![i]!["id"] is null && replacement.SourceRules![i + added]!["id"] is null)
+            {
+                newRule = newRule.DeepClone();
+                newRule["id"] = oldRule["id"]!.DeepClone();
+            }
+            if (!JsonNode.DeepEquals(oldRule, newRule))
+                return false;
+        }
+        return true;
+    }
+
     internal static ToolAuthorizationPolicy Parse(JsonNode? value)
     {
         var (rules, fromScript) = Expand(value);

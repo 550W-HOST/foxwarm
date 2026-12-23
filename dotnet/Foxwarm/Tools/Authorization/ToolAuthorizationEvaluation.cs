@@ -520,6 +520,70 @@ internal static class ToolAuthorizationEvaluation
     private static bool Arguments(JsonObject? match, ToolAuthorizationRequest request) =>
         match is null || match.All(pair => ArgumentMatches(pair.Key, pair.Value, request));
 
+    internal static AuthorizationDecision RequireGlobalRuleWrite(
+        ToolAuthorizationPolicy policy,
+        ToolAuthorizationRequest request,
+        AuthorizationDecision call
+    )
+    {
+        var manage = request.Operations![0];
+        var authority = GlobalRuleWrite(policy, request, request.Operations[1]);
+        var deciding = authority.Effect > call.Effect
+            ? new AuthorizationDecision(authority.Effect, authority.Rule)
+            : call;
+        return deciding with
+        {
+            Operations = [.. call.Operations ?? [new(manage, call.Effect, call.Rule, false, [])], authority],
+            Asking = authority.Effect == ToolAuthorizationEffect.Ask
+                ? [.. call.AskingRules, authority.Rule]
+                : call.Asking,
+        };
+    }
+
+    internal static AuthorizationOperation GlobalRuleOperation() =>
+        new("config.write", [], new() { ["target"] = "tool-rules" });
+
+    // A local replacement has no candidate file. A conditional allow cannot establish general
+    // write authority, and a possible file restriction cannot be discharged by this call.
+    internal static OperationDecision GlobalRuleWrite(
+        ToolAuthorizationPolicy policy,
+        ToolAuthorizationRequest caller,
+        AuthorizationOperation write
+    )
+    {
+        var request = caller with { Name = "set_config", Args = write.With, Operations = [write] };
+        foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
+        {
+            if (!rule["enabled"]!.GetValue<bool>())
+                continue;
+            if (OperationRules.IsOperationRule(rule))
+            {
+                var match = OperationRules.Match(rule, write, request, Restrictive(rule));
+                if (match == OperationMatch.No)
+                    continue;
+                if (match == OperationMatch.Unknown)
+                    return new(write, ToolAuthorizationEffect.Deny, rule, true, []);
+            }
+            else
+            {
+                var match = rule["match"]!.AsObject();
+                if (!Ordinary(match) || !Identity(match, request, deny: Restrictive(rule)))
+                    continue;
+                var args = match["args"] as JsonObject;
+                if (args?.Any(pair => pair.Key != "filePath" && !ArgumentMatches(pair.Key, pair.Value, request)) == true)
+                    continue;
+                if (match.ContainsKey("path") || args?.ContainsKey("filePath") == true)
+                {
+                    if (Restrictive(rule))
+                        return new(write, ToolAuthorizationEffect.Deny, rule, true, []);
+                    continue;
+                }
+            }
+            return new(write, RuleEffect(rule, request), rule, false, []);
+        }
+        return new(write, Default(policy, request), null, false, []);
+    }
+
     // Timer registration knows the creation Agent, not future names or settings. Preserve
     // every possible first-match outcome; a mixed result is not an authorization grant.
     internal static CreationTargetDecision EvaluateCreationTarget(
@@ -986,6 +1050,10 @@ internal static class ToolAuthorizationEvaluation
     )
     {
         ValidateNodeAncestry(request);
+        // Replayed unchanged for live approver checks. The primary and the authority it needs
+        // have distinct version-1 tool/argument selectors, even in the same policy layer.
+        if (request is { Source: "builtin", Name: "set_agent_rules", Operations: [var manage, { Op: "config.write" }] })
+            return RequireGlobalRuleWrite(policy, request, Evaluate(policy, request with { Operations = [manage] }));
         if (policy.HasOperationRules)
             return OperationEvaluation.Evaluate(policy, request);
         var call = EvaluateCall(policy, request);

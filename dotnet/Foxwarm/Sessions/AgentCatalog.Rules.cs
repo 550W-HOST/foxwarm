@@ -200,14 +200,11 @@ internal sealed partial class AgentCatalog
         }
     }
 
-    // Only strict creator ancestors may replace an Agent's local rules.
-    private bool StrictCreatorAncestor(string caller, string name, JsonObject snapshot) =>
-        caller != name && CreatorChain(name, snapshot).Contains(caller, StringComparer.Ordinal);
-
-    internal bool RulesTargetAllowed(string caller, string name)
+    internal bool StrictCreatorAncestor(string caller, string name)
     {
         lock (stateGate)
-            return Exists(name) && StrictCreatorAncestor(caller, name, MetadataSnapshot());
+            return caller != name && Exists(name)
+                && CreatorChain(name, MetadataSnapshot()).Contains(caller, StringComparer.Ordinal);
     }
 
     internal void RequireCreationSource(
@@ -309,8 +306,7 @@ internal sealed partial class AgentCatalog
     internal async Task SetRulesAsync(
         string name,
         JsonNode rules,
-        Func<string>? caller = null,
-        Func<Task>? authorize = null
+        Func<ToolAuthorizationPolicy, Task>? authorize = null
     )
     {
         var parsed = await AgentRulePolicy.ParseAsync(rules);
@@ -322,16 +318,11 @@ internal sealed partial class AgentCatalog
                 throw new InvalidDataException("Agent not found.");
             var next = MetadataSnapshot();
             if (authorize is not null)
-                await authorize();
-            var callerAgent = caller?.Invoke();
-            if (callerAgent is not null && !StrictCreatorAncestor(callerAgent, name, next))
-                throw new ToolAuthorizationDeniedException(
-                    "Only strict creator ancestors may replace an Agent's rules."
-                );
+                await authorize(parsed);
             var row = next[name] as JsonObject ?? new JsonObject();
             next[name] = row;
             row["rules"] = rules.DeepClone();
-            // Rules written here are the administrator's: startup reconciliation keeps them.
+            // Startup reconciliation keeps explicitly accepted replacements.
             if (row["legacyIsolation"] is JsonObject marker)
             {
                 marker["confirmedDigest"] = IsolationMigrationRules.Digest(rules);

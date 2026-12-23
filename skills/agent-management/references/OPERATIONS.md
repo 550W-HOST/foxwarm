@@ -10,7 +10,7 @@ Agents use tools and `ctl` commands. Run `ctl help` or `ctl <noun> --help` for t
 | --- | --- |
 | `ctl agent create` (`create_agent`) | Create an Agent, optionally with a display name, a description, initial local rules and placement defaults |
 | `ctl agent update` (`update_agent`) | Change an Agent's display name or description; an empty string clears a field |
-| `ctl agent set-rules` (`set_agent_rules`) | Replace the local rules of an Agent created from yours |
+| `ctl agent set-rules` (`set_agent_rules`) | Restrict your own Agent or replace a descendant's rules; global rule managers can replace any Agent's rules |
 | `ctl agent inherit` (`set_agent_inherit`) | Set or clear memory inheritance |
 | `ctl session create` (`create_session`) | Create a Session under an existing Agent |
 | `create_child_session` | Create a child Session, also in another Agent, optionally assigned a Task (`taskId`) and placed on a Node (`node`) |
@@ -78,7 +78,8 @@ Session names use ASCII letters, digits, `_` and `-`. Display names are separate
 
 **Creator authority.** An Agent created by a model records the calling Session's Agent as its creator; one created by an administrator is top-level. The creator chain is fixed and independent of memory inheritance and Session parents. It has these consequences:
 
-- Only a model in an Agent strictly above it on the chain can replace its rules with `set_agent_rules`, and that caller's own authority is rechecked. No Agent can change its own or an ancestor's rules. Administrators can change any layer (`PUT /api/agents/<agent>` with `rules`).
+- `set_agent_rules` accepts a complete replacement for any creator descendant. For your own Agent, you can set any initial rules when the expanded list is empty. Otherwise, prepend `deny` rules and include the entire old list unchanged and in order. Scripts are compared after expansion and normalization.
+- Permission to write global tool rules (`set_config` targeting `tool-rules`), including by default, allows full replacement or clearing of **any** Agent's rules, including your own. An `ask` on that authority requires approval when you need it. The `set_agent_rules` call itself must also pass. Administrators can change any layer (`PUT /api/agents/<agent>` with `rules`).
 - It may inherit memory only from Agents above it on the chain.
 - Models in an Agent that has a creator may create Sessions, timers and parent links only in their own Agent or Agents created from it. They may convert only such Sessions; `inheritMemory` may also copy from ancestors.
 - `agentTree.maxDepth` (default 16) and `agentTree.maxChildren` (default 128 direct children) limit the tree. Lowering a limit does not disable existing Agents.

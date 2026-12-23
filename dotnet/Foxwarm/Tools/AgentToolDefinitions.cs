@@ -323,7 +323,7 @@ internal static class AgentToolDefinitions
             ),
             Tool(
                 "set_agent_rules",
-                "Replace an Agent's local authorization rules. You may change only strict descendants; ancestor restrictions still apply.",
+                "Replace an Agent’s local tool rules. You can manage descendants, or any Agent if authorized to manage global tool rules. Otherwise, for your own Agent you can set initial rules or prepend deny rules to the existing list.",
                 Parameters(
                     new JsonObject
                     {

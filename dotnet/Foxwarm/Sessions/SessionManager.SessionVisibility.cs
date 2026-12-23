@@ -63,6 +63,7 @@ internal sealed partial class SessionManager
 
         private readonly SessionManager manager;
         private readonly ToolVisibilityContext context;
+        private readonly Lazy<bool> globalRuleWriter;
         private readonly bool memoize;
         private readonly string? callerParent;
         private readonly HashSet<string> callerAliases;
@@ -83,6 +84,13 @@ internal sealed partial class SessionManager
             this.manager = manager;
             this.memoize = memoize;
             context = manager.VisibilityFor(owner);
+            globalRuleWriter = new(() =>
+            {
+                var writer = manager.AuthorizationRequest(owner, "builtin", "set_config", null, new(), []);
+                var write = ToolAuthorizationEvaluation.GlobalRuleOperation();
+                return context.Policies.All(policy =>
+                    ToolAuthorizationEvaluation.GlobalRuleWrite(policy, writer, write).Effect != ToolAuthorizationEffect.Deny);
+            });
             var row = manager.Catalog.Get(owner.Id);
             callerParent = manager.AuthorizationParent(row);
             callerAliases = Strings(row?["aliases"]).ToHashSet(StringComparer.Ordinal);
@@ -443,7 +451,8 @@ internal sealed partial class SessionManager
                     {
                         "create_session" or "create_child_session" or "move_session" =>
                             manager.agents.SessionTargetAllowed(Agent, agent),
-                        "set_agent_rules" => manager.agents.RulesTargetAllowed(Agent, agent),
+                        "set_agent_rules" => Agent == agent || manager.agents.StrictCreatorAncestor(Agent, agent)
+                            || globalRuleWriter.Value,
                         _ => true,
                     };
                 }
