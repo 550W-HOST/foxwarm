@@ -113,6 +113,8 @@ In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draw
 | Instance | **Agent transfers**, **Config file** (`state/config.yaml`) |
 | Preferences | **Appearance** (theme, language, instance name), **Notifications** |
 
+**Logs** switches between the **Server** log and the log of **This browser**, which you can download as a text file when reporting a WebUI problem. Members and simple mode find **Download browser log** in their menu.
+
 **Models** edits `state/models.yaml`; see [Set up your first model](/docs/model-setup/#change-models-later). **Channels** adds and checks chat connections; see [Channels](/docs/channels/). **Config file** edits the application configuration directly. Saving it refreshes Channels and access identities right away; startup settings such as the HTTP port, Node providers, semantic search and inbound MCP need a restart. See the [FAQ](/docs/faq/#i-saved-the-config-file-do-i-need-to-restart).
 
 To see what an Agent remembers, open **Agents**, select the Agent and choose **Prompt**. It lists the framework prompt, instance additions and the Agent's memory files; selecting a file opens it in Code. See [Agent memory](/docs/agents-sessions-memory/#agent-memory).

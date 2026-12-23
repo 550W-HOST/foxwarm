@@ -35,7 +35,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-chat-viewport](../units/webui-chat-viewport.md) — scrolling, follow intent, and viewport state.
 - [webui-tasks](../units/webui-tasks.md) — read-only bounded task Table/Board, details, manual refresh and singleton/popup navigation.
 - [webui-proposals](../units/webui-proposals.md) — memory and skill proposals: list, decisions including edit then accept, per-Agent review settings, and a Session's review bar.
-- [webui-logs](../units/webui-logs.md) — bounded fixed-file logger history, live tail, and approximate date navigation.
+- [webui-logs](../units/webui-logs.md) — bounded fixed-file logger history, live tail, approximate date navigation, and the browser-local log with its download.
 - [webui-realtime](../units/webui-realtime.md) — one page-scoped multiplexed WebSocket, revisioned logical subscriptions, and server hub.
 - [webui-demo](../units/webui-demo.md) — separate static demo build that replays recorded API and realtime data read-only for the website.
 - [product-atlas](../units/product-atlas.md) — journey manifest, screenshot switch, tours over the demo's fictional installation and the generator of the browsable atlas and its agent index.

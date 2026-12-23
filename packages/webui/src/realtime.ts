@@ -1,5 +1,7 @@
 import { makeWebSocketUrl } from './config'
 
+const logConnection = (level: 'info' | 'warn', message: string) => globalThis.window?.foxwarmLog?.record(level, 'connection', message)
+
 export type WebUiRealtimeMessage = {
   type: string
   sessionId?: string
@@ -218,9 +220,10 @@ export class WebUiRealtimeTransport {
         this.scheduleReconnect()
       }
     }
-    socket.onclose = () => {
+    socket.onclose = event => {
       if (!this.isCurrentSocket(socket, generation)) return
       this.socket = null
+      logConnection('warn', `Live connection closed (code ${(event as { code?: number } | undefined)?.code ?? 'unknown'})`)
       this.scheduleReconnect()
     }
   }
@@ -239,6 +242,7 @@ export class WebUiRealtimeTransport {
       // Only an accepted subscription proves the server can serve this union; a socket that opens
       // and then fails initialization keeps backing off.
       this.reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS
+      if (this.status !== 'connected') logConnection('info', 'Live connection established')
       this.setStatus('connected')
       for (const subscription of this.listSubscriptions.values()) {
         if (subscription.registeredGeneration === generation) continue

@@ -34,6 +34,7 @@ const zh: Translation<typeof en> = {
   'sidebar.settings.reloadLabel': '重新加载应用',
   'sidebar.settings.reloadTitle': '清除缓存后重新加载应用',
   'sidebar.settings.openLogs': '打开日志',
+  'sidebar.settings.downloadBrowserLog': '下载浏览器日志',
   'sidebar.settings.signOut': '退出登录',
   'sidebar.settings.help': '帮助',
   'sidebar.settings.signOutFailed': '无法退出登录，请重试。',

@@ -96,6 +96,8 @@ function AuthenticatedWebUiRoot() {
       if (!active) return
       discardSignInLinks()
       if (data?.role !== 'admin') setScopedChatDefault(data?.sendKeyDefault)
+      // Whose browser log this is: what another account left is dropped.
+      if (typeof data?.role === 'string') window.foxwarmLog?.setOwner(`${data.role}:${data.accountId ?? data.identityId ?? ''}`)
       if (Array.isArray(data?.sessionIds) && (data.role === 'webui' && typeof data.identityId === 'string' || data.role === 'guest' && typeof data.accountId === 'string')) {
         renewAuthenticatedBrowserCookie()
         if (modeRoot) rememberBootRoot('identity')

@@ -1,11 +1,12 @@
 import { isMember } from '../memberAccess'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ChevronsUpDown, CircleHelp, Cpu, LayoutPanelLeft, LogOut, MessageCircle } from 'lucide-react'
+import { ChevronsUpDown, CircleHelp, Cpu, Download, LayoutPanelLeft, LogOut, MessageCircle } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import { LOCALE_NAMES, type LocalePreference } from '../i18n'
 import { useI18n, useLocalePreference } from '../i18n/react'
 import { formattingLocale } from '../i18n/format'
 import { canSignOut, signedInAccount, signOutAccount } from '../accountLogin'
+import { downloadBrowserLog } from '../browserLog/client'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import { allowanceUsedShare, refreshPlatformUsage, usePlatformUsageSnapshot, type PlatformUsage } from '../platformUsage'
 import { API_BASE_PATH } from '../config'
@@ -208,6 +209,9 @@ export default function SimpleAccountCard({ variant = 'panel', instanceName, onO
               <LayoutPanelLeft className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.switchToFull')}
             </button>
             {switchError && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
+            <button type="button" data-download-browser-log className={item} onClick={() => { void downloadBrowserLog(); setOpen(false) }}>
+              <Download className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('sidebar.settings.downloadBrowserLog')}
+            </button>
             {canSignOut(cloud) && <button type="button" data-account-sign-out className={item} disabled={signingOut} onClick={async () => {
               setSigningOut(true)
               setSignOutFailed(false)

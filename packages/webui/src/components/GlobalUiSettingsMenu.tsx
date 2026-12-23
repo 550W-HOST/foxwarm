@@ -1,6 +1,6 @@
 import { isMember } from '../memberAccess'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleHelp, Contrast, FileText, LogOut, MessageCircle, Monitor, Moon, Palette, RefreshCw, Settings, Sun } from 'lucide-react'
+import { CircleHelp, Contrast, Download, FileText, LogOut, MessageCircle, Monitor, Moon, Palette, RefreshCw, Settings, Sun } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/react'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
 import { canSignOut, signOutAccount } from '../accountLogin'
+import { downloadBrowserLog } from '../browserLog/client'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import SegmentedControl from './SegmentedControl'
 
@@ -180,6 +181,7 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
                 <span className="inline-flex items-center gap-2"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.reload')}</span>
               </ReloadAppButton>
               {!isMember() && onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
+              {isMember() && <button type="button" data-download-browser-log className={menuButtonClass} onClick={() => { void downloadBrowserLog(); setOpen(false) }}><span className="inline-flex items-center gap-2"><Download className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.downloadBrowserLog')}</span></button>}
               {modeSwitch && <button type="button" data-switch-simple-mode className={menuButtonClass} disabled={switching} onClick={async () => {
                 if (!confirmDiscardModels()) return
                 setSwitching(true)

@@ -156,6 +156,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Header (HTTP request) / Bearer token | 请求头 / Bearer 令牌 | Proposed |
 | Policy (tool authorization) / expanded rules | 策略 / 展开后的规则 | Proposed |
 | Detected values / Dismiss (a detection) | 检测到的值 / 忽略 | Proposed |
+| Server / This browser (log sources) | 服务器 / 此浏览器 | Task wording, 2026-12-24 |
+| Browser log | 浏览器日志 | Task wording, 2026-12-24 |
 | Older / Newer / Latest · Live (Logs) | 较早 / 较新 / 最新 · 实时 | Proposed |
 | Ready / Exited (a terminal) | 就绪 / 已退出 | Proposed |
 | Web keyboard / Native keyboard (terminal) | 网页键盘 / 系统键盘 | Proposed |

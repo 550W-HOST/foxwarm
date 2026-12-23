@@ -7,6 +7,8 @@ import { useChatPreferences } from './chatPreferences'
 import { useTheme } from './theme/useTheme'
 
 import { signedInAccount, signOutAccount } from './accountLogin'
+import { downloadBrowserLog } from './browserLog/client'
+import { Download } from 'lucide-react'
 import { useI18n } from './i18n/react'
 
 type WebUiAuth = { role: 'webui' | 'guest'; sessionIds: string[] }
@@ -56,6 +58,9 @@ export default function WebUiIdentityApp({ auth }: { auth: WebUiAuth }) {
             if (!await signOutAccount()) { setFailed(true); setSigningOut(false) }
           }}>{t('sidebar.settings.signOut')}</button>
         </>}
+        <button type="button" data-download-browser-log className={`fw-button fw-button-ghost fw-button-icon shrink-0 ${auth.role === 'guest' ? '' : 'ml-auto'}`} aria-label={t('sidebar.settings.downloadBrowserLog')} title={t('sidebar.settings.downloadBrowserLog')} onClick={() => { void downloadBrowserLog() }}>
+          <Download className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>}
       {failed && <p role="alert" className="px-4 py-1 text-fw-control text-fw-danger">{t('sidebar.settings.signOutFailed')}</p>}
       <div className="min-h-0 flex-1 overflow-hidden">

@@ -1,5 +1,14 @@
 // Management › Logs: the toolbar, positions and states of the Main server log view.
 export default {
+  'logs.source': 'Log source',
+  'logs.source.server': 'Server',
+  'logs.source.browser': 'This browser',
+  'logs.download': 'Download',
+  'logs.clear': 'Clear',
+  'logs.clear.title': 'Clear the browser log?',
+  'logs.clear.message': 'The log kept in this browser is removed.',
+  'logs.browserEmpty': 'Nothing logged yet.',
+  'logs.error.download': 'Unable to download the log.',
   'logs.older': 'Older',
   'logs.newer': 'Newer',
   'logs.latest': 'Latest · Live',

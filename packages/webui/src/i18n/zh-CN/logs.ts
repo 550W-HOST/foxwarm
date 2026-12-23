@@ -2,6 +2,15 @@ import type en from '../en/logs'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'logs.source': '日志来源',
+  'logs.source.server': '服务器',
+  'logs.source.browser': '此浏览器',
+  'logs.download': '下载',
+  'logs.clear': '清空',
+  'logs.clear.title': '清空浏览器日志？',
+  'logs.clear.message': '此浏览器中保存的日志将被删除。',
+  'logs.browserEmpty': '暂无记录。',
+  'logs.error.download': '无法下载日志。',
   'logs.older': '较早',
   'logs.newer': '较新',
   'logs.latest': '最新 · 实时',

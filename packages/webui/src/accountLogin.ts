@@ -59,6 +59,8 @@ export async function signOutAccount(): Promise<boolean> {
       return false
     }
   }
+  // The next account on this browser starts with an empty log.
+  await window.foxwarmLog?.clear(true)
   clearBrowserAuth()
   // Sign-out already asked before revoking access; don't prompt again on the redirect.
   releaseModelsDraft()

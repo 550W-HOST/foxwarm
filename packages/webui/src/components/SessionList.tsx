@@ -1,6 +1,7 @@
 import { isMember, workAgents } from '../memberAccess'
-import { CircleHelp, Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
+import { CircleHelp, Code2, Download, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
 import { canSignOut, signOutAccount } from '../accountLogin'
+import { downloadBrowserLog } from '../browserLog/client'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
@@ -134,6 +135,8 @@ export default function SessionList({
       } }] : []),
     ...(cloud ? [{ key: 'help', label: t('sidebar.settings.help'), icon: <CircleHelp size={16} />,
       onSelect: () => { window.open(cloudHelpUrl(locale), '_blank', 'noopener,noreferrer') } }] : []),
+    ...(isMember() ? [{ key: 'browserLog', label: <span data-download-browser-log>{t('sidebar.settings.downloadBrowserLog')}</span>, icon: <Download size={16} />,
+      onSelect: () => { void downloadBrowserLog() } }] : []),
     ...(canSignOut(cloud) ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
       onSelect: () => {
         if (!confirmDiscardModels()) return
