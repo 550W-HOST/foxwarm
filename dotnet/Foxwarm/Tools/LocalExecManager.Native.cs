@@ -212,7 +212,7 @@ internal sealed partial class LocalExecManager
         var path = record.StatusPath!;
         try
         {
-            if (JsonNode.Parse(await File.ReadAllTextAsync(path)) is JsonObject raw)
+            if (JsonNode.Parse(await ExecOutput.ReadStatusText(path)) is JsonObject raw)
             {
                 var status = new JsonObject
                 {

@@ -77,6 +77,23 @@ internal static class ExecOutput
         }
     );
 
+    // The Windows wrapper publishes its status by renaming a finished file, and the rename can
+    // still hold the file with delete access when the name appears. A reader that doesn't share
+    // delete access then fails with a sharing violation.
+    internal static async Task<string> ReadStatusText(string path)
+    {
+        await using var file = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            4096,
+            FileOptions.Asynchronous
+        );
+        using var reader = new StreamReader(file);
+        return await reader.ReadToEndAsync();
+    }
+
     private static string TrimSpace(string value) =>
         value.Trim(
             '\u0009',
