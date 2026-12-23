@@ -205,7 +205,9 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
       UPDATE tenants SET settings_revision=settings_revision+1 WHERE name='${env.tenant}';
       SELECT pg_notify('foxwarm_tenants','')`)
     await until(async () => (await api('GET', '/api/nodes')).body.nodes?.some(item => item.id === node && item.services?.['vscode-pty']), 'the sandbox Node with a terminal service', 60_000)
-    await page.click(statusTerminal)
+    // The live directory can replace the notice button with the toggle between lookup
+    // and activation. Activate whichever version is showing in one browser task.
+    await page.evaluate(selector => document.querySelector(selector).click(), statusTerminal)
     const terminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal on the sandbox Node', 30_000)
     await page.waitForFunction(id => !!document.querySelector(`[data-terminal-header] [data-terminal-node="${CSS.escape(id)}"]`), {}, node)
     assert.equal(await page.$('[data-status-terminal-no-node]'), null)
