@@ -42,7 +42,7 @@ const accounts = await catalog('accounts'), members = await catalog('members'), 
 
 /** The HTTPS front: a CONNECT proxy for the browser and the account service, ending TLS itself. */
 async function publicFront(root, routes) {
-  const names = [APEX, `*.${APEX}`, 'github.com', 'api.github.com']
+  const names = [APEX, `*.${APEX}`, 'github.com', 'api.github.com', 'dash.cloudflare.com']
   // A self-contained request configuration: the host's openssl.cnf may be absent.
   await writeFile(join(root, 'front.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = foxwarm-fixture', '[ext]',
     'subjectAltName = ' + names.map(name => 'DNS:' + name).join(','), ''].join('\n'))
@@ -77,6 +77,13 @@ async function publicFront(root, routes) {
       if (token?.endsWith(' robin')) return json(response, { login: 'Robin', id: 789, name: 'Robin Smith' })
       return json(response, { login: 'Alice', id: 123, name: 'Alice Example' })
     }
+    // Cloudflare's consent page, always cancelled: the token endpoint is fixed, so only this half runs here.
+    if (host === 'dash.cloudflare.com' && url.pathname === '/oauth2/auth') {
+      const callback = new URL(url.searchParams.get('redirect_uri'))
+      callback.searchParams.set('error', 'access_denied')
+      callback.searchParams.set('state', url.searchParams.get('state'))
+      response.writeHead(302, { location: callback.href }); response.end(); return
+    }
     const target = routes(host)
     if (!target) { response.writeHead(502); response.end(); return }
     const upstream = httpRequest({ ...target, method: request.method, path: request.url, headers: request.headers }, reply => {
@@ -103,7 +110,7 @@ async function publicFront(root, routes) {
   const proxy = createHttpServer()
   proxy.on('connect', (request, socket, head) => {
     const [host, port] = request.url.split(':')
-    if (port !== '443' || !(host === APEX || host.endsWith('.' + APEX) || host === 'github.com' || host === 'api.github.com')) {
+    if (port !== '443' || !(host === APEX || host.endsWith('.' + APEX) || ['github.com', 'api.github.com', 'dash.cloudflare.com'].includes(host))) {
       // CONNECT handed us the raw socket. Chromium can reset a background connection
       // during the refusal, and no TLS server takes ownership on this path.
       socket.on('error', () => socket.destroy())
@@ -411,11 +418,13 @@ async function exerciseMembers(admin, guest, id, context, variant, front) {
 test('account origin, operator approval, grant sign-in and the WebUI with real processes', { skip: missing, timeout: 600_000 }, async () => {
   const root = await mkdtemp(join(process.env.TMPDIR || '/tmp', 'fw-accounts-e2e-'))
   if (shots) await mkdir(shots, { recursive: true })
+  await writeFile(join(root, 'client-secret'), 'client-secret')
+  const cloudflare = `cloudflare: {clientId: cloudflare-client, clientSecretFile: '${join(root, 'client-secret')}', scopes: [workers-scripts.write, account-settings.read, offline_access]}`
   const env = await processEnvironment({
     binary: join(build, 'Foxwarm'),
     tenantUrl: `https://{slug}.${APEX}`,
     operatorUrl: `https://${OPS}`,
-    deploymentExtra: `accounts: {url: 'https://${APEX}'}`,
+    deploymentExtra: `accounts: {url: 'https://${APEX}', ${cloudflare}}`,
   })
   let browser, front, service
   try {
@@ -428,7 +437,6 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     front = await publicFront(root, routes)
 
     // The account service: its own database role, the provider secrets and the public front as egress.
-    await writeFile(join(root, 'client-secret'), 'client-secret')
     const deployment = join(root, 'deployment-accounts.yaml')
     await writeFile(deployment, [
       'bot: {httpHost: 127.0.0.33}',
@@ -437,6 +445,7 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
       'accounts:',
       `  url: 'https://${APEX}'`,
       `  port: ${accountsPort}`,
+      `  ${cloudflare}`,
       `  github: {clientId: github-client, clientSecretFile: '${join(root, 'client-secret')}'}`,
       `  google: {clientId: google-client, clientSecretFile: '${join(root, 'client-secret')}'}`,
       '',
@@ -604,6 +613,17 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     assert.equal(await removeSelf, members.text('members.removeSelfTitle'))
     await page.waitForFunction(text => document.querySelector('[data-setup-members] > section > [role=alert]')?.textContent === text, { timeout: 30000 }, members.text('members.error.lastAdmin'))
     await shot(page, 'real-setup-members')
+
+    // Management › Connected services: out to Cloudflare through the account origin, cancelled there, and back.
+    const connections = await catalog('connections')
+    await chooseManagementSection(page, 'connections')
+    await (await page.waitForSelector('[data-setup-connections] [data-connection-connect]')).click()
+    await page.waitForFunction(text => document.querySelector('[data-connection-return="ended"]')?.textContent.includes(text), { timeout: 30000 }, connections.text('connections.error.denied'))
+    assert.equal(await page.evaluate(() => location.host + location.hash.includes('connection=')), TENANT + 'false')
+    await page.waitForSelector('[data-setup-connections]')
+    await shot(page, 'real-connection-denied')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-connection-return]', { hidden: true })
 
     // Sign-out is offered in the mobile tools menu as well (shown here in Chinese).
     const sidebar = await catalog('sidebar', 'zh-CN')

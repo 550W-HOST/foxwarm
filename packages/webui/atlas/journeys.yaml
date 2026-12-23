@@ -699,3 +699,9 @@ journeys:
         sources:
           - test: setupMembers.e2e.mjs
             shots: ['*']
+      - id: connected-services
+        title: Connected services
+        titleZh: 已连接的服务
+        sources:
+          - test: mainHostConnections.e2e.mjs
+            shots: ['*']

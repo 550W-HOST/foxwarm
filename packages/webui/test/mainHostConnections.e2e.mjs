@@ -1,0 +1,376 @@
+// Management › Connected services (Cloud): the whole round trip to Cloudflare and back in the built
+// WebUI on a real Main, with the hosted routes and the account origin played by the browser fixture.
+import assert from 'node:assert/strict'
+import test, { after, before } from 'node:test'
+import { catalog } from './i18nCatalog.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
+import { chooseManagementSection, createHostFixture } from './mainHostFixture.mjs'
+import { closeMultiSelect, toggleMultiSelectOption } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+
+const shots = screenshotDir(import.meta.url)
+const messages = { en: await catalog('connections'), 'zh-CN': await catalog('connections', 'zh-CN') }
+const en = messages.en
+const APEX = 'https://cloud.example.test'
+const SECTION = '[data-setup-connections]'
+const RETURN = '[data-connection-return="choose"]'
+const ENDED = '[data-connection-return="ended"]'
+const AGENTS = '[data-connection-agents] button[aria-haspopup]'
+const uuid = number => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`
+const ALICE = uuid(1), BOB = uuid(2)
+const team = { id: 'a1'.repeat(16), name: 'Tidepool Studio' }
+const personal = { id: 'b2'.repeat(16), name: 'alice@example.test’s Account' }
+const SOON = '2030-01-02T09:30:00+00:00'
+
+let host, cloud
+function reset(options = {}) {
+  let next = 100
+  cloud = {
+    offered: true, canConnect: true, agents: ['docs', 'main'], accounts: [team, personal], refreshable: true, revoked: true,
+    connections: [], requests: [], consent: 'allow', refuse: {}, ticket: 0, id: () => uuid(next++), ...options,
+  }
+}
+const connection = (number, extra = {}) => ({
+  id: uuid(number), version: uuid(number + 50), provider: 'cloudflare', createdBy: ALICE, accountId: team.id, accounts: [team],
+  agents: ['main'], status: 'active', paused: false, expiresAt: SOON, refreshable: true, scopes: [], ...extra,
+})
+
+const json = (request, status, body) => request.respond({ status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(body) })
+function api(request, action) {
+  if (!cloud.offered) return json(request, 404, { error: 'Not found' })
+  if (request.method() === 'GET') return json(request, 200, { canConnect: cloud.canConnect, agents: cloud.agents, connections: cloud.connections })
+  const body = JSON.parse(request.postData())
+  cloud.requests.push([action, body])
+  const code = cloud.refuse[action]
+  if (code) { delete cloud.refuse[action]; return json(request, code[0], { code: code[1], error: code[1] }) }
+  const current = cloud.connections.find(row => row.id === body.id)
+  if (body.id && !current) return json(request, 404, { code: 'connection_not_found', error: 'connection_not_found' })
+  if (body.id && current.version !== body.version) return json(request, 409, { code: 'connection_changed', error: 'connection_changed' })
+  if (action === 'authorize') { cloud.replaces = body.id ?? null; return json(request, 200, { url: `${APEX}/connections/cloudflare/start#ticket=start` }) }
+  if (action === 'complete') {
+    if (body.ticket !== `ticket-${cloud.ticket}`) return json(request, 400, { code: 'invalid_ticket', error: 'invalid_ticket' })
+    if (cloud.consent === 'deny') return json(request, 400, { code: 'authorization_denied', error: 'authorization_denied' })
+    cloud.candidate = cloud.id()
+    return json(request, 200, { candidate: cloud.candidate, replaces: cloud.replaces, accounts: cloud.accounts, expiresAt: SOON, refreshable: cloud.refreshable })
+  }
+  if (action === 'confirm') {
+    const saved = { ...connection(0), id: cloud.replaces ?? body.candidate, version: cloud.id(), accountId: body.accountId, accounts: cloud.accounts, agents: body.agents, refreshable: cloud.refreshable }
+    cloud.connections = [...cloud.connections.filter(row => row.id !== saved.id), saved]
+    return json(request, 200, saved)
+  }
+  if (action === 'update') {
+    Object.assign(current, { version: cloud.id() }, body.agents && { agents: body.agents }, 'paused' in body && { paused: body.paused, status: body.paused ? 'paused' : 'active' })
+    return json(request, 200, current)
+  }
+  if (action === 'disconnect') { cloud.connections = cloud.connections.filter(row => row !== current); return json(request, 200, { revoked: cloud.revoked }) }
+  return json(request, 200, {})
+}
+
+function intercept(request) {
+  const url = new URL(request.url())
+  if (url.origin === APEX) {
+    // Consent and callback in one step: the account origin sends the browser back to the space.
+    if (url.pathname !== '/connections/cloudflare/start') return request.respond({ status: 200, contentType: 'text/html', body: '<title>Account</title>' })
+    const target = `${host.origin}/#connection=ticket-${++cloud.ticket}`
+    return request.respond({ status: 200, contentType: 'text/html', body: `<title>Consent</title><script>location.replace(${JSON.stringify(target)})</script>` })
+  }
+  if (url.pathname === '/api/auth/methods') return json(request, 200, { hosted: true, accountsUrl: APEX, tenant: 'tidepool', providers: ['github'] })
+  if (url.pathname === '/api/setup/members') return json(request, 200, { invites: [], availableAgents: [], members: [{ account: { id: BOB, displayName: 'Bob Chen' }, role: 'admin', sessions: [], addedAt: SOON }] })
+  const match = /^\/api\/setup\/connections\/cloudflare(?:\/(\w+))?$/.exec(url.pathname)
+  return match ? api(request, match[1]) : request.continue()
+}
+
+let signedIn
+before(async () => {
+  host = await createHostFixture('connections')
+  await host.start()
+  await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
+  await host.api('POST', '/api/webui/settings', { mode: 'full' })
+  assert.equal((await host.api('POST', '/api/agents', { agentId: 'docs', displayName: 'Docs writer' })).status, 201)
+  signedIn = await host.openApp()
+})
+after(() => host?.cleanup())
+
+async function open({ locale = 'en', mobile = false, desktop = false, path = '/#connections' } = {}) {
+  const page = await signedIn.browser().newPage()
+  await page.emulateTimezone('Asia/Shanghai')
+  await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1440, height: 900 })
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: mobile ? 'dark' : 'light' }])
+  await page.evaluateOnNewDocument((locale, desktop) => {
+    localStorage.setItem('foxwarm_locale_v1', locale)
+    // The address at every request and hash change, and from the first body element on: only the
+    // inline step in the head runs earlier, and every app module later.
+    window.seen = []
+    const { fetch } = window
+    window.fetch = (...args) => { window.seen.push(location.href); return fetch(...args) }
+    addEventListener('hashchange', event => window.seen.push(event.oldURL, event.newURL))
+    new MutationObserver(() => { if (document.body) window.seen.push(location.href) }).observe(document, { childList: true, subtree: true })
+    if (desktop) (window.chrome ??= {}).webview = { postMessage() {}, addEventListener() {}, removeEventListener() {} }
+  }, locale, desktop)
+  await page.setRequestInterception(true)
+  page.sent = []
+  page.on('request', request => { page.sent.push(`${request.url()} ${request.headers().referer ?? ''}`); intercept(request) })
+  await page.goto(host.origin + path)
+  await waitForWebUiReady(page)
+  return page
+}
+const text = (page, selector) => page.$eval(selector, element => element.textContent)
+const waitText = (page, selector, value) => page.waitForFunction((s, v) => document.querySelector(s)?.textContent.includes(v), {}, selector, value)
+const click = async (page, selector) => (await page.waitForSelector(`${selector}:not(:disabled)`, { visible: true })).click()
+const posts = action => cloud.requests.filter(([name]) => name === action).map(([, body]) => body)
+const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+async function shot(page, name) {
+  if (shots) await page.screenshot({ captureBeyondViewport: false, path: `${shots}/${name}.png` })
+}
+async function menu(page, id, key) {
+  await click(page, `[data-connection="${id}"] [data-connection-menu]`)
+  await click(page, `[data-context-menu-key="${key}"]`)
+}
+
+test('connecting leaves for Cloudflare, clears the ticket on return and finishes where it started', async () => {
+  for (const locale of ['en', 'zh-CN']) for (const mobile of [false, true]) {
+    reset()
+    const copy = messages[locale], variant = `${mobile ? 'phone' : 'desktop'}-${locale}`
+    const page = await open({ locale, mobile })
+    try {
+      await page.waitForSelector(`${SECTION} [data-empty-state]`)
+      assert.ok((await text(page, SECTION)).includes(copy.text('connections.shared')))
+      await shot(page, `empty-${variant}`)
+      await click(page, `${SECTION} [data-connection-connect]`)
+      await page.waitForSelector(RETURN, { visible: true })
+      assert.equal((await page.evaluate(() => location.hash)).includes('connection='), false)
+      await page.waitForSelector(SECTION, { visible: true })
+
+      // Every account is listed, nothing is chosen, and saving waits for an account.
+      assert.deepEqual(await page.$$eval(`${RETURN} [data-connection-account]`, rows => rows.map(row => row.dataset.connectionAccount)), [team.id, personal.id])
+      assert.equal(await page.$(`${RETURN} input:checked`), null)
+      assert.equal(await page.$(`${RETURN} [data-multi-select-remove]`), null)
+      assert.ok(await page.$(`${RETURN} [data-form-dialog-submit]:disabled`))
+      assert.ok((await text(page, RETURN)).includes(copy.text('connections.reachesAll', { count: 2 })))
+      assert.ok((await text(page, RETURN)).includes(copy.text('connections.shared')))
+      assert.equal(await fits(page), true)
+      await click(page, `${RETURN} [data-connection-account="${team.id}"]`)
+      await toggleMultiSelectOption(page, `${RETURN} ${AGENTS}`, 'docs')
+      await closeMultiSelect(page, `${RETURN} ${AGENTS}`)
+      await shot(page, `finish-${variant}`)
+      await click(page, `${RETURN} [data-form-dialog-submit]`)
+      await page.waitForSelector(RETURN, { hidden: true })
+      await waitText(page, `${SECTION} [role=status]`, copy.text('connections.connected'))
+      await waitText(page, '[data-connection-others]', personal.name)
+      await waitText(page, '[data-connection-uses]', 'Docs writer')
+      assert.deepEqual(posts('confirm'), [{ candidate: cloud.candidate, accountId: team.id, agents: ['docs'] }])
+      assert.equal(posts('complete').length, 1, 'a ticket is claimed once')
+
+      // Neither the app's code, storage, history nor any request saw the ticket.
+      const seen = await page.evaluate(() => [...window.seen, JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), JSON.stringify(history.state)])
+      assert.ok(seen.length > 5)
+      assert.equal(seen.some(value => value?.includes('ticket-')), false)
+      assert.equal(page.sent.some(value => value.startsWith(host.origin + '/api') && value.includes('ticket-')), false)
+      const history = await (await page.createCDPSession()).send('Page.getNavigationHistory')
+      assert.equal(history.entries.some(entry => entry.url.includes('connection=')), false)
+    } finally { await page.close() }
+  }
+})
+
+test('a flow started from a conversation returns there with its Agent chosen', async () => {
+  reset({ accounts: [team], refreshable: false })
+  const page = await open({ path: '/#session/main' })
+  try {
+    await page.waitForSelector('[data-chat-session-id="main"]')
+    // What the shared connect action leaves behind for a conversation of Agent main.
+    await page.evaluate(() => sessionStorage.setItem('foxwarm_connection_flow_v1', JSON.stringify({ place: '#session/main', agent: 'main' })))
+    await page.goto(`${APEX}/connections/cloudflare/start#ticket=start`).catch(() => {})
+    await page.waitForSelector(RETURN, { visible: true })
+    await page.waitForSelector('[data-chat-session-id="main"]', { visible: true })
+    assert.equal(await page.$eval(`${RETURN} [data-connection-account]`, element => element.textContent), team.name)
+    assert.equal((await page.$$(`${RETURN} [data-multi-select-remove]`)).length, 1)
+    assert.ok(await page.$(`${RETURN} [data-connection-expiry]`))
+    await shot(page, 'finish-from-conversation-desktop-en')
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(RETURN, { hidden: true })
+    assert.deepEqual(posts('confirm')[0], { candidate: cloud.candidate, accountId: team.id, agents: ['main'] })
+  } finally { await page.close() }
+})
+
+test('a popup window returns to its own section, and cancelling discards the authorization', async () => {
+  reset()
+  const page = await open({ path: '/?foxwarmPopup=manage&foxwarmPopupVersion=1&section=mcp' })
+  try {
+    await chooseManagementSection(page, 'connections')
+    await click(page, `${SECTION} [data-connection-connect]`)
+    await page.waitForSelector(RETURN, { visible: true })
+    await page.waitForSelector(`[data-foxwarm-popup-root="manage"] ${SECTION}`)
+    await click(page, `${RETURN} .fw-button:not([type=submit]):not([data-connection-agents] *)`)
+    await page.waitForSelector(RETURN, { hidden: true })
+    while (!posts('cancel').length) await new Promise(done => setTimeout(done, 20))
+    assert.deepEqual(posts('cancel'), [{ candidate: cloud.candidate }])
+    assert.equal(cloud.connections.length, 0)
+  } finally { await page.close() }
+})
+
+test('denied, expired and timed-out authorizations say so and start again', async () => {
+  for (const locale of ['en', 'zh-CN']) for (const mobile of [false, true]) {
+    reset({ consent: 'deny' })
+    const copy = messages[locale], variant = `${mobile ? 'phone' : 'desktop'}-${locale}`
+    const page = await open({ locale, mobile })
+    try {
+      await click(page, `${SECTION} [data-connection-connect]`)
+      await waitText(page, ENDED, copy.text('connections.error.denied'))
+      await shot(page, `denied-${variant}`)
+      cloud.consent = 'allow'
+      cloud.refuse.complete = [400, 'invalid_ticket']
+      await click(page, `${ENDED} [data-form-dialog-submit]`)
+      await waitText(page, ENDED, copy.text('connections.error.expired'))
+      await shot(page, `expired-${variant}`)
+      await click(page, `${ENDED} [data-form-dialog-submit]`)
+      await click(page, `${RETURN} [data-connection-account="${personal.id}"]`)
+      cloud.refuse.confirm = [403, 'invalid_candidate']
+      await click(page, `${RETURN} [data-form-dialog-submit]`)
+      await waitText(page, ENDED, copy.text('connections.error.expired'))
+      assert.equal(cloud.connections.length, 0)
+    } finally { await page.close() }
+  }
+})
+
+test('each state is shown and can be managed', async () => {
+  for (const locale of ['en', 'zh-CN']) for (const mobile of [false, true]) {
+    reset({ connections: [
+      connection(10, { accounts: [team, personal], agents: ['docs', 'main'] }),
+      connection(11, { accountId: personal.id, accounts: [personal], status: 'paused', paused: true, agents: [], createdBy: BOB }),
+      connection(12, { accountId: 'c3'.repeat(16), accounts: [{ id: 'c3'.repeat(16), name: 'Harbor Books' }], refreshable: false }),
+      connection(13, { accountId: 'd4'.repeat(16), accounts: [{ id: 'd4'.repeat(16), name: 'Old Lighthouse' }], status: 'reconnect', refreshable: false, createdBy: BOB }),
+    ] })
+    const copy = messages[locale], variant = `${mobile ? 'phone' : 'desktop'}-${locale}`
+    const page = await open({ locale, mobile })
+    try {
+      await page.waitForSelector(`[data-connection="${uuid(13)}"]`)
+      await waitText(page, `[data-connection="${uuid(13)}"]`, copy.text('connections.by', { name: 'Bob Chen' }))
+      await waitText(page, `[data-connection="${uuid(10)}"]`, 'Docs writer')
+      for (const [number, status] of [[10, 'active'], [11, 'paused'], [12, 'active'], [13, 'reconnect']])
+        assert.ok((await text(page, `[data-connection="${uuid(number)}"]`)).includes(copy.text(`connections.status.${status}`)))
+      assert.ok(await page.$(`[data-connection="${uuid(12)}"] [data-connection-expiry]`))
+      assert.equal(await page.$(`[data-connection="${uuid(10)}"] [data-connection-expiry]`), null, 'renewed access shows no end')
+      assert.equal(await fits(page), true)
+      await shot(page, `states-${variant}`)
+      if (locale === 'en') {
+        await click(page, `[data-connection="${uuid(10)}"] [data-connection-menu]`)
+        await page.waitForSelector('[data-context-menu-key="disconnect"]', { visible: true })
+        await shot(page, `menu-${variant}`)
+        await page.keyboard.press('Escape')
+        await page.waitForSelector('[data-context-menu-key="disconnect"]', { hidden: true })
+      }
+    } finally { await page.close() }
+  }
+})
+
+test('Agents, pause and resume save; a change by someone else shows the current settings', async () => {
+  reset({ connections: [connection(10)] })
+  const page = await open()
+  const row = `[data-connection="${uuid(10)}"]`
+  try {
+    await page.waitForSelector(row)
+    await menu(page, uuid(10), 'agents')
+    await toggleMultiSelectOption(page, `[data-connection-edit] ${AGENTS}`, 'docs')
+    await closeMultiSelect(page, `[data-connection-edit] ${AGENTS}`)
+    await shot(page, 'edit-agents-desktop-en')
+    await click(page, '[data-connection-edit] [data-form-dialog-submit]')
+    await waitText(page, `${row} [data-connection-uses]`, 'Docs writer')
+    assert.deepEqual(posts('update')[0].agents.sort(), ['docs', 'main'])
+    await menu(page, uuid(10), 'pause')
+    await page.waitForSelector(`${row}[data-connection-status="paused"]`)
+    await click(page, `${row} [data-connection-resume]`)
+    await page.waitForSelector(`${row}[data-connection-status="active"]`)
+
+    // Another administrator pauses it; this page still holds the earlier version.
+    Object.assign(cloud.connections[0], { version: cloud.id(), status: 'paused', paused: true })
+    await menu(page, uuid(10), 'pause')
+    await waitText(page, `${SECTION} [role=alert]`, en.text('connections.error.changed'))
+    await page.waitForSelector(`${row}[data-connection-status="paused"]`)
+    await shot(page, 'changed-desktop-en')
+  } finally { await page.close() }
+})
+
+test('reconnecting replaces the connection and offers its earlier choices', async () => {
+  reset({ connections: [connection(10, { status: 'reconnect', agents: ['docs', 'main'] })] })
+  const page = await open()
+  const version = cloud.connections[0].version
+  try {
+    await click(page, '[data-connection-reconnect]')
+    await page.waitForSelector('[data-connection-previous-agents]', { visible: true })
+    assert.deepEqual(posts('authorize'), [{ id: uuid(10), version }])
+    assert.equal(await page.$(`${RETURN} input:checked`), null)
+    await shot(page, 'reconnect-desktop-en')
+    await click(page, '[data-connection-previous-agents]')
+    await click(page, `${RETURN} [data-connection-account="${team.id}"]`)
+    // Someone disconnects it before this is saved.
+    const [prior] = cloud.connections
+    cloud.connections = []
+    cloud.refuse.confirm = [404, 'connection_not_found']
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await waitText(page, ENDED, en.text('connections.error.gone'))
+    assert.deepEqual(posts('confirm')[0].agents, ['docs', 'main'])
+    cloud.connections = [prior]
+    await click(page, `${ENDED} [data-form-dialog-submit]`)
+    await page.waitForSelector(RETURN, { visible: true })
+    assert.equal(posts('authorize').length, 2)
+  } finally { await page.close() }
+})
+
+test('disconnecting asks first and says when Cloudflare didn’t confirm the revocation', async () => {
+  for (const [locale, mobile] of [['en', false], ['zh-CN', false], ['en', true], ['zh-CN', true]]) {
+    reset({ connections: [connection(10)], revoked: false })
+    const copy = messages[locale], variant = `${mobile ? 'phone' : 'desktop'}-${locale}`
+    const page = await open({ locale, mobile })
+    try {
+      await page.waitForSelector(`[data-connection="${uuid(10)}"]`)
+      const question = answerConfirm(page, true, () => shot(page, `disconnect-${variant}`))
+      await menu(page, uuid(10), 'disconnect')
+      assert.equal(await question, copy.text('connections.disconnectTitle'))
+      await waitText(page, '[data-connection-unconfirmed]', copy.text('connections.unconfirmed'))
+      await page.waitForSelector(`${SECTION} [data-empty-state]`)
+      await shot(page, `unconfirmed-${variant}`)
+    } finally { await page.close() }
+  }
+})
+
+test('without an account login, in Desktop, or without the feature', async () => {
+  for (const locale of ['en', 'zh-CN']) {
+    reset({ canConnect: false, connections: [connection(10, { status: 'reconnect' })] })
+    let page = await open({ locale })
+    try {
+      await waitText(page, '[data-connections-account]', messages[locale].text('connections.needsAccount'))
+      assert.equal(await page.$('[data-connection-connect], [data-connection-reconnect]'), null)
+      await shot(page, `access-token-desktop-${locale}`)
+    } finally { await page.close() }
+
+    reset({ connections: [connection(10)] })
+    page = await open({ locale, desktop: true })
+    try {
+      await waitText(page, '[data-connections-browser]', messages[locale].text('connections.inBrowser'))
+      assert.equal(await page.$('[data-connection-connect]'), null)
+      assert.equal(await page.$eval('[data-connections-browser] a', link => link.href), APEX + '/')
+      await shot(page, `desktop-app-${locale}`)
+      // Connected in the browser meanwhile: coming back to the window shows it.
+      cloud.connections = [...cloud.connections, connection(11)]
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await page.waitForSelector(`[data-connection="${uuid(11)}"]`)
+    } finally { await page.close() }
+  }
+  reset({ offered: false })
+  const page = await open({ path: '/#overview' })
+  try {
+    await page.waitForSelector('[data-management-nav="members"]')
+    await page.waitForNetworkIdle()
+    assert.equal(await page.$('[data-management-nav="connections"]'), null)
+  } finally { await page.close() }
+})
+
+test('a ticket that lands on the sign-in page is cleared there', async () => {
+  reset()
+  const page = await open()
+  try {
+    await page.goto(`${host.origin}/login.html#connection=ticket-9`)
+    assert.equal(await page.evaluate(() => location.hash), '')
+  } finally { await page.close() }
+})

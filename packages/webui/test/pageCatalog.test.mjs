@@ -12,9 +12,9 @@ const result = await build({
 })
 const { buildPageCatalog, matchPages, pageMatchTier, pagesLead, setLocalePreference, MANAGEMENT_SECTIONS, SIMPLE_SECTION_IDS } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 
-// A self-hosted workbench: every section but Members and Agent transfers, Webhooks listed.
+// A self-hosted workbench: every section but Members, Connected services and Agent transfers, Webhooks listed.
 const workbench = (extra = {}) => buildPageCatalog({
-  sections: MANAGEMENT_SECTIONS.filter(section => section !== 'members' && section !== 'transfers'),
+  sections: MANAGEMENT_SECTIONS.filter(section => !['members', 'connections', 'transfers'].includes(section)),
   weixin: true, search: true, code: 'master · /work', ...extra,
 })
 const keys = (entries, query) => matchPages(entries, query).map(match => match.entry.key)
