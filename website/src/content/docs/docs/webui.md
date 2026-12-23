@@ -117,6 +117,8 @@ In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draw
 
 To see what an Agent remembers, open **Agents**, select the Agent and choose **Prompt**. It lists the framework prompt, instance additions and the Agent's memory files; selecting a file opens it in Code. See [Agent memory](/docs/agents-sessions-memory/#agent-memory).
 
+In **Appearance**, one theme covers light and dark. To choose one for each, check **Use different themes for light and dark**. Themes are saved in each browser; a new browser starts with the Foxwarm theme.
+
 ## Sharing an instance
 
 The sign-in token gives full administrator access. To let someone else use your instance, give them a separate identity instead: a guest can chat in the Sessions you choose, and a [member](/docs/access-control/#members) can work in whole Agents. See [scoped WebUI access](/docs/access-control/#scoped-webui-access). In a shared Session, each person's messages show their name.
