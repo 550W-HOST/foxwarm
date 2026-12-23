@@ -92,6 +92,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
 | `simple` | [Simple mode](./webui-simple-mode.md): the first-run mode choice, the header, sidebar and account menu, background work and reminders, progress cards, the background-work view, Settings, the mode switch in the UI settings menu. Copy for non-technical users without Session, Agent, Node or Task wording |
 | `setup` | [Management › Models](./webui-setup-view.md): Overview, redundant-setting cleanup review, model override sheet, provider settings dialog, add-provider flow and first-run connect screen |
+| `connections` | Management › Connected services: the list, its actions and notices, and the dialog after returning from Cloudflare |
 | `mcp` | Management › MCP: the server list, connection and sign-in status lines (each one sentence around the server's own reason), the row menu and delete confirmation, the server form |
 | `toolAuthorization` | Management › Tool authorization: the policy editor, absent and invalid states, save feedback and the expanded-rules preview |
 | `secrets` | Management › Secrets: saved and missing secrets, their usage lines and row actions, Add secret, Detected values and the key-file note |

@@ -102,4 +102,4 @@ Timers, webhooks and scripts. Schedule work, react to external events and run To
 
 ### J18 accounts
 
-Accounts and members. Sign in with an account, invite members and manage a hosted instance. Steps: `account-sign-in`, `account-pages`, `members`. Behaviors: [configuration-and-activation](../behaviors/configuration-and-activation.md).
+Accounts and members. Sign in with an account, invite members and manage a hosted instance. Steps: `account-sign-in`, `account-pages`, `members`, `connected-services`. Behaviors: [configuration-and-activation](../behaviors/configuration-and-activation.md).

@@ -1,6 +1,6 @@
 # Unit: Hosted Cloudflare connections
 
-Files: `dotnet/Foxwarm/Hosted/Accounts/AccountConnections.cs`, `dotnet/Foxwarm/Hosted/Accounts/CloudflareClient.cs`, `dotnet/Foxwarm/Hosted/Accounts/TenantConnections.cs`, `dotnet/Foxwarm/Hosted/Accounts/TenantConnections.Routes.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/1307_cloud_connections.sql`, `dotnet/Foxwarm.Tests/Hosted/CloudConnectionTests.cs`, `dotnet/Foxwarm.Tests/Hosted/CloudConnectionTests.Fixture.cs`, `dotnet/Foxwarm.Tests/Hosted/CloudConnectionTests.Recovery.cs`
+Files: `dotnet/Foxwarm/Hosted/Accounts/AccountConnections.cs`, `dotnet/Foxwarm/Hosted/Accounts/CloudflareClient.cs`, `dotnet/Foxwarm/Hosted/Accounts/TenantConnections.cs`, `dotnet/Foxwarm/Hosted/Accounts/TenantConnections.Routes.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/1307_cloud_connections.sql`, `dotnet/Foxwarm.Tests/Hosted/CloudConnectionTests.cs`, `dotnet/Foxwarm.Tests/Hosted/CloudConnectionTests.Fixture.cs`, `dotnet/Foxwarm.Tests/Hosted/CloudConnectionTests.Recovery.cs`, `packages/webui/src/connectionReturn.ts`, `packages/webui/src/cloudConnections.ts`, `packages/webui/src/components/ConnectionsPanel.tsx`, `packages/webui/src/components/ConnectionReturnDialog.tsx`, `packages/webui/src/components/ConnectionAgents.tsx`, `packages/webui/test/mainHostConnections.e2e.mjs`
 
 ## Ownership and configuration
 
@@ -20,6 +20,19 @@ All tenant routes are administrator-only under the deployment-relative `api/setu
 4. POST `confirm` with `{candidate,accountId,agents}` or `cancel` with `{candidate}`. A candidate is bound to the initiating login, expires after ten minutes and is excluded from normal reads and use. Replacement checks the original version again. POST `update` with `{id,version}` and `paused` or `agents` (or both). POST `disconnect` with `{id,version}` removes local access before attempting remote revocation; `revoked:false` means the administrator should check the grant at Cloudflare.
 
 An expired apex session at either hop returns `connection_signin_required`; the account page asks the administrator to sign in again and start from the space. A replacement or a cancelled candidate drops the old local record without revoking it remotely. Before enabling a real registration, verify whether revoking the earlier grant also invalidates the new one, including overlapping consent attempts.
+
+## In the WebUI
+
+Management › Connections and automation › Connected services (`connections`, `#connections`) lists the grants. The [offers](./webui-management.md#entry-and-visibility) include it only when a Cloud space answers GET with something other than 404 or 403, and never inside a frame, which can't leave for a consent page. `ConnectionsPanel` edits Agents, pauses, resumes, reconnects and disconnects with the version it read. A 409 or a missing connection rereads the list and says that someone else changed it.
+
+- **One connect action.** `useConnectCloudflare().connect({ place, agent, replace })` starts the flow from any place. `place` is the query and fragment to return to (default: the current address), `agent` the Agent to preselect. `connectionReturn.ts` keeps these and the replaced connection's ID in `sessionStorage` while the tab is away; none is a credential.
+- **Return.** The inline startup step (`boot.ts`) calls `takeConnectionArrival` before it reads the location for anything else. It replaces `#connection=<ticket>` with `place` and hands the ticket over in memory (`foxwarmBoot.connection`), so the router, history, storage and requests never contain it. The sign-in page clears the same fragment, because a server redirect keeps it and the ticket belongs to the ended login.
+- **Finish.** `ConnectionReturnDialog` is mounted once at the app root, over the restored place, and claims the ticket once. It lists every account of the authorization, since the credential reaches all of them. Only a sole account is chosen in advance, and only the starting conversation's Agent. A reconnect offers the previous Agents as one click and marks the previous account instead of carrying them over. Closing cancels the candidate. A used, expired, denied or superseded authorization offers a new one from the same place.
+- **Renewal.** A refreshable grant shows no end time, because its `expiresAt` can be in the past. Others show when access ends.
+- **Without a new authorization.** With `canConnect: false` (an access token), and in the Desktop apps, existing connections stay manageable and Connect and Reconnect are absent. Desktop hosts send other origins to the default browser ([navigation scope](./desktop-instances.md#scope)), where neither the verifier cookie nor this login exists, so the page explains the browser route and opens the account site there. It rereads the list when the window regains focus.
+- **Stopped on the account origin.** A failed step there lands on `/?error=connection_failed`, an expired sign-in on `/?error=connection_signin_required`. The [account page](./hosted-accounts.md#account-pages) explains both.
+
+`mainHostConnections.e2e.mjs` runs the built WebUI on a real Main with the tenant routes and account origin simulated in the browser: the round trip from Management, a conversation and a popup, the absent ticket, each state, conflicts, Desktop and phones. `hostedAccounts.e2e.mjs` covers a consent cancelled at Cloudflare through the real accounts service and replica.
 
 ## Storage and renewal
 
