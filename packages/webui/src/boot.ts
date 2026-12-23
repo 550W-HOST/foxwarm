@@ -5,9 +5,12 @@ import { parseFoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { parseFoxwarmPopupTarget } from './popupWebUi'
 import { bootText } from './i18n/bootText'
 import { isCloudSpace } from './cloudSpace'
+import { takeConnectionArrival } from './connectionReturn'
 
 // Bundled directly into index.html, before any external module can fail.
 // Reuse the real manifest registry/validator and preference compatibility path.
+// Before anything reads the address: a return from an external authorization carries a ticket.
+const connection = takeConnectionArrival()
 let storage: Storage | null = null
 try { storage = window.localStorage } catch { /* Browser storage can be disabled. */ }
 const selection = readThemeSelection(storage)
@@ -232,4 +235,4 @@ document.addEventListener('DOMContentLoaded', () => {
   if (splash?.hasAttribute('aria-label')) splash.setAttribute('aria-label', bootText(cloudSpace ? 'boot.openingSpace' : 'boot.loading'))
   showFailure()
 }, { once: true })
-window.foxwarmBoot = { ready: markReady, fail, update: updateBuild }
+window.foxwarmBoot = { ready: markReady, fail, update: updateBuild, connection }

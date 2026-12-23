@@ -8,6 +8,10 @@ import { fetchSignInMethods, isCloudSpace, rememberCloudSpace } from './cloudSpa
 // A hosted space's sign-in wears the Cloud's brand theme like the account pages and leaves out
 // self-hosted guidance; other installations keep the browser's theme. A grant comes only from the
 // account origin. The remembered answer lets a later visit look right from its first paint.
+// A server redirect to sign-in keeps the fragment. This ticket belongs to the login that ended.
+if (location.hash.startsWith('#connection=')) {
+  try { history.replaceState(null, '', location.pathname + location.search) } catch { /* History may be restricted in an embed. */ }
+}
 const arrivingGrant = location.hash.startsWith('#grant=')
 if (arrivingGrant) rememberCloudSpace(true)
 let cloud = arrivingGrant || isCloudSpace()
