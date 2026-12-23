@@ -45,6 +45,12 @@ The System Nodes administrator APIs also expose credential-free restart suggesti
 
 `currentNode` is execution routing. An Agent's `defaultNode` only places new sessions; the legacy `agent.isolatedNode` binding was retired in R2 ([isolation migration](../units/isolation-migration.md#r2-startup-migration)). Pairing/binding does not imply node exclusivity or environment virtualization.
 
+### D-node-agent-designed-sandboxes
+
+**User decision (2026-12-24).** A higher-privileged Agent designs the sandbox a lower-privileged Agent works in. Needs differ too much between uses (filesystem, network, credentials, lifetime, resources) for one built-in sandbox to fit, so Foxwarm doesn't ship one. It supplies the parts an Agent can set up itself: the CLI Node, the executable Node Provider protocol (`docs/executable-node-provider-protocol.md`), Agent-local tool rules that keep a worker on its assigned Node, and a container Provider template in the `node-setup` skill. Improve these parts and their guidance before proposing a built-in sandbox.
+
+The operator still grants the authority: registering a Provider is administrator opt-in, and access to a container engine can amount to control of its host. The isolation is whatever the resulting environment enforces ([D-node-isolation-boundary](#d-node-isolation-boundary)).
+
 ## Tests and callers
 
 The external Node unit maps the persistent registry/save-lane tests and real host/official-client qualification. The ordinary Node path uses the existing Session owner and tool authorization; Main-owned observation and history remain available offline.
