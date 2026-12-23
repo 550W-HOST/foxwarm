@@ -1011,7 +1011,7 @@ internal static class ToolAuthorizationEvaluation
         var normalized = Path.GetFullPath(path);
         return normalized == root
             || normalized.StartsWith(
-                Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar,
+                Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
                 StringComparison.Ordinal
             );
     }
