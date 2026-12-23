@@ -196,6 +196,7 @@ internal sealed class HttpServer
             : null;
         phases?.Mark("httpCode");
         app.Lifetime.ApplicationStopping.Register(sessions.BeginShutdown);
+        app.Use((HttpContext context, RequestDelegate next) => HttpRequestTrace.InvokeAsync(context, next, sessions.Traces));
         app.Use(
             async (context, next) =>
             {

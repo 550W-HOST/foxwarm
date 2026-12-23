@@ -89,6 +89,38 @@ public sealed class MainHttpLifecycleTests
     }
 
     [Fact]
+    public async Task Trace_headers_cover_denials_and_authenticated_list_reads()
+    {
+        await using var f = new Fixture();
+        await f.LoadAsync();
+        await f.Manager.CreateNamedAsync("main", "chat", null, null);
+        var server = f.Server();
+        var runtime = new SessionRuntime(f.Manager);
+        new WebUIChannel(f.Manager, runtime, new MessageRouter(runtime), f.Terminals, server.Downloads)
+            .Register(server.App);
+        await using var app = server.App;
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var denied = await client.GetAsync("/api/session-list/sidebar");
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        var id = Assert.Single(denied.Headers.GetValues("X-Foxwarm-Trace-Id"));
+        Assert.Matches("^[0-9a-f]{32}$", id);
+        Assert.Matches(@"^server;dur=[0-9.]+$", Assert.Single(denied.Headers.GetValues("Server-Timing")));
+        client.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
+        using var page = await client.GetAsync("/api/session-list/sidebar");
+        page.EnsureSuccessStatusCode();
+        Assert.NotEqual(id, Assert.Single(page.Headers.GetValues("X-Foxwarm-Trace-Id")));
+        var timing = string.Join(",", page.Headers.GetValues("Server-Timing"));
+        Assert.Contains("catalog-wait;dur=", timing);
+        Assert.Contains("children;dur=", timing);
+        Assert.Contains("write;dur=", timing);
+        var exposed = string.Join(",", page.Headers.GetValues("Access-Control-Expose-Headers"));
+        Assert.Contains("Server-Timing", exposed);
+        Assert.Contains("X-Foxwarm-Trace-Id", exposed);
+        await app.StopAsync();
+    }
+
+    [Fact]
     public async Task Session_requests_refused_because_Main_is_stopping_get_a_retryable_503()
     {
         await using var f = new Fixture();

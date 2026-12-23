@@ -1,0 +1,98 @@
+// One second is long enough to interrupt an interactive action. Use the same threshold
+// as Main, but include browser queuing, network and body transfer in the browser.
+const slowMs = 1000
+
+interface RequestTiming {
+  url: string
+  method: string
+  start: number
+  signal?: AbortSignal | null
+  headersAt?: number
+  status?: number
+  traceId?: string | null
+  server?: string | null
+  resource?: PerformanceResourceTiming
+  timeout?: ReturnType<typeof setTimeout>
+}
+
+function report(request: RequestTiming, failed = false) {
+  const { resource, start, headersAt, status, traceId, server, method, signal } = request
+  if (signal?.aborted) return
+  const end = resource?.responseEnd || headersAt || performance.now()
+  const total = Math.max(end, headersAt ?? 0) - start
+  if (!failed && total < slowMs) return
+  const timings = Object.fromEntries(Array.from((server ?? '').matchAll(/([\w-]+);dur=([\d.]+)/g),
+    ([, key, value]) => [key, Number(value)]))
+  const first = resource?.responseStart || headersAt
+  const sent = resource?.requestStart
+  const path = new URL(request.url).pathname
+  const ms = (value?: number) => value == null ? null : Math.max(0, Math.round(value))
+  console.warn(`[Foxwarm HTTP] ${method} ${path} ${status ?? 'network error'} ${ms(total)}ms trace=${traceId ?? '-'}`, {
+    totalMs: ms(total), serverMs: timings.server ?? null,
+    queueAndConnectMs: sent ? ms(sent - start) : null,
+    networkToHeadersMs: sent && first && timings.server != null ? ms(first - sent - timings.server) : null,
+    downloadMs: first && resource ? ms(end - first) : null,
+    headersDispatchMs: headersAt && resource?.responseStart ? ms(headersAt - resource.responseStart) : null,
+    stagesMs: timings, traceId,
+  })
+}
+
+// Observe completion without cloning/buffering the body or changing when fetch resolves.
+export function installHttpDiagnostics(api: string) {
+  const prefix = new URL(api + '/', location.origin).href
+  const original = window.fetch.bind(window)
+  const pending = new Set<RequestTiming>()
+  const finish = (request: RequestTiming) => {
+    clearTimeout(request.timeout)
+    if (pending.delete(request)) report(request, (request.status ?? 0) >= 400)
+  }
+  const observer = typeof PerformanceObserver === 'undefined' ? null : new PerformanceObserver(list => {
+    for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
+      if (entry.initiatorType !== 'fetch' || !entry.name.startsWith(prefix)) continue
+      // Resource entries have the fetch start time, even when identical URLs finish out of order.
+      let match: RequestTiming | undefined
+      for (const request of pending) {
+        if (request.url === entry.name && !request.resource && request.start <= entry.startTime
+          && (!match || request.start > match.start)) match = request
+      }
+      if (!match) continue
+      match.resource = entry
+      if (match.headersAt != null) finish(match)
+    }
+  })
+  observer?.observe({ entryTypes: ['resource'] })
+  window.fetch = async (input, init) => {
+    const source = input instanceof Request ? input : undefined
+    const url = new URL(source?.url ?? String(input), document.baseURI)
+    if (!url.href.startsWith(prefix) || /\/(?:stream|events|upload|download|agent-transfers)(?:\/|$)/.test(url.pathname)
+      || init?.body instanceof FormData || init?.body instanceof Blob || init?.body instanceof ReadableStream) {
+      return original(input, init)
+    }
+    url.hash = ''
+    const request: RequestTiming = {
+      url: url.href, method: (init?.method ?? source?.method ?? 'GET').toUpperCase(),
+      signal: init?.signal ?? source?.signal, start: performance.now(),
+    }
+    pending.add(request)
+    try {
+      const response = await original(input, init)
+      request.headersAt = performance.now()
+      request.status = response.status
+      request.traceId = response.headers.get('X-Foxwarm-Trace-Id')
+      request.server = response.headers.get('Server-Timing')
+      const type = response.headers.get('Content-Type') ?? ''
+      if (/^(text\/event-stream|application\/(octet-stream|x-ndjson))\b/i.test(type) || response.headers.has('Content-Disposition')) {
+        pending.delete(request)
+      } else if (request.resource || !observer || !response.body) finish(request)
+      else {
+        // Some engines omit resource timing on a blocked/aborted transfer.
+        request.timeout = setTimeout(() => finish(request), response.ok ? 30000 : 1000)
+      }
+      return response
+    } catch (error) {
+      pending.delete(request)
+      if (!(error instanceof DOMException && error.name === 'AbortError')) report(request, true)
+      throw error
+    }
+  }
+}

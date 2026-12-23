@@ -6,6 +6,28 @@ namespace Foxwarm.Sessions;
 internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRowView
 {
     private readonly object gate = new();
+
+    private CatalogRead ReadGate() => new(gate);
+
+    private readonly ref struct CatalogRead
+    {
+        private readonly object gate;
+        private readonly HttpRequestTrace.Measurement read;
+
+        internal CatalogRead(object gate)
+        {
+            this.gate = gate;
+            using (HttpRequestTrace.Measure("catalog-wait"))
+                Monitor.Enter(gate);
+            read = HttpRequestTrace.Measure("catalog-read");
+        }
+
+        public void Dispose()
+        {
+            Monitor.Exit(gate);
+            read.Dispose();
+        }
+    }
     private readonly string root;
     private SqliteConnection? db;
     private string? readerConnectionString;
@@ -205,7 +227,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             throw new InvalidDataException("Catalog exact batch exceeds 200 IDs.");
         if (ids.Length == 0)
             return [];
-        lock (gate)
+        using (ReadGate())
         {
             var rows = Rows(
                 $"SELECT {Columns} FROM session_catalog WHERE session_id IN ({Parameters(ids.Length)})",
@@ -218,7 +240,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
 
     public JsonObject[] List(int limit = int.MaxValue, int offset = 0)
     {
-        lock (gate)
+        using (ReadGate())
             return Rows(
                     $"SELECT {Columns} FROM session_catalog ORDER BY recent_rank,session_id LIMIT $p0 OFFSET $p1",
                     limit,
@@ -236,7 +258,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     /// <summary>Rows with open questions, most recent first, through the partial presence index.</summary>
     public JsonObject[] QuestionRows(int limit)
     {
-        lock (gate)
+        using (ReadGate())
             return Rows(
                     $"SELECT {Columns} FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 ORDER BY recent_rank,session_id LIMIT $p0",
                     limit

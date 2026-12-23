@@ -160,11 +160,12 @@ internal sealed partial class WebUIChannel
                 {
                     return ActivityError(error.Message);
                 }
+                using var timing = HttpRequestTrace.Measure("activity");
                 var result = await Task.Run(
                     () => sessions.Activity.Query(query),
                     request.HttpContext.RequestAborted
                 );
-                return Results.Json(result);
+                return HttpRequestTrace.Json(Results.Json(result));
             }
         );
         // The files one Session changed or sent through file tools, or its subtree's with
@@ -233,7 +234,7 @@ internal sealed partial class WebUIChannel
                             : null
                     );
                 result["cwdNode"] = cwdNode;
-                return Results.Json(result);
+                return HttpRequestTrace.Json(Results.Json(result));
             }
         );
     }

@@ -182,7 +182,7 @@ internal sealed partial class SessionCatalog
         bool pinnedOnly = false
     )
     {
-        lock (gate)
+        using (ReadGate())
         {
             var columns = OrderColumns(false, mode != "flat-time" && agent is null);
             var terms = new List<string>();
@@ -243,7 +243,7 @@ internal sealed partial class SessionCatalog
             throw new InvalidDataException("Catalog child batch exceeds 100 parents.");
         if (agent is not null && mode != "time")
             throw new InvalidDataException("Agent forest children require time mode.");
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var activity = agent is null && mode != "flat-time";
@@ -327,7 +327,7 @@ internal sealed partial class SessionCatalog
             return new(StringComparer.Ordinal);
         if (ids.Length > 4096)
             throw new InvalidDataException("Catalog child counts exceed 4096 IDs.");
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var args = (
@@ -352,7 +352,7 @@ internal sealed partial class SessionCatalog
             return new(StringComparer.Ordinal);
         if (ids.Length > 200)
             throw new InvalidDataException("Scope batch exceeds 200 IDs.");
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql =
@@ -379,7 +379,7 @@ internal sealed partial class SessionCatalog
             return new(StringComparer.Ordinal);
         if (ids.Length > 200)
             throw new InvalidDataException("Alias batch exceeds 200 IDs.");
-        lock (gate)
+        using (ReadGate())
         {
             var exact = GetMany(ids)
                 .Select(row => Text(row["id"])!)
@@ -429,7 +429,7 @@ internal sealed partial class SessionCatalog
             return new(StringComparer.Ordinal);
         if (ids.Length > 100)
             throw new InvalidDataException("Path batch exceeds 100 IDs.");
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql = $"""

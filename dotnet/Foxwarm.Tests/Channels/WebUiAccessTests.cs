@@ -77,6 +77,8 @@ public sealed class WebUiAccessTests
         try
         {
             using var history = await http.GetAsync("/api/sessions/outside/history");
+            Assert.Single(history.Headers.GetValues("X-Foxwarm-Trace-Id"));
+            Assert.Matches(@"^server;dur=[0-9.]+$", Assert.Single(history.Headers.GetValues("Server-Timing")));
             Assert.Equal(HttpStatusCode.Forbidden, history.StatusCode);
             var denied = new object[]
             {

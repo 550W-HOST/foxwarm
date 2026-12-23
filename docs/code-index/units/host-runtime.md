@@ -1,6 +1,6 @@
 # Unit: Host startup, configuration, and HTTP ingress
 
-Files: `dotnet/Foxwarm/HostPaths.cs`, `dotnet/Foxwarm/WebhookHttp.cs`, `dotnet/Foxwarm/WebhookActivity.cs`, `dotnet/Foxwarm/AssemblyInfo.cs`, `dotnet/Foxwarm/ConfigurationYaml.cs`, `dotnet/Foxwarm/HttpServer.cs`, `dotnet/Foxwarm/HttpAuthentication.cs`, `dotnet/Foxwarm/HttpResponseCompressionProvider.cs`, `dotnet/Foxwarm/HttpServerSettings.cs`, `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm.Tests/Channels/HttpCompressionTests.cs`, `dotnet/Foxwarm.Tests/Channels/MainHttpLifecycleTests.cs`
+Files: `dotnet/Foxwarm/HostPaths.cs`, `dotnet/Foxwarm/WebhookHttp.cs`, `dotnet/Foxwarm/WebhookActivity.cs`, `dotnet/Foxwarm/AssemblyInfo.cs`, `dotnet/Foxwarm/ConfigurationYaml.cs`, `dotnet/Foxwarm/HttpServer.cs`, `dotnet/Foxwarm/HttpRequestTrace.cs`, `dotnet/Foxwarm/CountedResponse.cs`, `dotnet/Foxwarm/HttpAuthentication.cs`, `dotnet/Foxwarm/HttpResponseCompressionProvider.cs`, `dotnet/Foxwarm/HttpServerSettings.cs`, `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm.Tests/Channels/HttpCompressionTests.cs`, `dotnet/Foxwarm.Tests/Channels/MainHttpLifecycleTests.cs`
 
 ## Purpose
 
@@ -42,6 +42,12 @@ Protected `GET /api/auth/session` returns the role/features used by the original
 After ordinary host/channel startup, `MainHost` schedules [date-directory log rotation](./dotnet-log-rotation.md) immediately and every ten hours over the selected logs root and real Agent exec roots; shutdown drains this owner before dependent disposal.
 
 The actual console and Desktop entries opt into the shared Main-host-owned [file diagnostic producer](./dotnet-webui-logs.md). Its startup-captured destination also backs the existing administrator Logs route/topic; CLI/helper/Vector child protocol entries return before process Console capture. Normal host drain precedes its final stop record and disposal. Fatal Session construction, composition and host-start errors are recorded before capture is disposed; canonical Program preserves nonzero exit and safe stderr fallback for earlier configuration/logging failures. The fatal record retains stage, exception class and typed status rather than raw configuration or vendor text. The same entries pass `MainHost` a startup timeline (the console's starts at process creation), and the host writes per-phase [startup and shutdown timing records](./dotnet-webui-logs.md#restart-phase-timings).
+
+## HTTP request diagnostics
+
+`HttpRequestTrace` runs before routing and authentication. Every Main HTTP response, including denials, assets, SSE and upgrades, exposes `X-Foxwarm-Trace-Id` and `Server-Timing` to already permitted origins. The ID follows the HTTP activity (or is generated locally); it is independent of Session turn roots. `server` measures elapsed milliseconds to response start. Only administrators receive fixed-name detail. List, history, search, usage, activity and sequence handlers share `Measure` scopes. Nested stages overlap: `catalog-wait` and `catalog-read` aggregate SQLite read gate wait and hold times; `prepare`, `archive`, `models` and `build` separate projection costs. `write` starts at JSON result handoff and runs to header commitment or completion, respectively. No request target, Session identifier or authorization detail is included in the timing fields.
+
+For ordinary requests taking at least one second, Main logs the trace ID, method, route template, status, completed timings and body bytes counted below compression. WebSocket, SSE and file streams are excluded. The [WebUI](./webui-app.md) reports its own end-to-end timing. Headers stay in the HTTP transport; they never enter Session history, tools or model requests.
 
 ## HTTP response compression
 

@@ -117,7 +117,7 @@ internal sealed partial class SessionCatalog
     public Dictionary<string, long> GroupCounts(string by, bool tree)
     {
         var column = GroupColumn(by);
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var counts = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -158,7 +158,7 @@ internal sealed partial class SessionCatalog
     {
         var column = GroupColumn(by);
         var tree = mode != "flat-time";
-        lock (gate)
+        using (ReadGate())
         {
             // Tree modes order members by subtree activity, Flat by each Session's own time.
             var columns = OrderColumns(true, tree);
@@ -304,7 +304,7 @@ internal sealed partial class SessionCatalog
         if (ids.Length > 200)
             throw new InvalidDataException("Group key batch exceeds 200 IDs.");
         var column = GroupColumn(by);
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql =

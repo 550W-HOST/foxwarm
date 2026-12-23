@@ -633,7 +633,7 @@ internal sealed partial class WebUIChannel
                                     })
                                     .ToArray();
                     });
-                return Results.Ok(new JsonObject { ["sessions"] = JsonData.WebNode(rows) });
+                return HttpRequestTrace.Json(Results.Ok(new JsonObject { ["sessions"] = JsonData.WebNode(rows) }));
             }
         );
         app.MapPost(
