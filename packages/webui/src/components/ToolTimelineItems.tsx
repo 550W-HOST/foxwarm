@@ -824,7 +824,7 @@ const ToolScriptSubCallTag = ({ subCall, neutralSuccess }: { subCall: ToolScript
 
 const ToolScriptSubCallsTags = memo(function ToolScriptSubCallsTags({ subCalls, neutralSuccess }: { subCalls: ToolScriptSubCall[]; neutralSuccess?: boolean }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1 py-0.5">
+    <div className="flex min-h-[18px] min-w-0 flex-wrap items-center gap-1">
       {subCalls.map((sc) => (
         <span key={sc.id} className="inline-flex items-center gap-0.5">
           <ToolScriptSubCallTag subCall={sc} neutralSuccess={neutralSuccess} />
@@ -1011,7 +1011,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // A ctl command is tagged with its command path; the icon stays the tool it runs.
   const primaryLabel = storedCall ? getToolDisplayLabel(storedCall) : primaryName
   const hasResponseContent = responses.length > 0 || mediaParts.length > 0
-  const runningCallIds = useContext(ToolCallActivityContext)
+  const toolCallIds = useContext(ToolCallActivityContext)
   // Approval of this call: the Session's live record while it waits, then the stored outcome.
   const sessionQuestions = useSessionQuestionsContext()
   const liveApproval = call?.id && !hasResponseContent ? sessionQuestions?.approvalByCallId.get(call.id) : undefined
@@ -1022,10 +1022,11 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   )
   // One status line holds the result's place from the finalized call until its result arrives.
   // Without per-call activity only the legacy running label exists.
-  const callStatus = !call || hasResponseContent || partialToolCall ? undefined
-    : !runningCallIds ? (runningTool ? 'running' : undefined)
-      : call.id && runningCallIds.has(call.id) ? 'running'
-        : call.id && runningCallIds.finished?.has(call.id) ? 'done'
+  // ToolScript sub-call tags take the line's place.
+  const callStatus = !call || hasResponseContent || hasToolScriptProgress || partialToolCall ? undefined
+    : !toolCallIds ? (runningTool ? 'running' : undefined)
+      : call.id && toolCallIds.running.has(call.id) ? 'running'
+        : call.id && toolCallIds.finished.has(call.id) ? 'done'
           : liveToolBatch && !approvalNotice ? 'pending' : undefined
   const statusLine = callStatus && (
     <div data-tool-status={callStatus} className={callStatus === 'running' ? 'text-fw-text-muted' : 'text-fw-text-subtle'}>
@@ -1059,6 +1060,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   }, [audioParts.length, call, hideCollapsedContent, imageParts.length, responses])
 
   const baseTextClass = 'font-mono text-fw-text'
+  // The status line, its result and ToolScript sub-call tags share one slot; tags are 18px tall.
+  const resultSlotClass = isToolScriptTool ? 'min-h-[18px]' : 'min-h-4'
   const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || !!callStatus) || !!approvalNotice
 
   const actionButtonsToneClass = `foxwarm-tool-action-buttons-${tagTone}`
@@ -1140,7 +1143,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           <div className="space-y-1">
             {header(true)}
             {approvalNotice}
-            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || callStatus) && <div ref={resultFade.ref} data-quote-source={responseMessage && quoteSource(responseMessage)} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview min-h-4 pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{statusLine || responsePreview}</div>}
+            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || callStatus) && <div ref={resultFade.ref} data-quote-source={responseMessage && quoteSource(responseMessage)} {...resultFade.overflowFadeProps} className={`foxwarm-tool-result-preview ${resultSlotClass} pr-2 text-fw-text`} style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{statusLine || responsePreview}</div>}
             {!hideCollapsedContent && hasToolScriptProgress && <ToolScriptSubCallsTags subCalls={toolScriptSubCalls!} neutralSuccess={neutralSuccess} />}
           </div>
         </div>
@@ -1150,7 +1153,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           {approvalNotice && <div className="mt-1">{approvalNotice}</div>}
 
           {(hasResponseContent || hasToolScriptProgress || callStatus) && (
-            <div data-quote-source={responseMessage && quoteSource(responseMessage)} className="foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 min-h-4 min-w-0 max-w-full cursor-default pr-2" onClick={(e) => e.stopPropagation()}>
+            <div data-quote-source={responseMessage && quoteSource(responseMessage)} className={`foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 ${resultSlotClass} min-w-0 max-w-full cursor-default pr-2`} onClick={(e) => e.stopPropagation()}>
               {statusLine}
               {hasResponseContent && !hasToolScriptProgress && (
                 <div className="text-fw-text">

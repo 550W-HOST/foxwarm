@@ -47,6 +47,19 @@ const batches = {
   PARALLEL: [exec('par-a', 'sleep 0.8; echo a'), exec('par-b', 'sleep 1.6; echo b'), exec('par-c', 'sleep 2.4; echo c')],
   RELOAD: [call('rel-read', 'read', { filePath: 'note.txt' }), exec('rel-long', 'sleep 9; echo long'), call('rel-after', 'read', { filePath: 'two.txt' })],
   STOP: [exec('stop-long', 'sleep 30'), call('stop-after', 'read', { filePath: 'note.txt' })],
+  // A script waiting its turn, one with a nested call and one without.
+  SCRIPT: [
+    exec('scr-wait', 'sleep 1.5; echo w'),
+    call('scr-calls', 'run_script', { summary: 'scr-calls', code: 'call_tool("exec", {"command": "sleep 1.5; echo s", "summary": "nested"})\nreturn "done"' }),
+    call('scr-none', 'run_script', { summary: 'scr-none', code: 'return "plain"' }),
+  ],
+  // Arguments arrive as a draft before the calls are final.
+  STREAM: [
+    call('str-a', 'exec', { summary: 'str-a', command: 'sleep 1.2; echo s', timeout: 60 }),
+    call('str-read', 'read', { filePath: 'two.txt' }),
+    call('str-b', 'exec', { summary: 'str-b', command: 'sleep 1.2; echo t', timeout: 60 }),
+  ],
+  APPROVE: [call('apr-read', 'read', { filePath: 'note.txt' }), call('apr-edit', 'edit', { filePath: 'approve.txt', oldText: 'OLD', newText: 'NEW' }), call('apr-after', 'read', { filePath: 'two.txt' })],
   CRASH: [call('crash-read', 'read', { filePath: 'note.txt' }), exec('crash-long', 'sleep 20'), call('crash-after', 'read', { filePath: 'two.txt' })],
 }
 const failures = []
@@ -61,6 +74,19 @@ const model = createServer(async (request, response) => {
     const text = name ? `${name}-DONE` : Array.from({ length: 40 }, (_, index) => `FILLER line ${index + 1}`).join('\n\n')
     const output = answered ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] : calls
     response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (name === 'STREAM' && !answered) {
+      const event = value => response.write('data: ' + JSON.stringify(value) + '\n\n')
+      for (const [index, item] of calls.entries()) {
+        event({ type: 'response.output_item.added', output_index: index, item: { ...item, arguments: '' } })
+        const size = Math.ceil(item.arguments.length / 3)
+        for (let at = 0; at < item.arguments.length; at += size) {
+          await sleep(200)
+          event({ type: 'response.function_call_arguments.delta', output_index: index, delta: item.arguments.slice(at, at + size) })
+        }
+        event({ type: 'response.output_item.done', output_index: index, item })
+      }
+      await sleep(500)
+    }
     response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
   } catch (error) { failures.push(error.stack); response.writeHead(500); response.end(String(error)) }
 })
@@ -84,10 +110,11 @@ const startRecording = (page, keys) => page.evaluate(keys => {
       const preview = card.querySelector('.foxwarm-tool-result-preview, .foxwarm-tool-expanded-content')
       const status = card.querySelector('[data-tool-status]')?.dataset.toolStatus
       const text = preview?.textContent || ''
+      const tags = card.querySelectorAll('[data-tool-tag-tone]:not(.foxwarm-tool-tag)').length
       const running = /^(Running|正在运行)(\.\.\.|…)$/.test(text)
       const rect = card.getBoundingClientRect()
       // A later batch repeats some paths: the newest card wins.
-      cards[key] = { height: rect.height, top: rect.top, status, result: !status && !!preview && !running && text !== '' }
+      cards[key] = { height: rect.height, top: rect.top, status, tags, result: !status && !tags && !!preview && !running && text !== '' }
     }
     samples.push({
       at: performance.now(), cards, timeline: timeline.getBoundingClientRect().height, marker: marker?.getBoundingClientRect().top,
@@ -120,28 +147,38 @@ async function screencast(page, name) {
 /** Card and timeline heights hold from a call's appearance to its result, which never shrinks it. */
 function measure(samples, keys) {
   const report = {}
-  for (const key of keys) {
-    const seen = samples.map(sample => sample.cards[key]).filter(Boolean)
-    const firstResult = seen.findIndex(card => card.result)
-    assert(firstResult > 0, `${key} has frames before and after its result: ${JSON.stringify(seen.slice(0, 3))} of ${seen.length}`)
-    const before = [...new Set(seen.slice(0, firstResult).map(card => Math.round(card.height * 10) / 10))]
-    const after = [...new Set(seen.slice(firstResult).map(card => Math.round(card.height * 10) / 10))]
-    const statuses = seen.map(card => card.status).filter((status, index, list) => status && status !== list[index - 1])
-    report[key] = { before, after, statuses }
-  }
+  const changes = list => list.filter((value, index) => index === 0 || value !== list[index - 1])
+  // A batch commits its results together.
   const committed = samples.findIndex(sample => keys.some(key => sample.cards[key]?.result))
+  assert(committed > 0, 'frames before and after the results')
+  for (const key of keys) {
+    const first = samples.findIndex(sample => sample.cards[key])
+    // Grouped may fold a settled batch afterwards; until the commit every card stays.
+    assert(first >= 0 && samples.slice(first, committed).every(sample => sample.cards[key]), `${key} stays on screen once shown`)
+    const height = sample => Math.round(sample.cards[key].height * 10) / 10
+    const before = changes(samples.slice(first, committed).map(height))
+    const after = changes(samples.slice(committed).filter(sample => sample.cards[key]).map(height))
+    const statuses = changes(samples.slice(first).map(sample => sample.cards[key]?.status)).filter(Boolean)
+    const moments = [...new Set(samples.slice(first).filter(sample => sample.cards[key]).map(sample => [samples.indexOf(sample) < committed ? sample.cards[key].status || 'no-line' : 'result', sample.cards[key].tags ? 'tags' : 'no-tags', height(sample)].join(' ')))]
+    report[key] = { before, after, statuses, moments }
+  }
   const appeared = samples.findIndex(sample => keys.every(key => sample.cards[key]))
   const timeline = [...new Set(samples.slice(appeared, committed).map(sample => Math.round(sample.timeline * 10) / 10))]
   return { cards: report, timeline, frames: samples.length }
 }
-function assertStable(result, singleLine) {
+function assertStable(result, singleLine, { draft = false, growing = [] } = {}) {
   for (const [key, card] of Object.entries(result.cards)) {
-    assert.equal(card.before.length, 1, `${key} height changed before its result: ${JSON.stringify(card)}`)
+    // A streamed draft gains the status line once, when its call is final.
+    // An expanded script lists its nested calls as they start.
+    if (growing.includes(key)) assert(card.before.every((height, index) => !index || height > card.before[index - 1]), `${key} shrank before its result: ${JSON.stringify(card)}`)
+    else if (draft) assert(card.before.length === 2 && card.before[1] > card.before[0], `${key} did not grow exactly once: ${JSON.stringify(card)}`)
+    else assert.equal(card.before.length, 1, `${key} height changed before its result: ${JSON.stringify(card)}`)
     assert.equal(card.after.length, 1, `${key} height changed more than once: ${JSON.stringify(card)}`)
-    assert(card.after[0] >= card.before[0] - 0.5, `${key} shrank on its result: ${JSON.stringify(card)}`)
-    if (singleLine.includes(key)) assert(Math.abs(card.after[0] - card.before[0]) < 0.5, `${key} single-line result moved: ${JSON.stringify(card)}`)
+    assert(card.after[0] >= card.before.at(-1) - 0.5, `${key} shrank on its result: ${JSON.stringify(card)}`)
+    if (singleLine.includes(key)) assert(Math.abs(card.after[0] - card.before.at(-1)) < 0.5, `${key} single-line result moved: ${JSON.stringify(card)}`)
   }
-  assert.equal(result.timeline.length, 1, 'timeline height changed during the batch: ' + result.timeline)
+  // Draft cards arrive one by one, so only settled batches hold the timeline height.
+  if (!draft && !growing.length) assert.equal(result.timeline.length, 1, 'timeline height changed during the batch: ' + result.timeline)
 }
 
 const statuses = page => page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-card', cards => cards
@@ -156,6 +193,8 @@ try {
   await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', apiKey: 'synthetic-model', baseUrl: `http://127.0.0.1:${model.address().port}/v1`, asyncCompact: false, models: ['wire'] } } }))
   await writeFile(join(fixture.work, 'note.txt'), 'NOTE-ONE\n')
   await writeFile(join(fixture.work, 'two.txt'), 'NOTE-TWO\n')
+  await writeFile(join(fixture.work, 'approve.txt'), 'OLD\n')
+  await writeFile(join(fixture.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-edit\n    action: ask\n    match: {tool: {source: node, name: edit}}\n')
   await fixture.start()
   const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'tool-status' })
   assert.equal(created.status, 200)
@@ -179,7 +218,7 @@ try {
 
   const report = { label }
   const cardsVisible = view !== 'conversation'
-  async function batch(name, keys, singleLine, { scrolledUp = false, record = false } = {}) {
+  async function batch(name, keys, singleLine, { scrolledUp = false, record = false, draft = false, growing = [] } = {}) {
     await bottom(); await sleep(400)
     const stopCast = record ? await screencast(page, `${name.toLowerCase()}-${label}`) : async () => {}
     await send('RUN-' + name)
@@ -190,7 +229,7 @@ try {
       return
     }
     await page.waitForSelector('[data-chat-timeline="committed"] .foxwarm-tool-card', { timeout: 10000 })
-    if (process.env.TOOL_STATUS_EXPANDED) {
+    if (process.env.TOOL_STATUS_EXPANDED && !draft) {
       await until(async () => (await statuses(page)).length === batches[name].length, name + ' cards')
       await page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-card', (cards, count) => cards.slice(-count)
         .forEach(card => card.querySelector('.foxwarm-tool-header-toggle').click()), batches[name].length)
@@ -223,7 +262,7 @@ try {
     if (shots) await writeFile(join(shots, `${name.toLowerCase()}-frames-${label}.json`), JSON.stringify(samples))
     // TOOL_STATUS_MEASURE_ONLY records a baseline build without asserting.
     if (measureOnly) return
-    assertStable(result, singleLine)
+    assertStable(result, singleLine, { draft, growing })
     if (scrolledUp) assert.equal(result.anchorTops.length, 1, 'content above the batch moved: ' + result.anchorTops)
     else assert(result.maxFromBottom <= 1, 'left the bottom: ' + result.maxFromBottom)
   }
@@ -231,6 +270,23 @@ try {
   await batch('PARALLEL', ['par-a', 'par-b', 'par-c'], [], { scrolledUp: true })
 
   if (cardsVisible && !measureOnly) {
+    await batch('SCRIPT', ['scr-wait', 'scr-calls', 'scr-none'], [], { record: true, growing: process.env.TOOL_STATUS_EXPANDED ? ['scr-calls'] : [] })
+    await batch('STREAM', ['str-a', 'two.txt', 'str-b'], [], { record: true, draft: true })
+
+    // An approval wait shows its notice instead of the Pending line.
+    await bottom(); await send('RUN-APPROVE')
+    const waiting = await until(async () => (await history()).session.runtimeState?.tool?.approval?.id, 'approval')
+    await sleep(400)
+    const approvalCards = () => page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-card', cards => cards.slice(-3).map(card => ({
+      status: card.querySelector('[data-tool-status]')?.dataset.toolStatus || null,
+      notice: /Review|审/.test(card.textContent), height: card.getBoundingClientRect().height,
+    })))
+    report.approval = await approvalCards()
+    console.log('approval', JSON.stringify(report.approval))
+    await shot(page, `approval-${label}`)
+    assert.deepEqual(report.approval.map(card => [card.status, card.notice]), [['done', false], [null, true], ['pending', false]])
+    assert((await fixture.api('POST', route + '/approvals/' + encodeURIComponent(waiting), { decision: 'approve' })).status < 300)
+    await settled('APPROVE-DONE')
     // Reload while the second call runs: the first stays Done, the third Pending.
     await bottom(); await send('RUN-RELOAD')
     const three = async () => until(async () => {
