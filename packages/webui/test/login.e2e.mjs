@@ -405,7 +405,7 @@ test('a Cloud space signs in with the Cloud brand theme, from the first paint on
       // First visit: the browser's theme until the space answers that it is hosted.
       await page.goto(`${origin}/hosted/login.html`)
       await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
-      assert.equal(await accent(page), '#b85324')
+      assert.equal(await accent(page), '#a94b1e')
       assert.equal(await page.$eval('meta[name="theme-color"]', meta => meta.content), '#f6f3ef')
       assert.equal(await page.$eval('h1', heading => heading.textContent), (await catalog('login', locale)).text('login.signInSpace'))
       assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), '1')
@@ -413,7 +413,7 @@ test('a Cloud space signs in with the Cloud brand theme, from the first paint on
       hosted.methodsHeld = new Promise(resolve => { release = resolve })
       await page.goto(`${origin}/hosted/login.html`)
       assert.equal(await page.evaluate(() => document.body.dataset.methods), 'pending')
-      assert.equal(await accent(page), '#b85324')
+      assert.equal(await accent(page), '#a94b1e')
       release(); hosted.methodsHeld = null
       await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
       await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
@@ -428,7 +428,7 @@ test('a Cloud space signs in with the Cloud brand theme, from the first paint on
     hosted.held = new Promise(resolve => { release = resolve })
     await page.goto(`${origin}/hosted/login.html#grant=synthetic-grant`)
     await page.waitForFunction(() => !document.querySelector('#grantStatus').hidden)
-    assert.equal(await accent(page), '#b85324')
+    assert.equal(await accent(page), '#a94b1e')
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), '1')
   } finally { release?.(); hosted.held = null; await context.close() }
   // A hosted space without account sign-in is a Cloud space too.
@@ -436,7 +436,7 @@ test('a Cloud space signs in with the Cloud brand theme, from the first paint on
   try {
     await page.goto(`${origin}/token-only/login.html`)
     await page.waitForFunction(() => document.body.dataset.methods === 'token')
-    assert.equal(await accent(page), '#b85324')
+    assert.equal(await accent(page), '#a94b1e')
     assert.equal(await page.$eval('h1', heading => heading.textContent), 'Sign in to your space')
   } finally { await context.close() }
   // A body cut off after the headers is no answer: the remembered Cloud look stays.
@@ -450,7 +450,7 @@ test('a Cloud space signs in with the Cloud brand theme, from the first paint on
       await page.goto(`${origin}/${path}/login.html`)
       await page.waitForFunction(() => document.body.dataset.methods === 'token', { timeout: 10000 })
       assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), '1', path)
-      assert.equal(await accent(page), '#b85324', path)
+      assert.equal(await accent(page), '#a94b1e', path)
       assert.equal(await page.$eval('h1', heading => heading.textContent), 'Sign in to your space', path)
       assert.deepEqual(await page.$eval('#tokenHint', el => [el.hidden, el.textContent]), [true, ''], path)
     } finally { await context.close() }

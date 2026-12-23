@@ -1,13 +1,14 @@
 import { checkedBuiltin, variant } from './shared'
 
-export const DEFAULT_THEME_ID = 'foxwarm.default'
+// The ID predates the name: stored selections and exported files refer to it.
+export const THEME_CLASSIC_ID = 'foxwarm.default'
 
-// Rounded controls, cards, popovers and dialogs (2026-12-22 UI review, direction A). Foxwarm derives
-// from Default and keeps this geometry.
-const defaultShape = { controlRadiusPx: 8, radiusSmallPx: 6, radiusMediumPx: 12, radiusLargePx: 16, tagRadiusPx: 6 }
+// Rounded controls, cards, popovers and dialogs (2026-12-22 UI review, direction A). Classic is the
+// base other built-ins derive from; Foxwarm keeps this geometry.
+const classicShape = { controlRadiusPx: 8, radiusSmallPx: 6, radiusMediumPx: 12, radiusLargePx: 16, tagRadiusPx: 6 }
 
-const defaultLight = variant({
-  shape: defaultShape,
+const classicLight = variant({
+  shape: classicShape,
   colors: {
     canvas: '#f3f4f6', canvasEdge: '#e5e7eb', surface: '#ffffff', surfaceRaised: '#ffffff',
     surfaceSunken: '#f9fafb', input: '#ffffff', overlay: '#00000080', hover: '#f3f4f6',
@@ -31,8 +32,8 @@ const defaultLight = variant({
   },
 })
 
-const defaultDark = variant({
-  shape: defaultShape,
+const classicDark = variant({
+  shape: classicShape,
   colors: {
     canvas: '#111827', canvasEdge: '#030712', surface: '#1f2937', surfaceRaised: '#374151',
     surfaceSunken: '#111827', input: '#111827', overlay: '#000000b3', hover: '#374151',
@@ -56,11 +57,11 @@ const defaultDark = variant({
   },
 })
 
-export const DEFAULT_THEME = checkedBuiltin({
+export const THEME_CLASSIC = checkedBuiltin({
   schemaVersion: 3,
-  id: DEFAULT_THEME_ID,
-  name: 'Default',
-  description: 'Foxwarm’s standard application theme.',
+  id: THEME_CLASSIC_ID,
+  name: 'Classic',
+  description: 'Cool grays with a blue accent.',
   author: 'Foxwarm',
-  variants: { light: defaultLight, dark: defaultDark },
+  variants: { light: classicLight, dark: classicDark },
 })

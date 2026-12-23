@@ -84,6 +84,37 @@ test('other installations keep the bare fox', async () => {
   } finally { await context.close() }
 })
 
+test('a first visit starts in the default theme, with no other color before it', async () => {
+  for (const [system, canvas] of [['light', '#f6f3ef'], ['dark', '#24262a']]) for (const file of ['', 'login.html']) {
+    const context = await browser.createBrowserContext()
+    try {
+      const page = await context.newPage()
+      await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: system }, { name: 'prefers-reduced-motion', value: 'reduce' }])
+      // Every background and browser color from the first frame on, until the page has settled.
+      await page.evaluateOnNewDocument(() => {
+        window.seen = []
+        const sample = () => {
+          const root = document.documentElement
+          if (root && document.body) {
+            const frame = `${getComputedStyle(root).backgroundColor} ${document.querySelector('meta[name="theme-color"]')?.content}`
+            if (window.seen.at(-1) !== frame) window.seen.push(frame)
+          }
+          requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })
+      await page.goto(origin + PREFIX + file)
+      await page.waitForFunction(() => document.documentElement.dataset.foxwarmTheme)
+      await new Promise(resolve => setTimeout(resolve, 200))
+      const rgb = `rgb(${[1, 3, 5].map(at => parseInt(canvas.slice(at, at + 2), 16)).join(', ')})`
+      assert.deepEqual(await page.evaluate(() => window.seen), [`${rgb} ${canvas}`], `${system} ${file || 'app'}`)
+      assert.equal(await page.$eval('html', root => root.dataset.foxwarmTheme), 'foxwarm.foxwarm')
+      assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_theme_selection_v3')), null)
+      if (shots) await page.screenshot({ path: `${shots}/first-visit-${file ? 'login' : 'app'}-${system}.png`, captureBeyondViewport: false })
+    } finally { await context.close() }
+  }
+})
+
 test('an account login records the Cloud space for the next start', async () => {
   session = { role: 'admin', accountId: 'a1', features: {} }
   const { context, page } = await open({ cloud: false })

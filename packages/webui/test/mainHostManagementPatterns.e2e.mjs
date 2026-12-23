@@ -243,14 +243,14 @@ test('Management patterns: a confirmation over the theme preview owns Tab and Es
     await page.click('[data-sidebar-nav="management"]')
     await chooseManagementSection(page, 'appearance')
 
-    // A custom theme: the default theme exported under another ID, then imported.
-    await visible('[data-theme-preview="foxwarm.default"][data-theme-preview-mode="light"]')
+    // A custom theme: Classic exported under another ID, then imported.
+    await visible('[data-theme-preview="foxwarm.default"]')
     await page.evaluate(() => {
       const create = URL.createObjectURL
       URL.createObjectURL = blob => { blob.text().then(text => { window.__exportedTheme = text }); return create.call(URL, blob) }
       HTMLAnchorElement.prototype.click = function () {}
     })
-    await page.click('[data-theme-preview="foxwarm.default"][data-theme-preview-mode="light"]')
+    await page.click('[data-theme-preview="foxwarm.default"]')
     await page.click('[data-theme-preview-dialog] [aria-label="Export theme"]')
     await page.waitForFunction(() => typeof window.__exportedTheme === 'string')
     const manifest = JSON.parse(await page.evaluate(() => window.__exportedTheme))

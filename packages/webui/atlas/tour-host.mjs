@@ -64,7 +64,7 @@ export async function openPage(browser, tidepool, { locale = 'en', device = 'des
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }])
   const values = {
     foxwarm_locale_v1: locale,
-    foxwarm_theme_selection_v3: JSON.stringify({ version: 3, themeId: 'default', lightThemeId: 'default', darkThemeId: 'default', colorMode: theme }),
+    foxwarm_theme_selection_v3: JSON.stringify({ version: 3, themeId: 'foxwarm.foxwarm', lightThemeId: 'foxwarm.foxwarm', darkThemeId: 'foxwarm.foxwarm', colorMode: theme }),
     ...storage,
   }
   await page.evaluateOnNewDocument(entries => {

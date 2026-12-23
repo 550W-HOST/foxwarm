@@ -84,29 +84,29 @@ internal sealed partial class CodeWorkbench
                 :root[data-theme="light"] { color-scheme: light; }
                 :root[data-theme="dark"] { color-scheme: dark; }
                 * { box-sizing: border-box; }
-                body { min-height: 100vh; margin: 0; display: grid; place-items: center; background: var(--fw-bg, #f3f4f6); color: #111827; padding: 24px; }
-                main { width: min(720px, 100%); border: 1px solid #d1d5db; border-radius: 16px; background: white; padding: clamp(24px, 5vw, 44px); box-shadow: 0 16px 50px rgba(15, 23, 42, .09); }
-                .eyebrow { margin: 0 0 10px; color: #2563eb; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+                body { min-height: 100vh; margin: 0; display: grid; place-items: center; background: var(--fw-bg, #f6f3ef); color: #2f251f; padding: 24px; }
+                main { width: min(720px, 100%); border: 1px solid #e3dad0; border-radius: 16px; background: #fffefd; padding: clamp(24px, 5vw, 44px); box-shadow: 0 16px 50px rgba(47, 37, 31, .09); }
+                .eyebrow { margin: 0 0 10px; color: #a94b1e; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
                 h1 { margin: 0; font-size: clamp(28px, 5vw, 42px); letter-spacing: -.03em; }
-                p { color: #4b5563; line-height: 1.6; }
-                .option { margin-top: 18px; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }
+                p { color: #4e4137; line-height: 1.6; }
+                .option { margin-top: 18px; border: 1px solid #e3dad0; border-radius: 12px; padding: 16px; }
                 .option strong { display: block; margin-bottom: 8px; }
-                code { display: block; overflow-x: auto; border-radius: 8px; background: #111827; color: #f9fafb; padding: 12px 14px; white-space: pre; }
-                .hint { margin-top: 20px; font-size: 13px; color: #6b7280; }
+                code { display: block; overflow-x: auto; border-radius: 8px; background: #211c18; color: #e6dace; padding: 12px 14px; white-space: pre; }
+                .hint { margin-top: 20px; font-size: 13px; color: #756253; }
                 .path { overflow-wrap: anywhere; }
-                :root[data-theme="dark"] body { background: var(--fw-bg, #111827); color: #f9fafb; }
-                :root[data-theme="dark"] main { border-color: #374151; background: #1f2937; box-shadow: none; }
-                :root[data-theme="dark"] .eyebrow { color: #60a5fa; }
-                :root[data-theme="dark"] p, :root[data-theme="dark"] .hint { color: #9ca3af; }
-                :root[data-theme="dark"] .option { border-color: #374151; }
-                :root[data-theme="dark"] code { background: #030712; }
+                :root[data-theme="dark"] body { background: var(--fw-bg, #24262a); color: #f0f1f3; }
+                :root[data-theme="dark"] main { border-color: #41444b; background: #2e3035; box-shadow: none; }
+                :root[data-theme="dark"] .eyebrow { color: #e9a56d; }
+                :root[data-theme="dark"] p, :root[data-theme="dark"] .hint { color: #aaadb5; }
+                :root[data-theme="dark"] .option { border-color: #41444b; }
+                :root[data-theme="dark"] code { background: #202226; }
                 @media (prefers-color-scheme: dark) {
-                  :root:not([data-theme="light"]) body { background: var(--fw-bg, #111827); color: #f9fafb; }
-                  :root:not([data-theme="light"]) main { border-color: #374151; background: #1f2937; box-shadow: none; }
-                  :root:not([data-theme="light"]) .eyebrow { color: #60a5fa; }
-                  :root:not([data-theme="light"]) p, :root:not([data-theme="light"]) .hint { color: #9ca3af; }
-                  :root:not([data-theme="light"]) .option { border-color: #374151; }
-                  :root:not([data-theme="light"]) code { background: #030712; }
+                  :root:not([data-theme="light"]) body { background: var(--fw-bg, #24262a); color: #f0f1f3; }
+                  :root:not([data-theme="light"]) main { border-color: #41444b; background: #2e3035; box-shadow: none; }
+                  :root:not([data-theme="light"]) .eyebrow { color: #e9a56d; }
+                  :root:not([data-theme="light"]) p, :root:not([data-theme="light"]) .hint { color: #aaadb5; }
+                  :root:not([data-theme="light"]) .option { border-color: #41444b; }
+                  :root:not([data-theme="light"]) code { background: #202226; }
                 }
               </style>
             </head>

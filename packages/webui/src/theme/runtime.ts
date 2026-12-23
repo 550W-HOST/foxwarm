@@ -9,10 +9,13 @@ import {
   installThemeFromJson,
   readThemeRegistry,
   readThemeSelection,
+  updateThemeSelection,
+  withoutTheme,
   writeThemeSelection,
   type InstallThemeResult,
   type ThemeRegistrySnapshot,
   type ThemeSelection,
+  type ThemeSelectionUpdate,
 } from './storage'
 
 export const THEME_CHANGED_EVENT = 'foxwarm-theme-changed'
@@ -225,19 +228,18 @@ export function subscribeThemeRuntime(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export function setThemeSelection(update: Partial<Omit<ThemeSelection, 'version'>>): ThemeRuntimeSnapshot {
+export function setThemeSelection(update: ThemeSelectionUpdate): ThemeRuntimeSnapshot {
   const current = getThemeSnapshot()
-  const colorMode = update.colorMode ?? current.selection.colorMode
-  if (!(['auto', 'light', 'dark'] as ThemeColorMode[]).includes(colorMode)) {
-    throw new Error(`Color mode ${colorMode} is not supported`)
+  if (update.colorMode && !(['auto', 'light', 'dark'] as ThemeColorMode[]).includes(update.colorMode)) {
+    throw new Error(`Color mode ${update.colorMode} is not supported`)
   }
-  const mode = colorMode === 'auto' ? (current.systemPrefersDark ? 'dark' : 'light') : colorMode
-  const lightThemeId = update.lightThemeId ?? (mode === 'light' ? update.themeId : undefined) ?? current.selection.lightThemeId
-  const darkThemeId = update.darkThemeId ?? (mode === 'dark' ? update.themeId : undefined) ?? current.selection.darkThemeId
-  for (const [id, changed] of [[lightThemeId, update.lightThemeId !== undefined || (mode === 'light' && update.themeId !== undefined)], [darkThemeId, update.darkThemeId !== undefined || (mode === 'dark' && update.themeId !== undefined)]] as const) {
-    if (changed && !current.registry.themes.some(theme => theme.id === id)) throw new Error(`Theme ${id} is not installed`)
+  for (const id of [update.themeId, update.lightThemeId, update.darkThemeId]) {
+    if (id !== undefined && !current.registry.themes.some(theme => theme.id === id)) throw new Error(`Theme ${id} is not installed`)
   }
-  const selection: ThemeSelection = { version: 3, themeId: mode === 'light' ? lightThemeId : darkThemeId, lightThemeId, darkThemeId, colorMode }
+  const selection = updateThemeSelection(current.selection, update, {
+    systemPrefersDark: current.systemPrefersDark,
+    displayedThemeId: current.activeTheme.id,
+  })
   if (!writeThemeSelection(browserStorage(), selection)) throw new Error('Theme selection could not be persisted')
   return refresh()
 }
@@ -254,12 +256,7 @@ export function removeTheme(themeId: string): boolean {
   const current = getThemeSnapshot()
   const deleted = deleteCustomTheme(browserStorage(), themeId)
   if (!deleted) return false
-  writeThemeSelection(browserStorage(), {
-    ...current.selection,
-    themeId: current.selection.themeId === themeId ? DEFAULT_THEME_ID : current.selection.themeId,
-    lightThemeId: current.selection.lightThemeId === themeId ? DEFAULT_THEME_ID : current.selection.lightThemeId,
-    darkThemeId: current.selection.darkThemeId === themeId ? DEFAULT_THEME_ID : current.selection.darkThemeId,
-  })
+  writeThemeSelection(browserStorage(), withoutTheme(current.selection, themeId))
   refresh()
   return true
 }

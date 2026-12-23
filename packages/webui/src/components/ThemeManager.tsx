@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, Trash2, Upload, Sun, Moon, Check, X, Expand } from 'lucide-react'
-import { THEME_FILE_SUFFIX, themeVariantCssVariables, type ThemeVariant } from '../theme/manifest'
+import { DEFAULT_THEME_ID } from '../theme/builtins'
+import { THEME_FILE_SUFFIX, themeVariantCssVariables, type ThemeManifest, type ThemeVariant } from '../theme/manifest'
 import { useTheme } from '../theme/useTheme'
 import ThemeWorkbenchPreview from './ThemeWorkbenchPreview'
 import { useI18n } from '../i18n/react'
@@ -27,6 +28,16 @@ function ThemePreview({ variant }: { variant: ThemeVariant }) {
       <span className="theme-thumb-chat"><i className="theme-thumb-user" /><i className="theme-thumb-assistant" /><i className="theme-thumb-tool" /></span>
       <span className="theme-thumb-composer" />
     </span>
+  </span>
+}
+
+/** Both variants in one drawing, cut along a diagonal: light on the left, dark on the right. */
+function ThemeSplitPreview({ variants }: { variants: ThemeManifest['variants'] }) {
+  return <span className="theme-card-preview theme-split" aria-hidden="true">
+    {(['light', 'dark'] as const).map(mode => <span key={mode} className={`theme-half theme-half-${mode}`} style={themeVariantCssVariables(variants[mode]) as CSSProperties}>
+      <span className="theme-half-tabs" /><span className="theme-half-sidebar" /><i className="theme-half-accent" /><i className="theme-half-selected" />
+      <i className="theme-half-user" /><i className="theme-half-assistant" /><i className="theme-half-tool" /><i className="theme-half-composer" />
+    </span>)}
   </span>
 }
 
@@ -123,16 +134,32 @@ export default function ThemeManager() {
     else setMessage({ kind: 'error', text: t('appearance.deleteFailed') })
   }
 
+  const separate = theme.selection.separateThemes
+  /** The theme a mode shows: the default stands in for a choice that is no longer installed. */
+  const chosenId = (mode: 'light' | 'dark') => {
+    const stored = mode === 'light' ? theme.selection.lightThemeId : theme.selection.darkThemeId
+    return theme.registry.themes.some(option => option.id === stored) ? stored : DEFAULT_THEME_ID
+  }
+  // While one theme serves both modes, choosing it for either mode chooses it for both.
   const applyTheme = (mode: 'light' | 'dark') => {
     if (!previewTheme) return
     theme.setThemeForMode(mode, previewTheme.id)
+    status.markSaved()
     closePreview()
     setMessage(null)
   }
 
   const actionClass = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 py-2 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-40'
 
-  const modes: Array<'light' | 'dark'> = theme.selection.colorMode === 'auto' ? ['light', 'dark'] : [theme.effectiveMode]
+  const auto = theme.selection.colorMode === 'auto'
+  // Auto shows one split card per theme, or a column for each mode; a fixed mode shows its own.
+  const panels: Array<'both' | 'light' | 'dark'> = !auto ? [theme.effectiveMode] : separate ? ['light', 'dark'] : ['both']
+  const panelNote = (mode: 'light' | 'dark') => {
+    if (auto) return theme.effectiveMode === mode ? t('appearance.active') : ''
+    const other = mode === 'light' ? 'dark' : 'light'
+    if (!separate) return t('appearance.alsoUsed', { mode: modeText(other) })
+    return t('appearance.otherTheme', { theme: panelTitle(other), name: theme.registry.themes.find(option => option.id === chosenId(other))!.name })
+  }
 
   return (
     <div data-theme-manager className="theme-manager">
@@ -150,23 +177,29 @@ export default function ThemeManager() {
         </div>
       </div>
       <input ref={fileInputRef} type="file" accept=".json,.foxwarm-theme.json,application/json" className="hidden" onChange={event => { void importTheme(event.currentTarget.files?.[0]) }} />
-      <div className={`theme-choice-columns mt-5 ${modes.length === 2 ? 'theme-choice-paired' : ''}`}>
-        {modes.map(mode => {
-          const storedChoiceId = mode === 'light' ? theme.selection.lightThemeId : theme.selection.darkThemeId
-          const choiceId = theme.registry.themes.some(option => option.id === storedChoiceId) ? storedChoiceId : 'foxwarm.default'
+      <label className="mt-3 flex min-h-fw-control w-fit cursor-pointer items-center gap-2 text-fw-control text-fw-text max-md:min-h-11">
+        <input type="checkbox" data-theme-separate checked={separate} className="size-4 shrink-0 accent-fw-accent"
+          onChange={event => { theme.setSeparateThemes(event.target.checked); status.markSaved(); setMessage(null) }} />
+        {t('appearance.separateThemes')}
+      </label>
+      <div className={`theme-choice-columns mt-3 ${panels.length === 2 ? 'theme-choice-paired' : ''}`}>
+        {panels.map(panel => {
+          const mode = panel === 'both' ? theme.effectiveMode : panel
           const ModeIcon = mode === 'light' ? Sun : Moon
-          return <section key={mode} data-theme-mode-panel={mode} aria-label={panelTitle(mode)}>
-            <div className="mb-2 flex items-center gap-2 text-sm font-medium text-fw-text-strong"><ModeIcon className="h-4 w-4 text-fw-text-muted" /><h4>{panelTitle(mode)}</h4>{theme.effectiveMode === mode && <span className="ml-auto text-[11px] font-normal text-fw-text-muted">{t('appearance.active')}</span>}</div>
+          return <section key={panel} data-theme-mode-panel={panel} aria-label={panel === 'both' ? t('appearance.sharedTheme') : panelTitle(panel)}>
+            {panel !== 'both' && <div className="mb-2 flex items-center gap-2 text-fw-ui font-medium text-fw-text-strong"><ModeIcon className="h-4 w-4 shrink-0 text-fw-text-muted" /><h4 className="shrink-0">{panelTitle(panel)}</h4><span data-theme-panel-note className="ml-auto min-w-0 truncate text-fw-small font-normal text-fw-text-muted">{panelNote(panel)}</span></div>}
             <div className="theme-card-grid">
               {theme.registry.themes.map(option => {
-                const selected = option.id === choiceId
+                const selected = option.id === chosenId(mode)
                 return <div key={option.id} className={`theme-option-card relative ${selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border bg-fw-surface hover:bg-fw-hover'}`}>
-                  <button type="button" data-theme-option={option.id} data-theme-option-mode={mode} data-theme-surface="medium" aria-pressed={selected} aria-label={t('appearance.applyTheme', { name: option.name, mode: modeText(mode) })}
+                  <button type="button" data-theme-option={option.id} data-theme-option-mode={panel} data-theme-surface="medium" aria-pressed={selected}
+                    aria-label={separate ? t('appearance.applyTheme', { name: option.name, mode: modeText(mode) }) : t('appearance.applyShared', { name: option.name })}
                     onClick={() => { theme.setThemeForMode(mode, option.id); if (!selected) status.markSaved(); setMessage(null) }} className="theme-option-select w-full text-left">
-                    <ThemePreview variant={option.variants[mode]} />
-                    <span className="theme-option-caption flex min-w-0 items-center gap-1 pl-1 pr-8"><span title={option.name} className="min-w-0 flex-1 truncate text-[13px] font-medium text-fw-text-strong">{option.name}</span>{selected && <Check className="h-3 w-3 shrink-0 text-fw-accent" aria-hidden="true" />}</span>
+                    {panel === 'both' ? <ThemeSplitPreview variants={option.variants} /> : <ThemePreview variant={option.variants[panel]} />}
+                    <span className="theme-option-caption flex min-w-0 items-center gap-1 pl-1 pr-8"><span title={option.name} className="min-w-0 flex-1 truncate text-fw-control font-medium text-fw-text-strong">{option.name}</span>{selected && <Check className="h-3 w-3 shrink-0 text-fw-accent" aria-hidden="true" />}</span>
                   </button>
-                  <button type="button" data-theme-preview={option.id} data-theme-preview-mode={mode} title={t('appearance.previewTheme')} aria-label={t('appearance.previewVariant', { name: option.name, mode: modeText(mode) })}
+                  <button type="button" data-theme-preview={option.id} data-theme-preview-mode={panel} title={t('appearance.previewTheme')}
+                    aria-label={panel === 'both' ? t('appearance.previewNamed', { name: option.name }) : t('appearance.previewVariant', { name: option.name, mode: modeText(panel) })}
                     onClick={event => { openerRef.current = event.currentTarget; setPreview({ id: option.id, mode }); setMessage(null) }} className="theme-preview-open"><Expand className="h-3.5 w-3.5" aria-hidden="true" /></button>
                 </div>
               })}
@@ -191,10 +224,14 @@ export default function ThemeManager() {
               <button type="button" aria-label={t('appearance.exportTheme')} onClick={exportTheme} className={actionClass}><Download className="h-3.5 w-3.5" />{t('appearance.export')}</button>
               {!previewTheme.id.startsWith('foxwarm.') && <button type="button" aria-label={t('appearance.deleteTheme')} onClick={deleteTheme} className={`${actionClass} border-fw-danger-border text-fw-danger hover:bg-fw-danger-surface`}><Trash2 className="h-3.5 w-3.5" />{t('appearance.delete')}</button>}
               <div className="ml-auto flex flex-wrap gap-2">
-                {(['light', 'dark'] as const).map(mode => {
-                  const selected = (mode === 'light' ? theme.selection.lightThemeId : theme.selection.darkThemeId) === previewTheme.id
-                  const Icon = selected ? Check : mode === 'light' ? Sun : Moon
-                  return <button key={mode} type="button" disabled={selected} onClick={() => applyTheme(mode)} className={`inline-flex items-center gap-1.5 rounded border px-3 py-2 text-xs font-medium ${selected ? 'border-fw-border text-fw-text-muted' : preview.mode === mode ? 'border-fw-accent bg-fw-accent text-fw-accent-text hover:bg-fw-accent-muted' : 'border-fw-border bg-fw-surface text-fw-text hover:bg-fw-hover'}`}><Icon className="h-3.5 w-3.5" />{t(selected ? 'appearance.selectedMode' : 'appearance.applyMode', { mode: modeText(mode) })}</button>
+                {(separate ? ['light', 'dark'] as const : ['both'] as const).map(slot => {
+                  const mode = slot === 'both' ? preview.mode : slot
+                  const selected = chosenId(mode) === previewTheme.id
+                  const Icon = selected || slot === 'both' ? Check : slot === 'light' ? Sun : Moon
+                  const label = slot === 'both'
+                    ? t(selected ? 'appearance.active' : 'appearance.useTheme')
+                    : t(selected ? 'appearance.selectedMode' : 'appearance.applyMode', { mode: modeText(slot) })
+                  return <button key={slot} type="button" data-theme-apply={slot} disabled={selected} onClick={() => applyTheme(mode)} className={`inline-flex items-center gap-1.5 rounded border px-3 py-2 text-xs font-medium ${selected ? 'border-fw-border text-fw-text-muted' : preview.mode === mode ? 'border-fw-accent bg-fw-accent text-fw-accent-text hover:bg-fw-accent-muted' : 'border-fw-border bg-fw-surface text-fw-text hover:bg-fw-hover'}`}><Icon className="h-3.5 w-3.5" />{label}</button>
                 })}
               </div>
             </footer>

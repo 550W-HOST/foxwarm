@@ -263,7 +263,7 @@ test('the pages wear the Foxwarm brand theme in light and dark, whatever theme t
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
     await page.goto(origin + '/')
     await page.waitForFunction(() => document.body.dataset.view === 'signedOut')
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#b85324')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#a94b1e')
     assert.equal(await page.$eval('meta[name="theme-color"]', meta => meta.content), '#f6f3ef')
   } finally { await context.close() }
 })
