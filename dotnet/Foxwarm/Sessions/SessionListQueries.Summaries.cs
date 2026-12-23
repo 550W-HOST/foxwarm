@@ -147,6 +147,7 @@ internal sealed partial class SessionListQueries
         bool topics = false
     )
     {
+        using var timing = HttpRequestTrace.Measure("search");
         var rows = searchable ?? await runtime.SearchRowsAsync();
         IEnumerable<SessionSearchRow> candidates = rows;
         if (agent is not null)

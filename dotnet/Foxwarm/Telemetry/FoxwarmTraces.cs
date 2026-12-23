@@ -135,6 +135,8 @@ internal sealed partial class FoxwarmTraces : IDisposable
         }
     }
 
+    internal Activity? StartHttp() => source.StartActivity("foxwarm.http", ActivityKind.Server);
+
     internal Activity? StartRun(string sessionId, string turnId)
     {
         var span = Start("foxwarm.run", ActivityKind.Internal, sessionId, root: true);

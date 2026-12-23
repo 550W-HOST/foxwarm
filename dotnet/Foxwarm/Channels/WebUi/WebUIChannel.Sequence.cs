@@ -116,6 +116,7 @@ internal sealed partial class WebUIChannel
                                 OpaquePeer,
                                 scoped.Session
                             );
+                        using var timing = HttpRequestTrace.Measure("sequence");
                         var projection = new SessionSequenceProjection(
                             runtime,
                             sessions.Storage.Archive

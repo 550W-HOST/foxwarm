@@ -213,6 +213,7 @@ internal sealed partial class WebUIChannel
                             ["historyVersion"] = snapshot.HistoryVersion,
                         }
                     );
+                using var timing = HttpRequestTrace.Measure("build");
                 var result = WebUiContract.History(
                     snapshot,
                     models,
@@ -240,7 +241,7 @@ internal sealed partial class WebUIChannel
                     WebUiSessionImages.Project(result, hosted.Id, archive: false);
                     result = scoped.ForViewer(result);
                 }
-                return Results.Ok(JsonData.WebNode(result));
+                return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(result)));
             }
         );
         app.MapGet(
@@ -297,7 +298,7 @@ internal sealed partial class WebUIChannel
                     WebUiSessionImages.Project(page, canonicalId, archive: true);
                     page = scoped.ForViewer(page);
                 }
-                return Results.Ok(JsonData.WebNode(page));
+                return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(page)));
             }
         );
         app.MapGet(
@@ -358,6 +359,7 @@ internal sealed partial class WebUIChannel
                     if (resident is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 }
+                using var timing = HttpRequestTrace.Measure("turns");
                 var index = WebUiTurnIndex.Read(
                     sessions.ArchiveReader(canonicalId),
                     after ?? 0,
@@ -367,7 +369,7 @@ internal sealed partial class WebUIChannel
                 );
                 if (scoped is not null)
                     await runtime.Catalog.QueryAsync(() => { scoped.Require(canonicalId); return true; });
-                return Results.Ok(JsonData.WebNode(index));
+                return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(index)));
             }
         );
         app.MapGet(
@@ -603,6 +605,7 @@ internal sealed partial class WebUIChannel
                 var aborted = request.HttpContext.RequestAborted;
                 try
                 {
+                    using var timing = HttpRequestTrace.Measure("search");
                     var result = await sessions.SearchVectorHistoryAsync(
                         search,
                         (int)(limit ?? 5),
@@ -621,7 +624,7 @@ internal sealed partial class WebUIChannel
                         if (SessionWait.Text(source["topicId"]) is { } topic) member?.RequireWork(topic);
                         WebUiMessageTransport.ProjectHistoryViewerMessages(source["messages"]);
                     }
-                    return Results.Ok(JsonData.WebNode(member?.ForViewer(result) ?? result));
+                    return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(member?.ForViewer(result) ?? result)));
                 }
                 catch (WebUiAccessException) { throw; }
                 catch (OperationCanceledException) when (aborted.IsCancellationRequested)
@@ -830,6 +833,7 @@ internal sealed partial class WebUIChannel
                             ["code"] = "SESSION_NOT_FOUND",
                         }
                     );
+                using var timing = HttpRequestTrace.Measure("window");
                 var all = archive.EffectiveMessageStats();
                 if (blockId is long requestedBlock)
                     return await BlockWindowAsync(request, sessionId, archive, all, requestedBlock);

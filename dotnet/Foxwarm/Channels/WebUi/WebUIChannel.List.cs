@@ -598,7 +598,8 @@ internal sealed partial class WebUIChannel
     {
         try
         {
-            return Results.Ok(JsonData.WebNode(await build()));
+            using var timing = HttpRequestTrace.Measure("list");
+            return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(await build())));
         }
         catch (SessionListQueryException error)
         {

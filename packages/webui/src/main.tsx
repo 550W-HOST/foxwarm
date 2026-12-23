@@ -17,6 +17,7 @@ import { installWindowShortcuts } from './workbenchShortcuts'
 import { installModalFocusTrap } from './modalFocus'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
+import { installHttpDiagnostics } from './httpDiagnostics'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
 import { isPreviewEnterPath } from './nodePreviews'
 import { useI18n } from './i18n/react'
@@ -77,6 +78,8 @@ const content = popupTarget
       : embeddedTarget?.kind === 'setup'
         ? <EmbeddedSetupApp target={embeddedTarget} />
     : <WebUiModeRoot />
+
+installHttpDiagnostics(API_BASE_PATH)
 
 type AuthSession = MemberAccess | { role: 'webui' | 'guest'; sessionIds: string[] } | { role: 'admin' }
 

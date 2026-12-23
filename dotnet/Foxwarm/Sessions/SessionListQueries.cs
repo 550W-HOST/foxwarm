@@ -270,6 +270,7 @@ internal sealed partial class SessionListQueries
         bool pinnedOnly = false
     )
     {
+        using var timing = HttpRequestTrace.Measure("page");
         var scope =
             pinnedOnly ? "pinned"
             : agent is not null ? $"agent:{agent}:{(roots ? "roots" : "all")}"
@@ -331,6 +332,7 @@ internal sealed partial class SessionListQueries
         IReadOnlySet<string>? recentWindow = null
     )
     {
+        using var timing = HttpRequestTrace.Measure("children");
         requests = requests
             .GroupBy(request => request.Id, StringComparer.Ordinal)
             .Select(group => group.Last())
@@ -452,6 +454,7 @@ internal sealed partial class SessionListQueries
 
     public async Task<JsonObject> ExactAsync(string[] ids, bool includePaths)
     {
+        using var timing = HttpRequestTrace.Measure("exact");
         var resolved = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var chunk in ids.Distinct(StringComparer.Ordinal).Chunk(200))
         foreach (var pair in await Catalog.QueryAsync(() => Catalog.ResolveMany(chunk)))

@@ -108,6 +108,7 @@ internal sealed partial class SessionListQueries
         IReadOnlySet<string>? recentWindow = null
     )
     {
+        using var timing = HttpRequestTrace.Measure("groups");
         requests = requests
             .GroupBy(request => request.Key, StringComparer.Ordinal)
             .Select(group => group.Last())

@@ -36,7 +36,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.McpClient OutboundMcp => mcp;
     internal SessionRuntimeCredentialStore RuntimeCredentials { get; } = new();
     internal Uri? RuntimeMcpEndpoint { get; set; }
-    private readonly Foxwarm.Telemetry.FoxwarmTraces? Traces;
+    internal readonly Foxwarm.Telemetry.FoxwarmTraces? Traces;
 
     // Configured ACP runtimes of the active startup configuration.
     internal IReadOnlyDictionary<string, AcpRuntimeConfiguration> AcpRuntimes =>

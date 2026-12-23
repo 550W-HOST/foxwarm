@@ -118,7 +118,7 @@ internal sealed partial class SessionCatalog
             return result;
         if (ids.Length > 200)
             throw new InvalidDataException("Subtree activity batch exceeds 200 IDs.");
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var sql =
@@ -144,7 +144,7 @@ internal sealed partial class SessionCatalog
             return result;
         if (parents.Length > 100)
             throw new InvalidDataException("Recent child count batch exceeds 100 parents.");
-        lock (gate)
+        using (ReadGate())
         {
             EnsureInitialized();
             var args = new List<object?> { -since, cap };

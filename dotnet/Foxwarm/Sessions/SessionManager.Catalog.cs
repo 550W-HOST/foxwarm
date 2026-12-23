@@ -421,8 +421,15 @@ internal sealed partial class SessionManager
 
     internal async Task<JsonObject[]> CatalogPresentationsAsync(string[]? ids, bool includeLocal)
     {
-        var render = await Catalog.QueryAsync(() => PreparePresentations(ids, includeLocal)).ConfigureAwait(false);
-        return render is null ? [] : render(await models.CaptureAsync().ConfigureAwait(false));
+        Func<HostModels, JsonObject[]>? render;
+        using (HttpRequestTrace.Measure("prepare"))
+            render = await Catalog.QueryAsync(() => PreparePresentations(ids, includeLocal)).ConfigureAwait(false);
+        if (render is null) return [];
+        HostModels snapshot;
+        using (HttpRequestTrace.Measure("models"))
+            snapshot = await models.CaptureAsync().ConfigureAwait(false);
+        using (HttpRequestTrace.Measure("build"))
+            return render(snapshot);
     }
 
     // Collect catalog and archive data first. Rendering uses the model configuration, which
@@ -468,7 +475,9 @@ internal sealed partial class SessionManager
             foreach (var pair in Catalog.ChildCounts(chunk))
                 childCounts[pair.Key] = pair.Value;
         }
+        var archive = HttpRequestTrace.Measure("archive");
         var sequences = Storage.Archive.SequenceCounts(all.Keys.ToArray());
+        archive.Dispose();
         var ancestry = PresentationAncestry(all, current);
         return snapshot => all
             .Values.Select(row =>
