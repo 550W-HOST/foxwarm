@@ -27,6 +27,25 @@ test('root-to-branch mutation restarts the entire atomic operation before publis
   assert.equal(result.roots.revision, 'r2'); assert.equal(result.branches.revision, 'r2')
 })
 
+test('a deep and a shallow Sidebar branch each get a complete window despite revision churn', async () => {
+  const requests = []
+  const pages = await replay.replayCursorBranches({
+    targets: new Map([['lead', 23], ['triage', 3]]),
+    pageCap: 20, parentBatchCap: 20, singleParentCap: 400, independentWindows: true,
+    fetchBatch: async (parents, limit) => {
+      requests.push([parents.map(parent => parent.parentSessionId), limit])
+      return {
+        revision: String(requests.length), reset: parents.some(parent => parent.cursor),
+        groups: parents.map(({ parentSessionId }) => ({ parentSessionId,
+          items: Array.from({ length: limit }, (_, i) => i), nextCursor: 'next', total: 50 })),
+      }
+    },
+  })
+  assert.equal(requests.length, 2)
+  assert.equal(pages.get('lead').items.length, 23)
+  assert.equal(pages.get('triage').items.length, 3)
+})
+
 test('uncached raw alias tombstone blocks older canonical root/search rows carrying that alias', () => {
   const state = replay.createEpochRows(); const rootStart = replay.beginHttpRowsRequest(state); const searchStart = replay.beginHttpRowsRequest(state); const exactStart = replay.beginHttpRowsRequest(state)
   const known = replay.captureExactAliasKeys(state, ['uncached-alias']); replay.applyExactMissTombstone(state, 'uncached-alias', known.get('uncached-alias'), exactStart); replay.pruneEpochRows(state, new Set()); replay.endHttpRowsRequest(state, exactStart)

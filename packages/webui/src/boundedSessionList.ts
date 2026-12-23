@@ -167,7 +167,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     const previews = new Map<string, { sessions: Session[]; total: number }>()
     const targets = new Map(groups.filter(group => groupDisclosureRef.current.get(group.key) !== 'collapsed').map(group => [group.key, groupTargetsRef.current.get(group.key) ?? INITIAL_BRANCH_WINDOW]))
     if (grouping === 'none' || !targets.size) return { pages: new Map<string, BoundedGroupPage>(), previews, rows: [] as Session[] }
-    const replay = await replayCursorBranches<Session>({ targets, pageCap: 50, parentBatchCap: 20, independentWindows: true,
+    const replay = await replayCursorBranches<Session>({ targets, pageCap: 100, parentBatchCap: 20, independentWindows: true,
       fetchBatch: async (keys, limit) => { const payload = await fetchJson('/session-list/group-pages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group: grouping, mode, limit, childLimit, ...(childWindow ? { childWindow } : {}), groups: keys.map((item: BranchReplayRequest) => ({ key: item.parentSessionId, ...(item.cursor ? { cursor: item.cursor } : {}), ...(item.window ? { window: item.window } : {}) })) }) })
         for (const preview of payload.children || []) previews.set(preview.parentSessionId, { sessions: preview.sessions, total: preview.total })
         return { reset: payload.reset, revision: payload.revision, groups: (payload.groups || []).map((group: any) => ({ parentSessionId: group.key, items: group.sessions, nextCursor: group.nextCursor, total: group.total })) } } })
@@ -176,7 +176,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     return { pages, previews, rows }
   }, [mode, grouping, childLimit, childWindow])
 
-  const collectBranches = useCallback(async (targets: Map<string, number>) => replayCursorBranches<Session>({ targets, pageCap: targets.size === 1 ? 400 : 20, parentBatchCap: 20, independentWindows: true,
+  const collectBranches = useCallback(async (targets: Map<string, number>) => replayCursorBranches<Session>({ targets, pageCap: 20, singleParentCap: 400, parentBatchCap: 20, independentWindows: true,
     fetchBatch: async (parents, limit) => { const payload = await fetchJson('/session-list/children', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, limit, parents }) })
       return { reset: payload.reset, revision: payload.revision, groups: (payload.children || []).map((group: any) => ({ parentSessionId: group.parentSessionId, items: group.sessions, nextCursor: group.nextCursor, total: group.total })) } } }), [mode])
 
@@ -361,7 +361,9 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
         const childPages = new Map(current.childPages).set(id, {
           parentSessionId: id, ids: page.items.map(row => row.id), total: page.total, nextCursor: page.nextCursor,
         })
-        publish({ ...current, childPages, ownedBranches: new Map(current.ownedBranches).set(id, target) }, page.items, startEpoch)
+        const next = { ...current, childPages, ownedBranches: new Map(current.ownedBranches).set(id, target) }
+        publish(next, page.items, startEpoch)
+        void loadBadges(structuralIds(next))
         setBranchLoadStates(states => { const next = new Map(states); next.delete(id); return next })
       } catch (error) {
         if (!isCurrentOwner(owner) || continuations.current.get(id) !== token) return
@@ -370,7 +372,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
         if (continuations.current.get(id) === token) continuations.current.delete(id)
       }
     })
-  }, [collectBranches, isCurrentOwner, publish])
+  }, [collectBranches, isCurrentOwner, publish, loadBadges])
   const loadMoreChildren = useCallback(async (id: string) => {
     const loaded = stateRef.current.childPages.get(id)?.ids.length ?? 0
     await growBranch(id, branchCountBase(branchTargetsRef.current.get(id), loaded) + 10)

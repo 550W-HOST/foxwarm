@@ -115,6 +115,8 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
         // Hold any background invalidation. Neither click should wait for it.
         if (path.endsWith('/sidebar')) await resume
         else window.branchRequests.push([path, JSON.parse(args[1]?.body ?? '{}').parents])
+        // Like Main, reject a cursor from a previous revision.
+        if (JSON.parse(args[1]?.body ?? '{}').parents?.some(parent => parent.cursor)) body.reset = true
         body.revision = `change-${++revision}`
         return Response.json(body)
       }
@@ -140,6 +142,24 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     const views = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.querySelector('[data-context-menu-label]').textContent.trim()))
     assert.deepEqual(views.filter(label => ['Default', 'Time', 'Tree', 'Flat'].includes(label)), ['Tree', 'Flat'])
     await page.keyboard.press('Escape')
+
+    // Keep a second branch open while lead owns 23 rows. Each structural refresh
+    // must publish even as revisions change between its independent requests.
+    assert.equal((await fixture.api('POST', '/api/sessions/notes/move', { parentSessionId: 'triage' })).status, 200)
+    const disclosure = `${LIST} [data-session-id="triage"] button[aria-expanded="false"]`
+    await page.waitForSelector(disclosure)
+    await page.click(disclosure)
+    await page.waitForSelector(`${LIST} [data-session-id="notes"]`)
+    await page.evaluate(() => { window.branchRequests.length = 0 })
+    const added = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'added' })
+    await page.waitForSelector(`${LIST} [data-session-id="${added.body.sessionId}"]`, { timeout: 5000 })
+    assert.equal((await branchRows(page, 'lead')).length, 23)
+    const requests = await page.evaluate(() => window.branchRequests)
+    assert.ok(requests.length > 0 && requests.length <= 4, JSON.stringify(requests))
+    assert.ok(requests.every(([, parents]) => parents.length === 1 && !parents[0].cursor))
+    await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent(added.body.sessionId))
+    await fixture.api('POST', '/api/sessions/notes/move', { parentSessionId: null })
+    await page.waitForSelector(`${LIST} [data-session-id="triage"] button[aria-expanded="true"]`, { hidden: true })
 
     // The collapsed rail lists its roots by activity too.
     await page.click('button[aria-label="Collapse sidebar"]')
