@@ -33,9 +33,11 @@ npx -y wrangler@4.177.0 --version
 
 ## 2. Credential
 
-When `exec` offers `connection`, run `ctl connection list`. For the chosen account, use `exec(command="...", connection={"id":"<connection ID>","project":"<Worker name>"})` on each step marked **token**. Each command needs administrator approval. If rejected, stop. For a broken connection, ask the administrator to reconnect.
+When `exec` offers `connection`, run `ctl connection list`. For the chosen account, use `exec(command="...", connection={"id":"<connection ID>","project":"<Worker name>"})` on each step marked **token**. Each command needs administrator approval. If rejected, stop.
 
-**Without a usable connection**, look for a stored token with `ctl secret list`. If there is none, ask the user to create one, and receive it through an `ask_user` secret question named `cloudflare-api-token` (it can only be answered in the WebUI). Never accept it in chat, write it to a file or put it in a command. Tell the user:
+**Without a usable connection** (an empty list, or `connection_unavailable` with a `reason`), the user sees a card in this conversation that says what is wrong and connects Cloudflare. Ask them to use the card, or an administrator of the space if they can't manage connections, and end the turn. Don't write a link or ask for a token instead. When they tell you to continue, run `ctl connection list` again. Before delegating a publish, run it yourself, so the card appears where the user is.
+
+**With a stored token**, only when `exec` offers no `connection` or the user asks to use their own token: look for one with `ctl secret list`. If there is none, ask the user to create one, and receive it through an `ask_user` secret question named `cloudflare-api-token` (it can only be answered in the WebUI). Never accept it in chat, write it to a file or put it in a command. Tell the user:
 
 1. Open <https://dash.cloudflare.com/profile/api-tokens>, choose **Create Token**, then a custom token ([Cloudflare's guide](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)).
 2. Add only **Account › Workers Scripts › Edit** (publishing) and **Account › Account Settings › Read** (listing account names).

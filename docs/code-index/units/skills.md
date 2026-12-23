@@ -34,7 +34,7 @@ Sessions can [propose changes to shared files](./proposals.md#shared-skill-propo
 
 ## Bundled website publishing
 
-`skills/website-deploy/SKILL.md` is instructions only: it publishes a site to the user's own Cloudflare account with Workers static assets and a pinned Wrangler. Its token handling relies on an `ask_user` [secret question](./session-questions.md) and `exec`'s `secretEnv` ([secret thread](../threads/secret-references-and-redaction.md)); installation and builds run without the token, and publishing runs from a directory outside the project. It uses no master Node, so its text is the same in both deployment modes.
+`skills/website-deploy/SKILL.md` is instructions only: it publishes a site to the user's own Cloudflare account with Workers static assets and a pinned Wrangler. In a Cloud space it uses a [connection](./hosted-connections.md#the-card-in-a-conversation) and, without one, points the user at the card in the conversation. Its token handling, for other installations or a user who prefers their own token, relies on an `ask_user` [secret question](./session-questions.md) and `exec`'s `secretEnv` ([secret thread](../threads/secret-references-and-redaction.md)); installation and builds run without the token, and publishing runs from a directory outside the project. It uses no master Node, so its text is the same in both deployment modes.
 
 ## Skill access
 
