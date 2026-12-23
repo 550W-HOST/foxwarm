@@ -1,7 +1,7 @@
 // Cloud connections of a hosted space (hosted-connections.md): the management API and the one way
 // to start an authorization, shared by Management and any other place that offers Connect.
 import { useCallback, useEffect, useState } from 'react'
-import { API_BASE_PATH } from './config'
+import { API_BASE_PATH, CONNECTIONS_API } from './config'
 import { rememberConnectionFlow } from './connectionReturn'
 import { hasHostChannel } from './windowFrame'
 import { makeFoxwarmPopupUrl, parseFoxwarmPopupTarget } from './popupWebUi'
@@ -28,8 +28,6 @@ export interface ConnectionCandidate {
   expiresAt: string
   refreshable: boolean
 }
-
-export const CONNECTIONS_API = `${API_BASE_PATH}/setup/connections/cloudflare`
 
 export class ConnectionError extends Error {
   constructor(readonly code: string | undefined, readonly status: number) { super(code ?? String(status)) }
@@ -76,12 +74,16 @@ export async function connectionAgentNames(): Promise<Map<string, string>> {
 }
 
 const CHANGED_EVENT = 'foxwarm:cloud-connections-changed'
-/** The root dialog saved a connection; places that show connections read them again. */
-export const announceConnection = () => { window.dispatchEvent(new Event(CHANGED_EVENT)) }
-export function useConnectionAnnounced(listener: () => void) {
+/**
+ * The root dialog saved a connection (`saved`), or found that someone else changed or disconnected
+ * one: places that show connections read them again.
+ */
+export const announceConnections = (saved: boolean) => { window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: saved })) }
+export function useConnectionsAnnounced(listener: (saved: boolean) => void) {
   useEffect(() => {
-    window.addEventListener(CHANGED_EVENT, listener)
-    return () => window.removeEventListener(CHANGED_EVENT, listener)
+    const announced = (event: Event) => listener((event as CustomEvent<boolean>).detail)
+    window.addEventListener(CHANGED_EVENT, announced)
+    return () => window.removeEventListener(CHANGED_EVENT, announced)
   }, [listener])
 }
 
@@ -96,6 +98,12 @@ export const connectionsPlace = () => parseFoxwarmPopupTarget(location.search)
  */
 export const connectsInBrowser = () => hasHostChannel()
 
+/** Why an authorization can't start here at all, or null. `data` is null where the server offers no connections. */
+export const connectObstacle = (data: CloudConnections | null): PlainMessageKey | null =>
+  !data || window.top !== window ? 'management.connections.unavailable'
+    : connectsInBrowser() ? 'connections.inBrowser'
+      : data.canConnect ? null : 'connections.needsAccount'
+
 export interface ConnectOptions {
   /** Where to return: a query and fragment of this app. Defaults to the current address. */
   place?: string
@@ -103,6 +111,8 @@ export interface ConnectOptions {
   agent?: string
   /** An existing connection to authorize again. */
   replace?: Pick<CloudConnection, 'id' | 'version'>
+  /** Aborting keeps the page here, even once it has begun to leave. */
+  signal?: AbortSignal
 }
 
 /**
@@ -118,11 +128,13 @@ export function useConnectCloudflare() {
     return () => window.removeEventListener('pageshow', restored)
   }, [])
   /** Rejects with a ConnectionError when the authorization can't start. */
-  const connect = useCallback(async ({ place = location.search + location.hash, agent, replace }: ConnectOptions = {}) => {
+  const connect = useCallback(async ({ place = location.search + location.hash, agent, replace, signal }: ConnectOptions = {}) => {
     setConnecting(true)
     try {
       const { url } = await connectionsRequest<{ url: string }>('authorize', replace ? { id: replace.id, version: replace.version } : {})
+      if (signal?.aborted) return setConnecting(false)
       rememberConnectionFlow({ place, agent, replace: replace?.id })
+      signal?.addEventListener('abort', () => { window.stop(); setConnecting(false) }, { once: true })
       location.assign(url)
     } catch (failure) {
       setConnecting(false)

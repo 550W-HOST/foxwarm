@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Cloud, ExternalLink, MoreHorizontal, Pause, Pencil, Play, Plus, RefreshCw, Unplug } from 'lucide-react'
 import { accountLoginId, signOutAccount } from '../accountLogin'
 import {
-  connectionAgentNames, connectionErrorKey, connectionMoved, connectionsPlace, connectionsRequest, connectsInBrowser, useConnectCloudflare, useConnectionAnnounced,
+  connectionAgentNames, connectionErrorKey, connectionMoved, connectionsPlace, connectionsRequest, connectsInBrowser, useConnectCloudflare, useConnectionsAnnounced,
   type CloudConnection, type CloudConnections,
 } from '../cloudConnections'
 import { useAccountsUrl } from '../cloudSpace'
@@ -83,7 +83,7 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
     void connectionAgentNames().then(setNames)
     void membersRequest().then((members: Members) => setPeople(new Map(members.members.map(member => [member.account.id, memberName(member.account)]))), () => {})
   }, [load, refreshRequest])
-  useConnectionAnnounced(useCallback(() => { setError(null); setNotice('connected'); void load() }, [load]))
+  useConnectionsAnnounced(useCallback(saved => { setError(null); setNotice(saved ? 'connected' : null); void load() }, [load]))
   // The connection is made in the browser meanwhile.
   useEffect(() => {
     if (!inBrowser) return

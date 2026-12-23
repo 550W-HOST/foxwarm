@@ -10,6 +10,7 @@ import { screenshotDir } from './screenshots.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const shots = screenshotDir(import.meta.url)
+const management = await catalog('management'), common = await catalog('common')
 const messages = { en: await catalog('connections'), 'zh-CN': await catalog('connections', 'zh-CN') }
 const en = messages.en
 const APEX = 'https://cloud.example.test'
@@ -28,7 +29,7 @@ function reset(options = {}) {
   let next = 100
   cloud = {
     offered: true, canConnect: true, agents: ['docs', 'main'], accounts: [team, personal], refreshable: true, revoked: true,
-    connections: [], requests: [], consent: 'allow', refuse: {}, ticket: 0, id: () => uuid(next++), ...options,
+    connections: [], requests: [], consent: 'allow', refuse: {}, held: {}, offline: false, ticket: 0, id: () => uuid(next++), ...options,
   }
 }
 const connection = (number, extra = {}) => ({
@@ -67,8 +68,17 @@ function api(request, action) {
   return json(request, 200, {})
 }
 
-function intercept(request) {
+/** Keeps answers to `name` (list, authorize or start) waiting until the returned function is called. */
+function hold(name) {
+  let release
+  cloud.held[name] = new Promise(done => { release = () => { delete cloud.held[name]; done() } })
+  return release
+}
+async function intercept(request) {
   const url = new URL(request.url())
+  const route = url.origin === APEX ? 'start' : url.pathname.startsWith('/api/setup/connections/cloudflare') ? url.pathname.split('/')[5] ?? 'list' : ''
+  if (cloud.offline && route === 'list') return request.abort('internetdisconnected')
+  if (cloud.held[route]) await cloud.held[route]
   if (url.origin === APEX) {
     // Consent and callback in one step: the account origin sends the browser back to the space.
     if (url.pathname !== '/connections/cloudflare/start') return request.respond({ status: 200, contentType: 'text/html', body: '<title>Account</title>' })
@@ -110,7 +120,7 @@ async function open({ locale = 'en', mobile = false, desktop = false, path = '/#
   }, locale, desktop)
   await page.setRequestInterception(true)
   page.sent = []
-  page.on('request', request => { page.sent.push(`${request.url()} ${request.headers().referer ?? ''}`); intercept(request) })
+  page.on('request', request => { page.sent.push(`${request.url()} ${request.headers().referer ?? ''}`); intercept(request).catch(() => { /* The page dropped a held request. */ }) })
   await page.goto(host.origin + path)
   await waitForWebUiReady(page)
   return page
@@ -303,6 +313,15 @@ test('reconnecting replaces the connection and offers its earlier choices', asyn
     await shot(page, 'reconnect-desktop-en')
     await click(page, '[data-connection-previous-agents]')
     await click(page, `${RETURN} [data-connection-account="${team.id}"]`)
+    // Someone pauses it before this is saved: the list behind the notice shows that.
+    Object.assign(cloud.connections[0], { version: cloud.id(), status: 'paused', paused: true })
+    cloud.refuse.confirm = [409, 'connection_changed']
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await waitText(page, ENDED, en.text('connections.error.changed'))
+    await page.waitForSelector(`[data-connection="${uuid(10)}"][data-connection-status="paused"]`)
+    await click(page, `${ENDED} [data-form-dialog-submit]`)
+    await click(page, '[data-connection-previous-agents]')
+    await click(page, `${RETURN} [data-connection-account="${team.id}"]`)
     // Someone disconnects it before this is saved.
     const [prior] = cloud.connections
     cloud.connections = []
@@ -310,10 +329,89 @@ test('reconnecting replaces the connection and offers its earlier choices', asyn
     await click(page, `${RETURN} [data-form-dialog-submit]`)
     await waitText(page, ENDED, en.text('connections.error.gone'))
     assert.deepEqual(posts('confirm')[0].agents, ['docs', 'main'])
+    await page.waitForSelector(`${SECTION} [data-empty-state]`)
+    assert.equal(await page.$(`${SECTION} [role=status]`), null, 'nothing claims to be connected')
     cloud.connections = [prior]
     await click(page, `${ENDED} [data-form-dialog-submit]`)
     await page.waitForSelector(RETURN, { visible: true })
-    assert.equal(posts('authorize').length, 2)
+    assert.equal(posts('authorize').length, 3)
+  } finally { await page.close() }
+})
+
+test('connecting again starts once, and cancelling keeps the page here at every step', async () => {
+  reset({ consent: 'deny' })
+  const page = await open()
+  const settle = () => new Promise(done => setTimeout(done, 400))
+  try {
+    await click(page, `${SECTION} [data-connection-connect]`)
+    await waitText(page, ENDED, en.text('connections.error.denied'))
+    let release = hold('list')
+    await page.$eval(`${ENDED} [data-form-dialog-submit]`, button => { button.click(); button.click() })
+    await page.$eval(`${ENDED} form`, form => form.requestSubmit())
+    release()
+    await page.waitForNavigation()
+    await waitText(page, ENDED, en.text('connections.error.denied'))
+    assert.equal(posts('authorize').length, 2, 'one new authorization however often it was submitted')
+
+    for (const [step, authorized] of [['list', 2], ['authorize', 4], ['start', 6]]) {
+      release = hold(step)
+      const asked = page.waitForRequest(request => step === 'start' ? request.url().startsWith(APEX) : step === 'list' ? request.method() === 'GET' && request.url().endsWith('/connections/cloudflare') : request.url().endsWith('/authorize'))
+      await click(page, `${ENDED} [data-form-dialog-submit]`)
+      await asked
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(ENDED, { hidden: true })
+      release()
+      await settle()
+      assert.equal(new URL(page.url()).origin, host.origin, `cancelled during ${step}`)
+      assert.equal(await page.$('[data-connection-return]'), null)
+      assert.equal(posts('authorize').length, authorized)
+      if (step === 'start') break
+      await click(page, `${SECTION} [data-connection-connect]`)
+      await waitText(page, ENDED, en.text('connections.error.denied'))
+    }
+  } finally { await page.close() }
+})
+
+test('a failed check for connections can be retried', async () => {
+  reset({ offline: true, connections: [connection(10)] })
+  const page = await open()
+  try {
+    await waitText(page, '[data-setup-load-error]', en.text('connections.loadFailed'))
+    await click(page, '[data-setup-load-retry]')
+    await page.waitForSelector('[data-setup-loading]', { hidden: true })
+    await page.waitForSelector('[data-setup-load-error]')
+    cloud.offline = false
+    await click(page, '[data-setup-load-retry]')
+    await page.waitForSelector(`[data-connection="${uuid(10)}"]`)
+    await page.waitForSelector('[data-management-nav="connections"]')
+  } finally { await page.close() }
+})
+
+test('a stray ticket where connecting is impossible explains that and only closes', async () => {
+  const stray = '/#connection=ticket-stray'
+  for (const [options, view, explanation] of [
+    [{ canConnect: false }, {}, en.text('connections.needsAccount')],
+    [{}, { desktop: true }, en.text('connections.inBrowser')],
+    [{ offered: false }, {}, management.text('management.connections.unavailable')],
+  ]) {
+    reset(options)
+    const page = await open({ path: stray, ...view })
+    try {
+      await waitText(page, ENDED, explanation)
+      assert.deepEqual(await page.$$eval(`${ENDED} button`, buttons => buttons.map(button => button.textContent)), [common.text('common.close')])
+      await click(page, `${ENDED} [data-form-dialog-submit]`)
+      await page.waitForSelector(ENDED, { hidden: true })
+      assert.equal(posts('authorize').length, 0)
+    } finally { await page.close() }
+  }
+  reset()
+  const page = await open()
+  try {
+    await page.evaluate(src => { document.body.append(Object.assign(document.createElement('iframe'), { src, id: 'framed', style: 'position:fixed;inset:0;width:100%;height:100%' })) }, stray)
+    const frame = await (await page.waitForSelector('#framed')).contentFrame()
+    await frame.waitForSelector(ENDED)
+    await frame.waitForFunction((selector, value) => document.querySelector(selector)?.textContent.includes(value), {}, ENDED, management.text('management.connections.unavailable'))
+    assert.equal((await frame.$$(`${ENDED} button`)).length, 1)
   } finally { await page.close() }
 })
 

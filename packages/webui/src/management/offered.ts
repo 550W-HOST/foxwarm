@@ -6,9 +6,8 @@ import { MANAGEMENT_SECTIONS, SETUP_SECTION_IDS, SIMPLE_SECTION_IDS, type Manage
 import { useLiveSystemRows } from '../components/SystemShared'
 import type { WebhookRow } from '../systemWebhooks'
 import { t } from '../i18n'
-import { API_BASE_PATH } from '../config'
+import { API_BASE_PATH, CONNECTIONS_API } from '../config'
 import { fetchSignInMethods, offersAccounts } from '../cloudSpace'
-import { CONNECTIONS_API } from '../cloudConnections'
 
 /** Only the flags needed by navigation survive outside the settings editor. */
 export function managementAvailability(status: {
@@ -31,6 +30,8 @@ export type ManagementAvailability = ReturnType<typeof managementAvailability>
 export function useManagementOffers(enabled: boolean) {
   const [members, setMembers] = useState<boolean>()
   const [connections, setConnections] = useState<boolean>()
+  const [connectionsFailed, setConnectionsFailed] = useState(false)
+  const [connectionsRevision, setConnectionsRevision] = useState(0)
   // Usage refreshes the same snapshot, so Models shows what Usage last read.
   const platform = usePlatformUsageSnapshot()
   const [platformFailed, setPlatformFailed] = useState(false)
@@ -38,18 +39,20 @@ export function useManagementOffers(enabled: boolean) {
   useEffect(() => {
     if (!enabled || isMember()) return
     const controller = new AbortController()
+    setConnectionsFailed(false)
     // The answer also keeps the startup screen's Cloud-space marker current.
     void fetchSignInMethods(`${API_BASE_PATH}/auth/methods`, controller.signal).then(methods => {
       if (controller.signal.aborted) return
       setMembers(offersAccounts(methods))
+      if (methods === undefined) return setConnectionsFailed(true)
       // Only a Cloud space can offer connections, and only a top-level page can leave for one.
       if (!methods?.hosted || window.top !== window) return setConnections(false)
       return fetch(CONNECTIONS_API, { cache: 'no-store', signal: controller.signal }).then(response => {
         setConnections(response.status !== 404 && response.status !== 403)
       })
-    }).catch(() => { /* Aborted or offline: asked again with the next navigation. */ })
+    }).catch(() => { if (!controller.signal.aborted) setConnectionsFailed(true) })
     return () => controller.abort()
-  }, [enabled])
+  }, [enabled, connectionsRevision])
   useEffect(() => {
     if (!enabled || isMember()) return
     let current = true
@@ -58,7 +61,10 @@ export function useManagementOffers(enabled: boolean) {
     }, () => { if (current) setPlatformFailed(true) })
     return () => { current = false }
   }, [enabled, revision])
-  return { members, connections, platform, platformFailed, refreshPlatform: () => setRevision(value => value + 1) }
+  return {
+    members, connections, connectionsFailed, retryConnections: () => setConnectionsRevision(value => value + 1),
+    platform, platformFailed, refreshPlatform: () => setRevision(value => value + 1),
+  }
 }
 export const ManagementOffers = createContext<Partial<ReturnType<typeof useManagementOffers>>>({})
 

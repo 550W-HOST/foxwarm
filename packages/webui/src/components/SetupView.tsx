@@ -207,7 +207,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const effectiveGenerationRef = useRef(0)
   const firstRunYamlEditedRef = useRef(false)
   const [status, setStatus] = useState<SetupStatus | null>(null)
-  const { platform, platformFailed, refreshPlatform, members, connections } = useContext(ManagementOffers)
+  const { platform, platformFailed, refreshPlatform, members, connections, connectionsFailed, retryConnections } = useContext(ManagementOffers)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   // Refresh belongs to the section that owns the button. Other open files can have edits.
@@ -1080,7 +1080,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           <div className="w-full max-w-5xl"><MembersPanel headerActions={refreshAction('members')} refreshRequest={panelRefresh.members || 0} /></div>
         </section>
       case 'connections':
-        if (connections === undefined) return <SetupLoadState error={null} onRetry={() => {}} />
+        if (connections === undefined) return <SetupLoadState error={connectionsFailed ? t('connections.loadFailed') : null} onRetry={() => retryConnections?.()} />
         if (!connections) return <p className="p-5 text-fw-control text-fw-text-muted">{t('management.connections.unavailable')}</p>
         return <section id="setup-panel-connections" data-setup-section="connections" className={sectionClass}>
           <div className="w-full max-w-5xl"><ConnectionsPanel headerActions={refreshAction('connections')} refreshRequest={panelRefresh.connections || 0} /></div>

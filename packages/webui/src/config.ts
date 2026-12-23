@@ -17,6 +17,8 @@ const getBasePath = () => {
 }
 
 export const API_BASE_PATH = getBasePath()
+/** Beside the base path, so asking whether connections are offered doesn't load their module. */
+export const CONNECTIONS_API = `${API_BASE_PATH}/setup/connections/cloudflare`
 
 export const makeApiUrl = (relativePath: string) => new URL(`${API_BASE_PATH}${relativePath}`, window.location.origin)
 

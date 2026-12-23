@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  announceConnection, connectionAgentNames, connectionErrorKey, connectionsRequest, ConnectionError, useConnectCloudflare,
+  announceConnections, connectionAgentNames, connectionErrorKey, connectionMoved, connectionsRequest, connectObstacle, ConnectionError, useConnectCloudflare,
   type CloudConnections, type ConnectionCandidate,
 } from '../cloudConnections'
 import type { ConnectionArrival } from '../connectionReturn'
@@ -35,14 +35,24 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
   /** The authorization can't be used any more; only a new one helps. */
   const [ended, setEnded] = useState<PlainMessageKey | null>(null)
   const [error, setError] = useState<PlainMessageKey | null>(null)
-  const [data, setData] = useState<CloudConnections | null>(null)
+  /** Undefined until the server answers; null where it offers no connections. */
+  const [data, setData] = useState<CloudConnections | null>()
+  const [loadFailed, setLoadFailed] = useState(false)
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map())
   const [account, setAccount] = useState('')
   const [agents, setAgents] = useState<string[]>(arrival.agent ? [arrival.agent] : [])
   const [saving, setSaving] = useState(false)
+  /** The new authorization being started; closing the dialog aborts it. */
+  const attempt = useRef<AbortController | null>(null)
+  const [starting, setStarting] = useState(false)
+  // Over once it failed, stopped, or the browser restored this page after leaving.
+  useEffect(() => { if (!starting && !connecting) attempt.current = null }, [starting, connecting])
 
   const load = useCallback(async () => {
-    const next = await connectionsRequest()
+    const next = await connectionsRequest().catch(failure => {
+      if (failure instanceof ConnectionError && failure.status === 404) setData(null)
+      throw failure
+    })
     setData(next)
     setAgents(chosen => chosen.filter(id => next.agents.includes(id)))
     return next
@@ -52,8 +62,11 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
     claim.then(result => {
       setGrant(result)
       if (result.accounts.length === 1) setAccount(result.accounts[0].id)
-    }, failure => setEnded(connectionErrorKey(failure)))
-    load().catch(() => setError('connections.loadFailed'))
+    }, failure => {
+      setEnded(connectionErrorKey(failure))
+      if (connectionMoved(failure)) announceConnections(false)
+    })
+    load().catch(() => { setLoadFailed(true); setError('connections.loadFailed') })
     void connectionAgentNames().then(setNames)
   }, [arrival, load])
 
@@ -61,21 +74,29 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
   const previous = data?.connections.find(row => row.id === replaces)
 
   const again = async () => {
+    if (attempt.current) return
+    const { signal } = attempt.current = new AbortController()
+    setStarting(true)
     setError(null)
     try {
       // The connection may have changed or gone while the user was away.
-      const current = (await load()).connections.find(row => row.id === replaces)
-      await connect({ agent: arrival.agent, replace: current })
-    } catch (failure) { setError(connectionErrorKey(failure)) }
+      const next = await load()
+      if (signal.aborted || connectObstacle(next)) return
+      await connect({ agent: arrival.agent, replace: next.connections.find(row => row.id === replaces), signal })
+    } catch (failure) {
+      setError(connectionErrorKey(failure))
+      if (connectionMoved(failure)) announceConnections(false)
+    } finally { setStarting(false) }
   }
   const save = async () => {
     setSaving(true)
     setError(null)
     try {
       await connectionsRequest('confirm', { candidate: grant!.candidate, accountId: account, agents })
-      announceConnection()
+      announceConnections(true)
       setOpen(false)
     } catch (failure) {
+      if (connectionMoved(failure)) announceConnections(false)
       const code = failure instanceof ConnectionError ? failure.code : undefined
       if (code === 'connection_not_found') {
         // Either the ten minutes are over or the connection being replaced was disconnected.
@@ -89,14 +110,19 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
     } finally { setSaving(false) }
   }
   const close = () => {
+    attempt.current?.abort()
     // Also when the answer is still on its way.
     void claim?.then(({ candidate }) => connectionsRequest('cancel', { candidate })).catch(() => {})
     setOpen(false)
   }
 
   if (!open || !ready) return null
-  if (ended) return <FormDialog data-connection-return="ended" title={t('connections.return.endedTitle')} submitLabel={t('connections.connectAgain')}
-    canSubmit={!connecting} error={error && t(error)} onSubmit={() => void again()} onClose={() => setOpen(false)}>
+  const obstacle = data === undefined ? null : connectObstacle(data)
+  if (ended && obstacle) return <FormDialog data-connection-return="ended" title={t('connections.return.endedTitle')} submitLabel={t('common.close')} hideCancel onSubmit={close} onClose={close}>
+    <p role="alert" className="text-fw-ui text-fw-text">{t(obstacle)}</p>
+  </FormDialog>
+  if (ended && (data || loadFailed)) return <FormDialog data-connection-return="ended" title={t('connections.return.endedTitle')} submitLabel={t('connections.connectAgain')}
+    canSubmit={!starting && !connecting} error={error && t(error)} onSubmit={() => void again()} onClose={close}>
     <p role="alert" className="text-fw-ui text-fw-text">{t(ended)}</p>
   </FormDialog>
   const several = !!grant && grant.accounts.length > 1
