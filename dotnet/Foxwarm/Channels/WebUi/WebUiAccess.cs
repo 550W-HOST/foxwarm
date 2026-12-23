@@ -498,8 +498,10 @@ internal sealed class WebUiRequest(
             throw new WebUiAccessException();
     }
 
+    internal string[] VisibleIds() => access.Project(principal);
+
     internal JsonArray SessionIds() =>
-        new(access.Project(principal).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
+        new(VisibleIds().Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
 
     internal JsonObject Session(JsonObject source)
     {

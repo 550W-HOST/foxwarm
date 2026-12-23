@@ -3,7 +3,7 @@ import { API_BASE_PATH } from './config'
 import type { Session } from './components/SessionListCore'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync, type SessionListRefreshScheduler } from './sessionListRefresh'
 import { loadStoredSessionListGrouping, type SessionListGroup, type SessionListGrouping, type SessionListOrderMode } from './sessionListPresentation'
-import { INITIAL_BRANCH_WINDOW, OPENED_BRANCH_WINDOW, type BranchReplayRequest, applyExactMissTombstone, branchCountBase, branchExpansionTarget, captureExactAliasKeys, chunkBoundedIds, createEpochRows, mergeDeltaRows, mergeHttpRows, preserveKnownChildTotals, preserveKnownSequenceMessageCounts, pruneEpochRows, replayAtomicWindows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from './boundedSessionReplay'
+import { INITIAL_BRANCH_WINDOW, OPENED_BRANCH_WINDOW, type BranchReplayRequest, applyExactMissTombstone, branchCountBase, branchExpansionTarget, captureExactAliasKeys, chunkBoundedIds, createEpochRows, mergeDeltaRows, mergeHttpRows, preserveKnownChildTotals, preserveKnownSequenceMessageCounts, pruneEpochRows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from './boundedSessionReplay'
 import { dispatchSessionIdleDeleted, getSessionIdleUnreadIds, SESSION_IDLE_UNREAD_EVENT } from './sessionIdleAttention'
 import { webUiRealtime } from './realtime'
 
@@ -110,6 +110,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const rowStoreRef = useRef(createEpochRows<Session>()); const windowGenerationRef = useRef(0); const exactGenerationRef = useRef(0)
   const searchGenerationRef = useRef(0); const badgeGenerationRef = useRef(0); const summaryGenerationRef = useRef(0)
   const branchTargetsRef = useRef<Map<string, number>>(new Map()); const branchLoadGenerationRef = useRef(0)
+  const continuations = useRef(new Map<string, symbol>())
   const schedulerRef = useRef<SessionListRefreshScheduler | null>(null)
   const refreshRef = useRef<() => Promise<void>>(async () => {})
   const invalidationIdentityRef = useRef<string | null>(null)
@@ -162,11 +163,11 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   }, [mode, grouping, childLimit, childWindow, focusIds.join('\0')])
 
   // Member windows of every expanded group, with the child previews of their rows.
-  const collectGroups = useCallback(async (groups: SessionListGroup[], expectedRevision?: string) => {
+  const collectGroups = useCallback(async (groups: SessionListGroup[]) => {
     const previews = new Map<string, { sessions: Session[]; total: number }>()
     const targets = new Map(groups.filter(group => groupDisclosureRef.current.get(group.key) !== 'collapsed').map(group => [group.key, groupTargetsRef.current.get(group.key) ?? INITIAL_BRANCH_WINDOW]))
     if (grouping === 'none' || !targets.size) return { pages: new Map<string, BoundedGroupPage>(), previews, rows: [] as Session[] }
-    const replay = await replayCursorBranches<Session>({ targets, pageCap: 50, parentBatchCap: 20, expectedRevision,
+    const replay = await replayCursorBranches<Session>({ targets, pageCap: 50, parentBatchCap: 20, independentWindows: true,
       fetchBatch: async (keys, limit) => { const payload = await fetchJson('/session-list/group-pages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group: grouping, mode, limit, childLimit, ...(childWindow ? { childWindow } : {}), groups: keys.map((item: BranchReplayRequest) => ({ key: item.parentSessionId, ...(item.cursor ? { cursor: item.cursor } : {}), ...(item.window ? { window: item.window } : {}) })) }) })
         for (const preview of payload.children || []) previews.set(preview.parentSessionId, { sessions: preview.sessions, total: preview.total })
         return { reset: payload.reset, revision: payload.revision, groups: (payload.groups || []).map((group: any) => ({ parentSessionId: group.key, items: group.sessions, nextCursor: group.nextCursor, total: group.total })) } } })
@@ -175,23 +176,25 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     return { pages, previews, rows }
   }, [mode, grouping, childLimit, childWindow])
 
-  const collectBranches = useCallback(async (targets: Map<string, number>, expectedRevision?: string) => replayCursorBranches<Session>({ targets, pageCap: 20, parentBatchCap: 20, expectedRevision,
+  const collectBranches = useCallback(async (targets: Map<string, number>) => replayCursorBranches<Session>({ targets, pageCap: targets.size === 1 ? 400 : 20, parentBatchCap: 20, independentWindows: true,
     fetchBatch: async (parents, limit) => { const payload = await fetchJson('/session-list/children', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, limit, parents }) })
       return { reset: payload.reset, revision: payload.revision, groups: (payload.children || []).map((group: any) => ({ parentSessionId: group.parentSessionId, items: group.sessions, nextCursor: group.nextCursor, total: group.total })) } } }), [mode])
 
   const replayOwnedWindows = useCallback(async (rootTarget: number, branchTargets: Map<string, number>) => trackHttpRowsRequest(rowStoreRef.current, async startEpoch => {
     if (!mountedRef.current) return false
     const ownerEpoch = ownerEpochRef.current; const generation = ++windowGenerationRef.current
-    let replay: Awaited<ReturnType<typeof replayAtomicWindows<Awaited<ReturnType<typeof collectRoots>>, { groups: Awaited<ReturnType<typeof collectGroups>>; branches: Map<string, { items: Session[]; nextCursor: string | null; total: number }> }>>>
-    try { replay = await replayAtomicWindows({ loadRoots: () => collectRoots(rootTarget),
-      loadBranches: async roots => ({ groups: await collectGroups(roots.groups, roots.revision),
-        branches: branchTargets.size ? await collectBranches(branchTargets, roots.revision) : new Map<string, { items: Session[]; nextCursor: string | null; total: number }>() }) }) }
+    let roots, groups, branches
+    try {
+      roots = await collectRoots(rootTarget)
+      groups = await collectGroups(roots.groups)
+      branches = await collectBranches(branchTargets)
+    }
     catch (error) {
       if (!isCurrentOwner(ownerEpoch) || generation !== windowGenerationRef.current) return false
       const message = error instanceof Error ? error.message : String(error || 'Failed to load child sessions')
       setBranchLoadStates(currentStates => {
         const next = new Map(currentStates)
-        for (const [branch, loadState] of currentStates) if (loadState.status === 'loading' && branchTargetsRef.current.has(branch)) next.set(branch, { status: 'error', message })
+        for (const [branch, loadState] of currentStates) if (loadState.status === 'loading' && branchTargetsRef.current.has(branch) && !continuations.current.has(branch)) next.set(branch, { status: 'error', message })
         return next
       })
       // A failed refresh keeps a loaded list as it is; only a list still waiting for its first window fails.
@@ -199,22 +202,32 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       throw error
     }
     if (!isCurrentOwner(ownerEpoch) || generation !== windowGenerationRef.current) return false
-    const { roots, branches: { groups, branches } } = replay
     const current = stateRef.current; const next: CacheState = { ...current, rootIds: roots.rootIds, rootCursor: roots.rootCursor, rootTarget,
       childPages: new Map(roots.childPages), previewParents: new Set(roots.previewParents), ownedBranches: new Map(branchTargets), forcedChildren: roots.forcedChildren,
       descendantBusy: new Map(current.descendantBusy), rows: new Map(), groups: roots.groups, groupPages: groups.pages, rootGroups: roots.rootGroups, questionIds: roots.questionIds, rootLoad: LIST_READY }
     const rows = [...roots.rows, ...groups.rows]
     for (const [parent, preview] of groups.previews) { next.previewParents.add(parent); next.childPages.set(parent, { parentSessionId: parent, ids: preview.sessions.map(row => row.id), total: preview.total, nextCursor: null }); rows.push(...preview.sessions) }
     for (const [parent, replay] of branches) { next.childPages.set(parent, { parentSessionId: parent, ids: replay.items.map(row => row.id), total: replay.total, nextCursor: replay.nextCursor }); rows.push(...replay.items) }
+    // An older structural read must not shrink a branch grown while it was in flight.
+    // A refresh that actually read the new target can settle the click itself.
+    for (const [id, target] of branchTargetsRef.current) {
+      if (branchTargets.get(id) === target) {
+        continuations.current.delete(id)
+        continue
+      }
+      next.ownedBranches.set(id, target)
+      const page = current.childPages.get(id)
+      if (page) next.childPages.set(id, page)
+    }
     // Keep only expanded branches still connected to a current root/focus path.
     const reachable = new Set([...roots.rootIds, ...[...groups.pages.values()].flatMap(page => page.ids)]); for (const [parent, children] of Object.entries(roots.forcedChildren)) { reachable.add(parent); children.forEach(id => reachable.add(id)) }
     let changed = true; while (changed) { changed = false; for (const [parent] of next.ownedBranches) if (reachable.has(parent)) for (const id of next.childPages.get(parent)?.ids || []) if (!reachable.has(id)) { reachable.add(id); changed = true } }
-    for (const parent of [...next.ownedBranches.keys()]) if (!reachable.has(parent)) { next.ownedBranches.delete(parent); if (!next.previewParents.has(parent)) next.childPages.delete(parent) }
+    for (const parent of [...next.ownedBranches.keys()]) if (!reachable.has(parent)) { next.ownedBranches.delete(parent); continuations.current.delete(parent); if (!next.previewParents.has(parent)) next.childPages.delete(parent) }
     branchTargetsRef.current = new Map(next.ownedBranches)
     publish(next, rows, startEpoch); void loadBadges(structuralIds(next))
     setBranchLoadStates(currentStates => {
       const remaining = new Map(currentStates); let changedState = false
-      for (const parent of next.ownedBranches.keys()) changedState = remaining.delete(parent) || changedState
+      for (const parent of next.ownedBranches.keys()) if (branchTargets.get(parent) === next.ownedBranches.get(parent)) changedState = remaining.delete(parent) || changedState
       for (const parent of remaining.keys()) if (!branchTargetsRef.current.has(parent)) { remaining.delete(parent); changedState = true }
       return changedState ? remaining : currentStates
     })
@@ -276,8 +289,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   useEffect(() => { const ownerEpoch = ownerEpochRef.current; const exact = loadExact(); const generation = exactGenerationRef.current
     void exact.catch(error => reportErrorIfCurrent('Failed bounded Session exact context', error, ownerEpoch, generation, exactGenerationRef)) }, [loadExact, reportErrorIfCurrent])
 
-  const setMode = useCallback((nextMode: SessionListOrderMode) => { if (nextMode === mode) return; setModeState(nextMode); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearRootView(stateRef.current, rootLimit); resetGroupIntent(); stateRef.current = next; setState(next) }, [mode, rootLimit, resetGroupIntent])
-  const setGrouping = useCallback((nextGrouping: SessionListGrouping) => { if (nextGrouping === grouping || !options.groupable) return; setGroupingState(nextGrouping); resetGroupIntent(); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = { ...clearRootView(stateRef.current, rootLimit), exactGroups: {} }; stateRef.current = next; setState(next) }, [grouping, rootLimit, options.groupable, resetGroupIntent])
+  const setMode = useCallback((nextMode: SessionListOrderMode) => { if (nextMode === mode) return; setModeState(nextMode); branchTargetsRef.current = new Map(); continuations.current.clear(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearRootView(stateRef.current, rootLimit); resetGroupIntent(); stateRef.current = next; setState(next) }, [mode, rootLimit, resetGroupIntent])
+  const setGrouping = useCallback((nextGrouping: SessionListGrouping) => { if (nextGrouping === grouping || !options.groupable) return; setGroupingState(nextGrouping); resetGroupIntent(); branchTargetsRef.current = new Map(); continuations.current.clear(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = { ...clearRootView(stateRef.current, rootLimit), exactGroups: {} }; stateRef.current = next; setState(next) }, [grouping, rootLimit, options.groupable, resetGroupIntent])
   const replayGroups = useCallback(() => { const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(stateRef.current.rootTarget, new Map(branchTargetsRef.current)); const generation = windowGenerationRef.current
     void replay.catch(error => reportErrorIfCurrent('Failed bounded Session group replay', error, ownerEpoch, generation, windowGenerationRef)) }, [replayOwnedWindows, reportErrorIfCurrent])
   // Opening by hand shows at least three members, like a branch; an explicit count is kept.
@@ -291,7 +304,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const loadMoreGroup = useCallback((key: string) => { const loaded = stateRef.current.groupPages.get(key)?.ids.length || 0; groupTargetsRef.current = new Map(groupTargetsRef.current).set(key, branchCountBase(groupTargetsRef.current.get(key), loaded) + GROUP_PAGE_STEP); replayGroups() }, [replayGroups])
   const setQuery = useCallback((nextQuery: string) => {
     const cleared = !!queryRef.current.trim() && !nextQuery.trim()
-    if (nextQuery !== queryRef.current) { branchTargetsRef.current = new Map(); resetGroupIntent(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership(stateRef.current); stateRef.current = next; setState(next) }
+    if (nextQuery !== queryRef.current) { branchTargetsRef.current = new Map(); continuations.current.clear(); resetGroupIntent(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership(stateRef.current); stateRef.current = next; setState(next) }
     setQueryState(nextQuery)
     if (cleared) { const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(stateRef.current.rootTarget, new Map()); const generation = windowGenerationRef.current
       void replay.catch(error => reportErrorIfCurrent('Failed bounded Session search reset', error, ownerEpoch, generation, windowGenerationRef)) }
@@ -310,7 +323,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       const message = error instanceof Error ? error.message : String(error || 'Failed to load child sessions')
       setBranchLoadStates(currentStates => {
         const next = new Map(currentStates)
-        for (const id of targets.keys()) if (branchTargetsRef.current.has(id) && (requested.includes(id) || currentStates.get(id)?.status === 'loading')) next.set(id, { status: 'error', message })
+        for (const id of targets.keys()) if (branchTargetsRef.current.has(id) && !continuations.current.has(id) && (requested.includes(id) || currentStates.get(id)?.status === 'loading')) next.set(id, { status: 'error', message })
         return next
       })
       console.error('Failed bounded Session branch replay', error)
@@ -333,25 +346,56 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   }, [initialBranchTarget, replayBranchIntent])
   const expandBranches = useCallback(async (ids: string[]) => acquireBranches(ids, false), [acquireBranches])
   const expandBranch = useCallback(async (id: string) => acquireBranches([id], true), [acquireBranches])
+  const growBranch = useCallback(async (id: string, target: number) => {
+    if (continuations.current.has(id)) return
+    const owner = ownerEpochRef.current
+    const token = Symbol()
+    continuations.current.set(id, token)
+    branchTargetsRef.current = new Map(branchTargetsRef.current).set(id, target)
+    setBranchLoadStates(states => new Map(states).set(id, { status: 'loading' }))
+    await trackHttpRowsRequest(rowStoreRef.current, async startEpoch => {
+      try {
+        const page = (await collectBranches(new Map([[id, target]]))).get(id)!
+        if (!isCurrentOwner(owner) || continuations.current.get(id) !== token) return
+        const current = stateRef.current
+        const childPages = new Map(current.childPages).set(id, {
+          parentSessionId: id, ids: page.items.map(row => row.id), total: page.total, nextCursor: page.nextCursor,
+        })
+        publish({ ...current, childPages, ownedBranches: new Map(current.ownedBranches).set(id, target) }, page.items, startEpoch)
+        setBranchLoadStates(states => { const next = new Map(states); next.delete(id); return next })
+      } catch (error) {
+        if (!isCurrentOwner(owner) || continuations.current.get(id) !== token) return
+        setBranchLoadStates(states => new Map(states).set(id, { status: 'error', message: String(error) }))
+      } finally {
+        if (continuations.current.get(id) === token) continuations.current.delete(id)
+      }
+    })
+  }, [collectBranches, isCurrentOwner, publish])
+  const loadMoreChildren = useCallback(async (id: string) => {
+    const loaded = stateRef.current.childPages.get(id)?.ids.length ?? 0
+    await growBranch(id, branchCountBase(branchTargetsRef.current.get(id), loaded) + 10)
+  }, [growBranch])
   const retryBranch = useCallback(async (id: string) => {
+    const target = branchTargetsRef.current.get(id)
+    if (target && target > 0 && stateRef.current.childPages.has(id)) return growBranch(id, target)
     const current = stateRef.current; const targets = new Map(branchTargetsRef.current)
     if (!targets.has(id)) targets.set(id, initialBranchTarget(current.childPages.get(id)?.ids.length || 0))
     branchTargetsRef.current = targets; await replayBranchIntent([id], targets)
-  }, [initialBranchTarget, replayBranchIntent])
+  }, [initialBranchTarget, replayBranchIntent, growBranch])
   const collapseBranch = useCallback((id: string) => { const current = stateRef.current; const remove = new Set([id]); let changed = true; while (changed) { changed = false; for (const [parent, page] of current.childPages) if (remove.has(parent)) for (const child of page.ids) if (!remove.has(child)) { remove.add(child); changed = true } }
     changed = true; while (changed) { changed = false; for (const [parent, children] of Object.entries(current.forcedChildren)) if (remove.has(parent)) for (const child of children) if (!remove.has(child)) { remove.add(child); changed = true } }
-    const targets = new Map(branchTargetsRef.current); for (const branch of remove) targets.delete(branch); branchTargetsRef.current = targets; ++branchLoadGenerationRef.current
+    const targets = new Map(branchTargetsRef.current); for (const branch of remove) { targets.delete(branch); continuations.current.delete(branch) } branchTargetsRef.current = targets; ++branchLoadGenerationRef.current
     setBranchLoadStates(currentStates => { const next = new Map(currentStates); let changedState = false; for (const branch of remove) changedState = next.delete(branch) || changedState; return changedState ? next : currentStates })
     const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(current.rootTarget, targets); const generation = windowGenerationRef.current
     void replay.catch(error => {
       if (!isCurrentOwner(ownerEpoch) || generation !== windowGenerationRef.current) return
       const message = error instanceof Error ? error.message : String(error || 'Failed to load child sessions')
-      setBranchLoadStates(currentStates => { const next = new Map(currentStates); for (const [branch, loadState] of currentStates) if (loadState.status === 'loading' && branchTargetsRef.current.has(branch)) next.set(branch, { status: 'error', message }); return next })
+      setBranchLoadStates(currentStates => { const next = new Map(currentStates); for (const [branch, loadState] of currentStates) if (loadState.status === 'loading' && branchTargetsRef.current.has(branch) && !continuations.current.has(branch)) next.set(branch, { status: 'error', message }); return next })
       console.error('Failed bounded Session collapse replay', error)
     }) }, [replayOwnedWindows, isCurrentOwner])
   const loadMoreRoots = useCallback(async () => { const current = stateRef.current; await replayOwnedWindows(current.rootTarget + 50, new Map(branchTargetsRef.current)) }, [replayOwnedWindows])
   // An initial window grows from the rows it loaded.
-  const loadMoreChildren = useCallback(async (id: string) => { const current = stateRef.current; const targets = new Map(branchTargetsRef.current); targets.set(id, branchCountBase(targets.get(id), current.childPages.get(id)?.ids.length || 0) + 10); branchTargetsRef.current = targets; await replayBranchIntent([id], targets) }, [replayBranchIntent])
+
 
   const subscriptionIds = useMemo(() => dedupe([...exactIds, ...(state.searchIds || []), ...structuralIds(state)]), [exactIds.join('\0'), (state.searchIds || []).join('\0'), structuralIds(state).join('\0')])
   useEffect(() => {

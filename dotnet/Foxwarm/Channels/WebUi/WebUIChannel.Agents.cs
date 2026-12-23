@@ -610,7 +610,16 @@ internal sealed partial class WebUIChannel
             async (HttpContext context) =>
             {
                 var scoped = WebUiAccess.Request(context);
-                var rows = await runtime.ListSessionsAsync();
+                if (scoped is null && context.Request.Query.ContainsKey("limit"))
+                    return await ListResult(async () =>
+                    {
+                        var limit = SessionListQueries.Limit(Query(context.Request.Query, "limit"), 50, 100);
+                        var page = await new SessionListQueries(runtime).PageAsync("flat-time", limit);
+                        return new JsonObject { ["sessions"] = page["sessions"]?.DeepClone() };
+                    });
+                var rows = scoped is null
+                    ? await runtime.ListSessionsAsync()
+                    : await runtime.ProjectionsAsync(await runtime.Catalog.QueryAsync(scoped.VisibleIds));
                 if (scoped is not null)
                     rows = await runtime.Catalog.QueryAsync(() =>
                     {

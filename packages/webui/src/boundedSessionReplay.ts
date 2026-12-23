@@ -130,6 +130,8 @@ export async function replayCursorBranches<T>(options: {
   fetchBatch: (parents: BranchReplayRequest[], limit: number) => Promise<{ reset?: boolean; revision?: string; groups: BranchReplayGroup<T>[] }>
   maxRestarts?: number
   expectedRevision?: string
+  /** Independent complete Sidebar windows can come from different invalidations. */
+  independentWindows?: boolean
 }): Promise<Map<string, { items: T[]; nextCursor: string | null; total: number }>> {
   const pageCap = Math.max(1, Math.floor(options.pageCap))
   const batchCap = Math.max(1, Math.floor(options.parentBatchCap))
@@ -149,7 +151,7 @@ export async function replayCursorBranches<T>(options: {
         const response = await options.fetchBatch(batch.map(([parentSessionId, state]) => ({
           parentSessionId, ...(state.cursor ? { cursor: state.cursor } : {}), ...(state.initial ? { window: 'recent' as const } : {}),
         })), limit)
-        if (response.revision !== undefined && revision !== undefined && response.revision !== revision) {
+        if (!options.independentWindows && response.revision !== undefined && revision !== undefined && response.revision !== revision) {
           throw new BoundedReplayRevisionMismatch()
         }
         revision ??= response.revision
@@ -167,6 +169,9 @@ export async function replayCursorBranches<T>(options: {
           if (state.initial) {
             state.initial = false; state.target = Math.max(group.items.length, Math.min(state.minimum, state.total))
             state.done = state.items.length >= state.target || (!state.cursor && state.items.length > 0)
+            // A short recent page needs at most three rows. Replace it with a complete
+            // prefix instead of continuing a cursor invalidated by unrelated activity.
+            if (!state.done && options.independentWindows) { state.items = []; state.cursor = null }
             continue
           }
           state.done = state.items.length >= state.target || !state.cursor || group.items.length === 0

@@ -205,7 +205,10 @@ internal sealed partial class WebUIChannel
                                 "SESSION_LIST_MODE_INVALID",
                                 "mode must be time or flat-time."
                             );
-                        var limit = BodyLimit(body, "limit", 10, 20);
+                        // A single Sidebar branch can spend the existing 20 x 20 row budget
+                        // on one consistent prefix, without walking revision-bound cursors.
+                        var single = body["parents"] is JsonArray { Count: 1 } && !body.ContainsKey("agent");
+                        var limit = BodyLimit(body, "limit", 10, single ? 400 : 20);
                         var agent =
                             !body.ContainsKey("agent") ? null
                             : body["agent"] is JsonValue agentValue
