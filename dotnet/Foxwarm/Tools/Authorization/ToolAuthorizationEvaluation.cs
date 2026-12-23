@@ -608,23 +608,31 @@ internal static class ToolAuthorizationEvaluation
         return new(read, effect, rule, false, []);
     }
 
-    // A store candidate is always inside the caller's Agent directory. A selector covering
-    // that whole directory is definite even though the file name itself is unknown.
+    // A store candidate is always inside the caller's Agent directory. Physical candidates
+    // on Unix share a single root; a Windows drive only covers that volume.
     private static (bool Skip, bool Conditional) CandidatePath(JsonObject path, ToolAuthorizationRequest request)
     {
         if (path["arg"] is { } arg && !Scalar(arg, AuthorizationFact.Of("filePath")))
             return (true, false);
-        if (request.TargetNode != AgentStorePaths.Endpoint)
-            return (false, true);
         var conditional = false;
         foreach (var (key, value) in path)
         {
             if (key == "arg")
                 continue;
-            var root = StoreBase(value!.GetValue<string>(), request);
+            var text = value!.GetValue<string>();
+            var inside = key is "within" or "allWithin";
+            if (request.TargetNode != AgentStorePaths.Endpoint)
+            {
+                if (OperatingSystem.IsWindows() || text != "/")
+                    conditional = true;
+                else if (!inside)
+                    return (true, false);
+                continue;
+            }
+            var root = StoreBase(text, request);
             if (root is not null && root != request.AgentDirectory)
                 conditional = true;
-            else if ((key is "within" or "allWithin") != (root is not null))
+            else if (inside != (root is not null))
                 return (true, false);
         }
         return (false, conditional);

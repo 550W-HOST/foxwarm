@@ -37,6 +37,42 @@ public sealed partial class AgentRulesTreeTests
     }
 
     [Theory]
+    [InlineData("tool: read, path: {allWithin: '/'}", "deny")]
+    [InlineData("op: env.read, path: {within: '/'}", "deny")]
+    [InlineData("tool: read, path: {allWithin: '/'}", "ask")]
+    [InlineData("op: env.read, path: {within: '/'}", "ask")]
+    [InlineData("tool: read, path: {anyNotWithin: '/'}", "outside")]
+    [InlineData("op: env.read, path: {notWithin: '/'}", "outside")]
+    public async Task Candidate_read_projection_recognizes_a_filesystem_wide_rule(string selector, string expected)
+    {
+        await using var f = await Fixture();
+        var child = await ChildAgent(f, "child");
+        var action = expected == "outside" ? "ask" : expected;
+        if (OperatingSystem.IsWindows())
+            selector = selector.Replace("'/'", @"'C:\'");
+        await ListPolicy(f, $$"""
+            version: 1
+            defaultAction: allow
+            rules:
+            - {tool: read, path: {allWithin: '${agent.memoryDir}'}, action: deny}
+            - {id: root, {{selector}}, action: {{action}}}
+            """);
+        var call = ReplaceRules(f, child, "main", new JsonArray());
+        // A single drive cannot cover all possible Windows candidates.
+        if (expected == "ask" || OperatingSystem.IsWindows() && expected == "outside")
+        {
+            var pending = await PendingAsync(child);
+            Assert.Equal("root", (string?)pending["rules"]![0]!["id"]);
+            await Approve(f.Manager, child, pending);
+        }
+        var result = await call.WaitAsync(TimeSpan.FromSeconds(10));
+        if (expected == "deny" && !OperatingSystem.IsWindows())
+            Denied(result);
+        else
+            Successful(result);
+    }
+
+    [Theory]
     [InlineData("node: {exact: master}")]
     [InlineData("tool: {source: node, name: read}")]
     [InlineData("op: env.read, node: master")]
