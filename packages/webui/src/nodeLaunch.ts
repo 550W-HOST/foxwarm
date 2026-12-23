@@ -1,5 +1,5 @@
 // Launching Code and terminals on a Node from the Sidebar's Nodes menu and System › Nodes.
-import { getNodeTargetAvailability, normalizeNodeId, preserveSelectedNodeTarget, type NodeTargetService, type WebUiNodeTarget } from './nodeTargets'
+import { getNodeTargetAvailability, isEditorWorkspaceNode, normalizeNodeId, preserveSelectedNodeTarget, type NodeTargetService, type WebUiNodeTarget } from './nodeTargets'
 import { t } from './i18n'
 
 /** Where the current Session runs: its Node and working directory. */
@@ -27,6 +27,8 @@ export function nodeLaunchDefaultPath(nodeId: string, context: NodeLaunchContext
 export function orderNodeLaunchTargets(nodes: readonly WebUiNodeTarget[], currentNodeId: string | null | undefined, directoryLoaded = true): WebUiNodeTarget[] {
   if (currentNodeId === null) return [...nodes]
   const current = normalizeNodeId(currentNodeId || 'master')
+  // Code and Terminal can't open in an editor project, so the menu doesn't list it.
+  if (isEditorWorkspaceNode(nodes, current)) return [...nodes]
   const all = preserveSelectedNodeTarget(nodes, current, !directoryLoaded)
   const first = all.find(node => node.id === current)
   return first ? [first, ...all.filter(node => node !== first)] : all

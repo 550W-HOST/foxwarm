@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
-import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { describeExecutionNodeProblem, isEditorWorkspaceNode, parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews'
 import { recordDirectoryMasterNode } from './masterNode'
 import { webUiRealtime } from './realtime'
@@ -85,6 +85,39 @@ export function useNodeDirectoryUpdates(enabled: boolean) {
       onMessage: message => { if (message.type === 'nodes-changed') requestNodeDirectoryRefresh() },
     })
   }, [enabled])
+}
+
+/**
+ * Why a Session's remote Node can't run tools right now; null while it can or before that is known.
+ * An editor project only appears in the Session's own choices, which are read again each time the
+ * page directory is. `workspaceRead` changes with those reads and is null for other Nodes.
+ */
+export function useSessionNodeProblem(sessionId: string, nodeId: string | null | undefined, directory: { nodes: WebUiNodeTarget[]; loaded: boolean; error: string }) {
+  const remote = !!nodeId && nodeId !== 'master'
+  const workspaceRead = remote && directory.loaded && isEditorWorkspaceNode(directory.nodes, nodeId) ? directory.nodes : null
+  const [workspace, setWorkspace] = useState<{ session: string; node: string; online: boolean } | null>(null)
+  useEffect(() => {
+    if (!workspaceRead || !nodeId) return
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/nodes`, { signal: controller.signal })
+        const data = await response.json()
+        if (!response.ok) throw new Error()
+        if (!controller.signal.aborted) setWorkspace({
+          session: sessionId, node: nodeId,
+          online: data.nodes.some((node: { id: string; selectable: boolean }) => node.id === nodeId && node.selectable),
+        })
+      } catch {
+        if (!controller.signal.aborted) setWorkspace(null)
+      }
+    })()
+    return () => controller.abort()
+  }, [sessionId, nodeId, workspaceRead])
+  const problem = !remote || !directory.loaded || directory.error ? null
+    : !workspaceRead ? describeExecutionNodeProblem(directory.nodes, nodeId)
+    : workspace?.session === sessionId && workspace.node === nodeId && !workspace.online ? t('common.unavailable') : null
+  return { problem, workspaceRead }
 }
 
 export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {}) {

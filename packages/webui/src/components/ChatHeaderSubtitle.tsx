@@ -4,9 +4,10 @@ import { useRef, useState } from 'react'
 import { ArrowUp, Code2, Server, ServerOff, SquareTerminal } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { NodeLaunchHandlers } from './NodeLaunchActions'
-import { describeExecutionNodeProblem, getNodeTargetAvailability, missingNodeTarget, normalizeNodeId, type WebUiNodeTarget } from '../nodeTargets'
+import { getNodeTargetAvailability, isEditorWorkspaceNode, missingNodeTarget, normalizeNodeId, type WebUiNodeTarget } from '../nodeTargets'
 import { NODE_LAUNCH_SERVICE, nodeLaunchTitle } from '../nodeLaunch'
 import { useI18n } from '../i18n/react'
+import { useNodeDirectoryState, useSessionNodeProblem } from '../useNodeDirectory'
 
 /** Opens Code or a terminal on the Session's Node from the Node label. */
 export interface ChatHeaderNodeLaunch extends NodeLaunchHandlers {
@@ -46,10 +47,11 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
   const node = nodeId ? normalizeNodeId(nodeId) : null
   const listed = node && nodeLaunch ? nodeLaunch.resolveNode(node) : undefined
   const target = node && nodeLaunch ? (listed ?? missingNodeTarget(node)) : null
+  const directoryState = useNodeDirectoryState()
   const nodeName = target && target.displayName && target.displayName !== target.id ? target.displayName : node
   // A remote Node that can't run tools says so in words; master is the Main server itself, and
-  // nothing is claimed before the directory has answered.
-  const problem = node && node !== 'master' && listed && !listed.pending ? describeExecutionNodeProblem([listed], node) : null
+  // nothing is claimed before the directory has answered. Members have no directory.
+  const { problem } = useSessionNodeProblem(sessionId, nodeLaunch ? node : null, directoryState)
   const nodeTitle = node ? t(problem ? 'chat.header.nodeProblem' : 'chat.header.node', { node: target && nodeName !== node ? `${nodeName} (${node})` : node, problem: problem ?? '' }) : ''
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -77,7 +79,8 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
   }
 
   const menuEntries: ContextMenuEntry[] = []
-  if (target && nodeLaunch) {
+  // Code and Terminal can't open in an editor project.
+  if (target && nodeLaunch && !isEditorWorkspaceNode(directoryState.nodes, target.id)) {
     const path = directory || '/'
     const launch = (action: 'code' | 'terminal') => {
       const available = getNodeTargetAvailability(target, NODE_LAUNCH_SERVICE[action]).available

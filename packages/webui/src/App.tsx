@@ -2398,7 +2398,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             </ManagementRuntimeProvider>
           </TaskLinkContext.Provider>
         </SessionMessageNamesContext.Provider>
-        <LiveCallPanel focused={isMobile && showSessionList ? null : focusedChatSessionId} open={openChatTab} />
+        <LiveCallPanel focused={isMobile && showSessionList ? null : focusedChatSessionId} open={openChatTab} title={sessionTitle} />
         {firstRunSecretNotice && (
           <div
             role="status"

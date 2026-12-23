@@ -131,13 +131,22 @@ export function splitNodeRows(nodes: WebUiNodeTarget[], sessionCounts: Map<strin
   const outside = (ids: Iterable<string>) => [...ids].filter(id => !known.has(id))
   const kept = outside(startNodes.keys()).sort().map(id => missingNodeTarget(id, !loaded))
   const keptIds = new Set(kept.map(node => node.id))
+  // Editor projects are never in the directory, so their absence says nothing about them.
   const folded = directoryLoaded
-    ? outside(sessionCounts.keys()).filter(id => !keptIds.has(id))
+    ? outside(sessionCounts.keys()).filter(id => !keptIds.has(id) && !isEditorWorkspaceNode(nodes, id))
       .sort((left, right) => (sessionCounts.get(right) || 0) - (sessionCounts.get(left) || 0) || left.localeCompare(right))
       .map(id => missingNodeTarget(id))
     : []
   const foldedSessions = folded.reduce((total, node) => total + (sessionCounts.get(node.id) || 0), 0)
   return { rows: [...nodes, ...kept], folded, foldedSessions }
+}
+
+/**
+ * A connected editor's project (`acp-workspace/…`). It belongs to its Sessions only, so the page
+ * directory never lists it; a configured Provider of that name does list its Nodes.
+ */
+export function isEditorWorkspaceNode(nodes: readonly WebUiNodeTarget[], nodeId: string): boolean {
+  return nodeId.startsWith('acp-workspace/') && !nodes.some(node => node.id === nodeId)
 }
 
 export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string, pending = false): WebUiNodeTarget[] {

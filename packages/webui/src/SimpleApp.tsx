@@ -459,7 +459,8 @@ export default function SimpleApp() {
 
   return (
     <PlainPresentationContext.Provider value={true}>
-    <LiveCallPanel focused={topicId} open={id => { closeDrawer(); openTopic(id); setTopicName(null) }} />
+    <LiveCallPanel focused={topicId} open={id => { closeDrawer(); openTopic(id); setTopicName(null) }}
+      title={id => [subtree?.root, ...subtree?.sessions ?? [], ...topics].find(session => session?.id === id)?.displayName?.trim() || t('simple.header.untitled')} />
     <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas">
       {!isMobile && (sidebarCollapsed
         ? <SimpleSidebar variant="rail" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('rail')} />

@@ -20,7 +20,7 @@ type Entry = {
   request: (session: string) => void
 }
 const EntryContext = createContext<Entry | null>(null)
-const PanelContext = createContext<ReturnType<typeof useLiveCall> | null>(null)
+const PanelContext = createContext<{ engine: ReturnType<typeof useLiveCall>; pending: string; request: (session: string) => void } | null>(null)
 export const useLiveEntry = () => useContext(EntryContext)
 
 // Only the call panel observes captions and tracks. All composers share page-wide
@@ -28,7 +28,6 @@ export const useLiveEntry = () => useContext(EntryContext)
 export function LiveCallProvider({ children }: { children: ReactNode }) {
   const engine = useLiveCall()
   const hosted = useHostedSpace()
-  const { t } = useI18n()
   const [status, setStatus] = useState<Status | null>(null)
   const [pending, request] = useState('')
   const [recorders, setRecorders] = useState(0)
@@ -48,11 +47,9 @@ export function LiveCallProvider({ children }: { children: ReactNode }) {
   }, [reload])
   const entry = useMemo(() => ({ status, reload, active, recording: recorders > 0, registerRecording, request }),
     [status, reload, active, recorders, registerRecording])
+  const panel = useMemo(() => ({ engine, pending, request }), [engine, pending])
   return <EntryContext.Provider value={entry}>
-    <PanelContext.Provider value={engine}>{children}</PanelContext.Provider>
-    {pending && status?.enabled && <ConfirmDialog tone="default" title={t('composer.live.start', { session: pending })}
-      body={t('composer.live.consent', { service: status.service, model: status.model })}
-      confirmLabel={t('composer.live.dial')} onConfirm={() => engine.dial(pending)} onClose={() => request('')} />}
+    <PanelContext.Provider value={panel}>{children}</PanelContext.Provider>
   </EntryContext.Provider>
 }
 
@@ -90,8 +87,9 @@ const workKey = {
   failed: 'composer.live.failed', stopping: 'composer.live.stopping', stopped: 'composer.live.stopped', unavailable: 'composer.live.unavailable',
 } as const
 
-export function LiveCallPanel({ focused, open }: { focused?: string | null; open: (session: string) => void }) {
-  const engine = useContext(PanelContext)
+export function LiveCallPanel({ focused, open, title }: { focused?: string | null; open: (session: string) => void; title: (session: string) => string }) {
+  const panel = useContext(PanelContext)
+  const engine = panel?.engine
   const entry = useLiveEntry()
   const { t } = useI18n()
   const mobile = useMobileChatViewport()
@@ -104,10 +102,14 @@ export function LiveCallPanel({ focused, open }: { focused?: string | null; open
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [expanded])
-  if (!call || !engine || !entry) return null
+  const dialog = panel?.pending && entry?.status?.enabled && <ConfirmDialog tone="default" title={t('composer.live.start', { session: title(panel.pending) })}
+    body={t('composer.live.consent', { service: entry.status.service, model: entry.status.model })}
+    confirmLabel={t('composer.live.dial')} onConfirm={() => panel.engine.dial(panel.pending)} onClose={() => panel.request('')} />
+  if (!call || !engine || !entry) return <>{dialog}</>
   const { controls, dismiss } = engine
   const { phase, session, source } = call
   const ongoing = phase === 'connected'
+  const name = title(session)
   const busy = ['received', 'running', 'approval', 'stopping', 'unavailable'].includes(call.work || '')
   const message = phase === 'permission' ? t('composer.live.permission')
     : phase === 'closing' ? t('composer.live.closing') : phase === 'connecting' ? t('composer.live.connecting')
@@ -135,8 +137,8 @@ export function LiveCallPanel({ focused, open }: { focused?: string | null; open
   </>
   const row = <div data-live-state={phase} data-live-source={source} className="space-y-1.5 p-2">
     <div className="flex items-center gap-1.5">
-      <button type="button" className="min-w-0 flex-1 truncate px-1 text-left font-medium text-fw-text-strong hover:underline" title={t('composer.live.return', { session })}
-        onClick={() => { expand(false); open(session) }}>{session}</button>
+      <button type="button" className="min-w-0 flex-1 truncate px-1 text-left font-medium text-fw-text-strong hover:underline" title={t('composer.live.return', { session: name })}
+        onClick={() => { expand(false); open(session) }}>{name}</button>
       {ongoing && <span className="inline-flex items-center gap-1.5 text-fw-small text-fw-accent">
         <span className="size-2 rounded-full bg-fw-accent" />{t('composer.live.connected')}
         {call.started && <Duration since={call.started} />}
@@ -166,12 +168,12 @@ export function LiveCallPanel({ focused, open }: { focused?: string | null; open
       {call.blocked && ongoing && <button type="button" className="fw-button" onClick={controls?.play}>{t('composer.live.play')}</button>}
     </div>}
   </div>
-  if (mobile && showDetails) return <BottomSheet aria-label={t('composer.live.details')} heading={row} onClose={() => expand(false)}>
+  if (mobile && showDetails) return <>{dialog}<BottomSheet aria-label={t('composer.live.details')} heading={row} onClose={() => expand(false)}>
     <Details call={call} />
-  </BottomSheet>
-  return <section aria-label={t('composer.live.dial')} className="fixed left-1/2 z-40 w-[min(36rem,calc(100vw-1rem))] -translate-x-1/2 rounded-fw-lg border border-fw-border bg-fw-surface-raised text-fw-ui text-fw-text shadow-fw-float"
+  </BottomSheet></>
+  return <>{dialog}<section aria-label={t('composer.live.dial')} className="fixed left-1/2 z-40 w-[min(36rem,calc(100vw-1rem))] -translate-x-1/2 rounded-fw-lg border border-fw-border bg-fw-surface-raised text-fw-ui text-fw-text shadow-fw-float"
     style={{ top: 'calc(var(--foxwarm-app-top-offset) + var(--foxwarm-safe-area-top) + 4rem)' }}>
     {row}
     {showDetails && <Details call={call} />}
-  </section>
+  </section></>
 }

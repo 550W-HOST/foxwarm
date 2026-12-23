@@ -5,7 +5,7 @@ import type { Session } from './SessionListCore'
 import { RunningCommandList } from './RunningCommands'
 import { formatUsdCost } from '../usageCost'
 import type { TokenUsage } from './TokenUsageDetails'
-import type { WebUiNodeTarget } from '../nodeTargets'
+import { isEditorWorkspaceNode, type WebUiNodeTarget } from '../nodeTargets'
 import Select from './Select'
 import WaitReasonText from './WaitReasonText'
 import { getRuntimePhaseLabel, getRuntimeStateLabel, getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
@@ -190,7 +190,7 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
           <dl className="mt-1">
             <InspectorField label={t('system.sessions.inspector.agent')} value={session.agent || 'main'} />
             <InspectorField label={t('system.sessions.inspector.node')} value={nodeId
-              ? <span className="inline-flex items-center gap-1.5"><span className={`h-1.5 w-1.5 rounded-full ${node?.online ? 'bg-fw-success' : 'bg-fw-text-subtle'}`} />{node?.displayName || nodeId}</span>
+              ? <span className="inline-flex items-center gap-1.5">{isEditorWorkspaceNode([], nodeId) ? null : <span className={`h-1.5 w-1.5 rounded-full ${node?.online ? 'bg-fw-success' : 'bg-fw-text-subtle'}`} />}{node?.displayName || nodeId}</span>
               : <span data-inspector-no-node>{t('system.sessions.inspector.noNode')}</span>} />
             <InspectorField label={t('system.sessions.inspector.nodeId')} value={nodeId || '—'} mono />
             <InspectorField label={t('system.sessions.inspector.cwd')} value={session.cwd || '—'} mono />

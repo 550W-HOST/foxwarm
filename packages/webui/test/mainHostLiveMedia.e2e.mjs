@@ -103,6 +103,10 @@ try {
   await page.evaluate(() => { window.noCandidates = false; window.stalled = true })
   await dial(); await wait(connected)
   assert.match(offers[0].transport.sdp, /^a=candidate:/m)
+  // The panel names the Session, not its ID, and follows a rename.
+  assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(sessionId)}/name`, { name: 'Release call' })).status, 200)
+  await page.waitForFunction(() => document.querySelector('[data-live-state=connected] button[title="Open Release call"]')?.textContent === 'Release call')
+  assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(sessionId)}/name`, { name: 'call' })).status, 200)
   await page.evaluate(() => { window.stalled = false })
   await page.waitForFunction(async () => await receiving(remote, 'audio') && await receiving(local, 'audio'))
   assert.match(await page.$eval('.cm-content[contenteditable=true]', e => e.textContent), /Preserve this draft/)

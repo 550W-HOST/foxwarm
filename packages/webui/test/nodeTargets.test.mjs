@@ -28,6 +28,13 @@ test('IDs outside the directory fold, most Sessions first; missing start Nodes s
   assert.equal(split.foldedSessions, 7)
 })
 
+test("a connected editor's project is not a missing Node", () => {
+  const editor = 'acp-workspace/synthetic'
+  const split = splitNodeRows(nodes, new Map([...counts, [editor, 1]]), starts, { loaded: true, directoryLoaded: true })
+  assert.deepEqual(split.folded.map(row => row.id), ['development/b', 'old-box', 'development/a'])
+  assert.equal(split.foldedSessions, 7)
+})
+
 test('nothing folds before the directory has loaded once', () => {
   const pending = splitNodeRows(nodes, counts, starts, { loaded: false, directoryLoaded: false })
   assert.deepEqual(pending.rows.map(row => [row.id, !!row.pending]), [['master', false], ['gpu', false], ['default-gone', true], ['start-gone', true]])
