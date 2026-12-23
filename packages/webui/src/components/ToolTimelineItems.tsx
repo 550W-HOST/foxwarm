@@ -907,7 +907,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   modelMessage,
   responseMessage,
   runningTool = false,
-  liveToolBatch = false,
+  toolBatch,
   onOpenCodeFile,
   toolIndex,
   searchTarget,
@@ -925,8 +925,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   /** The tool message holding `responses`, for the sent version. */
   responseMessage?: Message
   runningTool?: boolean
-  /** The call belongs to the batch the busy Session is executing now. */
-  liveToolBatch?: boolean
+  /** The call is in the batch whose results aren't committed yet, of a busy or idle Session. */
+  toolBatch?: 'busy' | 'idle'
   onOpenCodeFile?: OpenCodeFileHandler
   toolIndex: number
   searchTarget?: SessionSearchMatch | null
@@ -1025,9 +1025,11 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // ToolScript sub-call tags take the line's place.
   const callStatus = !call || hasResponseContent || hasToolScriptProgress || partialToolCall ? undefined
     : !toolCallIds ? (runningTool ? 'running' : undefined)
-      : call.id && toolCallIds.running.has(call.id) ? 'running'
-        : call.id && toolCallIds.finished.has(call.id) ? 'done'
-          : liveToolBatch && !approvalNotice ? 'pending' : undefined
+      // Call IDs can repeat, so activity only marks the open batch.
+      : !toolBatch ? undefined
+        : call.id && toolCallIds.running.has(call.id) ? 'running'
+          : call.id && toolCallIds.finished.has(call.id) ? 'done'
+            : toolBatch === 'busy' && !approvalNotice ? 'pending' : undefined
   const statusLine = callStatus && (
     <div data-tool-status={callStatus} className={callStatus === 'running' ? 'text-fw-text-muted' : 'text-fw-text-subtle'}>
       {t(callStatus === 'running' ? 'tools.running' : callStatus === 'done' ? 'tools.done' : 'tools.pending')}
@@ -1322,7 +1324,7 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
   )
 })
 
-export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, liveToolBatch, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; liveToolBatch?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, toolBatch, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; toolBatch?: 'busy' | 'idle'; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const functionCalls = useMemo(() => msg.parts.filter(p => p.functionCall).map(p => p.functionCall!), [msg.parts])
   if (functionCalls.length === 0) return null
@@ -1348,7 +1350,7 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, l
           imageParts={[]}
           modelMessage={msg}
           runningTool={runningTool}
-          liveToolBatch={liveToolBatch}
+          toolBatch={toolBatch}
           onOpenCodeFile={onOpenCodeFile}
         />
       ))}

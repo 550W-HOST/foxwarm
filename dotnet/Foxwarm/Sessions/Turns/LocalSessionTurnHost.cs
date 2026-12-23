@@ -222,6 +222,10 @@ public sealed partial class LocalSessionTurnHost
                         else
                             await Fast.StopAsync();
                     }
+                    // Before the new calls are published, and after the previous results were: a
+                    // provider may reuse an earlier batch's call IDs.
+                    if (calls.Count > 0 && tools is SessionToolExecutor publishing)
+                        publishing.Hosted.ResetFinishedToolCalls();
                     var paired = Fast?.Parallel == true;
                     var usage = result.Usage ?? assistant["__meta"]?["usage"] as JsonObject;
                     JsonObject batchAssistant;

@@ -125,8 +125,8 @@ export interface TimelineRowView {
   readonly nextMsg: Message | null
   readonly pairedToolResponse: Message | null
   readonly runningTool: boolean
-  /** Calls of the busy Session's newest model message, which has no results yet. */
-  readonly liveToolBatch: boolean
+  /** Set on the calls of the one batch whose results aren't committed yet. */
+  readonly toolBatch?: 'busy' | 'idle'
   readonly requestTiming: DerivedRequestTiming
   /**
    * Null for rows outside any callable run (for example a direct user message), so `group` is the
@@ -161,6 +161,7 @@ export interface TimelineRowsInput {
   /** Original part ownership supplied to the nested Conversation detail timeline. */
   readonly reasoningPresentation?: ReasoningPresentation
   readonly isRunningTool?: boolean
+  readonly openToolBatch?: OpenToolBatch | null
   readonly showInterAgentMessages?: boolean
   /** With inter-Session messages hidden, still show those exchanged with this Session (a child view's parent). */
   readonly communicationPeer?: string | null
@@ -365,9 +366,21 @@ const isHandledByPreviousGroup = (messages: Message[], index: number): boolean =
   index > 0 && precedingPairedModelCallIndex(messages, index) !== -1
 )
 
+/** The newest model message's calls while no result row follows it. */
+export interface OpenToolBatch {
+  readonly meta: NonNullable<Message['__meta']>
+  readonly busy: boolean
+}
+
+/** Events and display-only rows, such as a truncated response's stop notice, may follow the calls. */
+export const findOpenToolBatchMeta = (messages: Message[]): Message['__meta'] => {
+  const message = messages.findLast(msg => !isGroupableSystemMessage(msg) && !(msg.role === 'model' && msg.modelVisible === false) && !msg.__meta?.queuedPreview)
+  return message?.role === 'model' && hasToolCalls(message) ? message.__meta : undefined
+}
+
 const getFinalStandaloneStartIdx = (messages: Message[]): number => {
   let lastIdx = messages.length - 1
-  while (lastIdx >= 0 && isGroupableSystemMessage(messages[lastIdx])) lastIdx--
+  while (lastIdx >= 0 && (isGroupableSystemMessage(messages[lastIdx]) || messages[lastIdx].__meta?.noticeType === 'llm-stop')) lastIdx--
   if (lastIdx < 0) return -1
 
   const lastMsg = messages[lastIdx]
@@ -600,7 +613,7 @@ const sameRowView = (a: TimelineRowView, b: TimelineRowView): boolean => (
   && a.nextMsg === b.nextMsg
   && a.pairedToolResponse === b.pairedToolResponse
   && a.runningTool === b.runningTool
-  && a.liveToolBatch === b.liveToolBatch
+  && a.toolBatch === b.toolBatch
   && a.group === b.group
   && a.collapsedGroup === b.collapsedGroup
   && a.renderSummary === b.renderSummary
@@ -729,9 +742,6 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
   const timeMarkers = showTimeDividers && nestedDepth === 0 && timelineView !== 'conversation' ? deriveTimelineTimeMarkers(messages, isGroupableSystemMessage) : []
   const messageKeys = messages.map((msg, index) => getMessageStableKey(msg, index))
   const finalStandaloneStartIdx = getFinalStandaloneStartIdx(messages)
-  const liveToolBatchIdx = input.timing?.runtimeState?.busy
-    ? messages.findLastIndex(message => !isGroupableSystemMessage(message))
-    : -1
 
   const rows: TimelineRowView[] = []
   const rowCache = new Map<string, TimelineRowView>()
@@ -783,7 +793,10 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       nextMsg,
       pairedToolResponse,
       runningTool: isRunningTool && index === finalStandaloneStartIdx,
-      liveToolBatch: index === liveToolBatchIdx && msg.role === 'model' && !pairedToolResponse,
+      // Conversation's fragments are copies that keep the message's metadata object.
+      toolBatch: input.openToolBatch && msg.__meta === input.openToolBatch.meta && msg.role === 'model' && !pairedToolResponse
+        ? input.openToolBatch.busy ? 'busy' : 'idle'
+        : undefined,
       requestTiming,
       group,
       ...(conversation?.communication ? { communication: conversation.communication } : {}),
