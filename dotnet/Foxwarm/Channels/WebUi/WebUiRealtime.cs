@@ -228,7 +228,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 {
                     ["type"] = "session-list-invalidated",
                     ["eventId"] = Interlocked.Increment(ref eventId),
-                    ["presentationRevision"] = new SessionListQueries(runtime).Revision,
+                    ["presentationRevision"] = runtime.PresentationRevision,
                 }
             );
         }
@@ -273,7 +273,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     {
                         try
                         {
-                            var rows = await runtime.ProjectionsAsync([id]);
+                            // Read at the same queue position, releasing the WAL reader
+                            // before any backpressure from sending this frame.
+                            JsonObject[] rows;
+                            using (var view = await runtime.Manager.OpenListSnapshotAsync())
+                                rows = await runtime.Manager.CatalogPresentationsAsync([id], false, view);
                             if (rows.Length == 0)
                                 continue;
                             item.Data["sessions"] = new JsonArray(rows[0]);
