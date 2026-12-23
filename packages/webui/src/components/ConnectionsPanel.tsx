@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Cloud, ExternalLink, MoreHorizontal, Pause, Pencil, Play, Plus, RefreshCw, Unplug } from 'lucide-react'
-import { accountLoginId, signOutAccount } from '../accountLogin'
+import { accountLoginId } from '../accountLogin'
 import {
-  connectionAgentNames, connectionErrorKey, connectionMoved, connectionsPlace, connectionsRequest, connectsInBrowser, useConnectCloudflare, useConnectionsAnnounced,
+  announceConnections, connectionAccountName as accountName, connectionAgentNames, connectionErrorKey, connectionMoved, connectionsPlace, connectionsRequest, connectsInBrowser, useConnectCloudflare, useConnectionsAnnounced,
   type CloudConnection, type CloudConnections,
 } from '../cloudConnections'
-import { useAccountsUrl } from '../cloudSpace'
 import type { PlainMessageKey } from '../i18n/core'
 import { formatEventTime } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { ManagementSectionActions } from '../management/sectionActions'
 import { useConfirm } from './ConfirmDialog'
 import ConnectionAgents from './ConnectionAgents'
+import ConnectionObstacleAction from './ConnectionObstacleAction'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import EmptyState from './EmptyState'
 import FormDialog from './FormDialog'
@@ -48,8 +48,6 @@ function EditAgents({ connection, available, names, onClose, onSave }: {
   </FormDialog>
 }
 
-const accountName = (connection: CloudConnection) => connection.accounts.find(account => account.id === connection.accountId)?.name ?? connection.accountId
-
 /** Management › Connected services: the Cloudflare authorizations this space's Agents may use. */
 export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: { refreshRequest?: number; headerActions?: ReactNode }) {
   const { t } = useI18n()
@@ -64,7 +62,6 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
   const [menu, setMenu] = useState<{ connection: CloudConnection; trigger: HTMLButtonElement } | null>(null)
   const { confirm, dialog } = useConfirm()
   const { connect, connecting } = useConnectCloudflare()
-  const accountsUrl = useAccountsUrl()
   const inBrowser = connectsInBrowser()
 
   // A refresh answered after a change must not restore the previous list.
@@ -83,7 +80,7 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
     void connectionAgentNames().then(setNames)
     void membersRequest().then((members: Members) => setPeople(new Map(members.members.map(member => [member.account.id, memberName(member.account)]))), () => {})
   }, [load, refreshRequest])
-  useConnectionsAnnounced(useCallback(saved => { setError(null); setNotice(saved ? 'connected' : null); void load() }, [load]))
+  useConnectionsAnnounced(useCallback(saved => { if (saved === undefined) return; setError(null); setNotice(saved ? 'connected' : null); void load() }, [load]))
   // The connection is made in the browser meanwhile.
   useEffect(() => {
     if (!inBrowser) return
@@ -99,6 +96,7 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
     setNotice(null)
     try {
       const result = await connectionsRequest<{ revoked?: boolean }>(action, { id: connection.id, version: connection.version, ...body })
+      announceConnections()
       await load()
       return { result }
     } catch (failure) {
@@ -162,10 +160,10 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
     {data && <>
       {inBrowser ? <div data-connections-browser className={`${bannerClass} border-fw-border bg-fw-surface text-fw-text`}>
         <p className="min-w-0 flex-1 basis-80">{t('connections.inBrowser')}</p>
-        {accountsUrl && <a href={accountsUrl} target="_blank" rel="noopener noreferrer" className="fw-button fw-button-compact"><ExternalLink size={16} />{t('connections.openBrowser')}</a>}
+        <ConnectionObstacleAction obstacle="connections.inBrowser" />
       </div> : !data.canConnect && <div data-connections-account className={`${bannerClass} border-fw-border bg-fw-surface text-fw-text`}>
         <p className="min-w-0 flex-1 basis-80">{t('connections.needsAccount')}</p>
-        <button type="button" className="fw-button fw-button-compact" onClick={() => void signOutAccount()}>{t('connections.useAccount')}</button>
+        <ConnectionObstacleAction obstacle="connections.needsAccount" />
       </div>}
       {data.connections.length ? <>
         <p className="text-fw-control text-fw-text-muted">{t('connections.shared')}</p>

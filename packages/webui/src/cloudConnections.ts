@@ -8,6 +8,7 @@ import { makeFoxwarmPopupUrl, parseFoxwarmPopupTarget } from './popupWebUi'
 import type { PlainMessageKey } from './i18n/core'
 
 export interface CloudAccount { id: string; name: string }
+export type ReconnectReason = 'expired' | 'insufficient_lifetime' | 'grant_rejected' | 'admin_changed' | 'registration_changed' | 'refresh_unknown'
 export interface CloudConnection {
   id: string
   version: string
@@ -16,6 +17,7 @@ export interface CloudConnection {
   accounts: CloudAccount[]
   agents: string[]
   status: 'active' | 'paused' | 'reconnect'
+  reconnectReason?: ReconnectReason | null
   expiresAt: string
   /** Renewed on its own; `expiresAt` then says nothing to the user. */
   refreshable: boolean
@@ -27,6 +29,18 @@ export interface ConnectionCandidate {
   accounts: CloudAccount[]
   expiresAt: string
   refreshable: boolean
+}
+
+export const connectionAccountName = (connection: CloudConnection) =>
+  connection.accounts.find(account => account.id === connection.accountId)?.name ?? connection.accountId
+
+/** Whether the Agent can publish now, and what stands in the way; the same order as `ctl connection list`. */
+export function agentConnection({ connections }: CloudConnections, agent: string | null): { state: 'active' | 'none' | 'not_allowed' | 'paused' | 'reconnect'; reconnect: CloudConnection[] } {
+  const own = connections.filter(row => agent !== null && row.agents.includes(agent))
+  const reconnect = own.filter(row => row.status === 'reconnect')
+  const state = own.some(row => row.status === 'active') ? 'active'
+    : reconnect.length ? 'reconnect' : own.length ? 'paused' : connections.length ? 'not_allowed' : 'none'
+  return { state, reconnect }
 }
 
 export class ConnectionError extends Error {
@@ -75,13 +89,13 @@ export async function connectionAgentNames(): Promise<Map<string, string>> {
 
 const CHANGED_EVENT = 'foxwarm:cloud-connections-changed'
 /**
- * The root dialog saved a connection (`saved`), or found that someone else changed or disconnected
- * one: places that show connections read them again.
+ * The root dialog saved a connection (`saved`) or found that someone else changed or disconnected
+ * one, or Management changed one (undefined): places that show connections read them again.
  */
-export const announceConnections = (saved: boolean) => { window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: saved })) }
-export function useConnectionsAnnounced(listener: (saved: boolean) => void) {
+export const announceConnections = (saved?: boolean) => { window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: saved })) }
+export function useConnectionsAnnounced(listener: (saved?: boolean) => void) {
   useEffect(() => {
-    const announced = (event: Event) => listener((event as CustomEvent<boolean>).detail)
+    const announced = (event: Event) => listener((event as CustomEvent<boolean | null>).detail ?? undefined)
     window.addEventListener(CHANGED_EVENT, announced)
     return () => window.removeEventListener(CHANGED_EVENT, announced)
   }, [listener])

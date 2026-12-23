@@ -1961,6 +1961,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           }}
           onOpenCodeCommit={isMember() ? undefined : openCodeCommit}
           onOpenModelSettings={isMember() ? undefined : openModelSettings}
+          onOpenConnections={isMember() ? undefined : () => openManagementSection('connections')}
           onOpenSession={openChatTab}
           onOpenHistoryReference={openHistoryReference}
           briefActions={canWork(sessionRecord?.agent) ? { ...briefActions, openPane: () => openBrief(sessionRecord?.id || tab.sessionId, sourcePaneId) } : undefined}

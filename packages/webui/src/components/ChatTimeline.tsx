@@ -12,6 +12,7 @@ import SystemEventCard from './SystemEventCard'
 import { getImageGenerationNotice, getSessionNotice } from '../sessionNotices'
 import ReplyFileGrid, { replyFileGalleryEntry } from './ReplyFileGrid'
 import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
+import { ConnectionCardContext, findConnectionNeed } from '../connectionNeed'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
@@ -23,7 +24,7 @@ import { t } from '../i18n/core'
 import { formatCompactCount, formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
-import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
+import { Suspense, lazy, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
 import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server, ShieldCheck, ShieldX, Timer as TimerIcon } from 'lucide-react'
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
@@ -1429,6 +1430,9 @@ const TimelineTimeSeparator = memo(function TimelineTimeSeparator({ marker }: { 
   )
 })
 
+// Only a conversation that needed a connection loads the card.
+const ConnectionCard = lazy(() => import('./ConnectionCard'))
+
 const NO_GALLERY_ENTRIES: readonly ImageGalleryEntry[] = []
 
 type MessageImage = { part: Message['parts'][number]; index: number; title: string }
@@ -1658,39 +1662,42 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     if (expanded && groupKey) handleGroupToggle(groupKey, true)
   }, [handleGroupToggle])
 
-  const replyFileSlots = useMemo(() => {
-    const slots = new Map<number, ReturnType<typeof buildReplyFileGroups>>()
-    if (nestedDepth > 0 || activityDetails) return slots
+  // The last source message of each item, for what follows a turn: files, artifacts, the connection card.
+  const itemEnds = useMemo(() => {
+    if (nestedDepth > 0 || activityDetails) return []
     const indices = new Map(messages.map((message, index) => [message, index]))
-    const itemEnds = groupedRows.map(item => {
+    return groupedRows.map(item => {
       const owned = item.rows.flatMap(row => row.activity?.sources || [row.msg]).map(message => indices.get(message)).filter((value): value is number => value !== undefined)
       return owned.length ? Math.max(...owned) : Infinity
     })
+  }, [messages, groupedRows, nestedDepth, activityDetails])
+  const replyFileSlots = useMemo(() => {
+    const slots = new Map<number, ReturnType<typeof buildReplyFileGroups>>()
+    if (nestedDepth > 0 || activityDetails) return slots
     let slot = -1
     for (const group of buildReplyFileGroups(messages, sessionId)) {
       while (slot + 1 < itemEnds.length && itemEnds[slot + 1] <= group.endIndex) slot++
       slots.set(slot, [...slots.get(slot) || [], group])
     }
     return slots
-  }, [messages, groupedRows, sessionId, nestedDepth, activityDetails])
+  }, [messages, itemEnds, sessionId, nestedDepth, activityDetails])
   const renderReplyFiles = (slot: number) => (replyFileSlots.get(slot) || []).map(group => <ReplyFileGrid key={group.key} files={group.files} />)
 
   const artifactSlots = useMemo(() => {
     const slots = new Map<number, ReturnType<typeof buildArtifactGroups>>()
     if (nestedDepth > 0 || activityDetails) return slots
-    const indices = new Map(messages.map((message, index) => [message, index]))
-    const ends = groupedRows.map(item => {
-      const owned = item.rows.flatMap(row => row.activity?.sources || [row.msg]).map(m => indices.get(m)).filter((n): n is number => n !== undefined)
-      return owned.length ? Math.max(...owned) : Infinity
-    })
     let slot = -1
     for (const group of buildArtifactGroups(messages, sessionId)) {
-      while (slot + 1 < ends.length && ends[slot + 1] <= group.endIndex) slot++
+      while (slot + 1 < itemEnds.length && itemEnds[slot + 1] <= group.endIndex) slot++
       slots.set(slot, [...slots.get(slot) || [], group])
     }
     return slots
-  }, [messages, groupedRows, sessionId, nestedDepth, activityDetails])
+  }, [messages, itemEnds, sessionId, nestedDepth, activityDetails])
   const renderArtifacts = (slot: number) => (artifactSlots.get(slot) || []).flatMap(group => group.artifacts.map(receipt => <ArtifactView key={`artifact:${receipt.artifactId}:${receipt.revision}`} receipt={receipt} />))
+
+  const hasConnectionCard = !!useContext(ConnectionCardContext) && nestedDepth === 0 && !activityDetails
+  const connectionNeed = useMemo(() => hasConnectionCard ? findConnectionNeed(messages) : null, [hasConnectionCard, messages])
+  const connectionSlot = connectionNeed ? itemEnds.findLastIndex(end => end <= connectionNeed.endIndex) : null
 
   // The top-level timeline owns the Session's image sequence; nested timelines open into it.
   const ownsImageGallery = nestedDepth === 0 && !activityDetails
@@ -1776,6 +1783,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,
         ...renderReplyFiles(index),
         ...renderArtifacts(index),
+        ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard answered={connectionNeed.answered} /></Suspense>] : []),
       ])}
       {windowEnd === groupedRows.length - 1 && renderMessageFooter?.(footerAlignment)}
     </div>

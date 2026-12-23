@@ -1,4 +1,5 @@
-// Management › Connected services (Foxwarm Cloud) and the dialog after returning from Cloudflare.
+// Management › Connected services (Foxwarm Cloud), the dialog after returning from Cloudflare and the
+// card in a conversation whose Agent found no usable connection.
 export default {
   'connections.connect': 'Connect Cloudflare',
   'connections.connectAgain': 'Connect again',
@@ -47,6 +48,23 @@ export default {
   'connections.addAgent': 'Add an Agent…',
   'connections.agentsHelp': 'No Agent can use it until you add one.',
   'connections.previousAgents': 'Use the same as before: {agents}',
+  'connections.reason.expired': 'The authorization has expired.',
+  'connections.reason.expiring': 'The authorization is about to expire.',
+  'connections.reason.rejected': 'Cloudflare no longer accepts the authorization.',
+  'connections.reason.admin': 'The administrator who connected it has left or changed roles.',
+  'connections.reason.registration': 'Foxwarm’s registration at Cloudflare has changed.',
+  'connections.reason.renewal': 'The authorization couldn’t be renewed.',
+  'connections.card.needed': 'Publishing needs a Cloudflare connection',
+  'connections.card.askAdmin': 'Ask an administrator of this space to set it up, then tell the Agent to continue.',
+  'connections.card.reconnect': 'Cloudflare needs reconnecting',
+  'connections.card.reconnectSeveral': 'Choose which connection to reconnect.',
+  'connections.card.notAllowed': 'This Agent can’t use the Cloudflare connection yet',
+  'connections.card.notAllowedHint': 'Add it to a connection in Connected services.',
+  'connections.card.paused': 'The Cloudflare connection is paused',
+  'connections.card.pausedHint': 'Resume it in Connected services.',
+  'connections.card.open': 'Open Connected services',
+  'connections.card.continue': 'Continue',
+  'connections.card.continueMessage': 'Cloudflare is connected. Please continue.',
   'connections.error.denied': 'Access was denied or cancelled at Cloudflare.',
   'connections.error.expired': 'This took too long and the authorization expired.',
   'connections.error.scope': 'Cloudflare didn’t grant all the permissions Foxwarm needs. Connect again and allow all of them.',
