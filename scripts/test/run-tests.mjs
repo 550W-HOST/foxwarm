@@ -21,7 +21,7 @@ const repoRoot = path.resolve(scriptDir, '../..')
 // Keep this runner-local: retries do not apply to preparation, other groups, or shards.
 const BROWSER_FIXTURE_RETRY_COUNT = 8
 const target = process.argv[2] || 'unit'
-const validTargets = new Set(['inventory', 'unit', 'unit-components', 'managed', 'published', 'browser', 'app', 'native', 'all'])
+const validTargets = new Set(['inventory', 'unit', 'unit-components', 'managed', 'published', 'browser', 'hosted-browser', 'app', 'native', 'all'])
 let shard = null
 let browserWorkers = 1
 let managedFilter = null
@@ -71,8 +71,10 @@ if (unclassified.length || missingGroups.length) {
   process.exit(1)
 }
 
-const browserFiles = (inventory['webui-browser'] || []).filter((_, index) => !shard || index % shard.total === shard.index - 1)
-const browserSelection = target === 'browser' || target === 'all'
+const hostedBrowser = target === 'hosted-browser'
+const browserInventory = inventory[hostedBrowser ? 'hosted-browser' : 'webui-browser'] || []
+const browserFiles = browserInventory.filter((_, index) => !shard || index % shard.total === shard.index - 1)
+const browserSelection = hostedBrowser || target === 'browser' || target === 'all'
   ? { shard, workers: browserWorkers, files: browserFiles }
   : undefined
 
@@ -229,26 +231,32 @@ function findChromium() {
 function browserGroup() {
   const chromium = findChromium()
   const files = requireFiles(browserFiles, 'WebUI browser fixtures')
-  console.log(`Browser selection: ${shard ? `shard ${shard.index}/${shard.total}` : 'all files'}, ${files.length}/${inventory['webui-browser'].length} files, ${browserWorkers} worker(s)`)
+  if (hostedBrowser && !files.length) throw new Error('No hosted browser fixtures selected.')
+  console.log(`Browser selection: ${shard ? `shard ${shard.index}/${shard.total}` : 'all files'}, ${files.length}/${browserInventory.length} files, ${browserWorkers} worker(s)`)
   return {
-    name: 'webui-browser',
+    name: hostedBrowser ? 'hosted-browser' : 'webui-browser',
     concurrency: browserWorkers,
     stepArtifacts: true,
     retryBrowserFixtures: true,
     steps: [
-      // Cold Code assets plus the serial managed builds take nearly ten minutes in CI.
-      { ...directStep('prepare', process.execPath, ['scripts/test/prepare-browser.mjs'], 900_000), prepareDependencies: true },
+      // Hosted fixtures follow the prepared Chromium shard in the same checkout.
+      ...(hostedBrowser ? [] : [{ ...directStep('prepare', process.execPath, ['scripts/test/prepare-browser.mjs'], 900_000), prepareDependencies: true }]),
       ...files.map(file => ({
-        ...nodeTestStep(path.basename(file), [file], { concurrency: 1, timeoutMs: 240_000 }),
+        ...nodeTestStep(path.basename(file), [file], { concurrency: 1, timeoutMs: hostedBrowser ? 600_000 : 240_000 }),
         browserFixture: true,
       })),
     ],
     env: {
+      ...(hostedBrowser && {
+        FOXWARM_HOSTED_CODE_E2E_REQUIRED: '1',
+        FOXWARM_HOSTED_ACCOUNTS_E2E_REQUIRED: '1',
+        FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED: '1',
+      }),
       FOXWARM_E2E_BROWSER: 'chromium',
       FOXWARM_E2E_CHROMIUM: chromium,
       FOXWARM_CHROMIUM: chromium,
       FOXWARM_E2E_SCREENSHOT_DIR: path.join(runBase, 'screenshots'),
-      FOXWARM_TEST_KEEP_SYSTEM_TMP: '1',
+      FOXWARM_TEST_KEEP_SYSTEM_TMP: hostedBrowser ? '' : '1',
     },
   }
 }
@@ -343,8 +351,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 async function runStep(group, step, log) {
-  console.log(`\n[test:${group.name}] ${step.name}`)
-  log.write(`\n[test:${group.name}] ${step.name}\n`)
+  const retry = Number(step.env?.FOXWARM_BROWSER_FIXTURE_ATTEMPT)
+  const heading = `[test:${group.name}] ${step.name}${retry ? ` (retry ${retry}/${BROWSER_FIXTURE_RETRY_COUNT})` : ''}`
+  console.log(`\n${heading}`)
+  log.write(`\n${heading}\n`)
   // Dependency acquisition keeps the caller's SDK/feed/proxy settings. Test execution
   // always receives owned application paths, cleared credentials and closed proxies.
   const env = { ...(step.prepareDependencies ? process.env : baseEnv), ...(group.env || {}), ...(step.env || {}) }
@@ -384,7 +394,7 @@ const groups = [
   ...(target === 'managed' || target === 'unit' || target === 'all' ? [managedGroup()] : []),
   ...(target === 'published' || target === 'all' ? [publishedGroup()] : []),
   ...(target === 'unit' || target === 'unit-components' || target === 'all' ? unitGroups() : []),
-  ...(target === 'browser' || target === 'all' ? [browserGroup()] : []),
+  ...(browserSelection ? [browserGroup()] : []),
   ...(target === 'app' || target === 'all' ? [appGroup()] : []),
   ...(target === 'native' ? nativeGroups() : []),
 ]
