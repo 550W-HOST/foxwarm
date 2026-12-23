@@ -23,7 +23,10 @@ export default function ManagementAgentsDialog({ initial, onChoose, onClose }: {
     void fetch(`${API_BASE_PATH}/agents`, { signal: controller.signal }).then(async response => {
       const data = await response.json().catch(() => ({}))
       if (!response.ok || !Array.isArray(data.agents)) throw new Error(data.error || translate('toolAuthorization.management.loadError'))
-      setAgents(data.agents)
+      const listed: AgentName[] = data.agents
+      setAgents(listed)
+      // An Agent of the earlier draft may have been deleted since.
+      setChosen(current => current.filter(agent => listed.some(item => item.id === agent)))
     }).catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)) })
     return () => controller.abort()
   }, [])
@@ -35,7 +38,7 @@ export default function ManagementAgentsDialog({ initial, onChoose, onClose }: {
       <div>
         <label htmlFor={id} className="block text-fw-control font-medium text-fw-text-strong">{t('toolAuthorization.management.agents')}</label>
         <MultiSelect id={id} data-management-agents className="mt-1" aria-label={t('toolAuthorization.management.agents')} placeholder={t('toolAuthorization.management.add')}
-          value={chosen} onChange={setChosen} disabled={agents === null} chipLabel={agent => ({ label: name(agent) })}
+          value={chosen} onChange={setChosen} disabled={agents === null} chipLabel={agent => ({ label: name(agent) === agent ? agent : `${name(agent)} (${agent})` })}
           options={(agents ?? []).map(agent => ({ value: agent.id, label: name(agent.id), detail: name(agent.id) === agent.id ? undefined : agent.id, keywords: agent.id }))} />
       </div>
       <ul className="list-disc space-y-1.5 pl-5 text-fw-control text-fw-text">
