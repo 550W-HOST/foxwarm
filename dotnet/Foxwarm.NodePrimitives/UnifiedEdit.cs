@@ -3,7 +3,12 @@ using System.Text.Json.Nodes;
 
 namespace Foxwarm.Tools;
 
-internal sealed record TextEdit(string OldText, string NewText, bool ReplaceAll, string? OldTextEnd);
+internal sealed record TextEdit(
+    string OldText,
+    string NewText,
+    bool ReplaceAll,
+    string? OldTextEnd
+);
 
 internal sealed record UnifiedEdit(string? FilePath, string? Patch, TextEdit[] Edits)
 {
@@ -90,7 +95,8 @@ internal sealed record UnifiedEdit(string? FilePath, string? Patch, TextEdit[] E
             }
             if (count == 0)
                 throw new InvalidDataException(
-                    "Could not find oldText in file. Make sure whitespace matches exactly."
+                    (Edits.Length > 1 ? $"Edit {index + 1}: " : "")
+                        + EditNotFound.Message(content, edit.OldText)
                 );
             if (!edit.ReplaceAll && count != 1)
                 throw new InvalidDataException(
@@ -138,19 +144,22 @@ internal sealed record UnifiedEdit(string? FilePath, string? Patch, TextEdit[] E
                 var first = LineAt(range.Start);
                 var last = LineAt(range.End - 1);
                 replacedLines.Add(
-                    (JsonNode)new JsonObject
-                    {
-                        ["editIndex"] = range.EditIndex,
-                        ["startLine"] = first,
-                        ["endLine"] = last,
-                    }
+                    (JsonNode)
+                        new JsonObject
+                        {
+                            ["editIndex"] = range.EditIndex,
+                            ["startLine"] = first,
+                            ["endLine"] = last,
+                        }
                 );
                 var prefix = Edits.Length > 1 ? $"Edit {range.EditIndex + 1}: " : "";
                 reports.Add(
                     prefix
-                        + (first == last
-                            ? $"Replaced line {first} (1 line)."
-                            : $"Replaced lines {first}–{last} ({last - first + 1} lines).")
+                        + (
+                            first == last
+                                ? $"Replaced line {first} (1 line)."
+                                : $"Replaced lines {first}–{last} ({last - first + 1} lines)."
+                        )
                 );
             }
             cursor = range.End;

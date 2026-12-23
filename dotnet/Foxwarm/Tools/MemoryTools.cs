@@ -236,9 +236,7 @@ internal static partial class MemoryTools
         var current = await ReadText(path, token);
         var count = Count(current, oldText);
         if (count == 0)
-            throw new InvalidDataException(
-                "Could not find oldText in file. Make sure whitespace matches exactly."
-            );
+            throw new InvalidDataException(EditNotFound.Message(current, oldText));
         if (count > 1)
             throw new InvalidDataException(
                 $"Found {count} occurrences of oldText in file. Make oldText more specific."
