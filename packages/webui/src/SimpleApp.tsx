@@ -31,6 +31,7 @@ import { API_BASE_PATH } from './config'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
 import { confirmDiscardModels } from './management/modelsDraft'
+import { connectionFlowTopic, setConnectionFlowTopic } from './connectionReturn'
 import { chooseTopic, createTopic, fetchTopics, reusableTopic, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
 import { hasComposerDraft } from './composerDraft'
@@ -268,10 +269,14 @@ export default function SimpleApp() {
     void newTopic()
   }, [paused, topicId, creating, newTopic])
 
+  useEffect(() => { if (topicId) setConnectionFlowTopic(topicId) }, [topicId])
+  useEffect(() => () => setConnectionFlowTopic(undefined), [])
+
   // Open the remembered topic, otherwise the newest; an installation without one starts one.
   useEffect(() => {
     let active = true
-    const remembered = loadStoredTopic()
+    // Back from an authorization, the topic it started in comes before the one another tab opened since.
+    const remembered = connectionFlowTopic() ?? loadStoredTopic()
     fetchTopics(20, undefined, { empty: 'hide', current: remembered }).then(topics => {
       if (!active) return
       const chosen = chooseTopic(topics, remembered)

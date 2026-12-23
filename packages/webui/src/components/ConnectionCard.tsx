@@ -103,11 +103,15 @@ function ManagedCard({ host, answered }: { host: ConnectionCardHost; answered: b
     } finally { acting.current = false }
   }
   const open = host.onOpenConnections && <button type="button" data-connection-open className="fw-button" onClick={host.onOpenConnections}>{t('connections.card.open')}</button>
-  if (state === 'not_allowed' || state === 'paused') return <Card state={state} action={open}
-    title={t(state === 'paused' ? 'connections.card.paused' : 'connections.card.notAllowed')} detail={t(state === 'paused' ? 'connections.card.pausedHint' : 'connections.card.notAllowedHint')} />
+  const obstacle = connectObstacle(data)
+  if (state === 'not_allowed' || state === 'paused') {
+    // Desktop and an access token still manage connections; a frame has no page for that.
+    const unavailable = obstacle === 'management.connections.unavailable'
+    return <Card state={state} action={unavailable ? null : open} title={t(state === 'paused' ? 'connections.card.paused' : 'connections.card.notAllowed')}
+      detail={t(unavailable ? obstacle : state === 'paused' ? 'connections.card.pausedHint' : 'connections.card.notAllowedHint')} />
+  }
 
   const title = t(state === 'none' ? 'connections.card.needed' : 'connections.card.reconnect')
-  const obstacle = connectObstacle(data)
   if (obstacle) return <Card state={state} title={title} detail={t(obstacle === 'connections.inBrowser' ? 'connections.card.inBrowser' : obstacle)} action={<ConnectionObstacleAction obstacle={obstacle} />} />
   if (state === 'none') return <Card state={state} title={title} detail={t('connections.emptyHint')} error={error}
     action={<button type="button" data-connection-connect className="fw-button fw-button-primary" disabled={connecting} onClick={() => void start()}>{t('connections.connect')}</button>} />

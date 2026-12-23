@@ -23,6 +23,7 @@ import { useI18n } from './i18n/react'
 import { initializeLocale } from './i18n'
 import { rememberBootRoot } from './bootRoot'
 import { learnHostedSpace, rememberCloudSpace } from './cloudSpace'
+import { setConnectionFlowTopic } from './connectionReturn'
 
 const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
@@ -59,6 +60,7 @@ window.addEventListener('pageshow', syncViewportHeight)
 
 const connectionArrival = window.foxwarmBoot?.connection
 delete window.foxwarmBoot?.connection
+setConnectionFlowTopic(connectionArrival?.topic)
 const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search)

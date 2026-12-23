@@ -105,7 +105,7 @@ async function intercept(request) {
   return match ? api(request, match[1]) : request.continue()
 }
 
-let signedIn, provider, replies = 0
+let signedIn, provider, replies = 0, reply = Promise.resolve()
 const PUBLISH = 'Publish the documentation site to Cloudflare.'
 const REPLY = 'The site is built and ready. It isn’t published yet: Cloudflare has to be connected first. Use the card below, then tell me to continue.'
 /** Asked to publish, it looks for a connection and stops; it answers anything else. */
@@ -115,6 +115,7 @@ async function startProvider() {
     const history = responsesHistory(JSON.parse(raw))
     const asked = history.findLast(item => item.role === 'user')
     const listed = history.slice(history.indexOf(asked)).some(item => item.type === 'function_call_output')
+    if (listed) await reply
     const say = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
     const output = JSON.stringify(asked).includes(PUBLISH) ? listed ? say(REPLY) : [functionCall('publish-1', 'ctl', { command: 'connection list' })] : say('On it.')
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -124,13 +125,13 @@ async function startProvider() {
   return `http://127.0.0.1:${provider.address().port}/v1`
 }
 const history = async id => (await host.api('GET', `/api/sessions/${encodeURIComponent(id)}/history`)).body.messages ?? []
-/** A new conversation in which the Agent was asked to publish and has stopped. */
-async function publishing(name = 'Documentation site') {
+/** A new conversation in which the Agent was asked to publish and has stopped, or still works after looking. */
+async function publishing({ name = 'Documentation site', working = false } = {}) {
   const created = await host.api('POST', '/api/sessions', { agentId: 'main' })
   const id = created.body.sessionId ?? created.body.session?.id ?? created.body.id
   await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/name`, { name })
   await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/message`, { text: PUBLISH })
-  await until(async () => (await history(id)).some(row => row.parts?.some(part => part.text === REPLY)), 'the Agent stopped')
+  await until(async () => (await history(id)).some(row => row.parts?.some(part => working ? part.functionResponse : part.text === REPLY)), 'the Agent looked for a connection')
   return id
 }
 before(async () => {
@@ -150,7 +151,11 @@ async function open({ locale = 'en', mobile = false, desktop = false, path = '/#
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: mobile ? 'dark' : 'light' }])
   await page.evaluateOnNewDocument((locale, desktop, topic, member) => {
     localStorage.setItem('foxwarm_locale_v1', locale)
-    if (topic) for (const suffix of ['', `:member:${member}`]) localStorage.setItem('foxwarm_simple_topic_v1' + suffix, topic)
+    // Once per tab: later loads find what the app, or another tab, remembered.
+    if (topic && !sessionStorage.getItem('fixture-topic')) {
+      sessionStorage.setItem('fixture-topic', topic)
+      for (const suffix of ['', `:member:${member}`]) localStorage.setItem('foxwarm_simple_topic_v1' + suffix, topic)
+    }
     localStorage.setItem(`mode:member:${member}`, topic ? 'simple' : 'full')
     // The address at every request and hash change, and from the first body element on: only the
     // inline step in the head runs earlier, and every app module later.
@@ -606,7 +611,15 @@ test('the card shows what is wrong now and the step that helps', async () => {
     const frame = await (await page.waitForSelector('#framed')).contentFrame()
     await frame.waitForFunction((selector, value) => document.querySelector(selector)?.textContent.includes(value), {}, card('none'), management.text('management.connections.unavailable'))
     assert.equal(await frame.$(`${CARD} button`), null)
+    // Nor does the frame have a page to open for these.
+    for (const [state, row] of [['paused', { status: 'paused' }], ['not_allowed', { agents: ['docs'] }]]) {
+      cloud.connections = [connection(10, row)]
+      await frame.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await frame.waitForFunction((selector, value) => document.querySelector(selector)?.textContent.includes(value), {}, card(state), management.text('management.connections.unavailable'))
+      assert.equal(await frame.$(`${CARD} button`), null)
+    }
   } finally { await page.close() }
+  reset()
   page = await open({ path: chat(id), desktop: true })
   try {
     await waitText(page, card('none'), en.text('connections.card.inBrowser'))
@@ -619,6 +632,47 @@ test('the card shows what is wrong now and the step that helps', async () => {
     assert.equal(await page.$(`${CARD} button`), null)
     assert.equal(listed(page), 0)
   } finally { await page.close() }
+})
+
+test('nothing is offered to continue while a message waits', async () => {
+  let release
+  reply = new Promise(done => { release = done })
+  try {
+    const id = await publishing({ working: true })
+    reset({ connections: [connection(10)] })
+    const page = await open({ path: chat(id) })
+    try {
+      await page.waitForSelector(`${card('connected')} [data-connection-continue]`, { visible: true })
+      assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/message`, { text: 'I connected it, go on.' })).status, 202)
+      await page.waitForSelector('[data-queued-preview]')
+      await page.waitForSelector(`${CARD} [data-connection-continue]`, { hidden: true, timeout: 5000 })
+      assert.ok(await page.$(card('connected')))
+    } finally { await page.close() }
+  } finally { release(); reply = Promise.resolve() }
+})
+
+test('simple mode returns to the topic that started, whatever another tab opened since', async () => {
+  const first = await publishing({ name: 'First site' }), second = await publishing({ name: 'Second site' })
+  await host.api('POST', '/api/webui/settings', { mode: 'simple' })
+  try {
+    for (const from of ['card', 'settings']) {
+      reset({ accounts: [team], ...(from === 'settings' ? { connections: [connection(10, { status: 'paused' })] } : {}) })
+      const page = await open({ path: '/', simple: first })
+      const other = await open({ path: '/', simple: second })
+      try {
+        await other.waitForSelector(`[data-chat-session-id="${second}"] ${CARD}`)
+        await page.bringToFront()
+        if (from === 'settings') await click(page, `${CARD} [data-connection-open]`)
+        await click(page, `${from === 'card' ? CARD : '[data-simple-setup]'} [data-connection-connect]`)
+        await page.waitForSelector(RETURN, { visible: true })
+        await page.waitForSelector(`[data-chat-session-id="${first}"]`, { timeout: 5000 })
+        assert.equal(await page.$(`[data-chat-session-id="${second}"]`), null)
+        if (from === 'settings') continue
+        await click(page, `${RETURN} [data-form-dialog-submit]`)
+        await page.waitForSelector(`[data-chat-session-id="${first}"] ${card('connected')} [data-connection-continue]`, { visible: true })
+      } finally { await page.close(); await other.close() }
+    }
+  } finally { await host.api('POST', '/api/webui/settings', { mode: 'full' }) }
 })
 
 test('conversations without such a result ask for nothing', async () => {

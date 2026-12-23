@@ -1,0 +1,24 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+
+const bundle = await build({ entryPoints: [new URL('../src/connectionNeed.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
+const { findConnectionNeed } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+
+const user = text => ({ role: 'user', parts: [{ text }] })
+const said = text => ({ role: 'model', parts: [{ text }] })
+const event = { role: 'user', parts: [{ system: '<foxwarm-system kind="event" type="timer">Check</foxwarm-system>' }] }
+const list = (id, response) => ({ role: 'tool', parts: [{ functionResponse: { name: 'ctl', tool_use_id: id, response: { provider: 'cloudflare', ...response } } }] })
+const none = id => list(id, { connections: [], reason: 'none' })
+
+test('the card follows the turn of the latest result and knows whether anything is left to continue', () => {
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), event], true), { key: 'connection:a', endIndex: 3, answered: false })
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later'), said('ok')], true), { key: 'connection:a', endIndex: 2, answered: true })
+  assert.equal(findConnectionNeed([user('publish'), none('a'), user('again'), none('b')], true).key, 'connection:b')
+  assert.equal(findConnectionNeed([none('a'), list('b', { connections: [{ id: 'c' }] })], true).answered, true)
+})
+
+test('a window that stops before the latest message offers nothing to continue and never ends the turn early', () => {
+  assert.equal(findConnectionNeed([user('publish'), none('a'), said('stopped')], false), null)
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later')], false), { key: 'connection:a', endIndex: 2, answered: true })
+})

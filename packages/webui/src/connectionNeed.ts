@@ -12,6 +12,10 @@ export interface ConnectionCardHost {
   admin: boolean
   /** Management › Connected services, where this window has it. */
   onOpenConnections?: () => void
+  /** The timeline's messages reach the newest one. */
+  atLatest: boolean
+  /** The user's next message is already waiting. */
+  queued: boolean
   /** Sends the ordinary message that lets the Agent go on. Absent in a read-only view. */
   onContinue?: () => Promise<SendResult>
 }
@@ -32,21 +36,23 @@ export interface ConnectionNeed {
   key: string
   /** The last message of the turn that needed it: the card follows that turn, below the Agent's reply. */
   endIndex: number
-  /** The user has written since, or the Agent has found a connection: nothing is left to continue. */
+  /** The user has written since, the Agent has found a connection, or newer messages aren't loaded: nothing to continue. */
   answered: boolean
 }
 
-export function findConnectionNeed(messages: readonly Message[]): ConnectionNeed | null {
+/** With `atLatest` false, a turn that reaches the last message isn't known to end there and gets no card. */
+export function findConnectionNeed(messages: readonly Message[], atLatest: boolean): ConnectionNeed | null {
   let endIndex = messages.length - 1
-  let answered = false
+  let ended = atLatest
+  let answered = !atLatest
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     for (const part of message.parts) {
       const result = readResult(part.functionResponse)
-      if (result === 'missing') return { key: `connection:${part.functionResponse!.tool_use_id ?? index}`, endIndex, answered }
+      if (result === 'missing') return !ended ? null : { key: `connection:${part.functionResponse!.tool_use_id ?? index}`, endIndex, answered }
       if (result === 'usable') answered = true
     }
-    if (getTurnKind(message) === 'user') { endIndex = index - 1; answered = true }
+    if (getTurnKind(message) === 'user') { endIndex = index - 1; ended = answered = true }
   }
   return null
 }

@@ -1695,8 +1695,9 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   }, [messages, itemEnds, sessionId, nestedDepth, activityDetails])
   const renderArtifacts = (slot: number) => (artifactSlots.get(slot) || []).flatMap(group => group.artifacts.map(receipt => <ArtifactView key={`artifact:${receipt.artifactId}:${receipt.revision}`} receipt={receipt} />))
 
-  const hasConnectionCard = !!useContext(ConnectionCardContext) && nestedDepth === 0 && !activityDetails
-  const connectionNeed = useMemo(() => hasConnectionCard ? findConnectionNeed(messages) : null, [hasConnectionCard, messages])
+  const connectionHost = useContext(ConnectionCardContext)
+  const connectionAtLatest = connectionHost && nestedDepth === 0 && !activityDetails ? connectionHost.atLatest : null
+  const connectionNeed = useMemo(() => connectionAtLatest === null ? null : findConnectionNeed(messages, connectionAtLatest), [connectionAtLatest, messages])
   const connectionSlot = connectionNeed ? itemEnds.findLastIndex(end => end <= connectionNeed.endIndex) : null
 
   // The top-level timeline owns the Session's image sequence; nested timelines open into it.
@@ -1783,7 +1784,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,
         ...renderReplyFiles(index),
         ...renderArtifacts(index),
-        ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard answered={connectionNeed.answered} /></Suspense>] : []),
+        ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard answered={connectionNeed.answered || connectionHost!.queued} /></Suspense>] : []),
       ])}
       {windowEnd === groupedRows.length - 1 && renderMessageFooter?.(footerAlignment)}
     </div>

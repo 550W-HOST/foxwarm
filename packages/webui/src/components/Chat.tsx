@@ -41,6 +41,7 @@ import { ToolScriptProgressContext } from './ToolScriptProgressContext'
 import { SentVersionContext } from './SentVersionDialog'
 import { FailureRetryContext, OpenModelSettingsContext, type FailureRetry } from './SystemEventCard'
 import { ConnectionCardContext, type ConnectionCardHost } from '../connectionNeed'
+import { getTurnKind } from '../conversationTurns'
 import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
 import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
@@ -302,12 +303,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [activeMessages, watchesNode])
   // Plain presentation: after an interruption, one action asks for what is done so far, as an ordinary message.
   const askForResults = useCallback(() => { void handleSend({ text: t('status.plain.askForResultsMessage'), attachments: [] }) }, [handleSend, t])
-  const manageConnections = !webUiIdentityMode && !isMember()
-  const connectionAgent = sessionRecord ? sessionRecord.agent || sessionAgent(sessionRecord.id) : null
-  const connectionCard = useMemo<ConnectionCardHost>(() => ({
-    agent: connectionAgent, admin: manageConnections, onOpenConnections,
-    onContinue: noControls ? undefined : () => handleSend({ text: t('connections.card.continueMessage'), attachments: [] }),
-  }), [connectionAgent, manageConnections, onOpenConnections, noControls, handleSend, t])
   // `/session new` and other commands that attach the conversation to a Session open it.
   const sendFromComposer = useCallback(async (input: Parameters<typeof handleSend>[0]) => {
     const result = await handleSend(input)
@@ -1333,6 +1328,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const timelineClippedAfter = timelineWindow.key !== null && timelineWindow.after !== undefined
   const displayingLatest = !timelineClippedAfter && (historyMode === 'active' || !archivePage.hasLater && continuousWindowStart + visibleMessages.length >= messages.length)
   continuousWindowAtLatestRef.current = displayingLatest
+  const manageConnections = !webUiIdentityMode && !isMember()
+  const connectionAgent = sessionRecord ? sessionRecord.agent || sessionAgent(sessionRecord.id) : null
+  const connectionAtLatest = historyMode === 'active' || !archivePage.hasLater && continuousWindowEnd >= messages.length
+  const inputQueued = queuedMessages.some(message => getTurnKind(message) === 'user')
+  const connectionCard = useMemo<ConnectionCardHost>(() => ({
+    agent: connectionAgent, admin: manageConnections, atLatest: connectionAtLatest, queued: inputQueued, onOpenConnections,
+    onContinue: noControls ? undefined : () => handleSend({ text: t('connections.card.continueMessage'), attachments: [] }),
+  }), [connectionAgent, manageConnections, connectionAtLatest, inputQueued, onOpenConnections, noControls, handleSend, t])
   const hiddenMessageCount = messages.length - visibleMessages.length
   // Mounting a piece above the reader is a prepend like loading an earlier page.
   const historyRevision = useMemo(() => [historyMode === 'continuous' ? visibleMessages : showFullTimeline, timelineWindowPrepends], [historyMode, visibleMessages, showFullTimeline, timelineWindowPrepends])

@@ -12,11 +12,18 @@ export interface ConnectionFlow {
   agent?: string
   /** The connection being reconnected. */
   replace?: string
+  /** Simple mode's open topic, which its address doesn't name. */
+  topic?: string
 }
 export type ConnectionArrival = Partial<ConnectionFlow> & { ticket: string }
 
-export function rememberConnectionFlow(flow: ConnectionFlow) {
-  try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(flow)) } catch { /* Without storage the return opens the default page. */ }
+// This tab's topic: the one to return to, then the open one. The remembered topic is shared with other tabs.
+let flowTopic: string | undefined
+export const connectionFlowTopic = () => flowTopic
+export const setConnectionFlowTopic = (topic: string | undefined) => { flowTopic = topic }
+
+export function rememberConnectionFlow(flow: Omit<ConnectionFlow, 'topic'>) {
+  try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...flow, topic: flowTopic })) } catch { /* Without storage the return opens the default page. */ }
 }
 
 function takeConnectionFlow(): Partial<ConnectionFlow> {
