@@ -487,7 +487,7 @@ internal sealed partial class NodeExecManager(
         var file = Text(entry, "statusPath")!;
         try
         {
-            var raw = (JsonObject)JsonNode.Parse(await ExecOutput.ReadStatusText(file))!;
+            var raw = (JsonObject)JsonNode.Parse(await ExecOutput.ReadSidecarText(file))!;
             var result = new JsonObject
             {
                 ["exitCode"] = double.IsFinite(Number(raw["exitCode"]))

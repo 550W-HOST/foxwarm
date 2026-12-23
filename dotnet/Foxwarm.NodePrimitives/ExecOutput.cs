@@ -77,10 +77,10 @@ internal static class ExecOutput
         }
     );
 
-    // The Windows wrapper publishes its status by renaming a finished file, and the rename can
-    // still hold the file with delete access when the name appears. A reader that doesn't share
-    // delete access then fails with a sharing violation.
-    internal static async Task<string> ReadStatusText(string path)
+    // Reads the wrapper's cwd and status files. The Windows wrapper publishes each by renaming a
+    // finished file, and the rename can still hold the file with delete access when the name
+    // appears. A reader that doesn't share delete access then fails with a sharing violation.
+    internal static async Task<string> ReadSidecarText(string path)
     {
         await using var file = new FileStream(
             path,
@@ -388,7 +388,7 @@ internal static class ExecOutput
     {
         try
         {
-            var cwd = TrimSpace(await File.ReadAllTextAsync(Text(entry, "cwdPath")!));
+            var cwd = TrimSpace(await ReadSidecarText(Text(entry, "cwdPath")!));
             return cwd.Length > 0 ? cwd : Text(entry, "initialCwd")!;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
