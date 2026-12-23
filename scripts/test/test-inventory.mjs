@@ -75,6 +75,8 @@ function classify(file) {
     return 'webui-browser'
   }
   if (appHarnessE2e.includes(file)) return 'app-browser'
+  // The fictional projects in the hero recording ship their own tests as scenery.
+  if (file.startsWith('website/recording/fixtures/')) return null
   if (/^website\/tests\//.test(file)) return 'website-owned'
   return 'unclassified'
 }
