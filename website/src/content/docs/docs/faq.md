@@ -119,6 +119,10 @@ Back up the data directory, then run `foxwarmctl update` in the program director
 
 The whole data directory (`foxwarm-data` by default), taken while Foxwarm is stopped or with a SQLite-consistent backup. See [What to back up](/docs/data-upgrades-backups/#what-to-back-up).
 
+### Foxwarm exits with only "Out of memory." Why?
+
+Check the process limit before memory. Containers and systemd services can cap how many processes and threads run at once (`--pids-limit` in Docker, `TasksMax` in systemd). At that cap Foxwarm can't start a new thread, so it exits immediately with this message, even when memory is free. Commands and browsers that Agents start in the same container or service count toward the limit too.
+
 ### Where do I report a problem?
 
 On the [issue tracker](https://github.com/550W-HOST/foxwarm/issues). Include the Foxwarm commit, platform, install method, the error and steps to reproduce. Remove tokens, API keys, private messages and personal paths from logs first.

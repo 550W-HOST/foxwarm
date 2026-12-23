@@ -119,6 +119,10 @@ QQ 机器人在群里默认需要 @ 才会回复，设置 `requireMention: false
 
 整个数据目录（默认是 `foxwarm-data`），在 Foxwarm 停止时复制，或者使用与 SQLite 一致的在线备份。见[需要备份什么](/zh/docs/data-upgrades-backups/#需要备份什么)。
 
+### Foxwarm 退出时只留下“Out of memory.”，为什么？
+
+先查进程数上限，再查内存。容器和 systemd 服务可以限制同时运行的进程和线程总数（Docker 是 `--pids-limit`，systemd 是 `TasksMax`）。达到上限后，Foxwarm 建不了新线程，会直接退出并留下这句话，即使内存还有空余。Agent 在同一个容器或服务里启动的命令和浏览器也计入这个上限。
+
 ### 在哪里反馈问题？
 
 在 [issue 列表](https://github.com/550W-HOST/foxwarm/issues)提交。请附上 Foxwarm 的 commit、平台、安装方式、错误信息和复现步骤。分享日志前，先删掉令牌、API Key、私人消息和个人路径。
