@@ -7,7 +7,7 @@ export const MANAGEMENT_SECTIONS = [
   'overview',
   'sessions', 'tasks', 'proposals',
   'agents', 'nodes', 'models',
-  'channels', 'mcp', 'timers', 'webhooks',
+  'channels', 'mcp', 'connections', 'timers', 'webhooks',
   'usage', 'activity', 'logs',
   'authorization', 'secrets',
   'members', 'transfers', 'config',
@@ -20,7 +20,7 @@ export const MANAGEMENT_GROUPS: ReadonlyArray<{ id: string; label: PlainMessageK
   { id: 'home', label: null, sections: ['overview'] },
   { id: 'runtime', label: 'management.group.runtime', sections: ['sessions', 'tasks', 'proposals'] },
   { id: 'resources', label: 'management.group.resources', sections: ['agents', 'nodes', 'models'] },
-  { id: 'connections', label: 'management.group.connections', sections: ['channels', 'mcp', 'timers', 'webhooks'] },
+  { id: 'connections', label: 'management.group.connections', sections: ['channels', 'mcp', 'connections', 'timers', 'webhooks'] },
   { id: 'monitoring', label: 'management.group.monitoring', sections: ['usage', 'activity', 'logs'] },
   { id: 'security', label: 'management.group.security', sections: ['authorization', 'secrets'] },
   { id: 'instance', label: 'management.group.instance', sections: ['members', 'transfers', 'config'] },
@@ -37,6 +37,7 @@ export const SECTION_TEXT = {
   models: { label: 'management.section.models', description: 'management.description.models', keywords: 'management.keywords.models' },
   channels: { label: 'management.section.channels', description: 'management.description.channels', keywords: 'management.keywords.channels' },
   mcp: { label: 'management.section.mcp', description: 'management.description.mcp', keywords: 'management.keywords.mcp' },
+  connections: { label: 'management.section.connections', description: 'management.description.connections', keywords: 'management.keywords.connections' },
   timers: { label: 'system.section.timers', description: 'management.description.timers', keywords: 'management.keywords.timers' },
   webhooks: { label: 'system.section.webhooks', description: 'management.description.webhooks', keywords: 'management.keywords.webhooks' },
   usage: { label: 'system.section.usage', description: 'management.description.usage', keywords: 'management.keywords.usage' },
@@ -74,13 +75,13 @@ export function sectionText(section: ManagementSection, simple = false): { label
 
 export const SYSTEM_SECTION_IDS = ['overview', 'sessions', 'agents', 'nodes', 'timers', 'webhooks', 'usage', 'activity'] as const
 export type SystemSectionId = typeof SYSTEM_SECTION_IDS[number]
-export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'authorization', 'secrets', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const
+export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'connections', 'authorization', 'secrets', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const
 export type SetupSectionId = typeof SETUP_SECTION_IDS[number]
 
 /**
  * Mount these on first visit; the last tab to show them retains their edits or ongoing jobs.
  */
-export const RETAINED_SECTIONS: ReadonlySet<ManagementSection> = new Set(['agents', 'models', 'config', 'authorization', 'mcp', 'secrets', 'members', 'transfers', 'tasks', 'appearance', 'channels'])
+export const RETAINED_SECTIONS: ReadonlySet<ManagementSection> = new Set(['agents', 'models', 'config', 'authorization', 'mcp', 'secrets', 'members', 'transfers', 'tasks', 'appearance', 'channels', 'connections'])
 
 /** General was merged into Appearance. Only persisted layouts and links can still name it. */
 export function readManagementSection(value: unknown): ManagementSection | null {
@@ -101,7 +102,7 @@ export function detachedTabSection(tabId: string): ManagementSection | null {
 /** A new center must never share a section with an existing detached tab. */
 export function availableCenterSection(detached: ReadonlySet<ManagementSection>, preferred: ManagementSection = 'overview', moving?: ManagementSection) {
   if (isMember()) return moving === 'tasks' || detached.has('tasks') ? undefined : 'tasks'
-  return [preferred, ...MANAGEMENT_SECTIONS].find(id => id !== moving && !detached.has(id) && id !== 'members' && id !== 'transfers' && id !== 'webhooks')
+  return [preferred, ...MANAGEMENT_SECTIONS].find(id => id !== moving && !detached.has(id) && id !== 'members' && id !== 'connections' && id !== 'transfers' && id !== 'webhooks')
 }
 
 /** Earlier singleton tabs and the section each became. */

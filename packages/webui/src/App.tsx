@@ -265,7 +265,7 @@ function readHashRoute(): RouteState {
     return { view: 'tab', tabId: MANAGEMENT_TAB_ID }
   }
 
-  if (hash === 'overview' || hash === 'nodes' || hash === 'timers' || hash === 'usage' || hash === 'activity' || hash === 'webhooks') {
+  if (hash === 'overview' || hash === 'nodes' || hash === 'timers' || hash === 'usage' || hash === 'activity' || hash === 'webhooks' || hash === 'connections') {
     return { view: 'tab', tabId: MANAGEMENT_TAB_ID, section: hash }
   }
 

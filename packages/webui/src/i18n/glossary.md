@@ -163,6 +163,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Model error | 模型错误 | Coordinator decision, 2026-12-21 |
 | Browser extension (the browser Node's extension) | 浏览器扩展 | Coordinator decision, 2026-12-21 |
 | Sidebar | 侧栏 | Coordinator decision, 2026-12-21; website |
+| Connected services (Management section) / connect, reconnect, disconnect | 已连接的服务 / 连接、重新连接、断开连接 | Proposed (connected services) |
+| Authorization, access (granted at Cloudflare) | 授权 | Proposed (connected services) |
 
 ## Style
 

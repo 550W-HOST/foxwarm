@@ -49,6 +49,7 @@ export async function fetchSignInMethods(url: string, signal: AbortSignal): Prom
 // remembered hint above, which only styles first paints, it decides which menu entries show.
 let hostedSpace = false
 let accountSpace = false
+let accountsUrl: string | null = null
 export const offersAccounts = (answer: SignInMethodsAnswer | null | undefined) =>
   typeof answer?.accountsUrl === 'string' && Array.isArray(answer.providers) && answer.providers.length > 0
 const hostedListeners = new Set<() => void>()
@@ -59,7 +60,13 @@ export async function learnHostedSpace(url: string): Promise<void> {
   if (answer === undefined) return
   hostedSpace = answer?.hosted === true
   accountSpace = offersAccounts(answer)
+  accountsUrl = accountSpace ? answer!.accountsUrl as string : null
   for (const listener of hostedListeners) listener()
+}
+
+/** The account site that opens this space, where the server names one. */
+export function useAccountsUrl(): string | null {
+  return useSyncExternalStore(listener => { hostedListeners.add(listener); return () => { hostedListeners.delete(listener) } }, () => accountsUrl)
 }
 
 export function useAccountSpace(): boolean {

@@ -1,0 +1,133 @@
+// Cloud connections of a hosted space (hosted-connections.md): the management API and the one way
+// to start an authorization, shared by Management and any other place that offers Connect.
+import { useCallback, useEffect, useState } from 'react'
+import { API_BASE_PATH } from './config'
+import { rememberConnectionFlow } from './connectionReturn'
+import { hasHostChannel } from './windowFrame'
+import { makeFoxwarmPopupUrl, parseFoxwarmPopupTarget } from './popupWebUi'
+import type { PlainMessageKey } from './i18n/core'
+
+export interface CloudAccount { id: string; name: string }
+export interface CloudConnection {
+  id: string
+  version: string
+  createdBy: string
+  accountId: string
+  accounts: CloudAccount[]
+  agents: string[]
+  status: 'active' | 'paused' | 'reconnect'
+  expiresAt: string
+  /** Renewed on its own; `expiresAt` then says nothing to the user. */
+  refreshable: boolean
+}
+export interface CloudConnections { canConnect: boolean; agents: string[]; connections: CloudConnection[] }
+export interface ConnectionCandidate {
+  candidate: string
+  replaces: string | null
+  accounts: CloudAccount[]
+  expiresAt: string
+  refreshable: boolean
+}
+
+export const CONNECTIONS_API = `${API_BASE_PATH}/setup/connections/cloudflare`
+
+export class ConnectionError extends Error {
+  constructor(readonly code: string | undefined, readonly status: number) { super(code ?? String(status)) }
+}
+
+export async function connectionsRequest<T = CloudConnections>(action = '', body?: object): Promise<T> {
+  const response = await fetch(CONNECTIONS_API + (action && `/${action}`), body
+    ? { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+    : { cache: 'no-store' })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) throw new ConnectionError(typeof data?.code === 'string' ? data.code : undefined, response.status)
+  return data as T
+}
+
+const errors: Record<string, PlainMessageKey> = {
+  authorization_denied: 'connections.error.denied',
+  invalid_ticket: 'connections.error.expired',
+  invalid_candidate: 'connections.error.expired',
+  insufficient_scope: 'connections.error.scope',
+  no_accounts: 'connections.error.noAccounts',
+  admin_required: 'connections.error.admin',
+  account_required: 'connections.needsAccount',
+  invalid_agent: 'connections.error.agentGone',
+  connection_changed: 'connections.error.changed',
+  connection_not_found: 'connections.error.gone',
+  reconnect_required: 'connections.error.expired',
+  rate_limited: 'connections.error.rateLimited',
+  cloudflare_unavailable: 'connections.error.cloudflare',
+}
+export const connectionErrorKey = (failure: unknown): PlainMessageKey =>
+  failure instanceof ConnectionError && failure.code && errors[failure.code] || 'connections.error.failed'
+
+/** Another administrator edited, replaced or disconnected it since the list was read. */
+export const connectionMoved = (failure: unknown) =>
+  failure instanceof ConnectionError && (failure.code === 'connection_changed' || failure.code === 'connection_not_found')
+
+/** Agent display names, where the directory has them. */
+export async function connectionAgentNames(): Promise<Map<string, string>> {
+  try {
+    const response = await fetch(`${API_BASE_PATH}/agents`)
+    const data = response.ok ? await response.json() : null
+    return new Map((Array.isArray(data?.agents) ? data.agents : []).map((agent: { id: string; displayName?: string }) => [agent.id, agent.displayName || agent.id]))
+  } catch { return new Map() }
+}
+
+const CHANGED_EVENT = 'foxwarm:cloud-connections-changed'
+/** The root dialog saved a connection; places that show connections read them again. */
+export const announceConnection = () => { window.dispatchEvent(new Event(CHANGED_EVENT)) }
+export function useConnectionAnnounced(listener: () => void) {
+  useEffect(() => {
+    window.addEventListener(CHANGED_EVENT, listener)
+    return () => window.removeEventListener(CHANGED_EVENT, listener)
+  }, [listener])
+}
+
+/** The address that shows Management › Connected services again in this kind of window. */
+export const connectionsPlace = () => parseFoxwarmPopupTarget(location.search)
+  ? makeFoxwarmPopupUrl(location.href, { kind: 'manage', section: 'connections' }).search
+  : `${location.search}#connections`
+
+/**
+ * The Desktop apps open other sites in the default browser, which has neither this window's sign-in
+ * nor its half of the authorization, so the flow can't return here. Offer the browser instead.
+ */
+export const connectsInBrowser = () => hasHostChannel()
+
+export interface ConnectOptions {
+  /** Where to return: a query and fragment of this app. Defaults to the current address. */
+  place?: string
+  /** The Agent to preselect afterwards. */
+  agent?: string
+  /** An existing connection to authorize again. */
+  replace?: Pick<CloudConnection, 'id' | 'version'>
+}
+
+/**
+ * Leaves for Cloudflare's consent page. The return is finished by `ConnectionReturnDialog` at the
+ * app root, over whatever place the user started from.
+ */
+export function useConnectCloudflare() {
+  const [connecting, setConnecting] = useState(false)
+  // Back from Cloudflare can restore this page as it was left.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) setConnecting(false) }
+    window.addEventListener('pageshow', restored)
+    return () => window.removeEventListener('pageshow', restored)
+  }, [])
+  /** Rejects with a ConnectionError when the authorization can't start. */
+  const connect = useCallback(async ({ place = location.search + location.hash, agent, replace }: ConnectOptions = {}) => {
+    setConnecting(true)
+    try {
+      const { url } = await connectionsRequest<{ url: string }>('authorize', replace ? { id: replace.id, version: replace.version } : {})
+      rememberConnectionFlow({ place, agent, replace: replace?.id })
+      location.assign(url)
+    } catch (failure) {
+      setConnecting(false)
+      throw failure
+    }
+  }, [])
+  return { connect, connecting }
+}

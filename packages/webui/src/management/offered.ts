@@ -8,6 +8,7 @@ import type { WebhookRow } from '../systemWebhooks'
 import { t } from '../i18n'
 import { API_BASE_PATH } from '../config'
 import { fetchSignInMethods, offersAccounts } from '../cloudSpace'
+import { CONNECTIONS_API } from '../cloudConnections'
 
 /** Only the flags needed by navigation survive outside the settings editor. */
 export function managementAvailability(status: {
@@ -29,6 +30,7 @@ export type ManagementAvailability = ReturnType<typeof managementAvailability>
  * First run lives outside Management, so it never probes either endpoint. */
 export function useManagementOffers(enabled: boolean) {
   const [members, setMembers] = useState<boolean>()
+  const [connections, setConnections] = useState<boolean>()
   // Usage refreshes the same snapshot, so Models shows what Usage last read.
   const platform = usePlatformUsageSnapshot()
   const [platformFailed, setPlatformFailed] = useState(false)
@@ -38,8 +40,14 @@ export function useManagementOffers(enabled: boolean) {
     const controller = new AbortController()
     // The answer also keeps the startup screen's Cloud-space marker current.
     void fetchSignInMethods(`${API_BASE_PATH}/auth/methods`, controller.signal).then(methods => {
-      if (!controller.signal.aborted) setMembers(offersAccounts(methods))
-    })
+      if (controller.signal.aborted) return
+      setMembers(offersAccounts(methods))
+      // Only a Cloud space can offer connections, and only a top-level page can leave for one.
+      if (!methods?.hosted || window.top !== window) return setConnections(false)
+      return fetch(CONNECTIONS_API, { cache: 'no-store', signal: controller.signal }).then(response => {
+        setConnections(response.status !== 404 && response.status !== 403)
+      })
+    }).catch(() => { /* Aborted or offline: asked again with the next navigation. */ })
     return () => controller.abort()
   }, [enabled])
   useEffect(() => {
@@ -50,7 +58,7 @@ export function useManagementOffers(enabled: boolean) {
     }, () => { if (current) setPlatformFailed(true) })
     return () => { current = false }
   }, [enabled, revision])
-  return { members, platform, platformFailed, refreshPlatform: () => setRevision(value => value + 1) }
+  return { members, connections, platform, platformFailed, refreshPlatform: () => setRevision(value => value + 1) }
 }
 export const ManagementOffers = createContext<Partial<ReturnType<typeof useManagementOffers>>>({})
 
@@ -68,12 +76,13 @@ export const ManagementWebhooks = createContext<ReturnType<typeof useManagementW
 /** The Webhook list itself also works via a direct link when the list is empty. Simple mode's Settings offer only their whitelist. */
 export function useOfferedSections(current: ManagementSection | null, availability: ManagementAvailability | undefined, settingsOnly: boolean, simple = false) {
   const { rows } = useContext(ManagementWebhooks)!
-  const { members } = useContext(ManagementOffers)
+  const { members, connections } = useContext(ManagementOffers)
   const showWebhooks = rows.length > 0 || current === 'webhooks'
   return useMemo<readonly ManagementSection[]>(() => isMember() ? ['tasks'] : simple ? SIMPLE_SECTION_IDS : (settingsOnly ? SETUP_SECTION_IDS : MANAGEMENT_SECTIONS).filter(section => {
     if (section === 'members') return !!members
+    if (section === 'connections') return !!connections
     if (section === 'transfers') return !!availability?.transfers
     if (section === 'webhooks') return showWebhooks
     return true
-  }), [simple, settingsOnly, availability?.transfers, members, showWebhooks])
+  }), [simple, settingsOnly, availability?.transfers, members, connections, showWebhooks])
 }

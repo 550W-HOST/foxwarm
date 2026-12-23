@@ -28,6 +28,7 @@ const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
 const PopupWebUiApp = lazy(() => import('./PopupWebUiApp'))
 const PreviewEnterApp = lazy(() => import('./PreviewEnterApp'))
+const ConnectionReturnDialog = lazy(() => import('./components/ConnectionReturnDialog'))
 const EmbeddedSidebarApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedSidebarApp })))
 const EmbeddedChatApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedChatApp })))
 const EmbeddedAgentsApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedAgentsApp })))
@@ -56,6 +57,8 @@ window.addEventListener('resize', syncViewportHeight)
 window.addEventListener('orientationchange', syncViewportHeight)
 window.addEventListener('pageshow', syncViewportHeight)
 
+const connectionArrival = window.foxwarmBoot?.connection
+delete window.foxwarmBoot?.connection
 const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search)
@@ -139,6 +142,8 @@ function AuthenticatedWebUiRoot() {
     {previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}
     {(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}
     {isStandaloneWebUi() && <BuildUpdateNotice />}
+    {/* Its own boundary: it opens over the page the user started from. */}
+    {connectionArrival && auth.role === 'admin' && !previewEnter && <Suspense fallback={null}><ConnectionReturnDialog arrival={connectionArrival} /></Suspense>}
   </ScopedWebUiContext.Provider>
 }
 

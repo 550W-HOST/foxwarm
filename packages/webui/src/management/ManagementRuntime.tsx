@@ -156,7 +156,7 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
   })
   const navigation = [...hosts.values()].some(host => host.visible && host.navigation)
   const webhooks = useManagementWebhooks(!!system && (shown.has('webhooks') || navigation))
-  const offers = useManagementOffers(navigation || shown.has('models') || shown.has('members'))
+  const offers = useManagementOffers(navigation || shown.has('models') || shown.has('members') || shown.has('connections'))
 
   function target<S extends ManagementSection>(section: S): ManagementTarget<S> {
     const host = shown.get(section)
