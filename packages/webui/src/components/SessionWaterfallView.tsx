@@ -64,9 +64,6 @@ function Stat({ label, value, note, tone, divided }: { label: string; value: str
 // A bar that crosses an edge of the window keeps at least this much inside it.
 const EDGE_STUB = 7
 
-/** Approximate width of figures in the small text size; CJK characters are full width. */
-const figuresWidth = (text: string, tagged: boolean) => [...text].reduce((sum, char) => sum + (char > '\u2e80' ? 13 : 7), 10) + (tagged ? 62 : 0)
-
 const BAR_TONES = {
   llm: 'border-fw-special/50 bg-fw-special/20',
   tool: 'border-fw-info/50 bg-fw-info/20',
@@ -191,12 +188,24 @@ const WaterfallRowView = memo(function WaterfallRowView({ row, context, top, id,
   // is too broken up to write on, to the end of the name cell. They never cover a bar.
   const startX = Math.max(0, scale.x(start) - left)
   const endX = Math.max(EDGE_STUB, scale.x(end) - left)
-  const needed = figuresWidth(figures, isSlowest)
+  const figuresRef = useRef<HTMLSpanElement>(null)
+  const [needed, setNeeded] = useState(Infinity)
   const place = phone ? 'name' : endX + 4 + needed <= laneWidth ? 'after' : startX - 4 >= needed ? 'before'
-    : solidFrom !== undefined && Math.min(endX, laneWidth) - Math.max(0, scale.x(solidFrom) - left) >= needed ? 'on' : 'name'
+    : solidFrom !== undefined && Math.min(endX, laneWidth) - Math.max(0, scale.x(solidFrom) - left) >= needed + 4 ? 'on' : 'name'
+  // The label can move between the name cell and the lane. Measure its new element before
+  // paint and follow font/theme changes, including the translated slowest-call badge.
+  useLayoutEffect(() => {
+    const label = figuresRef.current
+    if (!label || phone) return
+    const measure = () => setNeeded(label.getBoundingClientRect().width)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(label)
+    return () => observer.disconnect()
+  }, [figures, isSlowest, phone, place])
   const figuresStyle: CSSProperties = place === 'after' ? { left: left + endX + 4 } : { left: left + (place === 'before' ? Math.min(startX, laneWidth - EDGE_STUB) : Math.min(endX, laneWidth)) - 4, transform: 'translateX(-100%)' }
   const figuresNode = (
-    <span className={`shrink-0 whitespace-nowrap px-1 text-fw-small tabular-nums ${place === 'on' ? 'text-fw-text-strong' : 'text-fw-text-muted'}`} data-waterfall-figures={place}>
+    <span ref={figuresRef} className={`shrink-0 whitespace-nowrap px-1 text-fw-small tabular-nums ${place === 'on' ? 'text-fw-text-strong' : 'text-fw-text-muted'}`} data-waterfall-figures={place}>
       {figures}
       {isSlowest ? <span className="ml-1.5 rounded-fw-tag bg-fw-warning-surface-strong px-1.5 py-px text-fw-caption font-medium text-fw-warning" data-waterfall-slowest>{t('waterfall.slowest')}</span> : null}
     </span>

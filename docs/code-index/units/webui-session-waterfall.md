@@ -25,6 +25,7 @@ Renders the Waterfall form of the Sessions Timeline defined by [D-session-waterf
 ## Behavior
 
 - One element scrolls both ways; the name cells and the axis are sticky. Bars, ticks and rows outside the visible part aren't rendered.
+- **Row figures:** placement uses the rendered width including the localized badge. A resize of the label (for example a theme font change) can move it before or onto the bar or back into the name cell.
 - **Horizontal place:** while following, the end of the axis; otherwise the time in the middle of the window (or under the pointer when zooming) keeps its position while pages are prepended, folds change or the zoom changes.
 - **Trimming:** back at the newest activity, distant pages are dropped only as far as the remaining ones still reach half a window beyond the point where older pages load (`trimOlder(covers)`), so trimming never causes a load. Columns passes no condition and keeps three pages.
 - **No history yet:** when the first page is empty, the axis begins at the minute of the first activity that arrives.

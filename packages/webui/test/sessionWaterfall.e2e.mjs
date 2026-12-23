@@ -126,6 +126,8 @@ test('rows follow the time in view and the row being read stays put', async () =
   assert.match(newest.find(row => row.label.includes('repeat 200') && row.label.startsWith('exec')).label, /Running$/)
   await save(page, 'waterfall-newest')
 
+  // A wider theme puts the edit durations just across the right edge at this zoom.
+  await page.evaluate(() => document.documentElement.style.setProperty('--foxwarm-small-font-size-px', '15px'))
   await scrollBy(page, 0, 150)
   let worst = 0
   for (let step = 0; step < 60; step++) {
