@@ -98,6 +98,7 @@ test('every state renders in both languages on desktop and mobile without CSP vi
     ['pending', states.pending, '/'],
     ['rejected', states.rejected, '/'],
     ['not-a-member', states.spaces, '/?error=not_a_member'],
+    ['connection-failed', states.spaces, '/?error=connection_failed'],
     ['failed', 'failed', '/'],
   ]
   for (const [name, me, path] of cases)
@@ -108,7 +109,7 @@ test('every state renders in both languages on desktop and mobile without CSP vi
         const { page, done } = await open({ path, locale, mobile })
         try {
           assert.equal(await page.evaluate(() => document.documentElement.lang), locale)
-          const title = { 'signed-out': 'accounts.landing.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title', pending: 'accounts.pending.title', rejected: 'accounts.apply.title', 'not-a-member': 'accounts.spaces.title', failed: 'accounts.title' }[name]
+          const title = { 'signed-out': 'accounts.landing.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title', pending: 'accounts.pending.title', rejected: 'accounts.apply.title', 'not-a-member': 'accounts.spaces.title', 'connection-failed': 'accounts.spaces.title', failed: 'accounts.title' }[name]
           assert.equal(await textOf(page, 'h1'), messages.text(title))
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal overflow')
           if (name === 'apply') {
@@ -117,6 +118,7 @@ test('every state renders in both languages on desktop and mobile without CSP vi
           }
           if (name === 'rejected') assert.equal(await textOf(page, '#notice'), messages.text('accounts.rejected', { url: 'https://beta.cloud.example.test' }))
           if (name === 'not-a-member') assert.equal(await textOf(page, '#notice'), messages.text('accounts.notMember'))
+          if (name === 'connection-failed') assert.equal(await textOf(page, '#notice'), messages.text('accounts.connectionFailed'))
           if (name === 'failed') assert.equal(await textOf(page, '#notice'), messages.text('accounts.loadFailed'))
           if (name === 'apply') {
             await page.$eval('#slug', input => { input.value = '' })

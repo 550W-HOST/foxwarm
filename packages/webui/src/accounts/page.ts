@@ -69,7 +69,8 @@ let me: Me | null = null
 let applying = false
 let applyError: PlainKey | null = null
 let pageError: PlainKey | null = null
-// The account origin sends a visitor here when the space they tried to enter isn't theirs.
+// Why the visitor was sent here: the space they tried to enter isn't theirs, or a service connection
+// stopped on this origin (signed out here, another account, an expired step).
 let entryError = new URLSearchParams(location.search).get('error')
 
 /** The address a name gets from the deployment's tenant URL template. */
