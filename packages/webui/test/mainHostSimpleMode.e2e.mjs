@@ -540,7 +540,9 @@ test('the sidebar: reminders, background work with Stop, the account menu, Setti
     await page.waitForFunction(() => document.querySelectorAll('[data-simple-reminders] [data-simple-reminder]').length === 3, { timeout: 15_000 })
     assert.equal(await page.$eval('[data-simple-reminders-all]', node => node.textContent), 'All 4')
     const rows = await timers()
-    const soonest = [...rows].sort((a, b) => a.nextRunAt - b.nextRunAt)
+    // The half-hour reminder can coincide with any of the others. The sidebar breaks
+    // ties by ID, independently of the order returned by the timers API.
+    const soonest = [...rows].sort((a, b) => a.nextRunAt - b.nextRunAt || a.id.localeCompare(b.id))
     assert.deepEqual(await texts(page, '[data-simple-reminder]'), soonest.slice(0, 3).map(row => row.message))
     await page.click('[data-simple-reminders-all]')
     await page.waitForFunction(() => document.querySelectorAll('[data-simple-reminders] [data-simple-reminder]').length === 4 && !document.querySelector('[data-simple-reminders-all]'))
