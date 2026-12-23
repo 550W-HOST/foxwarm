@@ -125,6 +125,8 @@ export interface TimelineRowView {
   readonly nextMsg: Message | null
   readonly pairedToolResponse: Message | null
   readonly runningTool: boolean
+  /** Calls of the busy Session's newest model message, which has no results yet. */
+  readonly liveToolBatch: boolean
   readonly requestTiming: DerivedRequestTiming
   /**
    * Null for rows outside any callable run (for example a direct user message), so `group` is the
@@ -598,6 +600,7 @@ const sameRowView = (a: TimelineRowView, b: TimelineRowView): boolean => (
   && a.nextMsg === b.nextMsg
   && a.pairedToolResponse === b.pairedToolResponse
   && a.runningTool === b.runningTool
+  && a.liveToolBatch === b.liveToolBatch
   && a.group === b.group
   && a.collapsedGroup === b.collapsedGroup
   && a.renderSummary === b.renderSummary
@@ -726,6 +729,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
   const timeMarkers = showTimeDividers && nestedDepth === 0 && timelineView !== 'conversation' ? deriveTimelineTimeMarkers(messages, isGroupableSystemMessage) : []
   const messageKeys = messages.map((msg, index) => getMessageStableKey(msg, index))
   const finalStandaloneStartIdx = getFinalStandaloneStartIdx(messages)
+  const liveToolBatchIdx = input.timing?.runtimeState?.busy
+    ? messages.findLastIndex(message => !isGroupableSystemMessage(message))
+    : -1
 
   const rows: TimelineRowView[] = []
   const rowCache = new Map<string, TimelineRowView>()
@@ -777,6 +783,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       nextMsg,
       pairedToolResponse,
       runningTool: isRunningTool && index === finalStandaloneStartIdx,
+      liveToolBatch: index === liveToolBatchIdx && msg.role === 'model' && !pairedToolResponse,
       requestTiming,
       group,
       ...(conversation?.communication ? { communication: conversation.communication } : {}),

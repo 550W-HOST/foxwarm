@@ -907,6 +907,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   modelMessage,
   responseMessage,
   runningTool = false,
+  liveToolBatch = false,
   onOpenCodeFile,
   toolIndex,
   searchTarget,
@@ -924,6 +925,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   /** The tool message holding `responses`, for the sent version. */
   responseMessage?: Message
   runningTool?: boolean
+  /** The call belongs to the batch the busy Session is executing now. */
+  liveToolBatch?: boolean
   onOpenCodeFile?: OpenCodeFileHandler
   toolIndex: number
   searchTarget?: SessionSearchMatch | null
@@ -1009,7 +1012,6 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const primaryLabel = storedCall ? getToolDisplayLabel(storedCall) : primaryName
   const hasResponseContent = responses.length > 0 || mediaParts.length > 0
   const runningCallIds = useContext(ToolCallActivityContext)
-  const showRunning = (runningCallIds ? !!call?.id && runningCallIds.has(call.id) : runningTool) && !!call && !hasResponseContent && !partialToolCall
   // Approval of this call: the Session's live record while it waits, then the stored outcome.
   const sessionQuestions = useSessionQuestionsContext()
   const liveApproval = call?.id && !hasResponseContent ? sessionQuestions?.approvalByCallId.get(call.id) : undefined
@@ -1017,6 +1019,18 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const approval = pendingApproval || primaryResponse?.__meta?.approval
   const approvalNotice = approval && (
     <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions && !sessionQuestions.readOnly ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
+  )
+  // One status line holds the result's place from the finalized call until its result arrives.
+  // Without per-call activity only the legacy running label exists.
+  const callStatus = !call || hasResponseContent || partialToolCall ? undefined
+    : !runningCallIds ? (runningTool ? 'running' : undefined)
+      : call.id && runningCallIds.has(call.id) ? 'running'
+        : call.id && runningCallIds.finished?.has(call.id) ? 'done'
+          : liveToolBatch && !approvalNotice ? 'pending' : undefined
+  const statusLine = callStatus && (
+    <div data-tool-status={callStatus} className={callStatus === 'running' ? 'text-fw-text-muted' : 'text-fw-text-subtle'}>
+      {t(callStatus === 'running' ? 'tools.running' : callStatus === 'done' ? 'tools.done' : 'tools.pending')}
+    </div>
   )
   const showDiffToggles = !!call && !partialToolCall && (isLegacyDiffToolName(call.name) || isPatchCall(call))
 
@@ -1045,7 +1059,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   }, [audioParts.length, call, hideCollapsedContent, imageParts.length, responses])
 
   const baseTextClass = 'font-mono text-fw-text'
-  const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || showRunning) || !!approvalNotice
+  const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || !!callStatus) || !!approvalNotice
 
   const actionButtonsToneClass = `foxwarm-tool-action-buttons-${tagTone}`
   const resultSeparatorClass = `pt-2 border-t ${isError ? 'border-fw-danger-border dark:border-fw-danger-border/40' : 'border-fw-tool-border dark:border-fw-tool-border/40'}`
@@ -1126,7 +1140,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           <div className="space-y-1">
             {header(true)}
             {approvalNotice}
-            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || showRunning) && <div ref={resultFade.ref} data-quote-source={responseMessage && quoteSource(responseMessage)} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{showRunning ? t('tools.running') : responsePreview}</div>}
+            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || callStatus) && <div ref={resultFade.ref} data-quote-source={responseMessage && quoteSource(responseMessage)} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview min-h-4 pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{statusLine || responsePreview}</div>}
             {!hideCollapsedContent && hasToolScriptProgress && <ToolScriptSubCallsTags subCalls={toolScriptSubCalls!} neutralSuccess={neutralSuccess} />}
           </div>
         </div>
@@ -1135,9 +1149,9 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           {header(false, true)}
           {approvalNotice && <div className="mt-1">{approvalNotice}</div>}
 
-          {(hasResponseContent || hasToolScriptProgress || showRunning) && (
-            <div data-quote-source={responseMessage && quoteSource(responseMessage)} className="foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 min-w-0 max-w-full cursor-default pr-2" onClick={(e) => e.stopPropagation()}>
-              {showRunning && <div className="text-fw-text">{t('tools.running')}</div>}
+          {(hasResponseContent || hasToolScriptProgress || callStatus) && (
+            <div data-quote-source={responseMessage && quoteSource(responseMessage)} className="foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 min-h-4 min-w-0 max-w-full cursor-default pr-2" onClick={(e) => e.stopPropagation()}>
+              {statusLine}
               {hasResponseContent && !hasToolScriptProgress && (
                 <div className="text-fw-text">
                   {responses.length > 0 && responses.map((resp, idx) => (
@@ -1305,7 +1319,7 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
   )
 })
 
-export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, liveToolBatch, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; liveToolBatch?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const functionCalls = useMemo(() => msg.parts.filter(p => p.functionCall).map(p => p.functionCall!), [msg.parts])
   if (functionCalls.length === 0) return null
@@ -1331,6 +1345,7 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
           imageParts={[]}
           modelMessage={msg}
           runningTool={runningTool}
+          liveToolBatch={liveToolBatch}
           onOpenCodeFile={onOpenCodeFile}
         />
       ))}

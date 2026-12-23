@@ -881,6 +881,7 @@ internal sealed partial class SessionToolExecutor(
         traceBatch = hosted.Registry.Traces is null ? null : result;
         wireParts = result?.UsedTextRedaction == true ? result.WireAssistant?["parts"] as JsonArray ?? [] : null;
         BatchCompacted = false;
+        hosted.ResetFinishedToolCalls();
     }
 
     internal async Task EndBatchAsync()
