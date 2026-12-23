@@ -48,7 +48,8 @@ internal sealed record ToolAuthorizationRequest(
     // them (or a host call stated them, such as a ToolScript model request). Null derives them
     // from the request itself when a layer has operation rules.
     IReadOnlyList<AuthorizationOperation>? Operations = null,
-    JsonObject? Connection = null
+    JsonObject? Connection = null,
+    JsonObject? ReplacedRules = null
 );
 
 internal enum ToolAuthorizationEffect
@@ -133,6 +134,13 @@ internal sealed record AuthorizationAssessment(
 
     internal AuthorizationLayerDecision? Denied =>
         Layers.FirstOrDefault(layer => layer.Decision.Effect == ToolAuthorizationEffect.Deny);
+
+    internal string? DenialHint =>
+        Denied is not null
+        && Request is { Source: "builtin", Name: "set_agent_rules", Operations: [_, { Op: "config.write" }, _] }
+        && Request.Agent == SessionWait.Text(Request.Args["agentName"])
+            ? "Keep all existing rules unchanged and in order. You can only prepend deny rules. Give each new rule an explicit ID."
+            : null;
 
     internal IReadOnlyList<AuthorizationLayerDecision> Asking =>
         Layers.Where(layer => layer.Decision.Effect == ToolAuthorizationEffect.Ask).ToArray();
@@ -527,21 +535,100 @@ internal static class ToolAuthorizationEvaluation
     )
     {
         var manage = request.Operations![0];
-        var authority = GlobalRuleWrite(policy, request, request.Operations[1]);
-        var deciding = authority.Effect > call.Effect
-            ? new AuthorizationDecision(authority.Effect, authority.Rule)
-            : call;
-        return deciding with
+        var write = GlobalRuleWrite(policy, request, request.Operations[1]);
+        var read = GlobalRuleRead(policy, request, request.Operations[2]);
+        OperationDecision[] decisions = [.. call.Operations ?? [new(manage, call.Effect, call.Rule, false, [])], write, read];
+        var deciding = decisions.MaxBy(item => item.Effect)!;
+        return new(deciding.Effect, deciding.Rule)
         {
-            Operations = [.. call.Operations ?? [new(manage, call.Effect, call.Rule, false, [])], authority],
-            Asking = authority.Effect == ToolAuthorizationEffect.Ask
-                ? [.. call.AskingRules, authority.Rule]
-                : call.Asking,
+            Operations = decisions,
+            Asking = decisions.Where(item => item.Effect == ToolAuthorizationEffect.Ask)
+                .Select(item => item.Rule).Distinct().ToArray(),
         };
     }
 
     internal static AuthorizationOperation GlobalRuleOperation() =>
         new("config.write", [], new() { ["target"] = "tool-rules" });
+
+    // set_config needs a node:read of its candidate. The endpoint and the presence of
+    // filePath are known; a file-specific rule can supply a possible read on that endpoint.
+    internal static OperationDecision GlobalRuleRead(
+        ToolAuthorizationPolicy policy,
+        ToolAuthorizationRequest caller,
+        AuthorizationOperation read
+    )
+    {
+        var node = read.Resources["node"]!.GetValue<string>();
+        var request = caller with
+        {
+            Source = "node",
+            Name = "read",
+            TargetNode = node,
+            NodeTargets = [node],
+            Args = new(),
+            Operations = [read],
+        };
+        (bool Skip, bool Conditional) Match(JsonObject rule)
+        {
+            if (OperationRules.IsOperationRule(rule))
+            {
+                var op = OperationRules.Match(rule, read, request, Restrictive(rule));
+                return op == OperationMatch.Unknown && rule["resources"]?["path"] is JsonObject selector
+                    ? CandidatePath(selector, request)
+                    : (op == OperationMatch.No, op == OperationMatch.Unknown);
+            }
+            var match = rule["match"]!.AsObject();
+            if (!Ordinary(match) || !Identity(match, request, deny: Restrictive(rule)))
+                return (true, false);
+            var conditional = false;
+            foreach (var (key, value) in match["args"] as JsonObject ?? [])
+            {
+                if (key != "filePath")
+                {
+                    if (!ArgumentMatches(key, value, request))
+                        return (true, false);
+                }
+                else if (value is JsonObject condition && condition["exists"] is { } exists)
+                {
+                    if (!exists.GetValue<bool>())
+                        return (true, false);
+                    conditional |= condition.Count > 1;
+                }
+                else
+                    conditional = true;
+            }
+            if (match["path"] is not JsonObject path)
+                return (false, conditional);
+            var (skip, unknown) = CandidatePath(path, request);
+            return (skip, conditional || unknown);
+        }
+        var (effect, rule) = OperationEvaluation.PossibleDecision(
+            policy, policy.Value["rules"]!.AsArray().OfType<JsonObject>(), request, Match
+        );
+        return new(read, effect, rule, false, []);
+    }
+
+    // A store candidate is always inside the caller's Agent directory. A selector covering
+    // that whole directory is definite even though the file name itself is unknown.
+    private static (bool Skip, bool Conditional) CandidatePath(JsonObject path, ToolAuthorizationRequest request)
+    {
+        if (path["arg"] is { } arg && !Scalar(arg, AuthorizationFact.Of("filePath")))
+            return (true, false);
+        if (request.TargetNode != AgentStorePaths.Endpoint)
+            return (false, true);
+        var conditional = false;
+        foreach (var (key, value) in path)
+        {
+            if (key == "arg")
+                continue;
+            var root = StoreBase(value!.GetValue<string>(), request);
+            if (root is not null && root != request.AgentDirectory)
+                conditional = true;
+            else if ((key is "within" or "allWithin") != (root is not null))
+                return (true, false);
+        }
+        return (false, conditional);
+    }
 
     // A local replacement has no candidate file. A conditional allow cannot establish general
     // write authority, and a possible file restriction cannot be discharged by this call.
@@ -1052,7 +1139,7 @@ internal static class ToolAuthorizationEvaluation
         ValidateNodeAncestry(request);
         // Replayed unchanged for live approver checks. The primary and the authority it needs
         // have distinct version-1 tool/argument selectors, even in the same policy layer.
-        if (request is { Source: "builtin", Name: "set_agent_rules", Operations: [var manage, { Op: "config.write" }] })
+        if (request is { Source: "builtin", Name: "set_agent_rules", Operations: [var manage, { Op: "config.write" }, { Op: "env.read" }] })
             return RequireGlobalRuleWrite(policy, request, Evaluate(policy, request with { Operations = [manage] }));
         if (policy.HasOperationRules)
             return OperationEvaluation.Evaluate(policy, request);

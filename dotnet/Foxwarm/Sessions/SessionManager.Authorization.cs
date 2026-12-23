@@ -199,7 +199,9 @@ internal sealed partial class SessionManager
             throw Denial(owner, resolved, assessment);
         // Deny is final above: the current policy is always evaluated first. An ask outcome
         // passes only when a grant of this invocation covers this exact request.
-        if (assessment.Effect == ToolAuthorizationEffect.Ask)
+        if (assessment.Effect == ToolAuthorizationEffect.Ask
+            || resolved is { Source: "builtin", Name: "set_agent_rules" }
+                && ToolApprovalScope.Current?.Grant is not null)
         {
             var fingerprint = await ApprovalFingerprintAsync(owner, resolved, assessment.Request);
             if (ToolApprovalScope.Current?.Covers(owner, fingerprint) != true)
@@ -221,6 +223,8 @@ internal sealed partial class SessionManager
     )
     {
         var denied = assessment.Denied!;
+        if (assessment.DenialHint is { } hint)
+            return new ToolAuthorizationDeniedException(hint);
         if (denied.Decision.Unresolved is { } unresolved)
             return new ToolAuthorizationUnresolvedException(
                 OperationAttribution.Unresolved(
@@ -851,6 +855,13 @@ internal sealed partial class SessionManager
         RequireCreationParent(callerAgent, parent);
     }
 
+    private AuthorizationOperation GlobalRuleReadOperation() =>
+        new("env.read", new()
+        {
+            ["node"] = Capabilities.MasterNode ? "master" : AgentStorePaths.Endpoint,
+            ["path"] = null,
+        }, []);
+
     // Shared by dispatch, explain and the check under the catalog mutation gate. At mutation
     // use the exact expansion about to be published and the caller's freshly loaded layer.
     private async Task<AuthorizationAssessment> AssessRuleReplacementAsync(
@@ -878,9 +889,13 @@ internal sealed partial class SessionManager
         // operation to the approval so a grant for ordinary self restriction cannot cover it.
         var expanded = request with
         {
-            Operations = [OperationEvaluation.Operations(request).Single(), ToolAuthorizationEvaluation.GlobalRuleOperation()],
+            Operations = [
+                OperationEvaluation.Operations(request).Single(),
+                ToolAuthorizationEvaluation.GlobalRuleOperation(),
+                GlobalRuleReadOperation(),
+            ],
         };
-        return primary with
+        var result = primary with
         {
             Request = expanded,
             Layers = primary.Layers.Select(layer => layer with
@@ -888,6 +903,11 @@ internal sealed partial class SessionManager
                 Decision = ToolAuthorizationEvaluation.RequireGlobalRuleWrite(layer.Policy, expanded, layer.Decision),
             }).ToArray(),
         };
+        // A grant to replace a layer is for the rules that the approver saw. Bind the
+        // snapshot even when a policy change has removed the ask since that grant.
+        if (result.Effect == ToolAuthorizationEffect.Ask || ToolApprovalScope.Current?.Grant is not null)
+            result = result with { Request = expanded with { ReplacedRules = agents.ReplacementFacts(target) } };
+        return result;
     }
 
     internal Task SetAgentRulesAsync(string agent, JsonArray rules) => agents.SetRulesAsync(agent, rules);

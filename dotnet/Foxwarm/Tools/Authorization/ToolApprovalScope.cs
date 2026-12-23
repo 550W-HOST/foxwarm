@@ -142,6 +142,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
             ["ownedSecrets"] = Facts(request.OwnedSecrets, name => JsonValue.Create(name)),
             ["operations"] = Facts(request.Operations, OperationFact),
             ["connection"] = request.Connection?.DeepClone(),
+            ["replacedRules"] = request.ReplacedRules?.DeepClone(),
         };
 
     // An operation with every fact operation rules read: its resources and attributes (the

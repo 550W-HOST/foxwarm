@@ -66,15 +66,15 @@ public sealed partial class AgentRulesTreeTests
         var child = await ChildAgent(f, "child");
         var sibling = await ChildAgent(f, "sibling");
         var grandchild = await ChildAgent(f, "grandchild", child);
-        var denyRead = Rules("""[{"tool":"read","action":"deny"}]""");
-        Successful(await ReplaceRules(f, child, child.Agent, denyRead));
-        Successful(await ReplaceRules(f, child, sibling.Agent, denyRead));
+        var denyExec = Rules("""[{"tool":"exec","action":"deny"}]""");
+        Successful(await ReplaceRules(f, child, child.Agent, denyExec));
+        Successful(await ReplaceRules(f, child, sibling.Agent, denyExec));
         Successful(await ReplaceRules(f, child, child.Agent, new JsonArray()));
-        Successful(await ReplaceRules(f, grandchild, f.Owner.Agent, denyRead));
+        Successful(await ReplaceRules(f, grandchild, f.Owner.Agent, denyExec));
         var noConfig = Rules("""[{"tool":"set_config","action":"deny"}]""");
         Successful(await ReplaceRules(f, f.Owner, child.Agent, noConfig));
         Denied(await ReplaceRules(f, grandchild, sibling.Agent, new JsonArray()));
-        Successful(await ReplaceRules(f, child, grandchild.Agent, denyRead));
+        Successful(await ReplaceRules(f, child, grandchild.Agent, denyExec));
         await f.Manager.SetAgentRulesAsync("child", Rules("""[{"op":"agent.manage","action":"deny"}]"""));
         Denied(await ReplaceRules(f, child, child.Agent, new JsonArray()));
         Denied(await ReplaceRules(f, child, grandchild.Agent, new JsonArray()));
@@ -97,6 +97,7 @@ public sealed partial class AgentRulesTreeTests
             defaultAction: deny
             rules:
             - {tool: {source: builtin, name: [list_agents, set_agent_rules]}, action: allow}
+            - {op: env.read, node: master, action: allow}
             - {{grant}}
             """);
         var list = await f.ToolAsync("list_agents", new JsonObject(), child);
@@ -147,12 +148,12 @@ public sealed partial class AgentRulesTreeTests
         Successful(await ReplaceRules(f, child, child.Agent, Rules("""[{"action":"deny","tool":"read"}]""")));
     }
 
-    private sealed class RuleCeiling : IOperatorCeilingSource
+    private sealed class RuleCeiling(string operation = "config.write") : IOperatorCeilingSource
     {
-        public OperatorCeilingDocument Read() => new("profile:hosted", """
+        public OperatorCeilingDocument Read() => new("profile:hosted", $$"""
             version: 1
             rules:
-            - {op: config.write, with: {target: tool-rules}, action: deny}
+            - {agent: child, op: {{operation}}, action: deny}
             """);
     }
 

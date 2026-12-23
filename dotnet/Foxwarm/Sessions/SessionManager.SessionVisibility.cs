@@ -88,8 +88,10 @@ internal sealed partial class SessionManager
             {
                 var writer = manager.AuthorizationRequest(owner, "builtin", "set_config", null, new(), []);
                 var write = ToolAuthorizationEvaluation.GlobalRuleOperation();
+                var read = manager.GlobalRuleReadOperation();
                 return context.Policies.All(policy =>
-                    ToolAuthorizationEvaluation.GlobalRuleWrite(policy, writer, write).Effect != ToolAuthorizationEffect.Deny);
+                    ToolAuthorizationEvaluation.GlobalRuleWrite(policy, writer, write).Effect != ToolAuthorizationEffect.Deny
+                    && ToolAuthorizationEvaluation.GlobalRuleRead(policy, writer, read).Effect != ToolAuthorizationEffect.Deny);
             });
             var row = manager.Catalog.Get(owner.Id);
             callerParent = manager.AuthorizationParent(row);

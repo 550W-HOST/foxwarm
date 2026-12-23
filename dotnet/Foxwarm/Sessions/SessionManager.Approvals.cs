@@ -107,7 +107,9 @@ internal sealed partial class SessionManager
             ["createdAt"] = now,
             ["origin"] = origin.Kind,
             ["tool"] = RecordTool(resolved),
-            ["summary"] = SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
+            ["summary"] = required.CallFacts?.ReplacedRules?["count"] is { } ruleCount
+                ? $"Replace all rules for Agent `{shown["agentName"]}`. Current rule count: {ruleCount}."
+                : SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
         };
         if (origin.GrantId is not null)
         {
