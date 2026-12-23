@@ -1,10 +1,15 @@
 // Management › Connected services (Cloud): the whole round trip to Cloudflare and back in the built
 // WebUI on a real Main, with the hosted routes and the account origin played by the browser fixture.
+// The card in a conversation starts from the results a hosted Main gives, put into this Main's history;
+// `hostedAccounts.e2e.mjs` has the real one.
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import test, { after, before } from 'node:test'
 import { catalog } from './i18nCatalog.mjs'
 import { answerConfirm } from './confirmDialogDriver.mjs'
-import { chooseManagementSection, createHostFixture } from './mainHostFixture.mjs'
+import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { closeMultiSelect, toggleMultiSelectOption } from './selectDriver.mjs'
 import { screenshotDir } from './screenshots.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
@@ -29,7 +34,7 @@ function reset(options = {}) {
   let next = 100
   cloud = {
     offered: true, canConnect: true, agents: ['docs', 'main'], accounts: [team, personal], refreshable: true, revoked: true,
-    connections: [], requests: [], consent: 'allow', refuse: {}, held: {}, offline: false, ticket: 0, id: () => uuid(next++), ...options,
+    connections: [], requests: [], consent: 'allow', refuse: {}, held: {}, offline: false, ticket: 0, result: { provider: 'cloudflare', connections: [], reason: 'none' }, id: () => uuid(next++), ...options,
   }
 }
 const connection = (number, extra = {}) => ({
@@ -85,30 +90,68 @@ async function intercept(request) {
     const target = `${host.origin}/#connection=ticket-${++cloud.ticket}`
     return request.respond({ status: 200, contentType: 'text/html', body: `<title>Consent</title><script>location.replace(${JSON.stringify(target)})</script>` })
   }
+  // The hosted result of the call this file-mode Main refused.
+  if (cloud.result && /^\/api\/sessions\/[^/]+\/history/.test(url.pathname)) {
+    const answer = await fetch(url, { headers: { authorization: `Bearer ${host.token}` } })
+    const history = await answer.json()
+    for (const message of history.messages ?? []) for (const { functionResponse } of message.parts ?? [])
+      if (functionResponse?.tool_use_id?.startsWith('publish-')) Object.assign(functionResponse, { name: 'code' in cloud.result ? 'exec' : 'ctl', response: cloud.result })
+    return json(request, answer.status, history)
+  }
+  if (url.pathname === '/api/auth/session' && cloud.member) return json(request, 200, { role: 'member', accountId: BOB, account: { id: BOB, displayName: 'Bob Chen', identities: [] }, agents: ['main'], sessions: [], agentNames: { main: 'main' }, personalAgent: 'main' })
   if (url.pathname === '/api/auth/methods') return json(request, 200, { hosted: true, accountsUrl: APEX, tenant: 'tidepool', providers: ['github'] })
   if (url.pathname === '/api/setup/members') return json(request, 200, { invites: [], availableAgents: [], members: [{ account: { id: BOB, displayName: 'Bob Chen' }, role: 'admin', sessions: [], addedAt: SOON }] })
   const match = /^\/api\/setup\/connections\/cloudflare(?:\/(\w+))?$/.exec(url.pathname)
   return match ? api(request, match[1]) : request.continue()
 }
 
-let signedIn
+let signedIn, provider, replies = 0
+const PUBLISH = 'Publish the documentation site to Cloudflare.'
+const REPLY = 'The site is built and ready. It isn’t published yet: Cloudflare has to be connected first. Use the card below, then tell me to continue.'
+/** Asked to publish, it looks for a connection and stops; it answers anything else. */
+async function startProvider() {
+  provider = createServer(async (request, response) => {
+    let raw = ''; for await (const chunk of request) raw += chunk
+    const history = responsesHistory(JSON.parse(raw))
+    const asked = history.findLast(item => item.role === 'user')
+    const listed = history.slice(history.indexOf(asked)).some(item => item.type === 'function_call_output')
+    const say = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
+    const output = JSON.stringify(asked).includes(PUBLISH) ? listed ? say(REPLY) : [functionCall('publish-1', 'ctl', { command: 'connection list' })] : say('On it.')
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { id: `reply-${++replies}`, output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
+  }).listen(0, '127.0.0.1')
+  await once(provider, 'listening')
+  return `http://127.0.0.1:${provider.address().port}/v1`
+}
+const history = async id => (await host.api('GET', `/api/sessions/${encodeURIComponent(id)}/history`)).body.messages ?? []
+/** A new conversation in which the Agent was asked to publish and has stopped. */
+async function publishing(name = 'Documentation site') {
+  const created = await host.api('POST', '/api/sessions', { agentId: 'main' })
+  const id = created.body.sessionId ?? created.body.session?.id ?? created.body.id
+  await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/name`, { name })
+  await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/message`, { text: PUBLISH })
+  await until(async () => (await history(id)).some(row => row.parts?.some(part => part.text === REPLY)), 'the Agent stopped')
+  return id
+}
 before(async () => {
   host = await createHostFixture('connections')
   await host.start()
-  await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
+  await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: await startProvider(), apiKey: 'synthetic', models: ['test'] } } })
   await host.api('POST', '/api/webui/settings', { mode: 'full' })
   assert.equal((await host.api('POST', '/api/agents', { agentId: 'docs', displayName: 'Docs writer' })).status, 201)
   signedIn = await host.openApp()
 })
-after(() => host?.cleanup())
+after(async () => { await host?.cleanup(); provider?.close() })
 
-async function open({ locale = 'en', mobile = false, desktop = false, path = '/#connections' } = {}) {
+async function open({ locale = 'en', mobile = false, desktop = false, path = '/#connections', simple = null } = {}) {
   const page = await signedIn.browser().newPage()
   await page.emulateTimezone('Asia/Shanghai')
   await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1440, height: 900 })
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: mobile ? 'dark' : 'light' }])
-  await page.evaluateOnNewDocument((locale, desktop) => {
+  await page.evaluateOnNewDocument((locale, desktop, topic, member) => {
     localStorage.setItem('foxwarm_locale_v1', locale)
+    if (topic) for (const suffix of ['', `:member:${member}`]) localStorage.setItem('foxwarm_simple_topic_v1' + suffix, topic)
+    localStorage.setItem(`mode:member:${member}`, topic ? 'simple' : 'full')
     // The address at every request and hash change, and from the first body element on: only the
     // inline step in the head runs earlier, and every app module later.
     window.seen = []
@@ -117,7 +160,7 @@ async function open({ locale = 'en', mobile = false, desktop = false, path = '/#
     addEventListener('hashchange', event => window.seen.push(event.oldURL, event.newURL))
     new MutationObserver(() => { if (document.body) window.seen.push(location.href) }).observe(document, { childList: true, subtree: true })
     if (desktop) (window.chrome ??= {}).webview = { postMessage() {}, addEventListener() {}, removeEventListener() {} }
-  }, locale, desktop)
+  }, locale, desktop, simple, BOB)
   await page.setRequestInterception(true)
   page.sent = []
   page.on('request', request => { page.sent.push(`${request.url()} ${request.headers().referer ?? ''}`); intercept(request).catch(() => { /* The page dropped a held request. */ }) })
@@ -471,4 +514,159 @@ test('a ticket that lands on the sign-in page is cleared there', async () => {
     await page.goto(`${host.origin}/login.html#connection=ticket-9`)
     assert.equal(await page.evaluate(() => location.hash), '')
   } finally { await page.close() }
+})
+
+const CARD = '[data-connection-card]'
+const card = state => `[data-connection-card="${state}"]`
+const listed = page => page.sent.filter(value => value.includes('/api/setup/connections/cloudflare')).length
+const chat = id => `/#session/${encodeURIComponent(id)}`
+
+test('a conversation that needs Cloudflare connects from its card, returns to it and continues once', async () => {
+  reset({ accounts: [team] })
+  const id = await publishing()
+  const page = await open({ path: chat(id) })
+  try {
+    const composer = `[data-chat-session-id="${id}"] [role="textbox"]`
+    await page.waitForSelector(`${card('none')} [data-connection-connect]`, { visible: true })
+    // Below the Agent's reply, outside the folded tool activity.
+    assert.equal(await page.$eval(CARD, (element, reply) => {
+      const before = document.createRange(); before.setStart(element.closest('[data-chat-timeline]'), 0); before.setEndBefore(element)
+      return before.toString().includes(reply) && !element.closest('[data-activity-details]')
+    }, REPLY), true)
+    await page.click(composer)
+    await page.keyboard.type('Also check the footer')
+    const before = (await history(id)).length
+    await click(page, `${CARD} [data-connection-connect]`)
+    await page.waitForSelector(RETURN, { visible: true })
+    assert.equal((await page.$$(`${RETURN} [data-multi-select-remove]`)).length, 1, 'its Agent is chosen')
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(`[data-chat-session-id="${id}"] ${card('connected')} [data-connection-continue]`, { visible: true })
+    assert.deepEqual(posts('confirm').map(body => body.agents), [['main']])
+    assert.equal((await history(id)).length, before, 'nothing is sent by itself')
+
+    await page.$eval(`${CARD} [data-connection-continue]`, button => { button.click(); button.click() })
+    await page.waitForSelector(`${CARD} [data-connection-continue]`, { hidden: true })
+    await until(async () => (await history(id)).some(row => row.role === 'model' && row.parts?.some(part => part.text === 'On it.')), 'the Agent went on')
+    const sent = (await history(id)).slice(before).filter(row => row.role === 'user' && row.__meta?.clientMessageId)
+    assert.equal(sent.length, 1)
+    assert.ok(JSON.stringify(sent[0].parts).includes(en.text('connections.card.continueMessage')))
+    assert.ok((await text(page, composer)).includes('Also check the footer'), 'the draft stays')
+
+    // Reopened later, the card follows the space, not the old result, and offers nothing to continue.
+    await page.reload()
+    await page.waitForSelector(card('connected'))
+    assert.equal(await page.$(`${CARD} [data-connection-continue]`), null)
+    cloud.connections = []
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.waitForSelector(card('none'))
+  } finally { await page.close() }
+})
+
+test('the card shows what is wrong now and the step that helps', async () => {
+  const id = await publishing()
+  const denied = { error: 'The command was not started.', code: 'connection_unavailable', provider: 'cloudflare' }
+  const broken = connection(10, { status: 'reconnect', reconnectReason: 'grant_rejected' })
+  for (const [options, state, copy, button] of [
+    [{ connections: [broken] }, 'reconnect', 'connections.reason.rejected', 'reconnect'],
+    [{ connections: [broken, connection(11, { status: 'reconnect', reconnectReason: 'expired' })] }, 'reconnect', 'connections.card.reconnectSeveral', 'open'],
+    [{ connections: [connection(10, { agents: ['docs'] })], result: { ...denied, reason: 'not_allowed' } }, 'not_allowed', 'connections.card.notAllowedHint', 'open'],
+    [{ connections: [connection(10, { status: 'paused' })], result: { ...denied, reason: 'paused' } }, 'paused', 'connections.card.pausedHint', 'open'],
+    [{ canConnect: false }, 'none', 'connections.needsAccount', null],
+  ]) {
+    reset(options)
+    const page = await open({ path: chat(id) })
+    try {
+      await waitText(page, card(state), en.text(copy))
+      assert.deepEqual(await page.$$eval(`${CARD} button`, buttons => buttons.flatMap(button => Object.keys(button.dataset))), button ? [`connection${button[0].toUpperCase()}${button.slice(1)}`] : [])
+      if (button === 'reconnect') {
+        await click(page, `${CARD} [data-connection-reconnect]`)
+        await page.waitForSelector(RETURN, { visible: true })
+        assert.deepEqual(posts('authorize'), [{ id: broken.id, version: broken.version }])
+      }
+      if (state === 'paused') {
+        // Resumed in Management: the card knows when the user comes back.
+        await click(page, `${CARD} [data-connection-open]`)
+        await click(page, `${SECTION} [data-connection-resume]`)
+        await page.waitForSelector(`${SECTION} [data-connection-status="active"]`)
+        await page.evaluate(hash => { location.hash = hash }, chat(id).slice(1))
+        await page.waitForSelector(`${card('connected')} [data-connection-continue]`, { visible: true })
+      }
+    } finally { await page.close() }
+  }
+  reset()
+  let page = await open({ path: chat(id) })
+  try {
+    // Whatever the timeline view folds, and in the page an editor frames, which can't leave for a consent page.
+    for (const view of ['grouped', 'detailed', 'conversation']) {
+      await page.evaluate(view => localStorage.setItem('foxwarm_timeline_view_v1', view), view)
+      await page.reload()
+      await page.waitForSelector(`${card('none')} [data-connection-connect]`, { visible: true })
+    }
+    await page.evaluate(src => { document.body.append(Object.assign(document.createElement('iframe'), { src, id: 'framed', style: 'position:fixed;inset:0;width:100%;height:100%' })) }, `/?framed${chat(id).slice(1)}`)
+    const frame = await (await page.waitForSelector('#framed')).contentFrame()
+    await frame.waitForFunction((selector, value) => document.querySelector(selector)?.textContent.includes(value), {}, card('none'), management.text('management.connections.unavailable'))
+    assert.equal(await frame.$(`${CARD} button`), null)
+  } finally { await page.close() }
+  page = await open({ path: chat(id), desktop: true })
+  try {
+    await waitText(page, card('none'), en.text('connections.inBrowser'))
+    assert.equal(await page.$(`${CARD} [data-connection-connect]`), null)
+  } finally { await page.close() }
+  reset({ member: true })
+  page = await open({ path: chat(id) })
+  try {
+    await waitText(page, card('ask'), en.text('connections.card.askAdmin'))
+    assert.equal(await page.$(`${CARD} button`), null)
+    assert.equal(listed(page), 0)
+  } finally { await page.close() }
+})
+
+test('conversations without such a result ask for nothing', async () => {
+  const id = await publishing()
+  for (const result of [
+    { provider: 'cloudflare', connections: [{ id: uuid(10), accountId: team.id, accountName: team.name }] },
+    { error: 'Cloudflare is limiting requests.', code: 'connection_unavailable', provider: 'cloudflare', reason: 'cloudflare_rate_limited' },
+    { output: '{"provider":"cloudflare","connections":[],"reason":"none"}' },
+  ]) {
+    reset({ result })
+    const page = await open({ path: chat(id) })
+    try {
+      await waitText(page, '[data-chat-timeline="committed"]', 'Use the card below')
+      await page.waitForNetworkIdle()
+      assert.equal(await page.$(CARD), null)
+      assert.equal(listed(page), 0)
+    } finally { await page.close() }
+  }
+})
+
+test('the card in full and simple mode, on desktop and phone', async () => {
+  const id = await publishing()
+  const own = connection(10, { status: 'reconnect', reconnectReason: 'expired' })
+  try {
+    for (const mode of ['full', 'simple']) {
+      await host.api('POST', '/api/webui/settings', { mode })
+      for (const mobile of [false, true]) for (const locale of ['en', 'zh-CN']) for (const [name, options] of [
+        ['none', {}], ['reconnect', { connections: [own] }], ['ask', { member: true }], ['connected', { connections: [connection(10)] }],
+      ]) {
+        reset(options)
+        const page = await open({ path: chat(id), mobile, locale, simple: mode === 'simple' && id })
+        try {
+          await page.waitForSelector(card(name), { visible: true })
+          assert.equal(await fits(page), true)
+          await page.waitForNetworkIdle()
+          await shot(page, `card-${name}-${mode}-${mobile ? 'phone' : 'desktop'}-${locale}`)
+        } finally { await page.close() }
+      }
+    }
+    // Simple mode has no Management; the card opens the page in its settings.
+    reset({ connections: [connection(10, { status: 'paused' })] })
+    const page = await open({ path: chat(id), simple: id })
+    try {
+      await click(page, `${CARD} [data-connection-open]`)
+      await click(page, `[data-simple-setup] ${SECTION} [data-connection-resume]`)
+      await page.waitForSelector(`${SECTION} [data-connection-status="active"]`)
+      await click(page, '[data-simple-setup-close]')
+      await page.waitForSelector(`${card('connected')} [data-connection-continue]`, { visible: true })
+    } finally { await page.close() }
+  } finally { await host.api('POST', '/api/webui/settings', { mode: 'full' }) }
 })

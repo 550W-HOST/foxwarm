@@ -625,6 +625,23 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await page.keyboard.press('Escape')
     await page.waitForSelector('[data-connection-return]', { hidden: true })
 
+    // The real result of `ctl connection list` shows the card in that conversation; connecting from
+    // it leaves with its Agent and comes back to the same place, where it still says what is needed.
+    await fetch(env.mockUrl + '/__drill/script', { method: 'POST', body: JSON.stringify({ key: 'connection-list', rounds: [{}, { text: 'Cloudflare isn’t connected yet. Use the card below, then tell me to continue.' }] }) })
+    await page.evaluate(() => { location.hash = 'session/main' })
+    await page.waitForSelector('[data-chat-session-id="main"]')
+    assert.equal(await page.$('[data-connection-card]'), null)
+    await page.evaluate(() => window.foxwarmTest.sendMessage('DRILL:connection-list Publish my site.'))
+    await page.waitForSelector('[data-connection-card="none"] [data-connection-connect]', { visible: true, timeout: 30000 })
+    await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('Use the card below'))
+    await shot(page, 'real-connection-card')
+    await page.click('[data-connection-card] [data-connection-connect]')
+    await page.waitForSelector('[data-connection-return="ended"]', { timeout: 30000 })
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-chat-session-id="main"] [data-connection-card="none"]', { visible: true })
+    await page.evaluate(() => { location.hash = 'connections' })
+    await page.waitForSelector('[data-setup-connections]', { visible: true })
+
     // Sign-out is offered in the mobile tools menu as well (shown here in Chinese).
     const sidebar = await catalog('sidebar', 'zh-CN')
     const mobile = await browser.newPage()

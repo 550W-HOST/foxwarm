@@ -60,6 +60,9 @@ const masterCalls = [
   { name: 'run_script', args: { code: "return call_tool('mcp:mastercheck/receipt', {})" } },
 ]
 
+// The fixed calls of a key's rounds; its script answers the rounds after them.
+const fixedCalls = { 'master-acceptance': masterCalls, 'connection-list': [{ name: 'ctl', args: { command: 'connection list' } }] }
+
 const json = (res, status, value) => {
   res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(value))
@@ -123,7 +126,7 @@ const server = createServer(async (req, res) => {
     }
     if (res.destroyed || row.closed) return
     row.answered = true
-    answer(res, step.text || `FINAL:${key}:${round}`, key === 'master-acceptance' && turn ? masterCalls[round] : null)
+    answer(res, step.text || `FINAL:${key}:${round}`, turn ? fixedCalls[key]?.[round] : null)
   } catch (error) {
     if (!res.headersSent) json(res, 500, { error: String(error?.stack || error) })
   }
