@@ -128,7 +128,7 @@ public sealed class HostedRuntimesInProcessTests(ITestOutputHelper output)
             var alive = await StillReachableAsync(retired);
             Assert.True(alive.Length == 0, "still reachable after disposal: " + string.Join(", ", alive));
             var (threadsAfter, descriptorsAfter) = await SettledResourcesAsync(harness);
-            output.WriteLine($"cycle {cycle}: threads {threads} → {threadsAfter}; descriptors {descriptors.Length} → {descriptorsAfter.Length}");
+            output.WriteLine($"cycle {cycle}: non-pool threads {threads} → {threadsAfter}; descriptors {descriptors.Length} → {descriptorsAfter.Length}");
             Assert.InRange(threadsAfter, 0, threads + 2);
             AssertDescriptorsReleased(descriptors, descriptorsAfter);
         }
@@ -200,14 +200,15 @@ public sealed class HostedRuntimesInProcessTests(ITestOutputHelper output)
 
     private static async Task<(int Threads, string[] Descriptors)> SettledResourcesAsync(HostedRuntimeHarness harness)
     {
-        // Thread-pool threads retire after an idle period; sample until two readings agree.
+        // The CLR grows its shared pool on demand and keeps idle workers across retirements.
+        // Count non-pool threads so a leaked dedicated thread still accumulates each cycle.
         // The shared pool's idle connections are closed first, so its size doesn't count.
         var previous = (-1, -1);
         for (var attempt = 1; ; attempt++)
         {
             harness.ClearSharedPool();
             HostedRuntimeHarness.LiveBytes();
-            var threads = Threads();
+            var threads = Threads() - ThreadPool.ThreadCount;
             // A descriptor may close between listing and readlink (including the listing itself).
             var targets = Directory.GetFiles("/proc/self/fd")
                 .Select(path => new FileInfo(path).LinkTarget).OfType<string>().ToArray();
