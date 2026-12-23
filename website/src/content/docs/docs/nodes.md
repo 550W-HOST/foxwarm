@@ -53,6 +53,10 @@ Page operations show Chrome's debugging banner. Pressing **Cancel** or the exten
 
 Browser Node uses the same `browser_*` tools as a machine's headless browser (`browser_tabs`, `browser_read`, `browser_fill`, `browser_screenshot` and so on). They control your shared logged-in tabs. You can leave a development Node selected and explicitly target Browser Node with `ctl tool search` and `ctl tool call`.
 
+## Let an agent use the desktop
+
+The Foxwarm Node app and the Foxwarm desktop app, on Windows and macOS, let agents take screenshots, click and type on that computer, or draw marks on the screen to show you where to click. **Allow desktop control** in the app's menu turns this off and on; it is on by default. On macOS, also allow the app under **Screen & System Audio Recording** and **Accessibility** in **System Settings → Privacy & Security**; until then, agents can't see or control the screen. If the permission still seems missing after an update, remove the app from both lists, add it again and reopen it.
+
 ## Select the execution Node
 
 In Full mode, the Node button in the message box (**Execution node**) shows the Session's current Node and switches it; the Node also appears next to the Session name in the header. An agent can switch its own Session's Node too, for example when you ask it to run something on another machine; the conversation shows the switch next to that step's activity, and the choice stays until it is changed again. When the current Node is offline, the header and the message box say so. The **Nodes** button at the top of the sidebar lists every Node with its status.

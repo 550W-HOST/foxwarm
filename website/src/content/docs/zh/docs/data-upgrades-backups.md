@@ -54,6 +54,8 @@ foxwarm-data/      配置、Agent、会话、令牌、日志和数据库
 
 自带运行时的 Linux 安装包在 0.9.4 被原生安装包取代。用 `update 0.9.4` 升级到 0.9.4 时，这类安装会切换到原生安装包并保留数据；一旦有更新的版本发布，直接 `update` 会失败。要直接升级到之后的版本，请重新运行一次安装脚本（如果当初用过 `--dir`，请带上同样的参数）。见[从自带运行时的 Linux 安装包迁移](/zh/docs/installing/#从自带运行时的-linux-安装包迁移)。macOS 和 Windows 的自带运行时安装包在 0.9.6 以同样方式被原生安装包取代：`update` 到 0.9.6 会把这类安装切换为原生安装包，0.9.6 之后则需要重新运行安装脚本。重新运行安装脚本并加上 `--native` 或 `--framework-dependent`（Windows 上是 `-Native` 或 `-FrameworkDependent`），或者使用另一种类型的已下载安装包，可以在这两种安装包之间切换任意安装。
 
+要从 0.13 退回 0.12，先从 `config.yaml` 删掉带有 `role: member` 或 `acp` 入口的身份，否则 0.12 无法启动。再从 `models.yaml` 删掉 `live`，以及 `defaults` 下的 `maxRequestImages` 和 `maxRequestImageBytes`。会话可以继续使用，但会丢失和[简报](/zh/docs/webui/#会话简报)的关联；简报文件会保留。
+
 在 Linux 和 macOS 上，这些命令同时管理 tmux 启动和后台启动。程序目录里的 `foxwarm.pid` 记录 Main 的 PID；过期的 PID 文件不会让无关的进程被卷入更新或停止。用 `status` 查看运行中的 PID 和启动方式，用 `attach` 打开 tmux 窗格或查看后台日志的路径。
 
 已有的 TypeScript 版安装第一次更新到 C# 版时，请按照[迁移指南](/zh/docs/typescript-migration/)操作。

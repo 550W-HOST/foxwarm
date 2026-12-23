@@ -26,6 +26,10 @@ Or ask the agent to load the relevant Skill. In the WebUI (Full mode), **Managem
 
 The bundled `about-foxwarm` Skill introduces the system; `mcp-management` covers outbound/inbound connections and explicit instance replies; `access-control` covers entry identities, scoped WebUI access, and concrete tool policy; `agent-management` covers Agent lifecycle, memory, inheritance, and Node isolation binding; `node-setup` covers Node pairing. Loading a Skill does not grant tools or change operating-system permissions.
 
+### Publish a website
+
+Ask an agent to publish a site it built, and the bundled `website-deploy` Skill puts it on your own Cloudflare account and returns the address. The site's Node needs Node.js 22.19 or newer. The agent asks before the first publish, and asks for a Cloudflare API token through a [secret](/docs/secrets/) question, so the token stays out of the chat. The published site is public.
+
 ## Where skills come from
 
 An Agent finds skills in four places, in this order:

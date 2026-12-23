@@ -100,6 +100,8 @@ Put this on a provider, or on an individual model object to override it for that
 
 The effort picker next to the message box shows the allowed levels for the Session's model. If a routed model does not accept the selected level, Foxwarm uses that model's default.
 
+To set defaults for the whole installation, choose a default reasoning effort and a default child model in **Management › Models**, or add `defaultEffort` and `defaultChildModel` to `models.yaml`. A choice made in a Session takes precedence.
+
 Effort is part of every request, so changing it normally makes the provider process the whole conversation again instead of reading it from its prompt cache. Models that support changing effort mid-conversation can keep the cache: set `perMessageEffort: true` on the provider or model. Foxwarm then records each change in the conversation and leaves the request-level effort as it was. [OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) applies the new level to the next response, including during a tool loop. [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) applies it from the next user input, so a running tool loop can finish at the previous level. Switching models or changing to or from `none` can start a new cache. On Anthropic, `thinking.type: between_tools` or `disabled` in `extraFields` disables per-message effort.
 
 ## Per-model settings

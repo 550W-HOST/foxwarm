@@ -33,6 +33,10 @@ To change course, send the child a message directly: *"Keep full precision here;
 
 You can also continue a child after it reports, or reuse it for a follow-up in the same area instead of starting a new one.
 
+## A fast thread for quick steps
+
+For work with many small steps, such as operating a desktop application, an agent can run a *fast thread* beside its own turn: a second model works through the steps on the same conversation while the main model plans and checks. The agent starts it when it fits, or you can ask: *"Use a fast thread on `gateway/fast-model` for the clicking."* Its steps appear in the same timeline, and Stop ends both. Both models must use the `openai-responses` format over HTTP, not a WebSocket connection.
+
 ## Hand work to another Agent
 
 A child Session can belong to a different Agent than its parent. The receiving Agent brings its own memory, Skills, [rules](/docs/access-control/) and default Node. Use this when the work needs a different role or tighter access, for example:
