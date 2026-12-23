@@ -263,7 +263,10 @@ export const isAllowlistLayer = (rules: unknown[]) => {
 const layerPill = (rules: unknown[], allowlist = isAllowlistLayer(rules)) =>
   allowlist ? pill(translate('systemAgents.pill.allowlist'), 'warning') : rules.length ? pill(translate('systemAgents.pill.rules', { count: rules.length }), 'neutral') : pill(translate('systemAgents.pill.noRules'), 'muted')
 
-/** Who may replace an Agent's layer: administrators, and Sessions of its strict creator ancestors. */
+/**
+ * Who may replace an Agent's layer: administrators, Sessions of its strict creator ancestors and
+ * Agents that may write the global policy.
+ */
 function whoMayChange(agents: Map<string, AgentRegistryEntry>, id: string) {
   const ancestors = (agents.get(id)?.creatorChain || [id]).slice(0, -1)
   return ancestors.length ? translate('systemAgents.rules.changedByAncestors', { names: joinNames(ancestors) }) : translate('systemAgents.rules.changedByAdmins')
@@ -444,7 +447,8 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
   const ownExpanded = expandedRulesOf(agent)
   return (
     <div data-rule-layers>
-      <p className="mb-3 text-xs leading-5 text-fw-text-muted">{t('systemAgents.rules.intro')}</p>
+      <p className="text-fw-small text-fw-text-muted">{t('systemAgents.rules.intro')}</p>
+      <p data-rule-management className="mb-3 mt-1.5 text-fw-small text-fw-text-muted">{t('systemAgents.rules.management')}</p>
       {agent.creatorChain === null ? <p role="alert" className="mb-3 rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{t('systemAgents.rules.noCreators')}</p> : null}
       <ol className="space-y-2">
         <ReadOnlyLayer name="installation" title={<><ShieldCheck className="h-3.5 w-3.5 text-fw-text-muted" />{t('systemAgents.rules.installation')}</>}
