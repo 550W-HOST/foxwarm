@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Secrets;
 
@@ -14,13 +15,16 @@ internal sealed partial class TenantConnections(TenantDb db, InstanceKeys keys, 
         CloudflareGrant Grant, Candidate? Pending, string? Account, Dictionary<string, long> Agents, Guid Version,
         bool Paused = false, bool Refreshing = false);
 
+    [JsonSerializable(typeof(Connection))]
+    private sealed partial class StorageJson : JsonSerializerContext;
+
     private readonly Dictionary<Guid, Task> renewals = [];
     private readonly AccountRates rates = new();
     public void Dispose() => client.Dispose();
 
     private static string Purpose(int tenant, Guid id) => $"connections/{tenant}/cloudflare/{id}";
-    private Connection Open(Guid id, byte[] data) => JsonSerializer.Deserialize<Connection>(
-        DekRotationCipher.Unwrap(keys, Purpose(db.TenantId, id), data))!;
+    private Connection Open(Guid id, byte[] data) => JsonSerializer.Deserialize(
+        DekRotationCipher.Unwrap(keys, Purpose(db.TenantId, id), data), StorageJson.Default.Connection)!;
 
     internal static void Rotate(PgTx tx, InstanceKeys old, InstanceKeys next)
     {
@@ -38,7 +42,7 @@ internal sealed partial class TenantConnections(TenantDb db, InstanceKeys keys, 
 
     private void Save(PgTx tx, Guid id, Connection value)
     {
-        var data = DekRotationCipher.Wrap(keys, Purpose(db.TenantId, id), JsonSerializer.SerializeToUtf8Bytes(value));
+        var data = DekRotationCipher.Wrap(keys, Purpose(db.TenantId, id), JsonSerializer.SerializeToUtf8Bytes(value, StorageJson.Default.Connection));
         tx.Execute("""
             INSERT INTO tenant_connections(id,provider,key_id,data,pending_until)
             VALUES ($1,'cloudflare',$2,$3,CASE WHEN $4 THEN now()+interval '10 minutes' END)

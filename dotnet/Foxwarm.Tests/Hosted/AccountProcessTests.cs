@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted.Accounts;
 using Foxwarm.Hosted.Operator;
+using Foxwarm.Hosted.Postgres;
 using Foxwarm.Secrets;
 using Xunit;
 
@@ -16,6 +17,34 @@ public sealed class AccountProcessTests
     private const string Apex = "cloud.example.test";
     private const string Tenant = "alpha." + Apex;
     private const string Alias = "alias.example.test";
+
+    // A previously sealed record in the original storage format. The replica, which can be
+    // the native executable, must be able to open it and persist an administrator's edit.
+    private static async Task SeedConnectionAsync(HostedTestDatabase db, string key, Guid creator)
+    {
+        var tenant = await db.TenantIdAsync("alpha");
+        var context = new TenantDb(db.OpenApp(), tenant, await db.TakeLeaseAsync(tenant));
+        var keys = new HostedKeyRing(context, KeyEncryptionKey.Load(key)).OpenOrCreate();
+        var id = Guid.NewGuid();
+        var account = new string('a', 32);
+        var registration = new CloudflareRegistration(new("https://" + Apex), "cf-client",
+            ["account-settings.read", "workers-scripts.write"], null, false);
+        context.Write(tx =>
+        {
+            var authority = (Guid)tx.Scalar("SELECT foxwarm_connection_admin($1)", creator)!;
+            var original = $$"""
+                {"Creator":"{{creator}}","Authority":"{{authority}}","Registration":"{{registration.Identity}}",
+                 "Accounts":[{"Id":"{{account}}","Name":"Sample"}],
+                 "Grant":{"Access":"synthetic-bearer","Refresh":null,"Expires":"{{DateTimeOffset.UtcNow.AddHours(1):O}}",
+                          "Scopes":["account-settings.read","workers-scripts.write"]},
+                 "Pending":null,"Account":"{{account}}","Agents":{},"Version":"{{Guid.NewGuid()}}","Paused":false,"Refreshing":false}
+                """;
+            var data = DekRotationCipher.Wrap(keys, $"connections/{tenant}/cloudflare/{id}", Encoding.UTF8.GetBytes(original));
+            return tx.Execute("INSERT INTO tenant_connections(id,provider,key_id,data) VALUES ($1,'cloudflare',$2,$3)", id, keys.KeyId, data);
+        });
+        await db.ScalarAsync("UPDATE tenant_leases SET state='released' WHERE tenant_id=$1", tenant);
+    }
+
     private sealed record Reply(int Status, string Text, Uri? Location, string[] Cookies)
     {
         internal JsonNode Json => JsonNode.Parse(Text)!;
@@ -199,6 +228,7 @@ public sealed class AccountProcessTests
         await db.ExecuteOwnerAsync($"INSERT INTO tenant_hostnames(hostname,tenant_id,kind) SELECT '{Alias}',tenant_id,'custom' FROM tenants WHERE name='alpha'");
         File.Delete(secret); // Only the account site needs the sign-in secrets.
         await File.WriteAllTextAsync(connectionSecret, "synthetic-connection-secret");
+        await SeedConnectionAsync(db, key, Guid.Parse(aliceId!));
         var replica = await harness.StartAsync("replica", new Dictionary<string, string> { ["FOXWARM_KEK_FILE"] = key }, extraConfig: config);
         Task<Reply> Exchange(string grant, string host = Tenant) => Call(replica.FrontPort, host, "POST", "/base/api/auth", json: new JsonObject { ["grant"] = grant }.ToJsonString());
         Task<Reply> Api(string login, string path = "/auth/session", string method = "GET", string? json = null) =>
@@ -225,7 +255,14 @@ public sealed class AccountProcessTests
         var first = (string)exchange.Json["loginToken"]!;
         Assert.Equal(aliceId, (string?)(await Api(first)).Json["accountId"]);
         const string connections = "/setup/connections/cloudflare";
-        Assert.True((bool)(await Api(first, connections)).Json["canConnect"]!);
+        var initial = (await Api(first, connections)).Json;
+        Assert.True((bool)initial["canConnect"]!);
+        var saved = Assert.Single(initial["connections"]!.AsArray())!;
+        Assert.Equal("active", (string?)saved["status"]);
+        var patch = new JsonObject { ["id"] = (string)saved["id"]!, ["version"] = (string)saved["version"]!, ["paused"] = true };
+        Assert.Equal(200, (await Api(first, connections + "/update", "POST", patch.ToJsonString())).Status);
+        Assert.Equal("paused", (string?)(await Api(first, connections)).Json["connections"]![0]!["status"]);
+        Assert.DoesNotContain("synthetic-bearer", replica.Output);
         var startConnection = await Api(first, connections + "/authorize", "POST", "{}");
         var ticket = new Uri((string)startConnection.Json["url"]!).Fragment["#ticket=".Length..];
         var consent = await Call(accountsPort, Apex, "POST", "/connections/cloudflare/start", alice,
