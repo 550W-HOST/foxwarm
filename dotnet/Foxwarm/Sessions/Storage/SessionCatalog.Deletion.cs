@@ -29,8 +29,7 @@ internal sealed partial class SessionCatalog
                         references.Add(text);
                 Execute(db!, "DELETE FROM session_catalog WHERE session_id=$p0", id);
                 NormalizeParents(db!, references);
-                Execute(db!, "COMMIT");
-                revision++;
+                Commit();
             }
             catch
             {

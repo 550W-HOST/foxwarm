@@ -5,9 +5,9 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
-    private async Task<SessionListQueries> ListViewAsync(HttpRequest request)
+    private async Task<SessionListQueries> ListViewAsync(HttpRequest request, SessionListSnapshot? snapshot = null)
     {
-        var view = new SessionListQueries(runtime);
+        var view = new SessionListQueries(runtime, snapshot: snapshot);
         if (WebUiAccess.Request(request) is not { } member) return view;
         var chat = await runtime.Catalog.QueryAsync(() => member.Principal.Sessions
             .Where(binding => AccessConfiguration.ScopeAgent(binding) is null)
@@ -49,7 +49,8 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_FOCUS_INVALID",
                             "focusSessionId accepts at most 8 bounded values."
                         );
-                    var view = await ListViewAsync(request);
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    var view = await ListViewAsync(request, snapshot);
                     // A grouped Sidebar pages the pinned section here and each group separately.
                     var result = await view.PageAsync(
                         mode,
@@ -268,7 +269,8 @@ internal sealed partial class WebUIChannel
                             )
                                 recent.Add(id);
                         }
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var pages = await view.ChildPagesAsync(
                             requests.ToArray(),
                             mode,
@@ -362,7 +364,8 @@ internal sealed partial class WebUIChannel
                             )
                                 windowed.Add(key);
                         }
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var result = await view.GroupPagesAsync(
                             requests.ToArray(),
                             grouping,

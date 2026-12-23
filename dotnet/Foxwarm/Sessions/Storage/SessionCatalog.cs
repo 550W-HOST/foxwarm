@@ -6,6 +6,52 @@ namespace Foxwarm.Sessions;
 internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRowView
 {
     private readonly object gate = new();
+    // A WAL reader pins the database on its first read. Serialize only that read with
+    // commit + revision publication, never with the writer's preparation or the rest of
+    // the list query. The reader has its own gate and reuses the catalog query methods.
+    private readonly object publication = new();
+    private readonly bool snapshot;
+
+    private SessionCatalog(SessionCatalog owner, SqliteConnection reader)
+    {
+        root = owner.root;
+        instance = owner.instance;
+        snapshot = true;
+        db = reader;
+        Execute(reader, "BEGIN");
+        try
+        {
+            var wait = HttpRequestTrace.Measure("catalog-wait");
+            lock (owner.publication)
+            {
+                wait.Dispose();
+                Scalar(reader, "SELECT session_count FROM catalog_count WHERE singleton=1");
+                revision = owner.revision;
+            }
+        }
+        catch
+        {
+            Execute(reader, "ROLLBACK");
+            throw;
+        }
+    }
+
+    internal SessionCatalog OpenListSnapshot()
+    {
+        using var wait = HttpRequestTrace.Measure("catalog-snapshot");
+        var reader = OpenReader();
+        try { return new SessionCatalog(this, reader); }
+        catch { reader.Dispose(); throw; }
+    }
+
+    private void Commit(bool changed = true)
+    {
+        lock (publication)
+        {
+            Execute(db!, "COMMIT");
+            if (changed) revision++;
+        }
+    }
 
     private CatalogRead ReadGate() => new(gate);
 
@@ -218,7 +264,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
 
     public JsonObject? Get(string id)
     {
-        if (Monitor.IsEntered(gate))
+        if (snapshot || Monitor.IsEntered(gate))
             return Rows($"SELECT {Columns} FROM session_catalog WHERE session_id=$p0", id)
                 .FirstOrDefault();
         using var connection = OpenReader();
@@ -277,7 +323,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
 
     public JsonObject Resolve(string requested)
     {
-        if (Monitor.IsEntered(gate))
+        if (snapshot || Monitor.IsEntered(gate))
         {
             EnsureInitialized();
             return Resolve(db!, requested);
@@ -374,8 +420,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         try
         {
             write();
-            Execute(db!, "COMMIT");
-            revision++;
+            Commit();
         }
         catch
         {
@@ -528,10 +573,13 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 excerpt,
                 id
             );
-            if (command.ExecuteNonQuery() > 0)
+            lock (publication)
             {
-                revision++;
-                updated = true;
+                if (command.ExecuteNonQuery() > 0)
+                {
+                    revision++;
+                    updated = true;
+                }
             }
         }
         if (updated)
@@ -691,8 +739,16 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         {
             var connectionString = readerConnectionString;
             Volatile.Write(ref readerConnectionString, null);
-            db?.Dispose();
-            db = null;
+            try
+            {
+                if (snapshot && db is not null)
+                    Execute(db, "ROLLBACK");
+            }
+            finally
+            {
+                db?.Dispose();
+                db = null;
+            }
             if (connectionString is not null)
             {
                 using var reader = new SqliteConnection(connectionString);
