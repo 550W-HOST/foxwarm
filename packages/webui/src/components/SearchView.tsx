@@ -568,7 +568,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const chipClass = 'inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border border-fw-border bg-fw-surface px-3 py-1 text-sm hover:bg-fw-hover'
   const box = <div className={mobileHome ? 'relative' : 'flex items-center gap-2 rounded-xl border border-fw-border bg-fw-surface py-1.5 pl-3 pr-1.5 focus-within:border-fw-accent-border'}>
     {!mobileHome && <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />}
-    <input ref={queryInputRef} data-history-query-input value={query} onChange={event => edit(event.target.value)}
+    <input ref={queryInputRef} data-history-query-input data-bare-field={mobileHome ? undefined : true} value={query} onChange={event => edit(event.target.value)}
       type="search" enterKeyHint="search" spellCheck={false} autoComplete="off"
       aria-label={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')} placeholder={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')}
       className={mobileHome ? 'mobile-header-search w-full pr-11 [&::-webkit-search-cancel-button]:hidden' : 'min-w-0 flex-1 bg-transparent py-1 text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted [&::-webkit-search-cancel-button]:hidden'} />

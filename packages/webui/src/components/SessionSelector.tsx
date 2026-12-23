@@ -152,6 +152,7 @@ export default function SessionSelector({ value, onChange, allowUnassigned = fal
       {selected && <span className="min-w-0 flex-1 truncate text-sm text-fw-text" title={sessionLabel(selected)}>{sessionLabel(selected)}</span>}
       <input
         data-session-selector-input
+        data-bare-field
         value={query}
         onChange={event => { setQuery(event.target.value); setOpen(true) }}
         onFocus={() => setOpen(true)}

@@ -273,6 +273,7 @@ export default function MultiSelect({
   const searchInput = (
     <input
       ref={inputRef}
+      data-bare-field
       type="text"
       role="combobox"
       aria-autocomplete="list"

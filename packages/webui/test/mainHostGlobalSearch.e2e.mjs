@@ -51,6 +51,8 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.keyboard.type('i')
     await page.waitForSelector(INPUT)
     assert.equal(await page.$eval(INPUT, input => input.value), 'i')
+    // The bare input has no padding, so rounded corners would cut off its text.
+    assert.equal(await page.$eval(INPUT, input => getComputedStyle(input).borderTopLeftRadius), '0px')
     await page.keyboard.type('nvoice')
     await page.waitForFunction(() => document.querySelectorAll('[data-global-search-row="session"]').length === 3)
     assert.deepEqual(await rowIds(page), [pdf, fix, digest])

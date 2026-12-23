@@ -67,7 +67,7 @@ function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }:
     placeholder={t('management.search')} aria-label={t('management.search')} className="mobile-header-search w-full" />
   return <label className="flex h-8 items-center gap-2 rounded-md border border-fw-border bg-fw-surface px-2 text-[13px] text-fw-text-muted focus-within:border-fw-accent-border">
     <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-    <input ref={inputRef} data-management-search autoFocus={autoFocus} value={value} onChange={event => onChange(event.target.value)} onKeyDown={onKeyDown}
+    <input ref={inputRef} data-management-search data-bare-field autoFocus={autoFocus} value={value} onChange={event => onChange(event.target.value)} onKeyDown={onKeyDown}
       placeholder={t('management.search')} aria-label={t('management.search')}
       className="min-w-0 flex-1 bg-transparent text-fw-text-strong outline-none placeholder:text-fw-text-muted" />
     {value ? <button type="button" aria-label={t('management.search.clear')} onClick={() => onChange('')} className="text-fw-text-muted hover:text-fw-text"><X className="h-3.5 w-3.5" /></button>

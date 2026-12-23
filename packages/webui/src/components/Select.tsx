@@ -420,6 +420,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   const searchInput = (
     <input
       ref={inputRef}
+      data-bare-field
       type="text"
       role="combobox"
       aria-autocomplete="list"

@@ -514,7 +514,7 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
           <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />
           <input ref={inputRef} value={query} onChange={event => edit(event.target.value)} onKeyDown={onKeyDown}
             role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={active >= 0 ? `${listId}-row-${active}` : undefined}
-            aria-label={placeholder} placeholder={placeholder} spellCheck={false} autoComplete="off" data-global-search-input data-global-search-variant={variant}
+            aria-label={placeholder} placeholder={placeholder} spellCheck={false} autoComplete="off" data-bare-field data-global-search-input data-global-search-variant={variant}
             className="min-w-0 flex-1 bg-transparent text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted" />
           <button type="button" onClick={onClose} aria-label={t('globalSearch.close')} title={t('globalSearch.close')} className="shrink-0 rounded"><Kbd>Esc</Kbd></button>
         </div>

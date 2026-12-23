@@ -176,6 +176,7 @@ export default function SimpleCodeEditor({
           </div>
           <textarea
             ref={fallbackRef}
+            data-bare-field
             value={value}
             onChange={(event) => onChangeRef.current(event.target.value)}
             readOnly={readOnly}

@@ -2899,6 +2899,13 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   [data-management-actions] [data-models-view] { padding-inline: 6px; font-size: 12px; }
 }
 
+/* A borderless input inside a container that draws the frame. It has no padding of its own, so
+   rounded corners would cut off the ends of its text. */
+:is(input, textarea)[data-bare-field] {
+  --foxwarm-field-radius: 0px;
+  --foxwarm-effective-control-radius: 0px;
+}
+
 /* Text-entry controls and the Select trigger share compact, legible workbench typography. The code
  * editor and its fallback retain their independent code-font contract. */
 html[data-foxwarm-theme] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea, .foxwarm-select):not(.foxwarm-code-editor *):not([data-editor-fallback] *) {
