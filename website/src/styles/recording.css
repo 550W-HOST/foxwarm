@@ -1,0 +1,89 @@
+/* The hero: a short statement beside its actions, then the recording across the full width. */
+.landing main .launch-head { display: grid; grid-template-columns: 1.12fr 1fr; align-items: end; gap: 4%; padding-block: 22px 12px; }
+.landing main .launch-head h1 { margin: 6px 0 0 -.03em; font-size: clamp(2.2rem, 3.5vw, 3.1rem); line-height: 1.18; }
+.landing:lang(en) main .launch-head h1 { font-size: clamp(2.2rem, 3.5vw, 3.1rem); line-height: 1.12; }
+.launch-head .intro { margin: 0; max-width: 34em; font-size: clamp(1rem, 1.25vw, 1.1rem); line-height: 1.6; text-wrap: pretty; }
+.launch-head .launch-actions { margin-top: 12px; }
+.launch-head .cta, .launch-head .demo-cta { min-height: 44px; }
+.launch-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 24px; padding-bottom: 34px; }
+.launch-meta .launch-facts, .launch-meta .demo-disclosure { margin: 0; }
+
+.rec { margin: 0; min-width: 0; }
+.rec-beats { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 14px; margin: 0 0 18px; padding: 0; }
+.rec-beats button { position: relative; display: flex; align-items: baseline; gap: 9px; width: 100%; min-height: 44px; padding: 10px 2px 12px; border: 0; background: none; color: var(--muted); font: inherit; font-size: .98rem; font-weight: 550; line-height: 1.4; text-align: start; cursor: pointer; transition: color .25s; }
+.rec-beats button::before, .rec-beats button::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; background: var(--line-strong); }
+.rec-beats button::after { background: var(--accent); transform-origin: 0; transform: scaleX(clamp(0, (var(--at, 0) - var(--from)) / (var(--to) - var(--from)), 1)); }
+.rec-beats button:hover, .rec-beats [aria-current] { color: var(--ink); }
+.rec-number { color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+
+/* Shrinks a little in short windows so the approval buttons stay above the fold. */
+.rec-stage { position: relative; aspect-ratio: 1256 / 579; width: min(100%, max(860px, (100svh - 265px) * 2.17)); margin-inline: auto; }
+.rec-device { position: absolute; transition: transform .6s cubic-bezier(.22,.8,.28,1), opacity .5s; }
+.rec-desktop { left: 0; top: 0; width: 72.4%; transform-origin: 0 50%; }
+.rec-phone { right: 0; top: 0; width: 26.2%; transform-origin: 100% 50%; }
+.rec-screen { position: relative; overflow: hidden; background: var(--surface); }
+.rec-desktop .rec-screen { border-radius: 12px; border: 1px solid var(--line-strong); box-shadow: var(--shadow); }
+.rec-phone .rec-screen { border-radius: 30px; border: 7px solid #26272b; box-shadow: 0 0 0 1px #55565b, 0 26px 50px -18px #1c150f73; box-sizing: content-box; width: calc(100% - 14px); }
+.rec-pan { position: absolute; inset: 0; }
+.rec-pan > * { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+.rec-pan video { opacity: 0; }
+.rec[data-started] .rec-pan video { opacity: 1; }
+[data-theme='light'] .rec-dark, [data-theme='dark'] .rec-light { display: none; }
+/* The story starts on the phone; after that, whichever screen the caption is about comes forward. */
+.rec:is([data-beat='0'], [data-beat='2'], [data-beat='3']) .rec-desktop { transform: scale(.965); opacity: .74; }
+.rec[data-beat='0'] .rec-desktop { opacity: .32; }
+.rec[data-beat='1'] .rec-phone { transform: scale(.95); opacity: .85; }
+.rec-machine { position: absolute; z-index: 1; top: -12px; left: var(--at-pane); translate: -50% 0; padding: 0 12px 1px; border-radius: 12px; background: var(--ink); color: var(--bg); font: 500 .82rem/1.7 var(--font-mono); opacity: 0; transition: opacity .4s; }
+.rec[data-beat='1'] .rec-machine { opacity: 1; }
+.rec figcaption { display: flex; align-items: center; gap: 14px; margin: 14px 0 0; color: var(--muted); }
+.rec figcaption small { font-size: .84rem; }
+.rec-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px 0 9px; border: 1px solid var(--line-strong); border-radius: 18px; flex: none; white-space: nowrap; background: var(--surface); color: var(--ink-soft); font: inherit; font-size: .86rem; cursor: pointer; }
+.rec-toggle:hover { border-color: var(--ink-soft); }
+.rec-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.rec-toggle:not([data-playing]) .rec-icon-pause, .rec-toggle[data-playing] .rec-icon-play { display: none; }
+.rec :is(button):focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
+
+/* The deployment sizes, moved below the hero. */
+.scale-chapter { overflow: clip; }
+.scale-intro { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 4%; }
+.scale-intro > * { min-width: 0; }
+
+@media (max-width: 900px) {
+  .landing main .launch-head { grid-template-columns: 100%; gap: 16px; padding-block: 30px 20px; }
+  .landing main .launch-head h1, .landing:lang(en) main .launch-head h1 { font-size: clamp(2.05rem, 9.4vw, 3.6rem); }
+  .launch-head .eyebrow { font-size: .88rem; }
+  .scale-intro { grid-template-columns: 100%; gap: 34px; }
+}
+@media (max-width: 720px) {
+  .landing main .launch-head { padding-block: 24px 16px; }
+  .landing:lang(en) main .launch-head h1 em { display: block; }
+  .launch-head .launch-actions { margin-top: 14px; }
+  .launch-meta { padding-bottom: 26px; }
+  .rec-beats { grid-template-columns: 1fr 1fr; gap: 0 14px; margin-bottom: 16px; }
+  .rec-beats button { font-size: .86rem; gap: 6px; padding: 8px 0 10px; }
+  /* One screen at a time, large enough to read: the phone, and the desktop while the machines work. */
+  .rec-stage { aspect-ratio: auto; width: 100%; }
+  .rec-phone { position: relative; right: auto; margin-inline: auto; width: min(84%, 330px); transform-origin: 50% 50%; }
+  .rec-desktop { left: 0; top: 7%; width: 100%; }
+  /* The desktop first appears while its video plays, so phones don't download its poster. */
+  .rec-desktop .rec-poster { display: none; }
+  .rec-desktop .rec-screen { aspect-ratio: var(--pane-ratio) !important; }
+  /* The desktop shows one of its two panes at a time and moves from the first machine to the second. */
+  .rec-desktop .rec-pan { inset: 0 auto 0 0; width: calc(100% / var(--pane)); transform: translateX(var(--first)); transition: transform .7s cubic-bezier(.5,0,.2,1) 5s; }
+  .rec[data-beat='1'] .rec-desktop .rec-pan { transform: translateX(var(--second)); }
+  .rec:is([data-beat='0'], [data-beat='2'], [data-beat='3']) .rec-desktop { opacity: 0; transform: translateY(24px); }
+  .rec[data-beat='1'] .rec-phone { opacity: 0; transform: scale(.94); }
+  .rec-machine { left: 50%; }
+  .rec[data-beat='1'] .rec-machine:nth-of-type(1) { opacity: 0; animation: rec-first-machine 5.3s; }
+  .rec[data-beat='1'] .rec-machine:nth-of-type(2) { transition-delay: 5.3s; }
+  /* While playing, the phone stays until both child Sessions are open on the desktop. */
+  .rec:has([data-playing])[data-beat='1'] .rec-device { transition-delay: 1.8s; }
+}
+@keyframes rec-first-machine { 0%, 38% { opacity: 0; } 45%, 93% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .rec-beats button::after { display: none; }
+  .rec-beats [aria-current]::before { background: var(--accent); }
+}
+@media (scripting: none) {
+  .rec-beats button { cursor: default; }
+}

@@ -5,19 +5,29 @@ const docs = (page: string) => docsPath('en', page);
 
 export const landingEn: LandingStrings = {
   meta: {
-    title: 'Foxwarm — From your laptop to your own AI cloud',
-    description: 'An open-source AI agent platform. Run agents on your computer, connect your devices to a server, or host a multi-tenant service for teams and customers.'
+    title: 'Foxwarm — Step away. Your machines keep working.',
+    description: 'An open-source, self-hosted AI agent platform. Install it on your own server, connect your machines and hand out work from your phone. Actions you choose to review wait for your approval.'
   },
   nav: { features: 'How it works', collaboration: 'Teamwork', devices: 'Devices', permissions: 'Permissions', secrets: 'Secrets' },
   hero: {
-    eyebrow: 'Open-source AI agent platform',
-    title: ['From your laptop ', 'to your own ', 'AI cloud.'],
-    lede: 'Run agents on your laptop, connect your devices to a server, or host workspaces for teams and customers.',
+    eyebrow: 'Open source, self-hosted, for developers with several machines',
+    title: ['Step away.', 'Your machines ', 'keep working.'],
+    lede: 'Foxwarm lives on your own server and puts agents to work on the machines you connect. Send a job from your phone. Anything you’ve told it to check first waits for your OK.',
     actions: { desktop: 'Get the app', server: 'Set up a server', demo: 'View demo' },
     facts: ['MIT license', 'Choose your models', 'Set permissions'],
-    demoNote: 'Recorded sessions and tool calls. Read-only.'
+    demoNote: 'The demo replays recorded sessions and tool calls. Read-only.'
+  },
+  recording: {
+    beats: ['One message from your phone', 'Two machines get to work', 'Restart production? It asks', 'The answer reaches your phone'],
+    play: 'Play',
+    pause: 'Pause',
+    note: 'A real run, with the waiting sped up. Tidepool is a fictional project.',
+    description: 'Screen recording: a phone sends “The site is returning 502. Find out why. And run the 1.8 tests on the build box.” Foxwarm opens two child sessions. One reads logs and configuration on web-server while the other runs the tests on build-box. Once the cause is known, the restart command on the live server stops and waits for approval. After a tap on Approve it runs, and the phone receives the cause, the fix and the test result.'
   },
   scale: {
+    eyebrow: 'Deployment',
+    heading: ['From your laptop ', 'to your own AI cloud.'],
+    lede: 'Run agents on your laptop, connect your devices to a server, or host workspaces for teams and customers.',
     label: 'Choose a deployment',
     pause: 'Pause animation',
     play: 'Play animation',

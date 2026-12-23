@@ -3,6 +3,8 @@ import HomeFrame from './HomeFrame.astro';
 import Downloads from './Downloads.astro';
 import Screenshot from './Screenshot.astro';
 import Icon from './Icon.astro';
+import HeroPreload from './landing/HeroPreload.astro';
+import HeroRecording from './landing/HeroRecording.astro';
 import ArtDefs from './landing/ArtDefs.astro';
 import ScaleTopology from './landing/ScaleTopology.astro';
 import ReachMatrix from './landing/ReachMatrix.astro';
@@ -17,17 +19,19 @@ import teamDark from '../assets/screens/team-dark.png';
 import memoryLight from '../assets/screens/memory-light.png';
 import memoryDark from '../assets/screens/memory-dark.png';
 import '../styles/landing.css';
+import '../styles/recording.css';
 import '../styles/topology.css';
 import '../styles/stories.css';
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = lang === 'en' ? landingEn : landingZh;
-const { hero, reach, team, devices, rules, secrets, capabilities, download, close } = t;
+const { hero, scale, reach, team, devices, rules, secrets, capabilities, download, close } = t;
 const { memory } = capabilities;
 const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
 ---
 <HomeFrame lang={lang} meta={t.meta}>
+  <HeroPreload slot="head" lang={lang} />
   <div slot="navigation" class="section-nav">
     <a href="#features">{t.nav.features}</a>
     <a href="#collaboration">{t.nav.collaboration}</a>
@@ -37,20 +41,26 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
   </div>
   <ArtDefs />
   <section class="launch" aria-labelledby="hero-title">
-    <div class="container launch-grid">
-      <div class="launch-copy">
-        <p class="eyebrow"><span class="spark" aria-hidden="true"></span>{hero.eyebrow}</p>
-        <h1 id="hero-title">{hero.title[0]}<br />{hero.title[1]}<em>{hero.title[2]}</em></h1>
-        <p class="intro">{hero.lede}</p>
-        <div class="launch-actions" id="install">
-          <a class="cta primary" href="#download-desktop"><Icon name="download" />{hero.actions.desktop}</a>
-          <a class="cta" href="#download-server"><Icon name="server" />{hero.actions.server}</a>
-          <a class="demo-cta" href={demoLinks.hero}>{hero.actions.demo} ↗</a>
+    <div class="container">
+      <div class="launch-head">
+        <div>
+          <p class="eyebrow"><span class="spark" aria-hidden="true"></span>{hero.eyebrow}</p>
+          <h1 id="hero-title">{hero.title[0]}<br />{hero.title[1]}<em>{hero.title[2]}</em></h1>
         </div>
+        <div>
+          <p class="intro">{hero.lede}</p>
+          <div class="launch-actions" id="install">
+            <a class="cta primary" href="#download-server"><Icon name="server" />{hero.actions.server}</a>
+            <a class="cta" href="#download-desktop"><Icon name="download" />{hero.actions.desktop}</a>
+            <a class="demo-cta" href={demoLinks.hero}>{hero.actions.demo} ↗</a>
+          </div>
+        </div>
+      </div>
+      <HeroRecording lang={lang} t={t.recording} />
+      <div class="launch-meta">
         <ul class="launch-facts">{hero.facts.map(fact => <li><Icon name="check" />{fact}</li>)}</ul>
         <p class="demo-disclosure">{hero.demoNote}</p>
       </div>
-      <ScaleTopology t={t.scale} />
     </div>
   </section>
   <div class="works-with">
@@ -58,6 +68,16 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
       {t.strip.map(group => <div><dt>{group.label}</dt><dd>{group.items.map(item => <span>{item}</span>)}</dd></div>)}
     </dl>
   </div>
+  <section class="chapter scale-chapter" id="scale" aria-labelledby="scale-title">
+    <div class="container scale-intro">
+      <div>
+        <p class="kicker">{scale.eyebrow}</p>
+        <h2 id="scale-title">{scale.heading[0]}<br />{scale.heading[1]}</h2>
+        <p class="deck">{scale.lede}</p>
+      </div>
+      <ScaleTopology t={scale} />
+    </div>
+  </section>
   <section class="chapter container" id="features" aria-labelledby="reach-title">
     <p class="kicker">{reach.eyebrow}</p>
     <h2 id="reach-title">{reach.title}</h2>

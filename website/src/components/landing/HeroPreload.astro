@@ -1,0 +1,15 @@
+---
+// Requests the phone poster, the largest element above the fold on phones, before the style sheets arrive.
+// Runs after ThemeInit, so only the current theme's poster is fetched.
+import type { Lang } from '../../i18n/home';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const files = import.meta.glob<string>('../../assets/hero/*/phone-*.webp', { query: '?url', import: 'default', eager: true });
+const posters = { light: files[`../../assets/hero/${lang}/phone-light.webp`], dark: files[`../../assets/hero/${lang}/phone-dark.webp`] };
+---
+<script is:inline define:vars={{ posters }}>
+  const link = document.createElement('link');
+  Object.assign(link, { rel: 'preload', as: 'image', fetchPriority: 'high', href: posters[document.documentElement.dataset.theme] });
+  document.head.append(link);
+</script>

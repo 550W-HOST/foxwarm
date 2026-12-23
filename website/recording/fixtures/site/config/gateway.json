@@ -1,0 +1,4 @@
+{
+  "listen": 8080,
+  "upstream": "http://localhost:3000"
+}

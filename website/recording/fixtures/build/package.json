@@ -1,0 +1,6 @@
+{
+  "name": "tidepool",
+  "version": "1.8.0",
+  "type": "module",
+  "scripts": { "test": "node --test --test-concurrency=1 --test-reporter=spec" }
+}
