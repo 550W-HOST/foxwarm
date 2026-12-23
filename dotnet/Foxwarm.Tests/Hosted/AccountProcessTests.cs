@@ -84,6 +84,7 @@ public sealed class AccountProcessTests
         InstanceKeys.OpenOrCreate(key);
         var secret = Path.Combine(root.Path, "secret");
         await File.WriteAllTextAsync(secret, "client-secret");
+        var connectionSecret = Path.Combine(root.Path, "cloudflare-secret");
         var accountsPort = ChildListenerPorts.Sample();
         var opPort = ChildListenerPorts.Sample();
         while (accountsPort == opPort) opPort = ChildListenerPorts.Sample();
@@ -96,6 +97,7 @@ public sealed class AccountProcessTests
               trustedProxies: ['127.0.0.0/8', '192.0.2.0/24']
               github: {clientId: github-client, clientSecretFile: '{{secret}}'}
               google: {clientId: google-client, clientSecretFile: '{{secret}}'}
+              cloudflare: {clientId: cf-client, scopes: [workers-scripts.write, account-settings.read], clientSecretFile: '{{connectionSecret}}'}
             operator:
               url: 'https://ops.{{Apex}}'
               port: {{opPort}}
@@ -195,7 +197,8 @@ public sealed class AccountProcessTests
         Assert.Equal("alpha", (string?)(await Account("/api/me", alice)).Json["spaces"]![0]!["slug"]);
         Assert.Equal("/?error=not_a_member", (await Account("/signin?provider=github&tenant=alpha&host=evil.test", alice)).Location!.OriginalString);
         await db.ExecuteOwnerAsync($"INSERT INTO tenant_hostnames(hostname,tenant_id,kind) SELECT '{Alias}',tenant_id,'custom' FROM tenants WHERE name='alpha'");
-        File.Delete(secret); // Replicas require only accounts.url.
+        File.Delete(secret); // Only the account site needs the sign-in secrets.
+        await File.WriteAllTextAsync(connectionSecret, "synthetic-connection-secret");
         var replica = await harness.StartAsync("replica", new Dictionary<string, string> { ["FOXWARM_KEK_FILE"] = key }, extraConfig: config);
         Task<Reply> Exchange(string grant, string host = Tenant) => Call(replica.FrontPort, host, "POST", "/base/api/auth", json: new JsonObject { ["grant"] = grant }.ToJsonString());
         Task<Reply> Api(string login, string path = "/auth/session", string method = "GET", string? json = null) =>
@@ -221,6 +224,26 @@ public sealed class AccountProcessTests
         Assert.Equal("/base/hello?ref=1", (string?)exchange.Json["return"]);
         var first = (string)exchange.Json["loginToken"]!;
         Assert.Equal(aliceId, (string?)(await Api(first)).Json["accountId"]);
+        const string connections = "/setup/connections/cloudflare";
+        Assert.True((bool)(await Api(first, connections)).Json["canConnect"]!);
+        var startConnection = await Api(first, connections + "/authorize", "POST", "{}");
+        var ticket = new Uri((string)startConnection.Json["url"]!).Fragment["#ticket=".Length..];
+        var consent = await Call(accountsPort, Apex, "POST", "/connections/cloudflare/start", alice,
+            new JsonObject { ["ticket"] = ticket }.ToJsonString(), "https://" + Apex);
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri((string)consent.Json["url"]!).Query)["state"].ToString();
+        var callbackPage = await Account("/connections/cloudflare/callback?state=" + state + "&code=private-code");
+        Assert.Equal(200, callbackPage.Status);
+        Assert.DoesNotContain("private-code", callbackPage.Text);
+        var declined = await Call(accountsPort, Apex, "POST", "/connections/cloudflare/callback",
+            alice + "; " + consent.Cookie("__Host-foxwarm_connection"), new JsonObject { ["state"] = state, ["error"] = "access_denied" }.ToJsonString(), "https://" + Apex);
+        var back = new Uri((string)declined.Json["url"]!);
+        Assert.Equal("https://" + Tenant + "/base/", back.GetLeftPart(UriPartial.Path));
+        var deniedConnection = await Call(replica.FrontPort, Tenant, "POST", "/base/api" + connections + "/complete",
+            "foxwarm_token=" + first + "; " + startConnection.Cookie("__Host-foxwarm_cloudflare"),
+            new JsonObject { ["ticket"] = back.Fragment["#connection=".Length..] }.ToJsonString(), "https://" + Tenant);
+        Assert.Equal("authorization_denied", (string?)deniedConnection.Json["code"]);
+        Assert.DoesNotContain("synthetic-connection-secret", replica.Output);
+        Assert.DoesNotContain(ticket, replica.Output);
         Assert.Equal(409, (await Api(first, members + "/" + aliceId, "DELETE")).Status);
         Assert.Equal(403, (await Call(replica.FrontPort, Tenant, "POST", "/base/api/auth/signout", "foxwarm_token=" + first, origin: "https://" + Apex)).Status);
         Task<Reply> Invite(string source, string value) => Api(first, members + "/invites", "POST", new JsonObject { ["provider"] = source, ["value"] = value }.ToJsonString());
@@ -266,6 +289,7 @@ public sealed class AccountProcessTests
             Assert.Equal(assistant, (string?)entry.Json["personalAgent"]);
             Assert.Equal(new[] { assistant, "main" }, entry.Json["agents"]!.AsArray().Select(item => (string)item!));
         }
+        Assert.Equal(403, (await Api(second, connections)).Status);
         Assert.Equal(403, (await Api(second, "/agents")).Status);
         Assert.Equal(200, (await Api(second, "/sessions", "POST", new JsonObject { ["agentId"] = assistant }.ToJsonString())).Status);
         Assert.Equal(200, (await Api(first, "/agents/assistant-base", "PUT", """{"rules":[]}""")).Status);
@@ -312,7 +336,7 @@ public sealed class AccountProcessTests
         Assert.Equal(chat, (string?)Assert.Single((await Api(guest, "/sessions")).Json["sessions"]!.AsArray())!["id"]);
         Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/history")).Status);
         Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/questions")).Status);
-        foreach (var denied in new[] { members, "/setup/status", "/setup/secrets", "/setup/authorization", "/agents", "/agent-transfers",
+        foreach (var denied in new[] { members, connections, "/setup/status", "/setup/secrets", "/setup/authorization", "/agents", "/agent-transfers",
             "/models", "/commands", "/tasks", "/timers", "/webhooks", "/proposals", "/usage", "/platform-usage", "/nodes",
             "/previews", "/vscode-web/fs/workspace-roots", "/vscode-web/fs/read-file", "/terminals", "/terminals/stream", "/asr/stream",
             "/webui/logs", "/webui/settings", "/history/search", "/session-list/sidebar", $"/sessions/{other}/history",
