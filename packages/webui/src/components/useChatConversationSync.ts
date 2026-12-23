@@ -20,7 +20,8 @@ import { applyModelStreamEvent, applyModelStreamSnapshot, reconcileCommittedMode
 import { isSessionRuntimeActive, type SessionRuntimeState } from '../sessionRuntimeState'
 import { shouldAppendOptimisticMessage } from '../utils/chatOptimistic'
 import { buildReferencedAttachmentParts } from '../attachmentRefs'
-import { MessageSendError, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { MessageSendError, postReferencedMessage, readPreviewImages, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { findOwnAuthor } from './ownMessage'
 import { classifySendError, type SendResult } from '../sendFailure'
 import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
@@ -210,6 +211,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const windowedHistoryRef = useRef(!!prepared?.windowedHistory)
   const windowed = timelineState.window
   const messages = timelineState.messages
+  const messagesRef = useRef(messages)
+  messagesRef.current = messages
   const queuedMessages = timelineState.queuedMessages
   // Browser-owned rows for sends made while the Session is busy; same pending-ID records as optimistic rows.
   const [localQueuedSends, setLocalQueuedSends] = useState<Message[]>([])
@@ -1346,7 +1349,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       parts.push({ text: requestText })
     }
 
-    const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays)
+    const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays, await readPreviewImages(files, uploadedFiles))
+    const author = findOwnAuthor(messagesRef.current)
 
     const held = isHeldDelivery(delivery) && !isSlashCommand
     const appendOptimistic = !isSlashCommand && !held
@@ -1357,6 +1361,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         clientMessageId,
         parts: previewParts,
         timestamp: sendTimestamp,
+        author,
       })])
     } else if (!isSlashCommand) {
       pendingSentMessageIdsRef.current.add(clientMessageId)
@@ -1365,6 +1370,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         parts: previewParts,
         timestamp: sendTimestamp,
         queued: true,
+        author,
         ...(held ? { delivery } : {}),
       })])
     }

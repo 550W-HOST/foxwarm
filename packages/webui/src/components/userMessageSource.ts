@@ -66,7 +66,8 @@ export function qqGroupContextText(parts: Message['parts'], text?: string): stri
 export function hasMultipleAuthors(messages: readonly Message[]): boolean {
   let first: string | undefined
   for (const message of messages) {
-    if (message.role !== 'user') continue
+    // A pending send has no server identity yet; the row that replaces it does.
+    if (message.role !== 'user' || message.__meta?.optimistic) continue
     const { author, sender } = message.__meta ?? {}
     let key: string
     if (sender?.accountId) key = `account:${sender.accountId}`
@@ -86,12 +87,12 @@ export function hasMultipleAuthors(messages: readonly Message[]): boolean {
 /** Use the public snapshot at admission, with the old administrator-only identity evidence for earlier rows. */
 export function getUserMessageSource(message: Message, showUnattributed = false): UserMessageSource | null {
   if (message.role !== 'user') return null
-  const attrs = channelEnvelope(message)
+  const author = message.__meta?.author
+  const attrs = channelEnvelope(message) ?? (message.__meta?.optimistic && author ? { channelType: 'webui' } as NonNullable<ReturnType<typeof channelEnvelope>> : undefined)
   if (!attrs) return null
   const channelType = attrs.channelType?.trim()
   if (!channelType) return null
   if (channelType === 'webui') {
-    const author = message.__meta?.author
     if (author) {
       const name = author.displayName || t(author.fallback === 'guest' ? 'members.guest' : author.fallback === 'member' ? 'members.member' : 'members.admin')
       return { kind: 'webui', name, avatarUrl: author.avatarUrl }

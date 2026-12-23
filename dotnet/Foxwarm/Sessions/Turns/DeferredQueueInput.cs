@@ -41,12 +41,7 @@ internal static class DeferredQueueInput
             || message["parts"] is not JsonArray parts
         )
             return message;
-        if (SessionQueueJson.DeliveryName(item.Delivery) is { } delivery)
-        {
-            if (message["__meta"] is not JsonObject meta)
-                message["__meta"] = meta = new JsonObject();
-            meta["delivery"] = delivery;
-        }
+        StampDelivery(item, message);
         var hint = item.Delivery switch
         {
             QueueDelivery.WhenIdle => WhenIdleHint,
@@ -58,5 +53,15 @@ internal static class DeferredQueueInput
         if (hint is not null)
             InputWrapperMetadata.SetAttribute(parts, "queueInputHint", hint);
         return message;
+    }
+
+    /// <summary>Records the delivery mode for presentation.</summary>
+    internal static void StampDelivery(QueueItem item, JsonObject message)
+    {
+        if (SessionQueueJson.DeliveryName(item.Delivery) is not { } delivery)
+            return;
+        if (message["__meta"] is not JsonObject meta)
+            message["__meta"] = meta = new JsonObject();
+        meta["delivery"] = delivery;
     }
 }

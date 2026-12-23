@@ -1070,6 +1070,12 @@ input, textarea, select { touch-action: manipulation; }
     word-break: inherit;
   }
 
+  /* Content styled for the filled user bubble (answer text, Markdown) stays readable on the
+     unfilled ones. */
+  .foxwarm-user-message-bubble:is([data-queued], [data-other-author]) {
+    --foxwarm-color-user-text: var(--foxwarm-color-text-strong);
+  }
+
   /* A queued message isn't sent yet: an outlined bubble instead of a filled one. */
   .foxwarm-user-message-bubble[data-queued] {
     background-color: color-mix(in srgb, var(--foxwarm-color-user-surface) 12%, transparent);

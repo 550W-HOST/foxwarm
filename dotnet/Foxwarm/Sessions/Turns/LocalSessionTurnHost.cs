@@ -839,61 +839,55 @@ public sealed partial class LocalSessionTurnHost
                     throw new UnsupportedSessionTurnException("compact");
                 continue;
             }
-            if (item.Message is not null)
-            {
-                rawMessages.Add(
-                    DeferredQueueInput.Message(
-                        item,
-                        (JsonObject)item.Message.DeepClone(),
-                        state.RequestToken
-                    )
-                );
-                committedAnyInput = true;
+            if (QueuedInputMessage(item) is not { } message)
                 continue;
-            }
-            if (item.Parts is null || item.Parts.Count == 0)
-                continue;
-            var parts = item.Parts.Select(part => (JsonObject)part.DeepClone()).ToArray();
-            if (!committedAnyInput)
+            if (item.Message is null && !committedAnyInput)
             {
                 updateLastMessageTime = true;
                 if (historyEmpty)
-                    parts = new[] { SessionTag(state) }.Concat(parts).ToArray();
-            }
-            var message = new JsonObject
-            {
-                ["role"] = "user",
-                ["parts"] = new JsonArray(parts.Select(part => (JsonNode)part).ToArray()),
-            };
-            if (item.ClientMessageId is not null)
-                message["__meta"] = new JsonObject { ["clientMessageId"] = item.ClientMessageId };
-            // Display-only answer metadata; the model reads the rendered parts.
-            if (item.OpenFields?["questionAnswer"] is JsonObject answer)
-            {
-                if (message["__meta"] is not JsonObject meta)
-                    message["__meta"] = meta = new JsonObject();
-                meta["questionAnswer"] = answer.DeepClone();
-            }
-            // Display-only deliveries a background run made after its hand-off.
-            if (item.OpenFields?["sessionMessages"] is JsonArray deliveries)
-            {
-                if (message["__meta"] is not JsonObject meta)
-                    message["__meta"] = meta = new JsonObject();
-                meta["sessionMessages"] = deliveries.DeepClone();
-            }
-            // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
-            if (item.OpenFields?["sender"] is JsonObject sender)
-            {
-                if (message["__meta"] is not JsonObject meta)
-                    message["__meta"] = meta = new JsonObject();
-                meta["sender"] = sender.DeepClone();
-                if (item.OpenFields["author"] is JsonObject author)
-                    meta["author"] = author.DeepClone();
+                    ((JsonArray)message["parts"]!).Insert(0, SessionTag(state));
             }
             rawMessages.Add(DeferredQueueInput.Message(item, message, state.RequestToken));
             committedAnyInput = true;
         }
         return rawMessages;
+    }
+
+    /// <summary>
+    /// The message one queued input becomes, before commit adds the delivery note, sequence and
+    /// time. Canonical append and the WebUI queued preview share it, so a row looks the same
+    /// while it waits; put new display metadata here. Null when the item carries no content.
+    /// </summary>
+    internal static JsonObject? QueuedInputMessage(QueueItem item)
+    {
+        if (item.Message is not null)
+            return (JsonObject)item.Message.DeepClone();
+        if (item.Parts is null || item.Parts.Count == 0)
+            return null;
+        var message = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(item.Parts.Select(part => part.DeepClone()).ToArray()),
+        };
+        var meta = new JsonObject();
+        if (item.ClientMessageId is not null)
+            meta["clientMessageId"] = item.ClientMessageId;
+        // Display-only answer metadata; the model reads the rendered parts.
+        if (item.OpenFields?["questionAnswer"] is JsonObject answer)
+            meta["questionAnswer"] = answer.DeepClone();
+        // Display-only deliveries a background run made after its hand-off.
+        if (item.OpenFields?["sessionMessages"] is JsonArray deliveries)
+            meta["sessionMessages"] = deliveries.DeepClone();
+        // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
+        if (item.OpenFields?["sender"] is JsonObject sender)
+        {
+            meta["sender"] = sender.DeepClone();
+            if (item.OpenFields["author"] is JsonObject author)
+                meta["author"] = author.DeepClone();
+        }
+        if (meta.Count > 0)
+            message["__meta"] = meta;
+        return message;
     }
 
     internal static CanonicalAppendPreparation PrepareCanonicalAppend(

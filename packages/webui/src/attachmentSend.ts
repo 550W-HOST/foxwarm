@@ -45,6 +45,26 @@ export async function uploadReferencedFiles(
   return uploaded
 }
 
+const PREVIEW_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/** Image bytes by attachment ref for the pending send row; other formats wait for the server's copy. */
+export async function readPreviewImages(attachments: readonly ReferencedFile[], uploaded: readonly UploadedReferencedFile[]): Promise<Map<string, { mimeType: string; data: string }>> {
+  const images = new Map<string, { mimeType: string; data: string }>()
+  for (const { ref, mimeType } of uploaded) {
+    const file = attachments.find(item => item.ref === ref)?.file
+    if (!file || !PREVIEW_IMAGE_TYPES.has(mimeType)) continue
+    const url = await new Promise<string>(resolve => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => resolve('')
+      reader.readAsDataURL(file)
+    })
+    const data = url.slice(url.indexOf(',') + 1)
+    if (url && data) images.set(ref, { mimeType, data })
+  }
+  return images
+}
+
 export async function postReferencedMessage(
   url: string,
   body: unknown,

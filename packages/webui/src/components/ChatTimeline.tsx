@@ -1,11 +1,11 @@
 import { ScopedWebUiContext } from '../memberAccess'
-import { accountLoginId } from '../accountLogin'
 import { getPartWebSearchAnnotations } from './webSearchCitations'
 import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
 import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
+import { isOwnMessage } from './ownMessage'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
 import CompactionDetails, { compactionSummary } from './CompactionDetails'
 import SystemEventCard from './SystemEventCard'
@@ -114,6 +114,8 @@ interface ChatTimelineProps {
   /** Supplied by Chat from full committed history, never inferred from a viewport or nested slice. */
   currentHistoryMessages?: readonly Message[]
   historyMessages?: readonly Message[]
+  /** Loaded and queued rows together: what sender names and file links are decided from. */
+  contextMessages?: readonly Message[]
   activityDetails?: boolean
   runtimeState?: import('../sessionRuntimeState').SessionRuntimeState
   busyStartedAt?: number | null
@@ -495,10 +497,6 @@ function UserWrapperBoundaryBreak({ afterMetadata }: { afterMetadata: boolean })
   )
 }
 
-function isOmittedAttachmentPreview(part: Message['parts'][number]): boolean {
-  return typeof part.text === 'string' && /^\[[^\]\r\n]+ attachment preview omitted\]$/.test(part.text.trim())
-}
-
 export function findAttachmentCorrelations(parts: Message['parts']): Map<string, AttachmentCorrelation> {
   const correlations = new Map<string, AttachmentCorrelation>()
   // A channel file has a server-authored descriptor but no composer FILE reference.
@@ -534,14 +532,14 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
           continue
         }
         const imagePart = channel && parsed.tagName === 'foxwarm-file' ? undefined : parts[partIndex + attachmentOffset]
-        if (imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart))) attachmentOffset++
+        if (imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable)) attachmentOffset++
         correlations.set(key, {
           ref,
           kind: parsed.tagName === 'foxwarm-image' ? 'image' : 'file',
           name,
           mimeType: parsed.attrs.mime || imagePart?.inlineDataRef?.mimeType || imagePart?.inlineData?.mimeType || '',
           descriptorText,
-          ...(imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart)) ? { imagePart } : {}),
+          ...(imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable) ? { imagePart } : {}),
         })
       }
     }
@@ -561,7 +559,7 @@ export function stripGeneratedDescriptorLines(text: string, correlations: Map<st
     }).join('\n')).join('')
 }
 
-function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; audioParts: Message['parts']; pending: boolean }) {
+function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; audioParts: Message['parts']; pending: false | 'queued' | 'sending' }) {
   useI18n()
   // Numbers follow the attachment order; audio attachments play in their own cards below.
   const files = [
@@ -575,9 +573,9 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
   return <>
   {tiles.length > 0 && <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(tiles.length, 3)}, minmax(0, 96px))`}}>
     {tiles.map(({key, ref, kind, name, mimeType, imagePart, number}) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
-      {kind === 'image' && imagePart && !isOmittedAttachmentPreview(imagePart)
+      {kind === 'image' && imagePart
         ? <ImageItem part={imagePart} label={name} imageClassName="h-full w-full object-contain" />
-        : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && <span className="text-[10px]">{pending ? t('timeline.attachments.queued') : t('common.unavailable')}</span>}</span>}
+        : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && pending !== 'sending' && <span className="text-[10px]">{pending ? t('timeline.attachments.queued') : t('common.unavailable')}</span>}</span>}
       <span className="composer-attachment-number" aria-hidden="true">{number}</span>
       <span className="composer-attachment-filename">{name}</span>
     </div>)}
@@ -1066,7 +1064,7 @@ const MessageRow = memo(function MessageRow({
   const associatedImageParts = useMemo(() => new Set([...attachmentCorrelations.values()].flatMap(item => item.imagePart ? [item.imagePart] : item.audioPart ? [item.audioPart] : [])), [attachmentCorrelations])
   // Audio a channel or older ingress attached without a generated attachment name.
   const userAudioParts = useMemo(() => msg.role === 'user' ? msg.parts.filter(part => part.audioRef && !associatedImageParts.has(part)) : [], [associatedImageParts, msg.parts, msg.role])
-  const textLikeParts = useMemo(() => visibleModelParts.filter(item => !item.reasoningRun && !(msg.__meta?.queuedPreview && associatedImageParts.has(item.part) && isOmittedAttachmentPreview(item.part))).map(item => item.part), [visibleModelParts, associatedImageParts, msg.__meta?.queuedPreview])
+  const textLikeParts = useMemo(() => visibleModelParts.filter(item => !item.reasoningRun).map(item => item.part), [visibleModelParts])
   const hasInlineAttachmentFlow = msg.role === 'user' && [...attachmentCorrelations.values()].some(item => item.ref)
   const inlineUserWrapperBoundaries = useMemo(
     () => hasInlineAttachmentFlow ? getInlineUserWrapperBoundaries(textLikeParts) : null,
@@ -1104,8 +1102,7 @@ const MessageRow = memo(function MessageRow({
     const source = getUserMessageSource(msg, scoped && showWebUiAuthor)
     return source && (source.kind === 'channel' || showWebUiAuthor) ? formatUserMessageSource(source) : null
   }, [msg, locale, scoped, showWebUiAuthor])
-  const sender = msg.__meta?.sender
-  const mine = msg.__meta?.author?.mine ?? (sender?.kind === 'administrator' && (sender.accountId ?? null) === accountLoginId())
+  const mine = isOwnMessage(msg)
   const otherAuthor = !!userSource && showWebUiAuthor && !mine
   const hasUserAttachments = attachmentCorrelations.size > 0 || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
@@ -1164,7 +1161,7 @@ const MessageRow = memo(function MessageRow({
             {userSource.avatarUrl && <img src={userSource.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4 shrink-0 rounded-full object-cover" onError={event => { event.currentTarget.hidden = true }} />}
             <span className="min-w-0 [overflow-wrap:anywhere]">{userSource.text}</span>
           </div>}
-          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
+          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={msg.__meta?.queuedPreview ? 'queued' : msg.__meta?.optimistic ? 'sending' : false} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
           {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
             {userReference || userSentVersion ? <div data-search-exclude className={`foxwarm-user-action-buttons absolute bottom-0 ${otherAuthor ? 'left-full ml-1.5' : 'right-full mr-1.5'} flex gap-0.5 opacity-0 transition-opacity`}>
@@ -1459,7 +1456,7 @@ function messageImages(message: Message): MessageImage[] {
     for (const item of findAttachmentCorrelations(message.parts).values()) {
       if (!item.imagePart) continue
       associated.add(item.imagePart)
-      if (!isOmittedAttachmentPreview(item.imagePart)) images.push({ part: item.imagePart, index: message.parts.indexOf(item.imagePart), title: item.name })
+      images.push({ part: item.imagePart, index: message.parts.indexOf(item.imagePart), title: item.name })
     }
   }
   const counters = new Map<string, number>()
@@ -1529,7 +1526,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   return { entries, keys }
 }
 
-const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
+const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, contextMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
   const { locale } = useI18n()
   const plainActivity = usePlainPresentation()
   const childView = useChildView()
@@ -1551,15 +1548,16 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const activityMembersRef = useRef(new Map<object | string, string>())
   const [clockTick, setClockTick] = useState(0)
   const hasLinkBases = useHasCodeLinkBases()
-  const loadedHistory = historyMessages ?? messages
+  const loadedHistory = contextMessages ?? historyMessages ?? messages
   const showWebUiAuthor = useMemo(() => hasMultipleAuthors(loadedHistory), [loadedHistory])
   // File links resolve against the complete loaded history, plus any visible draft rows.
   const linkBaseMessages = useMemo(() => {
+    if (contextMessages) return contextMessages
     if (!historyMessages) return messages
     const loaded = new Set(historyMessages)
     const extra = messages.filter(message => !loaded.has(message))
     return extra.length ? [...historyMessages, ...extra] : historyMessages
-  }, [historyMessages, messages])
+  }, [contextMessages, historyMessages, messages])
 
   const openBatchMeta = nestedDepth === 0 ? findOpenToolBatchMeta(messages) : inheritedToolBatch?.meta
   const openBatchBusy = nestedDepth === 0 ? !!runtimeState?.busy : !!inheritedToolBatch?.busy

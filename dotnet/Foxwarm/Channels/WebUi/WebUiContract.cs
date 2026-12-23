@@ -185,53 +185,17 @@ internal static class WebUiContract
             };
             if (type is null)
                 continue;
-            var message = item.Message is not null
-                ? WebUiMessageTransport.Message(item.Message)
-                : new JsonObject { ["role"] = "user" };
+            // The same message commit would append; only long text and unsent bytes differ.
+            if (LocalSessionTurnHost.QueuedInputMessage(item) is not { } message)
+                continue;
+            DeferredQueueInput.StampDelivery(item, message);
             var parts = SanitizeQueuedPreviewParts(
-                item.Message is not null
-                    ? (item.Message["parts"] as JsonArray ?? []).OfType<JsonObject>()
-                    : item.Parts ?? []
+                (message["parts"] as JsonArray ?? []).OfType<JsonObject>()
             );
-            if (
-                item.Message is null
-                && item.Type != QueueItemType.User
-                && !parts
-                    .OfType<JsonObject>()
-                    .Any(part => !string.IsNullOrWhiteSpace(SessionWait.Text(part["system"])))
-            )
-            {
-                var text = string.Join(
-                        "\n",
-                        parts
-                            .OfType<JsonObject>()
-                            .Select(part =>
-                                SessionWait.Text(part["text"]) is { Length: > 0 } body
-                                    ? body
-                                    : SessionWait.Text(part["thinking"]) ?? ""
-                            )
-                            .Where(body => body.Length > 0)
-                    )
-                    .Trim();
-                parts = new JsonArray();
-                if (text.Length > 0)
-                {
-                    var source = string.IsNullOrEmpty(item.SourceSessionId)
-                        ? ""
-                        : $" sourceSessionId=\"{LocalSessionTurnHost.EscapeFoxwarmAttribute(item.SourceSessionId)}\"";
-                    parts.Add(
-                        new JsonObject
-                        {
-                            ["system"] =
-                                $"<foxwarm-message type=\"{type}\"{source} hint=\"queued session event preview\">\n{TruncateQueuedPreviewText(text)}\n</foxwarm-message>",
-                        }
-                    );
-                }
-            }
             if (parts.Count == 0)
                 continue;
-            WebUiMessageTransport.ProjectParts(parts);
             message["parts"] = parts;
+            WebUiMessageTransport.ProjectMessage(message);
             var meta = message["__meta"] as JsonObject ?? new JsonObject();
             meta["synthetic"] = $"queued-{i}-{type}";
             meta["temporary"] = true;
@@ -240,11 +204,6 @@ internal static class WebUiContract
             meta["queueType"] = type;
             if (item.SentToModel)
                 meta["sentToModel"] = true;
-            if (SessionQueueJson.DeliveryName(item.Delivery) is { } delivery)
-                meta["delivery"] = delivery;
-            // The browser hands its pending send row to this preview, and then to history, by this identity.
-            if (!string.IsNullOrEmpty(item.ClientMessageId))
-                meta["clientMessageId"] = item.ClientMessageId;
             message["__meta"] = meta;
             preview.Add(message);
         }
@@ -260,24 +219,42 @@ internal static class WebUiContract
             foreach (var field in new[] { "text", "system", "thinking" })
                 if (SessionWait.Text(projected[field]) is { } text)
                     projected[field] = TruncateQueuedPreviewText(text);
-            if (part["inlineData"] is not null || part["inlineDataRef"] is not null)
+            // Stored references stay, so images open as they do in history. Admission externalizes
+            // queued bytes; any that remain are never copied into a response.
+            if (projected["inlineData"] is JsonObject inline)
             {
-                var inline = part["inlineData"] as JsonObject;
-                var reference = part["inlineDataRef"] as JsonObject;
-                var mime =
-                    SessionWait.Text(inline?["mimeType"])
-                    ?? SessionWait.Text(inline?["mime_type"])
-                    ?? SessionWait.Text(reference?["mimeType"])
-                    ?? "attachment";
-                projected = new JsonObject { ["text"] = $"[{mime} attachment preview omitted]" };
+                projected.Remove("inlineData");
+                projected["inlineDataUnavailable"] = new JsonObject
+                {
+                    ["mimeType"] =
+                        SessionWait.Text(inline["mimeType"])
+                        ?? SessionWait.Text(inline["mime_type"])
+                        ?? "application/octet-stream",
+                };
             }
             parts.Add(projected);
         }
         return parts;
     }
 
-    private static string TruncateQueuedPreviewText(string text) =>
-        text.Length > 4000 ? text[..4000] + "\n… [preview truncated]" : text;
+    // Cuts long text and closes the blocks the cut left open, so the preview renders them as
+    // history will.
+    private static string TruncateQueuedPreviewText(string text)
+    {
+        if (text.Length <= 4000)
+            return text;
+        var head = text[..4000];
+        var result = head;
+        foreach (var (open, close) in new[] { ("<pasted-text>", "</pasted-text>"), ("<quote ", "</quote>") })
+            if (head.LastIndexOf(open, StringComparison.Ordinal) > head.LastIndexOf(close, StringComparison.Ordinal))
+                result += close;
+        result += "\n… [preview truncated]";
+        var trimmed = text.TrimEnd();
+        foreach (var close in new[] { "\n</foxwarm-message>", "\n</foxwarm-system>" })
+            if (trimmed.EndsWith(close, StringComparison.Ordinal))
+                result += close;
+        return result;
+    }
 
     private static JsonObject QueueHistoryAppend(SessionRuntimeEvent entry)
     {
