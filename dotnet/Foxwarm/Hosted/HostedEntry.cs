@@ -250,9 +250,9 @@ internal static class HostedEntry
             var keys = new HostedKeyRing(tenant.Database, current, previous);
             var opened = keys.OpenOrCreate();
             tenant.KeyRing = keys;
-            if (profile == TenantProfile.Hosted && deployment.Cloudflare is { } cloudflare && server?.AccountsOrigin is not null)
-                tenant.Connections = new Accounts.TenantConnections(tenant.Database, opened,
-                    Accounts.CloudflareClient.Open(cloudflare, Net.EgressPolicy.Hosted(deployment.Egress)));
+            if (profile == TenantProfile.Hosted && deployment.Cloudflare is { } cloudflare && server?.AccountsOrigin is not null
+                && Accounts.CloudflareClient.Open(cloudflare, Net.EgressPolicy.Hosted(deployment.Egress), Console.Error.WriteLine) is { } client)
+                tenant.Connections = new Accounts.TenantConnections(tenant.Database, opened, client);
             if (profile == TenantProfile.Hosted)
                 await new Transfer.PgTransferStore(tenant).ActivateAsync(token).ConfigureAwait(false);
             // A general runtime reads the Agent store. The operator opens its physical Agent

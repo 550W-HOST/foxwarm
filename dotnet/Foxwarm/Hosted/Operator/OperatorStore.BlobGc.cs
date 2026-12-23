@@ -102,7 +102,7 @@ internal sealed partial class OperatorStore
                     ) is int
                 )
                 {
-                    if (await HasPre1205ReplicaAsync(tx, ct))
+                    if (await HasOlderReplicaAsync(tx, ct, 1205))
                         throw new OperatorProblem(
                             409,
                             "Finish upgrading all live replicas before collecting S3 blobs."

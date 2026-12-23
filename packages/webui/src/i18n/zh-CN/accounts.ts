@@ -43,6 +43,8 @@ const zh: Translation<typeof en> = {
   'accounts.pending.submitted': '提交时间',
   'accounts.rejected': '你对 {url} 的申请未获批准。你可以重新申请。',
   'accounts.notMember': '此账号不是该空间的成员。',
+  'accounts.connectionSignIn': '请重新登录，再回到空间重新连接 Cloudflare。',
+  'accounts.connectionFailed': '未能连接 Cloudflare，请回到空间重试。',
   'accounts.loadFailed': '无法加载你的账号。',
   'accounts.retry': '重试',
   'accounts.error.invalidSlug': '请使用最多 63 个小写字母、数字或连字符，并以字母或数字开头和结尾。',

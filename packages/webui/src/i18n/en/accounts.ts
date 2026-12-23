@@ -41,6 +41,8 @@ export default {
   'accounts.pending.submitted': 'Submitted',
   'accounts.rejected': 'Your application for {url} wasn’t approved. You can apply again.',
   'accounts.notMember': 'This account isn’t a member of that space.',
+  'accounts.connectionSignIn': 'Sign in again, then return to your space to reconnect Cloudflare.',
+  'accounts.connectionFailed': 'Couldn’t connect Cloudflare. Return to your space and try again.',
   'accounts.loadFailed': 'Couldn’t load your account.',
   'accounts.retry': 'Try again',
   'accounts.error.invalidSlug': 'Use up to 63 lowercase letters, digits or hyphens, starting and ending with a letter or digit.',

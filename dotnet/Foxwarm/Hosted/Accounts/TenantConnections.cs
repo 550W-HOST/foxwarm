@@ -197,13 +197,24 @@ internal sealed partial class TenantConnections(TenantDb db, InstanceKeys keys, 
                 return current;
             });
             if (before is null) return;
-            var grant = await client.RefreshAsync(before.Grant, CancellationToken.None);
+            CloudflareGrant grant;
+            try { grant = await client.RefreshAsync(before.Grant, CancellationToken.None); }
+            catch (AccountError error) when (error.Message is "cloudflare_connect_failed" or "cloudflare_rate_limited" or "cloudflare_invalid_client")
+            {
+                // Only an unconsumed grant can be retried. A timeout or gateway failure
+                // after sending cannot tell us whether the provider already rotated it.
+                Finish(before.Grant);
+                throw;
+            }
+            Finish(grant);
+
+            void Finish(CloudflareGrant next) =>
             db.Write(tx =>
             {
                 var current = Get(tx, id);
                 if (!current.Refreshing || current.Grant.Refresh != before.Grant.Refresh)
                     throw new AccountError(409, "connection_changed");
-                Save(tx, id, current with { Grant = grant, Refreshing = false });
+                Save(tx, id, current with { Grant = next, Refreshing = false });
                 return true;
             });
         }

@@ -51,11 +51,23 @@ internal sealed record CloudflareGrant(string Access, string? Refresh, DateTimeO
 internal sealed class CloudflareClient(CloudflareRegistration registration, string secret, HttpClient http) : IDisposable
 {
     internal CloudflareRegistration Registration => registration;
-    internal static CloudflareClient Open(CloudflareRegistration registration, EgressPolicy policy)
+    internal static CloudflareClient? Open(CloudflareRegistration registration, EgressPolicy policy, Action<string> diagnostic)
     {
-        var path = registration.SecretFile ?? throw new InvalidDataException("Missing accounts.cloudflare.clientSecretFile.");
-        var secret = DeploymentConfiguration.ReadText(path).Trim();
-        if (secret.Length == 0) throw new InvalidDataException("Cloudflare client secret is empty.");
+        string secret;
+        try
+        {
+            secret = registration.SecretFile is { } path ? DeploymentConfiguration.ReadText(path).Trim() : "";
+        }
+        catch (HostedBootstrapException)
+        {
+            diagnostic("[hosted] Cloudflare connections disabled: cannot read accounts.cloudflare.clientSecretFile.");
+            return null;
+        }
+        if (secret.Length == 0)
+        {
+            diagnostic("[hosted] Cloudflare connections disabled: accounts.cloudflare.clientSecretFile is missing or empty.");
+            return null;
+        }
         var http = EgressHttp.Client(policy, EgressPurpose.Connection,
             new EgressHandlerOptions { UseCookies = false, AllowAutoRedirect = false }, timeout: TimeSpan.FromSeconds(15));
         http.MaxResponseContentBufferSize = 256 * 1024;
@@ -77,16 +89,35 @@ internal sealed class CloudflareClient(CloudflareRegistration registration, stri
 
     private static AccountError Failed() => new(502, "cloudflare_unavailable");
 
-    private async Task<JsonObject> SendAsync(HttpRequestMessage request, CancellationToken token)
+    private async Task<JsonObject> SendAsync(HttpRequestMessage request, CancellationToken token, bool tokenEndpoint = false)
     {
         try
         {
             using var response = await http.SendAsync(request, token);
+            if (tokenEndpoint && !response.IsSuccessStatusCode)
+            {
+                if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                    throw new AccountError(429, "cloudflare_rate_limited");
+                if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                    throw new AccountError(502, "cloudflare_invalid_client");
+                if (response.StatusCode == System.Net.HttpStatusCode.BadRequest
+                    && JsonNode.Parse(await response.Content.ReadAsByteArrayAsync(token)) is JsonObject error)
+                {
+                    if (SessionWait.Text(error["error"]) == "invalid_client") throw new AccountError(502, "cloudflare_invalid_client");
+                    if (SessionWait.Text(error["error"]) == "invalid_grant") throw new AccountError(502, "reconnect_required");
+                }
+                throw Failed();
+            }
             if (response.StatusCode is System.Net.HttpStatusCode.Forbidden) throw new AccountError(403, "insufficient_scope");
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized) throw new AccountError(409, "reconnect_required");
             if (!response.IsSuccessStatusCode || JsonNode.Parse(await response.Content.ReadAsByteArrayAsync(token)) is not JsonObject result)
                 throw Failed();
             return result;
+        }
+        catch (HttpRequestException error) when (error.HttpRequestError is HttpRequestError.NameResolutionError
+            or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError)
+        {
+            throw new AccountError(502, "cloudflare_connect_failed");
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException)
         {
@@ -110,7 +141,7 @@ internal sealed class CloudflareClient(CloudflareRegistration registration, stri
     {
         using var request = Form("token", fields);
         var start = DateTimeOffset.UtcNow;
-        var result = await SendAsync(request, token);
+        var result = await SendAsync(request, token, tokenEndpoint: true);
         if (!string.Equals(SessionWait.Text(result["token_type"]), "Bearer", StringComparison.OrdinalIgnoreCase)
             || SessionWait.Text(result["access_token"]) is not { Length: > 0 } access
             || access.Any(c => c <= ' ' || c > '~')

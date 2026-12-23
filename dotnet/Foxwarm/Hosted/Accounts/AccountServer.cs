@@ -160,7 +160,7 @@ internal sealed partial class AccountServer(AccountSite site, AccountStore store
             case ("POST", ["", "connections", "cloudflare", "start" or "callback"]) when cloudflare is not null:
             {
                 clients.Check("connection", client, 120);
-                var account = await Session() ?? throw new AccountError(401, "unauthorized");
+                var account = await Session() ?? throw new AccountError(401, "connection_signin_required");
                 Limit("connection", account);
                 return await ConnectionAsync(context, cloudflare, account, path[3] == "callback", token);
             }

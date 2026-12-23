@@ -133,6 +133,15 @@ test('every state renders in both languages on desktop and mobile without CSP vi
       }
 })
 
+test('Cloudflare handoff asks a signed-out administrator to return to the space after signing in', async () => {
+  site.me = null
+  const { page, done } = await open({ path: '/?error=connection_signin_required', locale: 'en' })
+  try {
+    assert.equal(await textOf(page, '#notice'), en.text('accounts.connectionSignIn'))
+    assert.equal(await visible(page, '#providerGithub'), true)
+  } finally { await done() }
+})
+
 test('signed out offers both providers; spaces open through the grant route', async () => {
   site.me = null
   let { page, done } = await open()

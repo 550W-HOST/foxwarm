@@ -52,6 +52,8 @@ internal sealed partial class AccountServer
               }
               const response = await fetch(location.pathname, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
               const result = await response.json();
+              if (response.status === 401 && result.code === 'connection_signin_required')
+                return location.replace('/?error=connection_signin_required');
               if (!response.ok) throw Error();
               location.replace(result.url);
             })().catch(() => location.replace('/?error=connection_failed'));

@@ -82,3 +82,16 @@ CREATE TABLE tenant_connections (
     FOREIGN KEY(tenant_id,key_id) REFERENCES tenant_keys DEFERRABLE INITIALLY DEFERRED
 );
 SELECT foxwarm_tenant_table('tenant_connections','SELECT, INSERT, UPDATE, DELETE');
+
+-- The operator needs to choose a compatible rotator without reading grants.
+CREATE FUNCTION foxwarm_has_connections(space integer) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    PERFORM set_config('foxwarm.tenant',space::text,true);
+    RETURN EXISTS(SELECT 1 FROM tenant_connections WHERE tenant_id=space);
+END $$;
+REVOKE ALL ON FUNCTION foxwarm_has_connections FROM PUBLIC;
+DO $$ BEGIN
+    EXECUTE format('ALTER FUNCTION foxwarm_has_connections SET search_path TO pg_catalog,%I,pg_temp',current_schema());
+    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_has_connections TO %I',current_setting('foxwarm.operator_role'));
+END $$;

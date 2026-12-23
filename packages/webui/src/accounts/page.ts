@@ -70,7 +70,7 @@ let applying = false
 let applyError: PlainKey | null = null
 let pageError: PlainKey | null = null
 // The account origin sends a visitor here when the space they tried to enter isn't theirs.
-let notMember = new URLSearchParams(location.search).get('error') === 'not_a_member'
+let entryError = new URLSearchParams(location.search).get('error')
 
 /** The address a name gets from the deployment's tenant URL template. */
 function spaceUrl(slug: string): string | null {
@@ -222,7 +222,9 @@ function render() {
   const rejected = view === 'apply' && me?.application?.state === 'rejected' ? me.application : null
   const lines: Array<Array<string | Node>> = []
   if (pageError) lines.push([text(pageError)])
-  if (notMember && view !== 'loading') lines.push([text('accounts.notMember')])
+  if (entryError === 'not_a_member' && view !== 'loading') lines.push([text('accounts.notMember')])
+  if (entryError === 'connection_signin_required' && view === 'signedOut') lines.push([text('accounts.connectionSignIn')])
+  if (entryError === 'connection_failed' && view !== 'loading') lines.push([text('accounts.connectionFailed')])
   if (rejected) lines.push(withUrl(text('accounts.rejected', { url: '{url}' }), spaceUrl(rejected.slug) ?? rejected.slug))
   $('notice').replaceChildren(...lines.map((parts) => {
     const line = document.createElement('span')
@@ -271,9 +273,8 @@ async function load() {
 }
 
 function forgetError() {
-  // Once shown, the not-a-member notice isn't repeated on reload or after navigation back.
-  if (!notMember) return
-  notMember = false
+  if (!entryError) return
+  entryError = null
   try {
     history.replaceState(null, '', '/')
   } catch {
