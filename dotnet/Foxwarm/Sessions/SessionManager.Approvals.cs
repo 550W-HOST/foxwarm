@@ -163,15 +163,16 @@ internal sealed partial class SessionManager
         var rules = new JsonArray();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var layer in required.Checks.SelectMany(check => check.Assessment.Asking))
+        foreach (var asking in layer.Decision.AskingRules)
         {
             var rule = new JsonObject
             {
                 ["layer"] = OperatorCeiling.Label(layer.Layer),
-                ["id"] = SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction",
+                ["id"] = SessionWait.Text(asking?["id"]) ?? "defaultAction",
             };
             if (!seen.Add($"{rule["layer"]}\n{rule["id"]}"))
                 continue;
-            if (SessionWait.Text(layer.Decision.Rule?["reason"]) is { } reason)
+            if (SessionWait.Text(asking?["reason"]) is { } reason)
                 rule["reason"] = reason;
             rules.Add((JsonNode?)rule);
         }

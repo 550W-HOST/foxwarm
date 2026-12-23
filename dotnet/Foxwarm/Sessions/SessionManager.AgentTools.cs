@@ -129,11 +129,7 @@ internal sealed partial class SessionManager
                         throw new InvalidDataException(
                             "rules must be an array or a { script, data? } object."
                         );
-                    await SetAgentRulesAsync(
-                        RequiredString(args, "agentName"),
-                        args["rules"]!,
-                        source
-                    );
+                    await SetAgentRulesAsync(source, args);
                     return (Output("Agent rules replaced."), false);
                 }
                 case "create_agent":

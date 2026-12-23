@@ -179,7 +179,8 @@ internal sealed partial class SessionManager
         IReadOnlyList<string>? nodeEffects = null,
         Action<AuthorizationAssessment>? observe = null,
         IReadOnlyList<string>? secrets = null,
-        IReadOnlyList<AuthorizationOperation>? operations = null
+        IReadOnlyList<AuthorizationOperation>? operations = null,
+        ToolAuthorizationPolicy? replacement = null
     )
     {
         var assessment = await AssessToolAsync(
@@ -190,7 +191,8 @@ internal sealed partial class SessionManager
             concreteTarget,
             nodeEffects,
             secrets: secrets,
-            operations: operations
+            operations: operations,
+            replacement: replacement
         );
         observe?.Invoke(assessment);
         if (assessment.Denied is not null)
@@ -327,7 +329,8 @@ internal sealed partial class SessionManager
         ToolAuthorizationPolicy? global = null,
         IReadOnlyList<string>? secrets = null,
         IReadOnlyList<AuthorizationPath>? paths = null,
-        IReadOnlyList<AuthorizationOperation>? operations = null
+        IReadOnlyList<AuthorizationOperation>? operations = null,
+        ToolAuthorizationPolicy? replacement = null
     )
     {
         owner.Entry.RequireIdentityAuthority();
@@ -522,6 +525,8 @@ internal sealed partial class SessionManager
         {
             SecretsUnknown = secretsUnknown,
         };
+        if (assessment.Denied is null && resolved is { Source: "builtin", Name: "set_agent_rules" })
+            return await AssessRuleReplacementAsync(owner, assessment, replacement, token);
         if (assessment.Denied is null && resolved is { Source: "node", Name: "exec" }
             && resolved.Args.ContainsKey("connection"))
         {
@@ -846,28 +851,60 @@ internal sealed partial class SessionManager
         RequireCreationParent(callerAgent, parent);
     }
 
-    internal Task SetAgentRulesAsync(string agent, JsonArray rules, SessionOwner? caller = null) =>
-        SetAgentRulesAsync(agent, (JsonNode)rules, caller);
+    // Shared by dispatch, explain and the check under the catalog mutation gate. At mutation
+    // use the exact expansion about to be published and the caller's freshly loaded layer.
+    private async Task<AuthorizationAssessment> AssessRuleReplacementAsync(
+        SessionOwner owner,
+        AuthorizationAssessment primary,
+        ToolAuthorizationPolicy? replacement,
+        CancellationToken token
+    )
+    {
+        var request = primary.Request;
+        var target = RequiredString(request.Args, "agentName");
+        if (agents.StrictCreatorAncestor(owner.Agent, target))
+            return primary;
+        if (owner.Agent == target)
+        {
+            var current = primary.Layers.Single(layer => layer.Layer == target).Policy;
+            if (current.Value["rules"] is JsonArray { Count: 0 })
+                return primary;
+            replacement ??= await AgentRulePolicy.ParseAsync(request.Args["rules"], token);
+            if (AgentRulePolicy.RestrictsSelf(current, replacement))
+                return primary;
+        }
 
-    internal Task SetAgentRulesAsync(string agent, JsonNode rules, SessionOwner? caller = null) =>
+        // Evaluate set_config selectors separately from set_agent_rules. Bind the additional
+        // operation to the approval so a grant for ordinary self restriction cannot cover it.
+        var expanded = request with
+        {
+            Operations = [OperationEvaluation.Operations(request).Single(), ToolAuthorizationEvaluation.GlobalRuleOperation()],
+        };
+        return primary with
+        {
+            Request = expanded,
+            Layers = primary.Layers.Select(layer => layer with
+            {
+                Decision = ToolAuthorizationEvaluation.RequireGlobalRuleWrite(layer.Policy, expanded, layer.Decision),
+            }).ToArray(),
+        };
+    }
+
+    internal Task SetAgentRulesAsync(string agent, JsonArray rules) => agents.SetRulesAsync(agent, rules);
+
+    internal Task SetAgentRulesAsync(string agent, JsonNode rules) => agents.SetRulesAsync(agent, rules);
+
+    private Task SetAgentRulesAsync(SessionOwner caller, JsonObject args) =>
         agents.SetRulesAsync(
-            agent,
-            rules,
-            caller is null ? null : () => caller.Agent,
-            caller is null
-                ? null
-                : () =>
-                    AuthorizeToolAsync(
-                        caller,
-                        new(
-                            "set_agent_rules",
-                            "builtin",
-                            "set_agent_rules",
-                            new JsonObject { ["agentName"] = agent, ["rules"] = rules.DeepClone() }
-                        ),
-                        null,
-                        semanticCaller.Value ?? CancellationToken.None
-                    )
+            RequiredString(args, "agentName"),
+            args["rules"]!,
+            parsed => AuthorizeToolAsync(
+                caller,
+                new("set_agent_rules", "builtin", "set_agent_rules", args),
+                null,
+                semanticCaller.Value ?? CancellationToken.None,
+                replacement: parsed
+            )
         );
 
     internal int AgentRuleCount(string agent) => agents.ExpandedRuleCount(agent);

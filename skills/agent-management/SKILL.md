@@ -11,7 +11,7 @@ Use this entry to choose an operation, then read only the linked section. Routin
 
 - An **Agent** owns long-lived memory, an Agent directory, memory inheritance, local tool rules and placement defaults. A **Session** is one conversation of an Agent. A **Node** is where tools run; a **Provider** is the driver that lists or creates Nodes.
 - Memory inheritance shares instructions only. It grants no authority and creates no reporting relationship.
-- An Agent created by a model records its creator Agent. Only Agents above it on that creator chain, or an administrator, can change its local rules; it can inherit memory only from that chain; and its creator cannot be deleted while it exists. See [creation](references/OPERATIONS.md#create-an-agent).
+- An Agent created by a model records its creator Agent. It can restrict its own rules, manage its creator descendants' rules and inherit memory only from its creator chain. Global rule managers can replace any Agent's rules. A creator cannot be deleted while its children exist. See [creation](references/OPERATIONS.md#create-an-agent).
 - What a Session may do is decided by the global tool policy plus every Agent-local rule layer on its Agent's creator chain. Placement (`defaultNode`, a Session's `node`) chooses where tools run and grants nothing.
 - Containment comes from the environment a Node runs in: a container, VM or separate machine. Tool rules decide which tools reach that environment; they are not an OS or network sandbox.
 - Legacy Agent isolation has been retired. Restrict an Agent with local rules and a `defaultNode`. Agents that were isolated are [migrated at startup](references/OPERATIONS.md#legacy-isolated-agents).
