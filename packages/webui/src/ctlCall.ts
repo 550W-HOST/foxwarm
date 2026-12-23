@@ -18,6 +18,28 @@ const drivePath = /^[A-Za-z]:\\/
 const driveWord = (rest: string) =>
   drivePath.test(rest) || /^--[^\s'"\\=]*=[A-Za-z]:\\/.test(rest)
 
+// The content and end of the double-quoted string opening at `start` (CtlLexer's quote rules).
+function doubleQuoted(text: string, start: number): { content: string; end: number } | null {
+  let content = ''
+  for (let index = start + 1; index < text.length; index++) {
+    if (text[index] === '"') return { content, end: index }
+    if (text[index] === '\\' && index + 1 < text.length && '"\\`$'.includes(text[index + 1])) index++
+    content += text[index]
+  }
+  return null
+}
+
+// The content of text that is exactly one quoted string, as Main reads rest text (CtlLexer.WholeQuoted).
+function wholeQuoted(text: string): string | null {
+  let quoted: { content: string; end: number } | null = null
+  if (text[0] === '"') quoted = doubleQuoted(text, 0)
+  else if (text[0] === "'") {
+    const end = text.indexOf("'", 1)
+    if (end >= 0) quoted = { content: text.slice(1, end), end }
+  }
+  return quoted && !text.slice(quoted.end + 1).trim() ? quoted.content : null
+}
+
 function words(text: string): string[] | null {
   const result: string[] = []
   let index = 0
@@ -34,14 +56,10 @@ function words(text: string): string[] | null {
         word += text.slice(index + 1, end)
         index = end + 1
       } else if (char === '"') {
-        index++
-        let closed = false
-        while (index < text.length) {
-          if (text[index] === '"') { closed = true; index++; break }
-          if (text[index] === '\\' && (text[index + 1] === '"' || text[index + 1] === '\\')) { word += text[index + 1]; index += 2; continue }
-          word += text[index++]
-        }
-        if (!closed) return null
+        const quoted = doubleQuoted(text, index)
+        if (!quoted) return null
+        word += quoted.content
+        index = quoted.end + 1
       } else if (char === '\\' && !drive) {
         if (index + 1 >= text.length) return null
         word += text[index + 1]
@@ -55,6 +73,9 @@ function words(text: string): string[] | null {
   }
   return result
 }
+
+// One command-line word; a backslash also escapes a line feed.
+const tokenPattern = /^(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|\S)+/
 
 const valueOf = (token: string, values: Record<string, unknown>): unknown => {
   if (token.startsWith('@@')) return token.slice(1)
@@ -116,11 +137,12 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
     // A positional already given as an option is filled; use the next one.
     while (next < positionals.length && !positionals[next].variadic && positionals[next].name in assigned) next++
     if (restParam && next >= positionals.length && (flagsEnded || !remaining.startsWith('--'))) {
-      const raw = remaining.trimEnd()
-      assigned[restParam.name] = /^@[A-Za-z_][A-Za-z0-9_-]*$/.test(raw) ? values[raw.slice(1)] : raw.startsWith('@@') ? remaining.slice(1) : remaining
+      const text = wholeQuoted(remaining) ?? remaining
+      const raw = text.trimEnd()
+      assigned[restParam.name] = /^@[A-Za-z_][A-Za-z0-9_-]*$/.test(raw) ? values[raw.slice(1)] : text.startsWith('@@') ? text.slice(1) : text
       break
     }
-    const match = remaining.match(/^(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|\S)+/)
+    const match = remaining.match(tokenPattern)
     if (!match) break
     remaining = remaining.slice(match[0].length)
     const token = words(match[0])?.[0]
@@ -144,7 +166,7 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
         if (parameter.type === 'boolean') value = true
         else {
           remaining = remaining.trimStart()
-          const following = remaining.match(/^(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|\S)+/)
+          const following = remaining.match(tokenPattern)
           if (!following) return undefined
           remaining = remaining.slice(following[0].length)
           const word = words(following[0])?.[0]

@@ -64,6 +64,40 @@ public sealed class CtlCommandTests
         Assert.Contains("Unterminated", Error("memory read 'open").Message);
     }
 
+    // Inside double quotes `\"`, `\\`, `` \` `` and `\$` are the bare character, as in a POSIX
+    // shell; every other backslash stays. Words and whole quoted rest text read alike.
+    [Theory]
+    [InlineData(@"has \`x=1\`", "has `x=1`")]
+    [InlineData(@"\$HOME \$(id)", "$HOME $(id)")]
+    [InlineData(@"\n \d+ \t \' C:\work\a", @"\n \d+ \t \' C:\work\a")]
+    [InlineData(@"a\\`b \\$c", @"a\`b \$c")]
+    [InlineData("line \\\nnext", "line \\\nnext")]
+    public void Double_quotes_take_shell_escapes(string quoted, string expected)
+    {
+        var word = Target("memory write a.md \"" + quoted + "\"");
+        Assert.Equal(expected, word.Args["content"]!.GetValue<string>());
+        var rest = Target("channel send t \"" + quoted + "\"");
+        Assert.Equal(expected, rest.Args["message"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(@"a \` b \$ c \\` d \\$")]
+    [InlineData("\"\\`x\\`\"")]
+    [InlineData("'\\$x'")]
+    [InlineData("word\n")]
+    public void Generated_commands_read_back_unchanged(string text)
+    {
+        foreach (var (builtin, args, name) in new[]
+        {
+            ("send_to_channel", new JsonObject { ["channelTargetId"] = "t", ["message"] = text }, "message"),
+            ("write_memory", new JsonObject { ["filePath"] = text, ["content"] = text }, "filePath"),
+        })
+        {
+            var written = CtlCommandText.For(builtin, args);
+            Assert.Equal(text, Target(written).Args[name]!.GetValue<string>());
+        }
+    }
+
     // An unquoted word starting with a drive path keeps its backslashes; other words still escape.
     [Theory]
     [InlineData(@"C:\work\a", @"C:\work\a")]

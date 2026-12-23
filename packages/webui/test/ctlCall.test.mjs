@@ -33,6 +33,13 @@ test('display parser matches the shared conformance corpus with the full and bun
   }
 })
 
+test('double quotes take shell escapes and keep every other backslash', () => {
+  const content = quoted => ctlDescriptor({ command: `memory write a.md "${quoted}"` }).args.content
+  assert.equal(content(String.raw`has \`x=1\``), 'has `x=1`')
+  assert.equal(content(String.raw`\$HOME \"q\" \\`), '$HOME "q" \\')
+  assert.equal(content(String.raw`\n \d+ \' C:\work\a`), String.raw`\n \d+ \' C:\work\a`)
+})
+
 test('a ctl summary is shown unless the tool it runs states its own', () => {
   const exec = (own, summary) => ({ name: 'ctl', args: { command: 'tool call node:worker/exec --args @args', values: { args: { command: 'make', ...(own ? { summary: own } : {}) } }, ...(summary !== undefined ? { summary } : {}) } })
   assert.equal(ctlSummary(exec(undefined, 'Run make')), 'Run make')
