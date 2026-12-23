@@ -347,7 +347,9 @@ public sealed class HostedAgentFolderEdgeTests(ITestOutputHelper output)
             Assert.Equal("tool_authorization_denied", denied.FailureCode());
         }
         await store.Manager.SetAgentRulesAsync("main", JsonNode.Parse("""
-            [{"action":"allow","op":"env.read","node":{"exact":"@agent"},"path":{"within":"${agent.dir}"}},
+            [{"action":"deny","op":"env.read","path":{"within":"/"}},
+             {"action":"deny","tool":"read","path":{"allWithin":"/"}},
+             {"action":"allow","op":"env.read","node":{"exact":"@agent"},"path":{"within":"${agent.dir}"}},
              {"action":"deny","op":"env.read"}]
             """)!);
         var allowed = await store.Call("set_agent_rules", new() { ["agentName"] = "peer", ["rules"] = new JsonArray() });
