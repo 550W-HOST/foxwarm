@@ -3239,6 +3239,10 @@ html .foxwarm-composer-attachment-chip[data-composer-attachment-ref] > button { 
 
 [data-mobile-chat-ui] > [data-chat-connection-status] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
 [data-mobile-chat-ui]:not([data-chat-connection-state="connected"]) .foxwarm-chat-messages { padding-top: 1rem; }
+/* The archived bar takes the place under the floating header; what follows it starts right below. */
+[data-mobile-chat-ui] > [data-chat-archived] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
+[data-mobile-chat-ui] > [data-chat-archived] ~ [data-chat-connection-status] { margin-top: 0; }
+[data-mobile-chat-ui] > [data-chat-archived] ~ .foxwarm-chat-message-region .foxwarm-chat-messages { padding-top: 1rem; }
 
 html .foxwarm-composer-attachment-chip[data-composer-attachment-ref][data-composer-block-selected] { background: var(--foxwarm-color-accent-surface-strong) !important; border-color: var(--foxwarm-color-accent-border) !important; box-shadow: inset 0 0 0 2px rgb(var(--foxwarm-color-focus-ring-rgb) / 0.72) !important; }
 

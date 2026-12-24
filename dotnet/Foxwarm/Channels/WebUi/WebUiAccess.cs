@@ -228,7 +228,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
     internal static bool WorkRoute(HttpContext context) =>
         (context.Request.Method, (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText) switch
         {
-            ("GET", "/api/session-list/sidebar" or "/api/session-list/search" or "/api/session-list/architecture"
+            ("GET", "/api/session-list/sidebar" or "/api/session-list/search" or "/api/session-list/architecture" or "/api/session-list/archived"
                 or "/api/session-list/topics" or "/api/session-list/descendants/{id}" or "/api/sessions/{id}/subtree"
                 or "/api/sessions/{id}/node-access" or "/api/history/status" or "/api/history/search" or "/api/history/window" or "/api/tasks" or "/api/tasks/{id}" or "/api/models") => true,
             ("POST", "/api/session-list/by-id" or "/api/session-list/children" or "/api/session-list/group-pages"

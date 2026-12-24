@@ -105,6 +105,7 @@ const zh: Translation<typeof en> = {
   'chat.debug.refreshFailed': '无法刷新调试信息',
   'chat.codeLaunch.chooseNode': '选择要在 Code 中打开的节点。',
   'chat.codeLaunch.noNodes': '没有可用的节点。',
+  'chat.archived': '此会话已归档。',
 }
 
 export default zh

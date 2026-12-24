@@ -98,6 +98,19 @@ internal sealed partial class SessionCatalog
         }
     }
 
+    public long ArchivedCount(string? agent = null)
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            return Convert.ToInt64(
+                agent is null
+                    ? Scalar(db!, "SELECT COUNT(*) FROM session_catalog WHERE archived=1")
+                    : Scalar(db!, "SELECT COUNT(*) FROM session_catalog WHERE agent=$p0 AND archived=1", agent)
+            );
+        }
+    }
+
     public JsonObject[] OffsetPage(
         int limit,
         int offset,

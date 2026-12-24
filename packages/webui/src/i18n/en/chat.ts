@@ -107,4 +107,5 @@ export default {
   'chat.debug.refreshFailed': 'Failed to refresh debug info',
   'chat.codeLaunch.chooseNode': 'Choose a Node to open in Code.',
   'chat.codeLaunch.noNodes': 'No nodes available.',
+  'chat.archived': 'This session is archived.',
 } as const

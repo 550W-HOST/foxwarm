@@ -59,6 +59,7 @@ internal interface ISessionCatalogStore : IDisposable
     string[] PendingApprovalIds();
     string[] RecentWaitIds(long activityCutoff);
     long Count(string? agent = null, string? parent = null);
+    long ArchivedCount(string? agent = null);
     JsonObject[] OffsetPage(
         int limit,
         int offset,

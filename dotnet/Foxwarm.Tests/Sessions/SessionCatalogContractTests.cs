@@ -1174,6 +1174,22 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Archived_Sessions_are_counted_for_every_Agent_or_one()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        catalog.Initialize();
+        catalog.Upsert([Row("one", 1), Row("two", 2), Row("three", 3, parent: "two")]);
+        Assert.Equal(0, catalog.ArchivedCount());
+        catalog.Archive("two", true, descendants: true);
+        Assert.Equal(2, catalog.ArchivedCount());
+        Assert.Equal(2, catalog.ArchivedCount("main"));
+        Assert.Equal(0, catalog.ArchivedCount("other"));
+        catalog.Archive("three", false);
+        Assert.Equal(1, catalog.ArchivedCount());
+    }
+
+    [Fact]
     public void Node_counts_are_maintained_through_topology_changes()
     {
         using var subject = Create();

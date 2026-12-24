@@ -483,6 +483,26 @@ internal sealed partial class WebUIChannel
                 })
         );
         app.MapGet(
+            "/api/session-list/archived",
+            (HttpRequest request) =>
+                ListResult(async () =>
+                {
+                    SessionListQueries.Keys(request.Query.Keys, "q", "agent", "limit", "offset");
+                    var query = SessionCatalog.Trim(Query(request.Query, "q") ?? "");
+                    if (query.Length > 256)
+                        throw new SessionListQueryException(
+                            "SESSION_LIST_SEARCH_INVALID",
+                            "q must contain at most 256 characters."
+                        );
+                    return await (await ListViewAsync(request)).ArchivedAsync(
+                        query.Length == 0 ? null : query,
+                        Query(request.Query, "agent"),
+                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
+                        SessionListQueries.Offset(Query(request.Query, "offset"))
+                    );
+                })
+        );
+        app.MapGet(
             "/api/session-list/architecture",
             (HttpRequest request) =>
                 ListResult(async () =>
@@ -527,6 +547,7 @@ internal sealed partial class WebUIChannel
                         ["summary"] = await view.GlobalSummaryAsync(),
                         ["agentCounts"] = await view.AgentCountsAsync(),
                         ["nodeCounts"] = nodeCounts,
+                        ["statusCounts"] = await view.StatusCountsAsync(agent),
                         ["agent"] = agent,
                         ["roots"] = roots,
                         ["children"] = new JsonArray(

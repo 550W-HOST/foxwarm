@@ -1,6 +1,6 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { SystemSplit, useSystemSplit } from './SystemSplit'
-import { Bot, ChevronRight, CircleDot, ExternalLink, GitFork, ListFilter, Search, Server, Sparkles } from 'lucide-react'
+import { ArchiveRestore, Bot, ChevronRight, CircleDot, ExternalLink, GitFork, ListFilter, Search, Server, Sparkles } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import { RunningCommandList } from './RunningCommands'
 import { formatUsdCost } from '../usageCost'
@@ -40,7 +40,25 @@ export function SessionStateText({ session, now, className = '' }: { session: Se
   return <span className={`whitespace-nowrap font-medium text-fw-accent ${className}`}>{summary} · {duration}</span>
 }
 
-export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer }: {
+/** Takes a Session out of the archive; a failure shows its reason beside the button. */
+function UnarchiveButton({ sessionId, onUnarchive, className = '' }: { sessionId: string; onUnarchive: (sessionId: string) => Promise<void>; className?: string }) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <>
+    {error ? <span role="alert" className="min-w-0 text-fw-small text-fw-danger">{error}</span> : null}
+    <button type="button" data-session-unarchive={sessionId} disabled={busy} className={`fw-button fw-button-compact min-h-11 shrink-0 md:min-h-0 ${className}`}
+      onClick={async event => {
+        event.stopPropagation()
+        setBusy(true); setError('')
+        try { await onUnarchive(sessionId) } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setBusy(false) }
+      }}>
+      <ArchiveRestore aria-hidden="true" className="h-3.5 w-3.5" /> {t('sessionList.menu.unarchive')}
+    </button>
+  </>
+}
+
+export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty }: {
   sessions: Session[]
   selectedId: string | null
   currentId?: string
@@ -49,11 +67,18 @@ export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, 
   onSelect: (sessionId: string) => void
   onOpen: (sessionId: string) => void
   footer?: ReactNode
+  /** Offers taking each row out of the archive. */
+  onUnarchive?: (sessionId: string) => Promise<void>
+  /** Shown above the rows, such as a failed load. */
+  notice?: ReactNode
+  /** Replaces the "no matches" text of an empty list. */
+  empty?: string
 }) {
   const { t } = useI18n()
   const masterOffered = useMasterNodeOffered()
   return (
     <div className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">
+      {notice}
       <ul className="divide-y divide-fw-border-muted" data-system-session-list>
         {sessions.map(session => {
           const selected = session.id === selectedId
@@ -74,13 +99,14 @@ export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, 
                   <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[session.agent || 'main', nodeId && nodeId !== 'master' ? t('system.sessions.row.onNode', { node: nodeLabels.get(nodeId) || nodeId }) : '', session.parentSessionId ? t('system.sessions.row.child') : ''].filter(Boolean).join(' · ')}</div>
                 </div>
                 <span className="shrink-0 text-[11px] tabular-nums text-fw-text-muted">{session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : '—'}</span>
+                {onUnarchive ? <UnarchiveButton sessionId={session.id} onUnarchive={onUnarchive} /> : null}
                 <button type="button" aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} onClick={event => { event.stopPropagation(); onOpen(session.id) }} className="rounded-md p-1 text-fw-text-muted opacity-60 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><ExternalLink className="h-3.5 w-3.5" /></button>
               </div>
             </li>
           )
         })}
       </ul>
-      {sessions.length === 0 ? <div className="py-10 text-center text-sm text-fw-text-muted">{t('system.sessions.noMatches')}</div> : null}
+      {sessions.length === 0 ? <div className="py-10 text-center text-sm text-fw-text-muted">{empty ?? t('system.sessions.noMatches')}</div> : null}
       {footer}
     </div>
   )
@@ -93,7 +119,7 @@ const InspectorField = ({ label, value, mono = false }: { label: string; value: 
   </div>
 )
 
-export function SessionInspector({ session, parent, children, childTotal, hasMoreChildren, now, current, node, onInspect, onOpen, onLoadMoreChildren, extra }: {
+export function SessionInspector({ session, parent, children, childTotal, hasMoreChildren, now, current, node, onInspect, onOpen, onUnarchive, onLoadMoreChildren, extra }: {
   session: Session | null
   parent: Session | null
   children: Session[]
@@ -104,6 +130,7 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
   node: WebUiNodeTarget | null
   onInspect: (sessionId: string) => void
   onOpen: (sessionId: string) => void
+  onUnarchive?: (sessionId: string) => Promise<void>
   onLoadMoreChildren: (sessionId: string) => void
   /** Further sections for the inspected Session, shown after its relationships. */
   extra?: ReactNode
@@ -138,6 +165,7 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-base font-semibold text-fw-text-strong">{session.displayName || session.id}</h2>
               {current ? renderMetaBadge(t('system.sessions.badge.current'), 'active') : null}
+              {session.archived ? renderMetaBadge(t('system.sessions.badge.archived'), 'muted') : null}
             </div>
             {session.displayName ? <div className="mt-1 break-all font-mono text-[10px] text-fw-text-muted">{session.id}</div> : null}
           </div>
@@ -149,6 +177,7 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
           <span className={`h-2 w-2 rounded-full ${getStatusTone(session)}`} />
           <span className="font-medium text-fw-text-strong">{getRuntimeStateSummary(runtime, !!session.busy)}</span>
           {!isRuntimeStateInactiveName(state) ? <span className="text-fw-text-muted">{t('system.sessions.inspector.for', { duration: formatBusyDuration(runtime?.since || session.busyStartedAt, now) })}</span> : null}
+          {session.archived && onUnarchive ? <UnarchiveButton key={session.id} sessionId={session.id} onUnarchive={onUnarchive} className="ml-auto" /> : null}
         </div>
       </div>
 
@@ -262,8 +291,8 @@ export function SessionFilterBar({ filters, onChange, statusOptions, agents, tot
   statusOptions: Array<{ id: ArchitectureStatusFilter; label: string; count?: number }>
   agents: Array<{ name: string; sessionCount: number }>
   totalSessions: number
-  nodes: Array<{ id: string; label: string; count: number }>
-  models: Array<{ id: string; count: number }>
+  nodes: Array<{ id: string; label: string }>
+  models: Array<{ id: string }>
   usage: TokenUsage
 }) {
   const { t } = useI18n()
@@ -280,9 +309,9 @@ export function SessionFilterBar({ filters, onChange, statusOptions, agents, tot
         <FilterSelect label={t('system.sessions.filter.agent')} icon={<Bot className="h-3.5 w-3.5" />} value={filters.agent || ''} onChange={value => onChange({ agent: value || null })}
           options={[{ value: '', label: t('system.sessions.filter.allAgents', { count: totalSessions }) }, ...agents.map(agent => ({ value: agent.name, label: `${agent.name} · ${agent.sessionCount}` }))]} />
         <FilterSelect label={t('system.sessions.filter.node')} icon={<Server className="h-3.5 w-3.5" />} value={filters.nodeId || ''} onChange={value => onChange({ nodeId: value || null })}
-          options={[{ value: '', label: t('system.sessions.filter.allNodes') }, ...nodes.map(node => ({ value: node.id, label: `${node.label} · ${node.count}` }))]} />
+          options={[{ value: '', label: t('system.sessions.filter.allNodes') }, ...nodes.map(node => ({ value: node.id, label: node.label }))]} />
         <FilterSelect label={t('system.sessions.filter.model')} icon={<Sparkles className="h-3.5 w-3.5" />} value={filters.model || ''} onChange={value => onChange({ model: value || null })}
-          options={[{ value: '', label: t('system.sessions.filter.allModels') }, ...models.map(model => ({ value: model.id, label: `${model.id} · ${model.count}` }))]} />
+          options={[{ value: '', label: t('system.sessions.filter.allModels') }, ...models.map(model => ({ value: model.id, label: model.id }))]} />
         </div>
       </div>
       <div className="ml-auto flex shrink-0 items-center">
@@ -293,7 +322,7 @@ export function SessionFilterBar({ filters, onChange, statusOptions, agents, tot
 }
 
 /** System › Sessions list view: the filters, the Session rows and the inspected Session. */
-export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, detail }: {
+export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, detail }: {
   phone: boolean
   /** A new value opens the inspected Session's details on a narrow pane. */
   detailRequest: number
@@ -306,6 +335,9 @@ export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, se
   onSelect: (sessionId: string) => void
   onOpen: (sessionId: string) => void
   footer?: ReactNode
+  onUnarchive?: (sessionId: string) => Promise<void>
+  notice?: ReactNode
+  empty?: string
   detail: ReactNode
 }) {
   const { t } = useI18n()
@@ -313,7 +345,7 @@ export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, se
   useEffect(() => { if (detailRequest) split.open() }, [detailRequest])
   return (
     <SystemSplit split={split} name="sessions" backLabel={t('system.section.sessions')} detailWidth="minmax(340px,400px)" toolbar={toolbar}
-      list={<SessionRows sessions={sessions} selectedId={split.narrow ? null : selectedId} currentId={currentId} now={now} nodeLabels={nodeLabels} onSelect={id => { onSelect(id); split.open() }} onOpen={onOpen} footer={footer} />}
+      list={<SessionRows sessions={sessions} selectedId={split.narrow ? null : selectedId} currentId={currentId} now={now} nodeLabels={nodeLabels} onSelect={id => { onSelect(id); split.open() }} onOpen={onOpen} footer={footer} onUnarchive={onUnarchive} notice={notice} empty={empty} />}
       detail={detail} />
   )
 }

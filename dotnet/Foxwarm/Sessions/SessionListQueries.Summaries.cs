@@ -139,6 +139,37 @@ internal sealed partial class SessionListQueries
     /// `topics` keeps Simple mode's topics (the default Agent's top-level, unarchived Sessions)
     /// and matches their display names only.
     /// </summary>
+    /// <summary>
+    /// Archived Sessions wherever they sit in the tree, most recent activity first, or best match
+    /// first with a query. <c>total</c> counts every match.
+    /// </summary>
+    public async Task<JsonObject> ArchivedAsync(string? query, string? agent, int limit, int offset)
+    {
+        var rows = (searchable ?? await runtime.SearchRowsAsync())
+            .Where(row => row.Archived && (agent is null || row.Agent == agent));
+        var ids = query is null
+            ? rows.OrderByDescending(row => row.Activity).ThenBy(row => row.Id, StringComparer.Ordinal).Select(row => row.Id).ToArray()
+            : SessionSearch.Rank(rows, query).Select(match => match.Row.Id).ToArray();
+        var page = ids.Skip(offset).Take(limit).ToArray();
+        var projected = (await PresentAsync(page)).ToDictionary(Id, StringComparer.Ordinal);
+        return new JsonObject
+        {
+            ["version"] = 1,
+            ["sessions"] = Array(page.Select(projected.GetValueOrDefault).OfType<JsonObject>()),
+            ["total"] = ids.Length,
+        };
+    }
+
+    /// <summary>How many Sessions the status filter's All and Archived cover, for every Agent or one.</summary>
+    public async Task<JsonObject> StatusCountsAsync(string? agent)
+    {
+        var (all, archived) = searchable is null
+            ? await Catalog.QueryAsync(() => (Catalog.Count(agent), Catalog.ArchivedCount(agent)))
+            : (searchable.LongCount(row => agent is null || row.Agent == agent),
+                searchable.LongCount(row => row.Archived && (agent is null || row.Agent == agent)));
+        return new JsonObject { ["all"] = all, ["archived"] = archived };
+    }
+
     public async Task<JsonObject> SearchAsync(
         string query,
         int limit,

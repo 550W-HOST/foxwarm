@@ -32,6 +32,8 @@ import { filterArchitectureSessions, getArchitectureSessionModel, getArchitectur
 import { makeVscodeWebUrl } from '../vscodeWeb'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
+import { isMember } from '../memberAccess'
+import { unarchiveSession, useArchivedSessions, useDetachedRelations } from '../sessionArchive'
 
 // The Timeline shares Chat rendering pieces; load them only when it is opened.
 const SessionTimeline = lazy(() => import('./SessionTimeline'))
@@ -109,6 +111,8 @@ export default function SystemView({
   const [agentCounts, setAgentCounts] = useState<Array<{ agent: string; count: number }>>([])
   const [nodeCounts, setNodeCounts] = useState<Array<{ node: string; count: number }>>([])
   const [globalSummary, setGlobalSummary] = useState<{ total: number; busy: number; queued: number; managed: number } & TokenUsage>({ total: 0, busy: 0, queued: 0, managed: 0, cachedTokens: 0, inputTokens: 0, outputTokens: 0 })
+  const [statusCounts, setStatusCounts] = useState<{ all: number; archived: number } | null>(null)
+  const [catalogRevision, setCatalogRevision] = useState(0)
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<ArchitectureStatusFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -178,10 +182,10 @@ export default function SystemView({
       const payload = await response.json(); return { ...payload.roots, items: payload.roots?.sessions || [], nextCursor: payload.roots?.nextCursor || null, architecturePayload: payload }
     } })
     const rows = [...result.items]; const ids = new Map<string, string[]>(); const totals = new Map<string, number>(); const cursors = new Map<string, string | null>()
-    let summary = globalSummary; let counts = agentCounts; let nodes = nodeCounts
-    for (const page of result.pages as any[]) { const payload = page.architecturePayload; summary = payload.summary || summary; counts = payload.agentCounts || counts; nodes = payload.nodeCounts || nodes
+    let summary = globalSummary; let counts = agentCounts; let nodes = nodeCounts; let statuses = statusCounts
+    for (const page of result.pages as any[]) { const payload = page.architecturePayload; summary = payload.summary || summary; counts = payload.agentCounts || counts; nodes = payload.nodeCounts || nodes; statuses = payload.statusCounts || statuses
       for (const group of payload.children || []) { ids.set(group.parentSessionId, (group.sessions || []).map((row: Session) => row.id)); totals.set(group.parentSessionId, Number(group.total || 0)); cursors.set(group.parentSessionId, group.nextCursor || null); rows.push(...(group.sessions || [])) } }
-    return { rootIds: result.items.map(row => row.id), rootCursor: result.nextCursor, childIds: ids, childTotals: totals, childCursors: cursors, rows, summary, agentCounts: counts, nodeCounts: nodes, revision: result.revision }
+    return { rootIds: result.items.map(row => row.id), rootCursor: result.nextCursor, childIds: ids, childTotals: totals, childCursors: cursors, rows, summary, agentCounts: counts, nodeCounts: nodes, statusCounts: statuses, revision: result.revision }
   }
 
   const collectArchitectureBranches = async (targets: Map<string, number>, agent: string | null, expectedRevision?: string) => replayCursorBranches<Session>({ targets, pageCap: 20, parentBatchCap: 20, expectedRevision,
@@ -218,7 +222,7 @@ export default function SystemView({
     if (focus.missing && requestFocus && (rowStoreRef.current.epochs.get(requestFocus) || 0) <= startEpoch) mergeDeltaRows(rowStoreRef.current, [], [requestFocus])
     pruneEpochRows(rowStoreRef.current, keep)
     setSessions([...rowStoreRef.current.rows.values()]); setRootIds(roots.rootIds); setRootCursor(roots.rootCursor); setRootTarget(target)
-    setChildIds(ids); setChildTotals(totals); setChildCursors(cursors); setAgentCounts(roots.agentCounts); setNodeCounts(roots.nodeCounts); setGlobalSummary(roots.summary)
+    setChildIds(ids); setChildTotals(totals); setChildCursors(cursors); setAgentCounts(roots.agentCounts); setNodeCounts(roots.nodeCounts); setGlobalSummary(roots.summary); setStatusCounts(roots.statusCounts)
     setFocusPathIds(new Set(focus.path))
     branchTargetsRef.current = new Map(branchTargets)
   })
@@ -273,7 +277,7 @@ export default function SystemView({
       onOpen: () => requestSessionListStreamOpenResync(scheduler),
       onMessage: data => { if (selectedAgentRef.current !== subscriptionAgent) return
         if (data.type === 'session-list-delta') { mergeDeltaRows(rowStoreRef.current, data.sessions || [], data.deletedIds || []); setSessions([...rowStoreRef.current.rows.values()]) }
-        if (data.type === 'session-list-invalidated' || data.type === 'sessions-updated') { const identity = data.eventId !== undefined ? `${data.eventId}:${data.presentationRevision ?? ''}` : null; if (!identity || invalidationIdentityRef.current !== identity) { invalidationIdentityRef.current = identity; scheduler.requestRefresh() } }
+        if (data.type === 'session-list-invalidated' || data.type === 'sessions-updated') { const identity = data.eventId !== undefined ? `${data.eventId}:${data.presentationRevision ?? ''}` : null; if (!identity || invalidationIdentityRef.current !== identity) { invalidationIdentityRef.current = identity; scheduler.requestRefresh(); setCatalogRevision(value => value + 1) } }
       },
     })
     return () => { scheduler.dispose(); unsubscribe() }
@@ -287,7 +291,10 @@ export default function SystemView({
     return () => window.clearInterval(timer)
   }, [sessions, visible])
 
-  const sessionMap = useMemo(() => new Map(sessions.map(session => [session.id, session])), [sessions])
+  // Archived Sessions sit anywhere in the tree, so their filter has its own server list.
+  const archivedShown = statusFilter === 'archived'
+  const archived = useArchivedSessions({ enabled: visible && archivedShown, agent: selectedAgent, query: searchQuery, revision: catalogRevision })
+  const sessionMap = useMemo(() => new Map([...(archivedShown ? archived.rows : []), ...sessions].map(session => [session.id, session])), [sessions, archivedShown, archived.rows])
 
   const agents = useMemo(() => agentCounts.map(item => ({ name: item.agent, sessionCount: item.count })), [agentCounts])
 
@@ -353,17 +360,17 @@ export default function SystemView({
   }
 
   const visibleSessions = useMemo(
-    () => filterArchitectureSessions(sessions, statusFilter, searchQuery, { nodeId: nodeFilter, model: modelFilter, masterOffered })
+    () => archivedShown ? filterArchitectureSessions(archived.rows, 'archived', '', { nodeId: nodeFilter, model: modelFilter, masterOffered }) : filterArchitectureSessions(sessions, statusFilter, searchQuery, { nodeId: nodeFilter, model: modelFilter, masterOffered })
       .sort((left, right) => (right.lastMessageTime || 0) - (left.lastMessageTime || 0) || left.id.localeCompare(right.id)),
-    [sessions, statusFilter, searchQuery, nodeFilter, modelFilter, masterOffered],
+    [sessions, archivedShown, archived.rows, statusFilter, searchQuery, nodeFilter, modelFilter, masterOffered],
   )
   const nodeSessionCounts = useMemo(() => new Map(nodeCounts.map(item => [item.node, Number(item.count) || 0])), [nodeCounts])
   const modelOptions = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const session of sessions) { const model = getArchitectureSessionModel(session); if (model) counts.set(model, (counts.get(model) || 0) + 1) }
+    for (const session of archivedShown ? archived.rows : sessions) { const model = getArchitectureSessionModel(session); if (model) counts.set(model, (counts.get(model) || 0) + 1) }
     if (modelFilter && !counts.has(modelFilter)) counts.set(modelFilter, 0)
     return [...counts].sort((left, right) => left[0].localeCompare(right[0])).map(([id, count]) => ({ id, count }))
-  }, [sessions, modelFilter])
+  }, [sessions, archivedShown, archived.rows, modelFilter])
 
   const displayNodes = useMemo(() => {
     const byId = new Map(nodeTargets.map(node => [node.id, node]))
@@ -375,9 +382,9 @@ export default function SystemView({
   // Loaded Sessions per effective Node, counted once per Session list change.
   const loadedNodeCounts = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const session of sessions) { const nodeId = getArchitectureSessionNodeId(session, masterOffered); if (nodeId) counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
+    for (const session of archivedShown ? archived.rows : sessions) { const nodeId = getArchitectureSessionNodeId(session, masterOffered); if (nodeId) counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
     return counts
-  }, [sessions, masterOffered])
+  }, [sessions, archivedShown, archived.rows, masterOffered])
 
   const nodeMap = useMemo(() => new Map(displayNodes.map(node => [node.id, node])), [displayNodes])
   // Where Agents start: the installation default and each Agent's own start Node.
@@ -389,6 +396,9 @@ export default function SystemView({
     return result
   }, [agentDefaultNode, agentRegistry])
   const inspectedSession = inspectedSessionId ? sessionMap.get(inspectedSessionId) || null : null
+  // An archived Session outside the tree window reads its own parent and children.
+  const detachedSession = archivedShown && inspectedSession && !rowStoreRef.current.rows.has(inspectedSession.id) ? inspectedSession : null
+  const detached = useDetachedRelations(detachedSession, catalogRevision)
   const inspectedParentId = inspectedSession ? normalizedParentMap.get(inspectedSession.id) : null
   const inspectedParent = inspectedParentId ? sessionMap.get(inspectedParentId) || null : null
   const inspectedChildren = inspectedSession ? childrenMap.get(inspectedSession.id) || [] : []
@@ -417,10 +427,12 @@ export default function SystemView({
   }, [currentSession, inspectedSessionId, sessionMap, sessions])
 
   const statusFilters: Array<{ id: ArchitectureStatusFilter; label: string; count?: number }> = [
-    { id: 'all', label: t('system.sessions.status.all'), count: sessions.length },
-    { id: 'active', label: t('system.sessions.status.active'), count: sessions.filter(isSessionRuntimeActive).length },
-    { id: 'waiting', label: t('system.sessions.status.waiting'), count: summary.waitingCount },
-    { id: 'queued', label: t('system.sessions.status.queued'), count: sessions.filter(session => Number(session.runtimeState?.queueLength ?? session.queueLength ?? 0) > 0).length },
+    // Server totals for the chosen Agent; the page's summary already counts the live states.
+    { id: 'all', label: t('system.sessions.status.all'), count: statusCounts?.all },
+    { id: 'active', label: t('system.sessions.status.active') },
+    { id: 'waiting', label: t('system.sessions.status.waiting') },
+    { id: 'queued', label: t('system.sessions.status.queued') },
+    { id: 'archived', label: t('system.sessions.status.archived'), count: statusCounts?.archived },
   ]
 
 
@@ -521,18 +533,21 @@ export default function SystemView({
     openAgentMemory(target.workspace, target.path)
   }
   const managedBadge = summary.managedCount > 0 ? renderMetaBadge(t('system.header.managed', { count: summary.managedCount }), 'active') : null
+  // The row stays until the server's next list, which the archive change itself triggers.
+  const unarchive = async (sessionId: string) => { await unarchiveSession(sessionId); archived.reload() }
   const renderSessionInspector = () => (
   <SessionInspector
     session={inspectedSession}
-    parent={inspectedParent}
-    children={inspectedChildren}
-    childTotal={inspectedChildTotal}
+    parent={detachedSession ? detached?.parent ?? null : inspectedParent}
+    children={detachedSession ? detached?.children ?? [] : inspectedChildren}
+    childTotal={detachedSession ? detached?.childTotal ?? 0 : inspectedChildTotal}
     hasMoreChildren={!!(inspectedSession && childCursors.get(inspectedSession.id))}
     now={now}
     current={!!inspectedSession && inspectedSession.id === currentSession}
     node={inspectedNode}
-    onInspect={inspectSession}
+    onInspect={id => sessionMap.has(id) ? inspectSession(id) : onSelectSession(id)}
     onOpen={onSelectSession}
+    onUnarchive={isMember() ? undefined : unarchive}
     onLoadMoreChildren={(sessionId) => loadSessionRelationships(sessionId, 20)}
     extra={inspectedSession ? <>
       <SessionTimersSection key={inspectedSession.id} sessionId={inspectedSession.id} onShowTimers={showSessionTimers} />
@@ -578,11 +593,16 @@ export default function SystemView({
   )
   const sessionToolbar = <div className="space-y-3">{sessionsHeaderRow}{sessionsFilterBar}</div>
   // The list holds a bounded window: say how much of it is shown and how much exists.
-  const sessionLoadMore = (
+  const sessionLoadMore = archivedShown ? (
+    archived.hasMore ? <>
+      <div className="border-t border-fw-border-muted px-3 py-2 text-fw-small tabular-nums text-fw-text-muted" data-system-session-count>{t('system.sessions.archivedShown', { count: archived.rows.length, total: archived.total })}</div>
+      <button type="button" data-archived-load-more onClick={archived.loadMore} className="min-h-11 w-full border-t border-fw-border-muted px-3 text-fw-control font-medium text-fw-accent hover:bg-fw-hover md:min-h-9">{t('system.sessions.archivedMore')}</button>
+    </> : null
+  ) : (
     <>
       {/* Only worth a line when the list doesn't show every Session. */}
-      {visibleSessions.length < summary.sessionCount ? <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-fw-small tabular-nums text-fw-text-muted" data-system-session-count>
-        <span>{t('system.sessions.loadedCount', { count: sessions.length, visible: visibleSessions.length, total: summary.sessionCount })}</span>
+      {visibleSessions.length < (statusCounts?.all ?? summary.sessionCount) ? <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-fw-small tabular-nums text-fw-text-muted" data-system-session-count>
+        <span>{t('system.sessions.loadedCount', { count: sessions.length, visible: visibleSessions.length, total: statusCounts?.all ?? summary.sessionCount })}</span>
       </div> : null}
       {rootCursor ? <button type="button" onClick={() => { void replayArchitecture(rootTargetRef.current + 50, new Map(branchTargetsRef.current)) }} className="w-full border-t border-fw-border-muted px-3 py-2.5 text-sm font-medium text-fw-accent hover:bg-fw-hover">{t('system.sessions.loadMoreRoots', { count: 50 })}</button> : null}
     </>
@@ -626,6 +646,9 @@ export default function SystemView({
             onSelect={inspectSession}
             onOpen={onSelectSession}
             footer={sessionLoadMore}
+            onUnarchive={archivedShown && !isMember() ? unarchive : undefined}
+            notice={archivedShown && archived.error ? <p role="alert" className="flex items-center justify-between gap-3 px-3 py-2 text-fw-control text-fw-danger">{archived.error}<button type="button" className="fw-button fw-button-compact" onClick={archived.reload}>{t('common.retry')}</button></p> : null}
+            empty={!archivedShown ? undefined : !archived.loaded ? t('common.loading') : archived.total === 0 && !searchQuery.trim() ? t('system.sessions.noArchived') : undefined}
             detail={renderSessionInspector()}
           />
         )}

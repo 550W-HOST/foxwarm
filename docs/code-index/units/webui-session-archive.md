@@ -1,0 +1,30 @@
+# Unit: WebUI archived Sessions
+
+Files: packages/webui/src/sessionArchive.ts, packages/webui/src/components/ArchivedSessionBar.tsx, packages/webui/test/mainHostArchivedSessions.e2e.mjs
+Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/components/SystemSessions.tsx, packages/webui/src/components/Chat.tsx, dotnet/Foxwarm/Sessions/SessionListQueries.Summaries.cs, dotnet/Foxwarm/Channels/WebUi/WebUIChannel.List.cs
+
+## Purpose
+
+Finding archived Sessions again and taking them out of the archive. The Session list's row menu keeps its own Archive and Unarchive ([Session list](./webui-session-list.md)).
+
+## Server list
+
+`GET /api/session-list/archived?q&agent&limit&offset` returns `{ sessions, total }`: every archived Session wherever it sits in the tree, latest activity first, or best match first with `q` (the ranking of [Session search](./webui-global-search.md)). Members see their work scope. The bounded tree window can't answer this, because archived rows sort last and archived children sit under parents that may not be loaded.
+
+`GET /api/session-list/architecture` carries `statusCounts: { all, archived }` for the requested Agent, or for every Agent, from catalog counts.
+
+## Behavior
+
+- `useArchivedSessions` loads the list 50 rows at a time and rereads the shown window when the catalog changes. `useDetachedRelations` reads the parent and first children of an archived Session outside the tree window, so the inspector doesn't call it a root Session.
+- Archived rows and the inspector offer Unarchive, which acts at once. Only that Session returns; its descendants keep their state.
+- `ArchivedSessionBar` sits above an archived Session's conversation, so one opened from search results can be taken out of the archive there. Members see the bar without the button, because archiving isn't part of their access. Guests don't see it.
+
+## Design decisions
+
+### D-webui-session-archive
+
+[User decision, 2026-12-24] The Sessions page has an **Archived** status filter that lists every archived Session and can take each out of the archive. Numbers in the filter menus are totals for the chosen Agent, so All and All agents agree. Choices without a server total show no number: the header already counts running, waiting and queued Sessions, and the Node and model filters work on loaded rows. The footer says how many rows are loaded.
+
+## Tests
+
+`mainHostArchivedSessions.e2e.mjs` covers the route, the filter, its counts, Unarchive from a row and from an opened Session on a desktop and a phone. The catalog contract tests check the archived count on both stores.

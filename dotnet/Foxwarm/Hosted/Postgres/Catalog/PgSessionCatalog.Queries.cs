@@ -114,6 +114,22 @@ internal sealed partial class PgSessionCatalog
             );
     }
 
+    public long ArchivedCount(string? agent = null)
+    {
+        if (!Storable(agent))
+            return 0;
+        using (ReadGate())
+            return Read(tx =>
+                Long(
+                    (
+                        agent is null
+                            ? tx.Scalar("SELECT COUNT(*) FROM session_catalog WHERE archived=1")
+                            : tx.Scalar("SELECT COUNT(*) FROM session_catalog WHERE agent=$1 AND archived=1", agent)
+                    ) ?? 0L
+                )
+            );
+    }
+
     public JsonObject[] OffsetPage(
         int limit,
         int offset,
