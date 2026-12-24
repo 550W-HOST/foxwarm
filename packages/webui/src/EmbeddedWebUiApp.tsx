@@ -11,6 +11,7 @@ import { API_BASE_PATH } from './config'
 import { useI18n } from './i18n/react'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
+import { useNewResults } from './sessionSeen'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useTheme } from './theme/useTheme'
@@ -59,10 +60,11 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }, [])
 
   const notificationOpenSessionRef = useRef<((sessionId: string) => void) | null>(null)
-  const { idleNotificationModes, toggleIdleNotificationMode, unreadSessionIds } = useSessionIdleNotifications(sessions, {
+  const { idleNotificationModes, toggleIdleNotificationMode, closeNotification } = useSessionIdleNotifications(sessions, {
     visibleSessionIds,
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
+  const newResultIds = useNewResults(sessions, { visibleSessionIds, onSeen: closeNotification })
 
   // Unfreeze, a refused creation or send, and the frozen recheck ask Agent lists to read again.
   useEffect(() => {
@@ -175,7 +177,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
           </div>}
         </div>
         <div className="min-h-0 flex-1 border-t border-fw-border">
-          <SessionListCore sessions={sidebarSessions} agents={agents} currentSession={currentSession} onSelectSession={openSession} onKeepSession={openSession} toolbarContainerClassName="p-2 pb-1" listContainerClassName="p-2 pt-1" dragEnabled={false} idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={toggleIdleNotificationMode} bounded={boundedPresentation} onRequestSession={setCreationRequest} />
+          <SessionListCore sessions={sidebarSessions} agents={agents} currentSession={currentSession} onSelectSession={openSession} onKeepSession={openSession} toolbarContainerClassName="p-2 pb-1" listContainerClassName="p-2 pt-1" dragEnabled={false} idleNotificationModes={idleNotificationModes} newResultIds={newResultIds} onToggleIdleNotificationMode={toggleIdleNotificationMode} bounded={boundedPresentation} onRequestSession={setCreationRequest} />
         </div>
       </div>
     </DndContext>

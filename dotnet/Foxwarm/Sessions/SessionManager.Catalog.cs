@@ -99,6 +99,7 @@ internal sealed partial class SessionManager
         };
         SessionCatalog.Copy(snapshot.Meta, meta, "lastChannel");
         SessionCatalog.Copy(snapshot.Meta, meta, "llmFailed");
+        SessionCatalog.Copy(snapshot.Meta, meta, SessionTurnResult.Field);
         if (SessionCatalog.WaitProjection(snapshot.Meta["wait"]) is { } wait)
             meta["wait"] = wait;
         if (SessionQuestions.Projection(snapshot.Meta) is { } questions)
@@ -248,7 +249,8 @@ internal sealed partial class SessionManager
             ExternalRuntime: row["externalRuntime"]?.DeepClone() as JsonObject,
             Questions: SessionCatalog.QuestionProjection(row["meta"]?["questions"]),
             Brief: row["brief"] as JsonObject,
-            LastReplyExcerpt: T(row["lastReplyExcerpt"])
+            LastReplyExcerpt: T(row["lastReplyExcerpt"]),
+            LastResultAt: SessionCatalog.Number(row["meta"]?[SessionTurnResult.Field])
         );
     }
 
@@ -326,6 +328,7 @@ internal sealed partial class SessionManager
                 ["wait"] = meta.Wait?.DeepClone(),
                 ["questions"] = meta.Questions?.DeepClone(),
                 ["llmFailed"] = meta.LlmFailed,
+                [SessionTurnResult.Field] = meta.LastResultAt,
             },
             ["stats"] = new JsonObject
             {
@@ -426,6 +429,7 @@ internal sealed partial class SessionManager
         signature["totalCost"] = SessionCatalog.Number(row["stats"]?["totalCost"]);
         signature["runtimeState"] = row["_runtimeState"]?.DeepClone();
         signature["llmFailed"] = SessionCatalog.Flag(row["meta"]?["llmFailed"]);
+        signature[SessionTurnResult.Field] = SessionCatalog.Number(row["meta"]?[SessionTurnResult.Field]);
         signature["wait"] = SessionCatalog.WaitProjection(row["meta"]?["wait"]);
         signature["questions"] = SessionCatalog.QuestionProjection(row["meta"]?["questions"]);
         return signature;

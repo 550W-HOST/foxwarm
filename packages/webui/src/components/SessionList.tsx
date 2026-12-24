@@ -53,7 +53,7 @@ interface SessionListProps {
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
   onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
-  unreadSessionIds?: ReadonlySet<string>
+  newResultIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
   bounded: BoundedSessionListPresentationProps
 }
@@ -87,7 +87,7 @@ export default function SessionList({
   onCreateAgent,
   onCreateSession,
   idleNotificationModes,
-  unreadSessionIds,
+  newResultIds,
   onToggleIdleNotificationMode,
   bounded,
 }: SessionListProps) {
@@ -159,7 +159,7 @@ export default function SessionList({
       </div>}
       <div className="relative min-h-0 flex-1">
         <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
-          idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
+          idleNotificationModes={idleNotificationModes} newResultIds={newResultIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest} onOpenSearch={() => onSelectTab('search')}
           onStartSession={isMember() && !agents.length ? undefined : () => { void onCreateSession(workAgents()[0] ?? 'main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}

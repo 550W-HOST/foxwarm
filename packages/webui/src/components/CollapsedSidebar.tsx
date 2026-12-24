@@ -30,7 +30,7 @@ interface CollapsedSidebarProps {
   onSelectProposals?: () => void
   openProposalCount?: number
   onToggleCollapsed: () => void
-  unreadSessionIds?: ReadonlySet<string>
+  newResultIds?: ReadonlySet<string>
   /** The Nodes menu, opened beside the rail. */
   nodesMenu?: NodesMenuOptions
 }
@@ -59,7 +59,7 @@ export default function CollapsedSidebar({
   onSelectProposals,
   openProposalCount = 0,
   onToggleCollapsed,
-  unreadSessionIds = new Set(),
+  newResultIds = new Set(),
   nodesMenu,
 }: CollapsedSidebarProps) {
   const { t } = useI18n()
@@ -118,7 +118,7 @@ export default function CollapsedSidebar({
             const activeRuntime = isSessionRuntimeActive(session)
             const showRuntimeIndicator = activeRuntime || runtimeState === 'waiting' || runtimeState === 'llm-failed' || !!session.runtimeState?.compaction
             const outcome = runtimeState === 'llm-failed' ? ` — ${getSessionRuntimeSummary(session)}` : ''
-            const isUnread = unreadSessionIds.has(session.id)
+            const isNewResult = newResultIds.has(session.id)
             const tone = getSessionRuntimeTone(session)
             const indicatorColor = tone === 'muted' ? 'bg-fw-text-muted' : `bg-fw-${tone}`
             return (
@@ -126,8 +126,8 @@ export default function CollapsedSidebar({
                 key={session.id}
                 type="button"
                 onClick={() => onSelectSession(session.id)}
-                title={`${sessionDisplayTitle(session)}${outcome}${isUnread ? ` — ${t('sessionRow.unread')}` : ''}`}
-                aria-label={`${sessionDisplayTitle(session)}${outcome}${isUnread ? `, ${t('sessionRow.unread')}` : ''}`}
+                title={`${sessionDisplayTitle(session)}${outcome}${isNewResult ? ` — ${t('sessionRow.newResult')}` : ''}`}
+                aria-label={`${sessionDisplayTitle(session)}${outcome}${isNewResult ? `, ${t('sessionRow.newResult')}` : ''}`}
                 className={`collapsed-session-tile relative flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold transition shrink-0 ${
                   isActive
                     ? 'bg-fw-accent-surface text-fw-accent ring-1 ring-fw-focus-ring dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent dark:ring-fw-focus-ring'
@@ -142,7 +142,7 @@ export default function CollapsedSidebar({
                       </svg>
                     : <span aria-hidden="true" className={`absolute top-0.5 right-0.5 h-2 w-2 rounded-full ring-1 ring-fw-focus-ring dark:ring-fw-focus-ring ${indicatorColor}`} />
                 )}
-                {isUnread && <span aria-hidden="true" className="absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full bg-fw-accent ring-1 ring-fw-focus-ring dark:ring-fw-focus-ring" />}
+                {isNewResult && <span aria-hidden="true" className="absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full bg-fw-accent ring-1 ring-fw-focus-ring dark:ring-fw-focus-ring" />}
               </button>
             )
           })}

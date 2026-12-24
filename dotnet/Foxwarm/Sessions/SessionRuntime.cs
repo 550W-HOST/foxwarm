@@ -55,7 +55,8 @@ internal sealed record SessionMetadata(
     JsonObject? Questions = null,
     string? LastReplyExcerpt = null,
     bool PreserveCatalogReplyExcerpt = false,
-    JsonObject? Brief = null
+    JsonObject? Brief = null,
+    double? LastResultAt = null
 );
 
 /// <summary>Session-semantic in-process API. Channels receive cloned projections, never mutable owners.</summary>
@@ -444,7 +445,8 @@ internal sealed partial class SessionOwner
                 ExternalRuntime: external,
                 Questions: SessionQuestions.Projection(state.Meta),
                 LastReplyExcerpt: excerpt,
-                PreserveCatalogReplyExcerpt: hasContextBlock
+                PreserveCatalogReplyExcerpt: hasContextBlock,
+                LastResultAt: SessionWait.Number(state.Meta[SessionTurnResult.Field])
             );
         });
 

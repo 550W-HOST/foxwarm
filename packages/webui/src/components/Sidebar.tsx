@@ -38,7 +38,7 @@ interface SidebarProps {
   onToggleCollapsed: () => void
   isPeek?: boolean
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
-  unreadSessionIds?: ReadonlySet<string>
+  newResultIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
   bounded: BoundedSessionListPresentationProps
   /** The instance's emoji and name from the WebUI settings; empty fields show the Foxwarm logo and name. */
@@ -68,7 +68,7 @@ export default function Sidebar({
   onToggleCollapsed,
   isPeek = false,
   idleNotificationModes,
-  unreadSessionIds,
+  newResultIds,
   onToggleIdleNotificationMode,
   bounded,
   branding = DEFAULT_BRANDING,
@@ -127,7 +127,7 @@ export default function Sidebar({
             onSelectSession={onSelectSession}
             onKeepSession={onKeepSession}
             idleNotificationModes={idleNotificationModes}
-            unreadSessionIds={unreadSessionIds}
+            newResultIds={newResultIds}
             onToggleIdleNotificationMode={onToggleIdleNotificationMode}
             bounded={bounded}
             onRequestSession={setCreationRequest}

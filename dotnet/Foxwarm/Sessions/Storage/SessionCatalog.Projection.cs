@@ -201,6 +201,8 @@ internal sealed partial class SessionCatalog
                 throw new InvalidDataException("Invalid catalog llmFailed.");
             meta["llmFailed"] = failed.DeepClone();
         }
+        if (Number(inputMeta?[SessionTurnResult.Field]) is { } resultAt)
+            meta[SessionTurnResult.Field] = resultAt;
         if (WaitProjection(inputMeta?["wait"]) is { } wait)
             meta["wait"] = wait;
         if (QuestionProjection(inputMeta?["questions"], inputMeta?["wait"]) is { } questions)

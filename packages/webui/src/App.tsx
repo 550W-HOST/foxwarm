@@ -30,7 +30,8 @@ import { API_BASE_PATH } from './config'
 import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents } from './agentTransfers'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive, isSessionTurnActive } from './sessionRuntimeState'
-import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
+import { selectVisibleSessionIds } from './sessionIdleAttention'
+import { useNewResults } from './sessionSeen'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useWorkbenchStore } from './workbench/store'
@@ -535,10 +536,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const sessions = boundedSessions.knownSessions
   const sidebarSessions = boundedSessions.sessions
   const notificationOpenSessionRef = useRef<((sessionId: string) => void) | null>(null)
-  const { idleNotificationModes, toggleIdleNotificationMode, unreadSessionIds, acknowledgeSession } = useSessionIdleNotifications(sessions, {
+  const { idleNotificationModes, toggleIdleNotificationMode, closeNotification } = useSessionIdleNotifications(sessions, {
     visibleSessionIds,
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
+  const newResultIds = useNewResults(sessions, { visibleSessionIds, onSeen: closeNotification })
   const boundedPresentation = {
     hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
@@ -993,7 +995,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     setTabHash(tab.id)
   }, [route.tabId, flattenedTabIds.length, focusedPaneId, paneIds.join('|')])
 
-  const navigateToTab = (tabId: string, origin: SessionNavigationOrigin = 'user', options?: { reveal?: boolean }) => {
+  const navigateToTab = (tabId: string, options?: { reveal?: boolean }) => {
     cancelPendingChatNavigation()
     if (options?.reveal !== false) setTabRevealRequest({ tabId })
     pendingRouteTabIdRef.current = tabId
@@ -1004,8 +1006,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (isMobile) {
       setShowSessionList(false)
     }
-    const tab = useWorkbenchStore.getState().tabsById[tabId]
-    if (tab?.type === 'chat' && shouldAcknowledgeSessionNavigation(origin)) acknowledgeSession(tab.sessionId)
   }
 
   const updateCodePath = (path: string) => {
@@ -1091,7 +1091,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       || null
   }
 
-  const commitChatTab = (sessionId: string, origin: SessionNavigationOrigin = 'user') => {
+  const commitChatTab = (sessionId: string) => {
     const title = sessionTitle(sessionId)
     const existingTab = findPreferredChatTab(sessionId)
 
@@ -1099,7 +1099,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (existingTab.title !== title) {
         updateTab(existingTab.id, (current) => isChatTab(current) ? { ...current, title } : current)
       }
-      navigateToTab(existingTab.id, origin)
+      navigateToTab(existingTab.id)
       return
     }
 
@@ -1110,16 +1110,16 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         closingRouteTabIdsRef.current.add(previewTab.id)
       }
       replaceTabId(previewTab.id, nextTab)
-      navigateToTab(nextTab.id, origin)
+      navigateToTab(nextTab.id)
       return
     }
 
     const tab = makeChatTab(sessionId, title, { preview: true })
     upsertTab(tab, { activate: true })
-    navigateToTab(tab.id, origin)
+    navigateToTab(tab.id)
   }
 
-  const openChatTab = async (sessionId: string, origin: SessionNavigationOrigin = 'user') => {
+  const openChatTab = async (sessionId: string) => {
     if (pendingChatRef.current?.sessionId === sessionId) return
     cancelPendingChatNavigation()
     // A visible preview can already reveal a search hit, just like a kept Chat.
@@ -1127,7 +1127,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     const existing = findPreferredChatTab(sessionId) ?? allTabs.find(tab => isPreviewChatTab(tab) && tab.sessionId === sessionId)
     const existingPane = existing ? findPaneContainingTab(useWorkbenchStore.getState().root, existing.id) : null
     if (isMobile || existing && existingPane?.activeTabId === existing.id && !existingPane.collapsed) {
-      commitChatTab(sessionId, origin)
+      commitChatTab(sessionId)
       return
     }
     const paneId = focusedPaneId || paneIds[0]
@@ -1145,7 +1145,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (pendingChatRef.current !== request) return
     pendingChatRef.current = null
     setPendingChatNavigation(null)
-    commitChatTab(sessionId,origin)
+    commitChatTab(sessionId)
   }
   useEffect(() => {
     const pending = pendingChatRef.current
@@ -1280,7 +1280,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       () => open(sessionId),
     )
   }
-  notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId, 'notification')
+  notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId)
   // Global search's Code page: the focused Session's folder, as its Code action opens it, else
   // the sidebar launcher's folder; only a Node whose folders Code can open now, by the rule the
   // launch buttons use. Not on the phone.
@@ -2067,7 +2067,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       focusPane(targetPaneId)
       const active = findPaneNode(useWorkbenchStore.getState().root, targetPaneId)?.activeTabId
       if (active) {
-        navigateToTab(active, 'user', { reveal: false })
+        navigateToTab(active, { reveal: false })
       }
     }
 
@@ -2503,7 +2503,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onCreateAgent={handleCreateAgent}
           onCreateSession={handleCreateSession}
           idleNotificationModes={idleNotificationModes}
-          unreadSessionIds={unreadSessionIds}
+          newResultIds={newResultIds}
           onToggleIdleNotificationMode={toggleIdleNotificationMode}
           bounded={boundedPresentation}
         />
@@ -2541,7 +2541,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             onToggleCollapsed={() => setSidebarCollapsed(true)}
             isPeek={false}
             idleNotificationModes={idleNotificationModes}
-            unreadSessionIds={unreadSessionIds}
+            newResultIds={newResultIds}
             onToggleIdleNotificationMode={toggleIdleNotificationMode}
             bounded={boundedPresentation}
             branding={webUiSettings}
@@ -2565,7 +2565,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           openProposalCount={openProposalCount}
           onCreateSession={handleQuickCreateSession}
           onToggleCollapsed={() => setSidebarCollapsed(false)}
-          unreadSessionIds={unreadSessionIds}
+          newResultIds={newResultIds}
           nodesMenu={nodesMenuOptions}
         />
       )}

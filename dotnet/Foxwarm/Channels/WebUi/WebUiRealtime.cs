@@ -148,7 +148,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             if (!listActive)
                 return false;
             if (SessionCatalog.Text(data["type"]) != "session-list-delta")
-                return scoped is null || SessionCatalog.Text(data["type"]) == "session-list-invalidated";
+                return scoped is null || SessionCatalog.Text(data["type"]) is "session-list-invalidated" or "session-seen";
             return (data["sessions"] as JsonArray)?.Any(row =>
                     SessionCatalog.Text(row?["id"]) is { } rowId && listIds.Contains(rowId)
                 ) == true
@@ -247,7 +247,14 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         // The Node directory rereads when a Node connects, disconnects or its trust changes, so a
         // Session's Node shows Offline at once instead of at the next poll.
         void NodesChanged() => Deliver(new JsonObject { ["type"] = "nodes-changed" });
+        // A result this viewer saw, on this or another device.
+        void Seen(string viewer, string id, long result)
+        {
+            if (viewer == principal?.Viewer)
+                Deliver(new JsonObject { ["type"] = "session-seen", ["seen"] = new JsonObject { [id] = result } });
+        }
         runtime.Changed += Changed;
+        runtime.Manager.Seen.Changed += Seen;
         runtime.TopologyChanged += Invalidated;
         runtime.Manager.Timers.Changed += TimersChanged;
         runtime.Manager.Webhooks.Changed += WebhooksChanged;
@@ -572,6 +579,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         finally
         {
             runtime.Changed -= Changed;
+            runtime.Manager.Seen.Changed -= Seen;
             runtime.TopologyChanged -= Invalidated;
             runtime.Manager.Timers.Changed -= TimersChanged;
             runtime.Manager.Webhooks.Changed -= WebhooksChanged;

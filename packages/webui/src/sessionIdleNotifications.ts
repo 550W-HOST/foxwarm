@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from './i18n'
 import { getSessionRuntimeStateName, isSessionTurnActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
 import { sessionDisplayTitle } from './sessionTitle'
-import { readSessionIdleUnread, SESSION_IDLE_SESSION_DELETED_EVENT, SESSION_IDLE_UNREAD_EVENT, SESSION_IDLE_UNREAD_STORAGE_KEY, shouldMarkSessionIdleUnread, updateStoredSessionIdleUnread, type SessionIdleUnread } from './sessionIdleAttention'
+import { isSessionOutOfSight, SESSION_IDLE_SESSION_DELETED_EVENT } from './sessionIdleAttention'
 
 export type SessionIdleNotificationMode = 'once' | 'always'
 
@@ -186,12 +186,6 @@ export class SessionIdleNotificationRegistry {
     for (const sessionId of sessionIds) this.closeSession(sessionId)
   }
 
-  closeMissingUnread(unreadSessionIds: ReadonlySet<string>): void {
-    for (const sessionId of [...this.notifications.keys()]) {
-      if (!unreadSessionIds.has(sessionId)) this.closeSession(sessionId)
-    }
-  }
-
   closeAll(): void {
     this.closeSessions([...this.notifications.keys()])
   }
@@ -297,7 +291,6 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
   const [questionMode] = useQuestionNotificationMode()
   const questionModeRef = useRef(questionMode)
   questionModeRef.current = questionMode
-  const [unread, setUnread] = useState<SessionIdleUnread>(() => typeof localStorage === 'undefined' ? {} : readSessionIdleUnread(localStorage))
   const modesRef = useRef(modes)
   const sessionsRef = useRef(sessions)
   const trackerRef = useRef(new SessionIdleNotificationTracker())
@@ -328,17 +321,12 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
 
   useEffect(() => {
     for (const session of trackerRef.current.observe(sessions, modesRef.current)) {
-      if (shouldMarkSessionIdleUnread(session.id, canonicalVisibleSessionIds, document.visibilityState) && typeof localStorage !== 'undefined') {
-        const next = updateStoredSessionIdleUnread(localStorage, current => ({ ...current, [session.id]: Date.now() }))
-        setUnread(next)
-        window.dispatchEvent(new Event(SESSION_IDLE_UNREAD_EVENT))
-      }
       const notification = showSessionIdleNotification(session)
       if (notification) {
         notificationRegistryRef.current?.retain(session.id, notification, canonicalSessionId => {
           return openSessionRef.current?.(canonicalSessionId)
         })
-        if (!shouldMarkSessionIdleUnread(session.id, canonicalVisibleSessionIds, document.visibilityState)) {
+        if (!isSessionOutOfSight(session.id, canonicalVisibleSessionIds, document.visibilityState)) {
           notificationRegistryRef.current?.closeSession(session.id)
         }
       }
@@ -350,72 +338,33 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
       }
     }
     for (const session of trackerRef.current.observeQuestions(sessions, modesRef.current, questionModeRef.current)) {
-      if (!shouldMarkSessionIdleUnread(session.id, canonicalVisibleSessionIds, document.visibilityState)) continue
+      if (!isSessionOutOfSight(session.id, canonicalVisibleSessionIds, document.visibilityState)) continue
       const notification = showSessionQuestionNotification(session)
       if (notification) notificationRegistryRef.current?.retain(session.id, notification, canonicalSessionId => openSessionRef.current?.(canonicalSessionId))
     }
   }, [sessions, updateModes, [...canonicalVisibleSessionIds].join('\0')])
 
-  const acknowledgeSession = useCallback((sessionId: string) => {
-    if (!sessionId || document.visibilityState !== 'visible' || typeof localStorage === 'undefined') return
-    const canonicalId = sessionsRef.current.find(session => session.id === sessionId || session.aliases?.includes(sessionId))?.id || sessionId
-    notificationRegistryRef.current?.closeSession(canonicalId)
-    const next = updateStoredSessionIdleUnread(localStorage, current => {
-      if (!(canonicalId in current)) return current
-      const { [canonicalId]: _removed, ...remaining } = current
-      return remaining
-    })
-    setUnread(next)
-    window.dispatchEvent(new Event(SESSION_IDLE_UNREAD_EVENT))
-  }, [])
-
-  const acknowledgeVisibleSessions = useCallback((sessionIds: Iterable<string>) => {
-    if (document.visibilityState !== 'visible') return
-    for (const sessionId of sessionIds) acknowledgeSession(sessionId)
-  }, [acknowledgeSession])
-
-  const clearDeletedSessions = useCallback((sessionIds: Iterable<string>) => {
-    const deleted = new Set(sessionIds)
-    if (deleted.size === 0) return
-    notificationRegistryRef.current?.closeSessions(deleted)
-    if (typeof localStorage === 'undefined') return
-    const next = updateStoredSessionIdleUnread(localStorage, current => Object.fromEntries(Object.entries(current).filter(([sessionId]) => !deleted.has(sessionId))))
-    setUnread(next)
-    window.dispatchEvent(new Event(SESSION_IDLE_UNREAD_EVENT))
-  }, [])
+  const closeNotification = useCallback((sessionId: string) => notificationRegistryRef.current?.closeSession(sessionId), [])
 
   useEffect(() => {
     const handleDeleted = (event: Event) => {
       const sessionIds = (event as CustomEvent<{ sessionIds?: unknown }>).detail?.sessionIds
-      if (Array.isArray(sessionIds)) clearDeletedSessions(sessionIds.filter((value): value is string => typeof value === 'string'))
+      if (Array.isArray(sessionIds)) notificationRegistryRef.current?.closeSessions(sessionIds.filter((value): value is string => typeof value === 'string'))
     }
     window.addEventListener(SESSION_IDLE_SESSION_DELETED_EVENT, handleDeleted)
     return () => window.removeEventListener(SESSION_IDLE_SESSION_DELETED_EVENT, handleDeleted)
-  }, [clearDeletedSessions])
-
-  useEffect(() => {
-    const sync = () => {
-      if (typeof localStorage === 'undefined') return
-      const next = readSessionIdleUnread(localStorage)
-      notificationRegistryRef.current?.closeMissingUnread(new Set(Object.keys(next)))
-      setUnread(next)
-    }
-    const handleStorage = (event: StorageEvent) => { if (!event.key || event.key === SESSION_IDLE_UNREAD_STORAGE_KEY) sync() }
-    window.addEventListener('storage', handleStorage)
-    window.addEventListener(SESSION_IDLE_UNREAD_EVENT, sync)
-    return () => { window.removeEventListener('storage', handleStorage); window.removeEventListener(SESSION_IDLE_UNREAD_EVENT, sync) }
   }, [])
 
   useEffect(() => () => notificationRegistryRef.current?.closeAll(), [])
 
   useEffect(() => {
-    const acknowledgeCurrentVisibility = () => {
-      if (document.visibilityState === 'visible') acknowledgeVisibleSessions(canonicalVisibleSessionIds)
+    const closeVisible = () => {
+      if (document.visibilityState === 'visible') notificationRegistryRef.current?.closeSessions(canonicalVisibleSessionIds)
     }
-    acknowledgeCurrentVisibility()
-    document.addEventListener('visibilitychange', acknowledgeCurrentVisibility)
-    return () => document.removeEventListener('visibilitychange', acknowledgeCurrentVisibility)
-  }, [[...canonicalVisibleSessionIds].join('\0'), acknowledgeVisibleSessions])
+    closeVisible()
+    document.addEventListener('visibilitychange', closeVisible)
+    return () => document.removeEventListener('visibilitychange', closeVisible)
+  }, [[...canonicalVisibleSessionIds].join('\0')])
 
   const toggleMode = useCallback(async (sessionId: string, mode: SessionIdleNotificationMode) => {
     const currentMode = modesRef.current[sessionId]
@@ -444,5 +393,5 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
     updateModes(current => ({ ...current, [sessionId]: mode }))
   }, [updateModes])
 
-  return { idleNotificationModes: modes, toggleIdleNotificationMode: toggleMode, unreadSessionIds: new Set(Object.keys(unread)), acknowledgeSession, acknowledgeVisibleSessions, clearDeletedSessions }
+  return { idleNotificationModes: modes, toggleIdleNotificationMode: toggleMode, closeNotification }
 }

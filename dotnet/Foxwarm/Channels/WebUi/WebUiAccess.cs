@@ -20,6 +20,9 @@ internal sealed record BrowserPrincipal(
     internal static readonly BrowserPrincipal Instance = new("instance", null, "admin", []);
     internal bool Administrator => Role == "admin";
 
+    /// <summary>Whose seen results these are (<see cref="SessionSeen"/>); guests have none.</summary>
+    internal string? Viewer => Role == "guest" ? null : Id is null ? Kind : $"{Kind}:{Id}";
+
     internal IReadOnlyList<string> Agents => WorkAgents ?? [];
     internal bool CanWorkIn(string? agent) => Administrator || Role == "member" && agent is not null && Agents.Contains(agent);
 
@@ -229,9 +232,9 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         (context.Request.Method, (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText) switch
         {
             ("GET", "/api/session-list/sidebar" or "/api/session-list/search" or "/api/session-list/architecture" or "/api/session-list/archived"
-                or "/api/session-list/topics" or "/api/session-list/descendants/{id}" or "/api/sessions/{id}/subtree"
+                or "/api/session-list/topics" or "/api/session-list/seen" or "/api/session-list/descendants/{id}" or "/api/sessions/{id}/subtree"
                 or "/api/sessions/{id}/node-access" or "/api/history/status" or "/api/history/search" or "/api/history/window" or "/api/tasks" or "/api/tasks/{id}" or "/api/models") => true,
-            ("POST", "/api/session-list/by-id" or "/api/session-list/children" or "/api/session-list/group-pages"
+            ("POST", "/api/session-list/by-id" or "/api/session-list/seen" or "/api/session-list/children" or "/api/session-list/group-pages"
                 or "/api/session-list/descendant-activity" or "/api/sessions" or "/api/sessions/{id}/children"
                 or "/api/sessions/{id}/fork" or "/api/sessions/{id}/name" or "/api/sessions/{id}/stop"
                 or "/api/sessions/{id}/continue" or "/api/sessions/{id}/retry-now" or "/api/sessions/{id}/model"
@@ -426,6 +429,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "effectiveCompactThresholdTokens",
                 "questions",
                 "brief",
+                SessionTurnResult.Field,
                 "textRedaction",
             }
         )

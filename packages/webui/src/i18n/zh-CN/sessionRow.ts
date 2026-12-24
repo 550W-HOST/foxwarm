@@ -5,7 +5,7 @@ const zh: Translation<typeof en> = {
   'sessionRow.status': '状态：{status}',
   'sessionRow.archived': '已归档的会话',
   'sessionRow.archivedTag': '[已归档]',
-  'sessionRow.unread': '已完成，未读',
+  'sessionRow.newResult': '有新结果',
   'sessionRow.activeDescendants': '有运行中的下级会话',
   'sessionRow.activeDescendantCount': '{count} 个下级会话正在运行',
   'sessionRow.hideChildren': '隐藏子会话',

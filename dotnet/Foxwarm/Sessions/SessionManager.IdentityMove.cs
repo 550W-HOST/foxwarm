@@ -139,6 +139,7 @@ internal sealed partial class SessionManager
         }
         // The old ID's Overview row leaves; the new one is marked by the owner's next change.
         Overview.SessionChanged(previous);
+        Seen.Rename(previous, id);
     }
 
     internal Task<JsonObject> MoveIdentityAsync(

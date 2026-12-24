@@ -70,6 +70,8 @@ internal static class SessionPresentation
             result["brief"] = brief.DeepClone();
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
             result["lastReplyExcerpt"] = lastReplyExcerpt;
+        if (meta.LastResultAt is { } lastResultAt)
+            result[SessionTurnResult.Field] = lastResultAt;
         var policyModel = ExternalRuntimeState.IsExternalKind(meta.Runtime)
             ? null
             : catalog.Canonical(meta.Model);

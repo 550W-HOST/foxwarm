@@ -16,7 +16,8 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 
 - [webui-app](../units/webui-app.md) — authenticated entry, routing, restricted WebUI identity chat root, global administrator list state, embedded leaf roots, URL helpers, and Code frame host.
 - [webui-session-list](../units/webui-session-list.md) — hierarchy, search, order, pinning, row menu, display titles and drag behavior.
-- [webui-session-idle-notifications](../units/webui-session-idle-notifications.md) — browser-local Notify when idle and unread idle-completion attention.
+- [webui-session-idle-notifications](../units/webui-session-idle-notifications.md) — browser-local Notify when idle.
+- [session-new-results](../units/session-new-results.md) — the Session list's New result mark, seen per viewer across devices.
 - [webui-session-list-first-load](../units/webui-session-list-first-load.md) — loading, failed first load and Retry before the list's empty state, and rows kept across refreshes.
 - [webui-sidebar-navigation](../units/webui-sidebar-navigation.md) — the Sidebar navigation row, the Nodes menu and the rail entries.
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.

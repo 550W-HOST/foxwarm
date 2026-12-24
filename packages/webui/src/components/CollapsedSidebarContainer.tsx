@@ -15,7 +15,7 @@ interface CollapsedSidebarContainerProps {
   onSelectProposals?: () => void
   openProposalCount?: number
   onToggleCollapsed: () => void
-  unreadSessionIds?: ReadonlySet<string>
+  newResultIds?: ReadonlySet<string>
   nodesMenu?: NodesMenuOptions
 }
 

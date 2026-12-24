@@ -506,6 +506,7 @@ internal sealed partial class SessionManager
                 volatileSequence++;
         Overview.SessionChanged(id);
         briefFiles.TryRemove(id, out _);
+        Seen.Forget(id);
         owner.NotifyDeleted();
         Changed?.Invoke(new(id, SessionEventKind.Deleted, null));
         waitLiveness.Transition(id);

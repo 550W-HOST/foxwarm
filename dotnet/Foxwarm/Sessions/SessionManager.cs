@@ -55,6 +55,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
     /// <summary>Installation activity: the derived index of tool effects and its records.</summary>
     internal ActivityIndex Activity { get; }
 
+    /// <summary>Which results each WebUI viewer has seen.</summary>
+    internal SessionSeen Seen { get; }
+
     /// <summary>The live feed behind System › Overview, and its rolling counters.</summary>
     internal Foxwarm.Overview.OverviewFeed Overview { get; }
     internal Foxwarm.Vector.VectorService Vector { get; }
@@ -241,6 +244,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         );
         Catalog.Changed += () => TopologyChanged?.Invoke();
         Catalog.BeforePresentationMutation = BeginCatalogMutation;
+        Seen = new(Storage.Documents.Open(Foxwarm.Storage.StateDocumentName.SessionSeen));
         Overview = new(
             new(
                 token => Foxwarm.Overview.OverviewTopology.BuildAsync(this, token),

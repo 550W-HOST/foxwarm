@@ -58,7 +58,7 @@ Members start in a single folder: Session cwd, then Node default (Agent director
 - Session, Agents, and Setup open deterministic read-only custom editors that embed strict leaf roots, not CSS-hidden full App instances.
 - Startup restoration exposes one completion promise through the hidden `foxwarm-webui.waitForEditorRestore` command. Explicit file display awaits it so a restored custom editor cannot cancel a pending text input in the same group. Repeated waits do not reopen remembered editors; individual remembered-target failures retain their existing best-effort logging.
 - Fixed source/nonce messages open targets and report active target. An ordinary editor clears Foxwarm selection.
-- Current authentication uses same-public-origin cookies. A cross-origin credential exchange for isolated wildcard webview origins is not implemented. The nonce-bound active-target bridge retains its singular selected target and also carries the deduplicated session IDs of every active Foxwarm Chat editor group for browser-local unread suppression/acknowledgement; that attention contract is canonical in [webui-session-list](../units/webui-session-list.md#design-decisions).
+- Current authentication uses same-public-origin cookies. A cross-origin credential exchange for isolated wildcard webview origins is not implemented. The nonce-bound active-target bridge retains its singular selected target and also carries the deduplicated session IDs of every active Foxwarm Chat editor group so that their results count as seen and their notifications close; see [visible Chats](../units/webui-session-idle-notifications.md#behavior).
 
 ## Webview deployment
 

@@ -75,6 +75,7 @@ public sealed partial class LocalSessionTurnHost
         var version = entry.MarkBusy(continuing, out var previousLlmFailed);
         if (version == 0)
             return false;
+        entry.TurnInputs.Clear();
         try
         {
             await entry.SaveLane.SaveStrictAsync().ConfigureAwait(false);
@@ -664,13 +665,15 @@ public sealed partial class LocalSessionTurnHost
 
     /// <param name="releaseHeld">
     /// The turn ended idle (a final answer or an ended turn without a wait), so held when-idle
-    /// input is released in the same save and the post-release trigger runs it.
+    /// input is released in the same save and the post-release trigger runs it. A reply it leaves
+    /// for the user is recorded as the Session's latest result.
     /// </param>
     public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var beforeLlmFailed = false;
         var markedLlmFailed = false;
+        JsonNode? beforeResult = null;
         List<QueueItem>? beforeQueue = null;
         var changed = entry.WithState(state =>
         {
@@ -682,6 +685,9 @@ public sealed partial class LocalSessionTurnHost
                 state.Meta["llmFailed"] = true;
                 markedLlmFailed = true;
             }
+            beforeResult = state.Meta[SessionTurnResult.Field]?.DeepClone();
+            if (releaseHeld && !state.Stopping && SessionTurnResult.IsNew(state, entry.TurnInputs))
+                state.Meta[SessionTurnResult.Field] = clock();
             if (releaseHeld && !state.Stopping && state.Queue.Any(item => item.Held))
             {
                 beforeQueue = state.Queue.ToList();
@@ -710,6 +716,10 @@ public sealed partial class LocalSessionTurnHost
             {
                 if (markedLlmFailed && !beforeLlmFailed)
                     state.Meta.Remove("llmFailed");
+                if (beforeResult is null)
+                    state.Meta.Remove(SessionTurnResult.Field);
+                else
+                    state.Meta[SessionTurnResult.Field] = beforeResult;
                 if (beforeQueue is not null)
                     RestoreHeld(state.Queue, beforeQueue);
             });
@@ -1116,8 +1126,12 @@ public sealed partial class LocalSessionTurnHost
     private void NoteInitiator(IReadOnlyList<JsonObject> rows)
     {
         foreach (var row in rows)
+        {
+            if (SessionWait.Text(row["role"]) == "user")
+                entry.TurnInputs.Add(row);
             if (Initiator(row) is { } initiator)
                 entry.ActivityInitiator = initiator;
+        }
     }
 
     private static ToolEffectInitiator? Initiator(JsonObject row) =>

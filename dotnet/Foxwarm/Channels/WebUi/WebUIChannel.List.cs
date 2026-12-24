@@ -136,6 +136,37 @@ internal sealed partial class WebUIChannel
                     return result;
                 })
         );
+        // Which results this viewer has seen, and seeing one.
+        app.MapGet(
+            "/api/session-list/seen",
+            (HttpRequest request) =>
+                request.HttpContext.Features.Get<BrowserPrincipal>()?.Viewer is { } viewer
+                    ? Results.Ok(sessions.Seen.Read(viewer))
+                    : Results.StatusCode(403)
+        );
+        app.MapPost(
+            "/api/session-list/seen",
+            async (HttpRequest request) =>
+                await ListBody(
+                    request,
+                    body =>
+                    {
+                        SessionListQueries.Keys(body.Select(pair => pair.Key), "sessionId", "resultAt");
+                        var id = SessionCatalog.Text(sessions.Catalog.Resolve(BodyText(body, "sessionId") ?? "")["sessionId"]);
+                        // Only a result the Session has can be seen, so a wrong clock never hides a later one.
+                        if (
+                            request.HttpContext.Features.Get<BrowserPrincipal>()?.Viewer is { } viewer
+                            && id is not null
+                            && WebUiAccess.Request(request)?.Allows(id) != false
+                            && SessionCatalog.Number(body["resultAt"]) is { } result
+                            && sessions.CatalogPresentations([id], true).FirstOrDefault()?[SessionTurnResult.Field] is { } latest
+                            && result <= SessionCatalog.Number(latest)
+                        )
+                            sessions.Seen.Mark(viewer, id, (long)result);
+                        return Task.FromResult(new JsonObject { ["ok"] = true });
+                    }
+                )
+        );
         app.MapPost(
             "/api/session-list/by-id",
             async (HttpRequest request) =>

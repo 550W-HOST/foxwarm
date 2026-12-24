@@ -54,6 +54,7 @@ export interface Session {
   runningExecs?: number
   /** Plain-text first line of the latest committed model reply, from the Main catalog. */
   lastReplyExcerpt?: string | null
+  lastResultAt?: number
   runtime?: SessionRuntimeKind
   /** Configured ACP runtime name of an `acp` Session. */
   runtimeName?: string
@@ -113,7 +114,7 @@ interface SessionListCoreProps {
   listContainerClassName?: string
   dragEnabled?: boolean
   idleNotificationModes?: Record<string, SessionIdleNotificationMode>
-  unreadSessionIds?: ReadonlySet<string>
+  newResultIds?: ReadonlySet<string>
   onToggleIdleNotificationMode?: (sessionId: string, mode: SessionIdleNotificationMode) => void
   /** Opens the New session dialog with presets. */
   onRequestSession?: (request: SessionCreationRequest) => void
@@ -462,7 +463,7 @@ function DraggableSessionRow({
   )
 }
 
-export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
+export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, newResultIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const agentName = (agent: string) => agentNames.get(agent) || agent
   const frozenAgents = useMemo(() => new Set((agents || []).filter(agent => agent.frozenForTransfer).map(agent => agent.id)), [agents])
@@ -1445,7 +1446,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 disclosureColumn={treeColumn}
                 detailedFields={detailedFields}
                 now={detailedNow}
-                unread={unreadSessionIds.has(session.id)}
+                newResult={newResultIds.has(session.id)}
                 descendantBusyCount={descendantBusyCount}
                 mobileList={mobileList}
               />

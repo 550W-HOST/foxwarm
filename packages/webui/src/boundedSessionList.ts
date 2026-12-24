@@ -4,7 +4,7 @@ import type { Session } from './components/SessionListCore'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync, type SessionListRefreshScheduler } from './sessionListRefresh'
 import { loadStoredSessionListGrouping, type SessionListGroup, type SessionListGrouping, type SessionListOrderMode } from './sessionListPresentation'
 import { INITIAL_BRANCH_WINDOW, OPENED_BRANCH_WINDOW, type BranchReplayRequest, applyExactMissTombstone, branchCountBase, branchExpansionTarget, captureExactAliasKeys, chunkBoundedIds, createEpochRows, mergeDeltaRows, mergeHttpRows, preserveKnownChildTotals, preserveKnownSequenceMessageCounts, pruneEpochRows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from './boundedSessionReplay'
-import { dispatchSessionIdleDeleted, getSessionIdleUnreadIds, SESSION_IDLE_UNREAD_EVENT } from './sessionIdleAttention'
+import { dispatchSessionIdleDeleted } from './sessionIdleAttention'
 import { webUiRealtime } from './realtime'
 
 export interface BoundedChildPage { parentSessionId: string; ids: string[]; total: number; nextCursor: string | null }
@@ -38,14 +38,13 @@ export const GROUP_PAGE_STEP = 10
 /** A group's disclosure chosen by hand; without one a group is open while its window has rows. */
 export type BoundedGroupDisclosure = 'collapsed' | 'expanded'
 // Group disclosure was stored per grouping until groups followed the branch rules, which keep
-// disclosure in memory. The retired key is removed once.
-function retireStoredGroupDisclosure() { try { localStorage.removeItem('foxwarm_session_list_collapsed_groups_v1') } catch { /* Nothing to retire. */ } }
+// disclosure in memory. Finished Sessions left unread moved to the server (`sessionSeen.ts`). The
+// retired keys are removed once.
+function retireStoredGroupDisclosure() { try { localStorage.removeItem('foxwarm_session_list_collapsed_groups_v1'); localStorage.removeItem('foxwarm_session_idle_unread_v1') } catch { /* Nothing to retire. */ } }
 const dedupe = (ids: Iterable<string>) => [...new Set(ids)]
 function responseError(response: Response): Promise<Error> { return response.json().catch(() => ({})).then(body => new Error(body?.error || `Request failed (${response.status})`)) }
 async function fetchJson(path: string, init?: RequestInit): Promise<any> { const response = await fetch(`${API_BASE_PATH}${path}`, init); if (!response.ok) throw await responseError(response); return response.json() }
 function currentWatchIds(): string[] { try { const value = JSON.parse(localStorage.getItem('foxwarm_session_idle_notifications_v1') || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [] } catch { return [] } }
-function currentUnreadIds(): string[] { return getSessionIdleUnreadIds(localStorage) }
-function currentAttentionIds(includeIdleWatches: boolean, unreadIds = currentUnreadIds()): string[] { return dedupe([...(includeIdleWatches ? currentWatchIds() : []), ...unreadIds]) }
 function structuralIds(state: Pick<CacheState, 'rootIds'|'childPages'|'forcedChildren'|'groupPages'|'questionIds'|'rootGroups'>): string[] {
   // A grouped list also owns the first row of each focus path, which its group shows even
   // outside the group's loaded window.
@@ -102,8 +101,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const groupTargetsRef = useRef<Map<string, number>>(new Map())
   const setGroupDisclosure = useCallback((next: Map<string, BoundedGroupDisclosure>) => { groupDisclosureRef.current = next; setGroupDisclosureState(next) }, [])
   const resetGroupIntent = useCallback(() => { groupTargetsRef.current = new Map(); setGroupDisclosure(new Map()) }, [setGroupDisclosure])
-  const [unreadIds, setUnreadIds] = useState<string[]>(currentUnreadIds)
-  const [watchIds, setWatchIds] = useState<string[]>(() => currentAttentionIds(options.includeIdleWatches !== false, unreadIds)); const [state, setState] = useState(() => emptyState(rootLimit))
+  const [watchIds, setWatchIds] = useState<string[]>(() => options.includeIdleWatches !== false ? currentWatchIds() : []); const [state, setState] = useState(() => emptyState(rootLimit))
   const [branchLoadStates, setBranchLoadStates] = useState<Map<string, BoundedBranchLoadState>>(new Map())
   const [globalSummary, setGlobalSummary] = useState<BoundedGlobalSummary | null>(null)
   const stateRef = useRef(state); stateRef.current = state; const queryRef = useRef(query); queryRef.current = query
@@ -135,8 +133,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     }
   }, [])
 
-  useEffect(() => { const update = () => { const nextUnreadIds = currentUnreadIds(); setUnreadIds(nextUnreadIds); setWatchIds(currentAttentionIds(options.includeIdleWatches !== false, nextUnreadIds)) }; update(); window.addEventListener('foxwarm-idle-watch-changed', update); window.addEventListener(SESSION_IDLE_UNREAD_EVENT, update); window.addEventListener('storage', update)
-    return () => { window.removeEventListener('foxwarm-idle-watch-changed', update); window.removeEventListener(SESSION_IDLE_UNREAD_EVENT, update); window.removeEventListener('storage', update) } }, [])
+  useEffect(() => { const update = () => setWatchIds(options.includeIdleWatches !== false ? currentWatchIds() : []); update(); window.addEventListener('foxwarm-idle-watch-changed', update); window.addEventListener('storage', update)
+    return () => { window.removeEventListener('foxwarm-idle-watch-changed', update); window.removeEventListener('storage', update) } }, [])
 
   const publish = useCallback((next: CacheState, httpRows: Session[], startEpoch: number) => {
     if (!mountedRef.current) return
@@ -431,10 +429,10 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   }, [loadSearch, replayOwnedWindows, reportErrorIfCurrent])
 
   // Rows belong to the current view: the root window of this mode and grouping, or this query's results.
-  // Until it has loaded, exact and unread rows alone would read as the whole list.
+  // Until it has loaded, exact rows alone would read as the whole list.
   const trimmedQuery = query.trim()
   const loadState = trimmedQuery ? (state.searchLoad?.query === trimmedQuery ? state.searchLoad.state : LIST_LOADING) : state.rootLoad
-  const visibleIds = loadState.status !== 'ready' ? [] : dedupe([...(trimmedQuery ? state.searchIds || [] : structuralIds(state)), ...unreadIds])
+  const visibleIds = loadState.status !== 'ready' ? [] : dedupe(trimmedQuery ? state.searchIds || [] : structuralIds(state))
   const groupView = useMemo<BoundedSessionGroupView>(() => ({ grouping, groups: state.groups, pages: state.groupPages, presentationGroups: { ...state.exactGroups, ...state.rootGroups }, disclosure: groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup }),
     [grouping, state.groups, state.groupPages, state.exactGroups, state.rootGroups, groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup])
   return { missingExactIds: state.missingExactIds, sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions: [...state.rows.values()], mode, query, groupView,

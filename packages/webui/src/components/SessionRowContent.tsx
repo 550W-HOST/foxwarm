@@ -137,7 +137,8 @@ export interface SessionRowContentProps {
   childTotal?: number | null
   /** Whether the row's children are expanded. */
   isExpanded?: boolean
-  unread?: boolean
+  /** A result the user hasn't seen, shown when nothing more pressing is. */
+  newResult?: boolean
   descendantBusyCount?: number
   mobileList?: boolean
   /** The drag overlay: the same content without the test and automation hooks of a real row. */
@@ -163,7 +164,7 @@ export default function SessionRowContent({
   now,
   childTotal,
   isExpanded = false,
-  unread = false,
+  newResult = false,
   descendantBusyCount = 0,
   mobileList = false,
   preview = false,
@@ -203,6 +204,9 @@ export default function SessionRowContent({
     </span>
   )
 
+  // A question or approval waiting for the user already says that the Session waits.
+  const showCompactStatus = showRuntimeBadge && questionAttention !== 'waiting'
+
   const nodeBadge = resolvedNodeId && resolvedNodeId !== 'master' && (
     <span
       role="img"
@@ -221,13 +225,13 @@ export default function SessionRowContent({
         {leading}
         <span className={"min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong"} title={`${title} · ${session.id}`} {...hook('data-session-title')}>
           {title}{externalRuntimeLabel(session) && <span className="ml-1 text-xs font-normal text-fw-text-muted">{externalRuntimeLabel(session)}</span>}
-          {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{session.agent ? `${agentName || session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
+          {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{newResult && <span className="font-medium text-fw-accent">{t('sessionRow.newResult')} · </span>}{session.agent ? `${agentName || session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
         </span>
         {agentTagBadge}
         {questionBadge}
         {session.archived && <Archive className="h-3 w-3 shrink-0 text-fw-text-muted" aria-label={t('sessionRow.archived')} />}
-        {unread && (
-          <span className="h-2 w-2 shrink-0 rounded-full bg-fw-accent" role="img" aria-label={t('sessionRow.unread')} title={t('sessionRow.unread')} />
+        {newResult && (
+          <span className="h-2 w-2 shrink-0 rounded-full bg-fw-accent" role="img" aria-label={t('sessionRow.newResult')} title={t('sessionRow.newResult')} />
         )}
         {nodeBadge}
         {descendantBusyCount > 0 && (
@@ -235,7 +239,7 @@ export default function SessionRowContent({
             <GitBranch className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </span>
         )}
-        {showRuntimeBadge && (
+        {showCompactStatus && (
           <span
             role="img"
             aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeCaption ? ` · ${runtimeCaption}` : ''}` })}
@@ -323,7 +327,7 @@ export default function SessionRowContent({
   const titleSlot = childrenPlacement === 'title'
     || (disclosureColumn && !detailedFields.status && !SESSION_LIST_DETAILED_FIELDS.some(field => detailedFields[field]))
   // Without the Status line, the title line keeps the runtime indicator of Normal rows.
-  const titleRuntimeIndicator = !detailedFields.status && showRuntimeBadge && (
+  const titleRuntimeIndicator = !detailedFields.status && showCompactStatus && (
     <span
       role="img"
       aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeCaption ? ` · ${runtimeCaption}` : ''}` })}
@@ -344,10 +348,10 @@ export default function SessionRowContent({
           )}
           <span className="min-w-0 flex-1 truncate" title={`${title} · ${displayId}`} {...hook('data-session-title')}>
             {title}{externalRuntimeLabel(session) && <span className="ml-1 text-xs font-normal text-fw-text-muted">{externalRuntimeLabel(session)}</span>}
-            {unread && (
+            {newResult && (
               <span className="ml-1.5 inline-flex items-center align-middle">
                 <span className="h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />
-                <span className="sr-only">{t('sessionRow.unread')}</span>
+                <span className="sr-only">{t('sessionRow.newResult')}</span>
               </span>
             )}
             {session.archived && (
@@ -436,7 +440,7 @@ export default function SessionRowContent({
                 title={detailedStatus.text}
                 {...hook('data-session-reply-excerpt')}
               >
-                {detailedStatus.text}
+                {newResult && <span className="font-medium text-fw-accent">{t('sessionRow.newResult')} · </span>}{detailedStatus.text}
               </span>
             )}
           </div>

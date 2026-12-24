@@ -124,6 +124,8 @@ The write half (`WriteAsync` with a generation check, `DeleteAsync`, `RenameAsyn
 
 `StateDocumentName.Previews` (`state/previews.json`, owner-only file; `previews` in PostgreSQL) holds the [Node HTTP previews](./node-previews.md#identity-persistence-and-hostnames) catalog; hosted import copies it.
 
+`StateDocumentName.SessionSeen` (`state/session-seen.json`, owner-only file; `session-seen` in PostgreSQL) holds the [results each viewer has seen](./session-new-results.md#d-session-new-result). Hosted import and export copy it.
+
 ## D-session-authority-representations
 
 **User decision (2026-11-26) for a database-backed hosted mode; file mode is unchanged.** There, a Session's authority is a document head plus immutable history segments instead of a whole-document save. File mode keeps one complete JSON document per Session, saved in full.
