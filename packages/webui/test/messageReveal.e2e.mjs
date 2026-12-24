@@ -46,7 +46,13 @@ before(async () => {
       all[569].parts = [thought, { text: 'Commentary beside a call.', phase: 'commentary' }, all[569].parts[0].functionCall ? all[569].parts[0] : { functionCall: { id: 'call-142', name: 'exec', args: {} } }]
       all[571] = { role: 'user', parts: [{ text: 'Next question' }], __meta: all[571].__meta }
       all[577].parts = [thought, all[577].parts[0]]
-      all[596].parts = [{ text: '<quote msg="5">Question 1</quote><quote msg="562">Body</quote><quote msg="570">Commentary</quote><quote msg="578">Call</quote>What changed since?' }]
+      // Images make reply rows too: before the text of one message, and alone in another.
+      const image = { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' } }
+      all[581].parts = [thought, image, { text: 'Text after an image.' }]
+      all[582] = { role: 'user', parts: [{ text: 'About the image' }], __meta: all[582].__meta }
+      all[585].parts = [thought, image]
+      all[586] = { role: 'user', parts: [{ text: 'About the picture' }], __meta: all[586].__meta }
+      all[596].parts = [{ text: '<quote msg="5">Question 1</quote><quote msg="562">Body</quote><quote msg="570">Commentary</quote><quote msg="578">Call</quote><quote msg="582">Text</quote><quote msg="586">Image</quote>What changed since?' }]
     }
     // One long unloaded message with many matches of a common character.
     const commas = Number(new URLSearchParams(location.search).get('commas'))
@@ -193,6 +199,18 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     assert.equal(preview.kind, 'data-conversation-preview')
     assert.match(preview.text, /Commentary beside a call/)
     nearTop(preview)
+
+    // An image row leads the text row of the same message.
+    const afterImage = await jump(582)
+    assert.equal(afterImage.kind, 'data-conversation-body')
+    assert.match(afterImage.text, /Text after an image/)
+    nearTop(afterImage)
+
+    // Without text, the image row is what the message shows.
+    const imageOnly = await jump(586)
+    assert.equal(imageOnly.kind, 'data-conversation-body')
+    assert.equal(await page.$eval('.fw-exec-link-flash', element => !!element.querySelector('img') && !element.querySelector('.foxwarm-assistant-message-card')), true)
+    nearTop(imageOnly)
 
     // Only a thought and a call: the collapsed Activity stands for the message.
     const call = await jump(578)

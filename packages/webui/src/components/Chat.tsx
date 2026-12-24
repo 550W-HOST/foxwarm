@@ -938,8 +938,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const timeline = committedTimelineRef.current
     if (!container || !timeline) return false
     const sources = Array.from(timeline.querySelectorAll<HTMLElement>(`[data-quote-source="${seq}"]`))
-    // The reply row, else the collapsed Activity's preview, else the text inside an open Activity.
-    let target = sources.find(element => element.hasAttribute('data-conversation-body'))
+    // The reply's text row, else its image row, else the collapsed Activity's preview, else the
+    // text inside an open Activity.
+    const bodies = sources.filter(element => element.hasAttribute('data-conversation-body'))
+    let target = bodies.find(element => element.querySelector('.foxwarm-assistant-message-card'))
+      ?? bodies[0]
       ?? sources.find(element => element.hasAttribute('data-conversation-preview'))
       ?? sources.find(element => element.closest('[data-activity-details]') && element.querySelector('.foxwarm-assistant-message-card'))
       ?? sources[0]?.closest<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR) ?? null
