@@ -183,6 +183,7 @@ export default {
   'timeline.task.assigned': 'Task assigned',
   'timeline.task.reassigned': 'Task reassigned',
   'timeline.task.completed': 'Task completed',
+  'timeline.task.cancelled': 'Task cancelled',
   'timeline.task.note': 'Task note',
   'timeline.task.open': 'Open Task {taskId}',
   'timeline.communication.you': 'you',

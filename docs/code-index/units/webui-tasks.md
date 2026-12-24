@@ -1,6 +1,6 @@
 # Unit: WebUI Tasks
 
-Files: packages/webui/src/components/StatusBadge.tsx, packages/webui/src/components/TasksView.tsx, packages/webui/src/components/TasksView.css, packages/webui/src/components/SessionSelector.tsx
+Files: packages/webui/src/components/StatusBadge.tsx, packages/webui/src/components/TasksView.tsx, packages/webui/src/components/TasksView.css, packages/webui/src/components/SessionSelector.tsx, packages/webui/src/components/TaskCloseDialog.tsx, packages/webui/test/mainHostTaskClose.e2e.mjs
 Secondary files: packages/webui/src/index.css, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/SystemNodes.tsx, packages/webui/src/App.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/EmbeddedWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/test/sessionListAndWorkbenchState.test.mjs
 
 ## Purpose
@@ -52,7 +52,9 @@ The [Management Center](./webui-management.md) owns the section's slots, tab pla
 
 ### D-webui-tasks-user-actions
 
-[2026-10-07] Session tasks offers Table, Board, task details, manual Refresh, and only create/comment/owner user actions. User author identity is distinct from owner Session identity; no selected Session is used as the User actor. The UI adds no claim/complete/cancel controls, card dragging, account/role platform or task-specific realtime transport. Ordinary authenticated WebUI access retains its existing full-access contract.
+[2026-10-07] Session tasks offers Table, Board, task details, manual Refresh, and create, comment, owner, complete and cancel user actions. User author identity is distinct from owner Session identity; no selected Session is used as the User actor. The UI adds no claim control, card dragging, account/role platform or task-specific realtime transport. Ordinary authenticated WebUI access retains its existing full-access contract.
+
+[User decision, 2026-12-24; replaces the 2026-10-07 rule that left completing and cancelling to Agents] The details of an open or active Task offer **Complete…** and **Cancel task…**, whether or not it has an owner; nothing has to be claimed first. `TaskCloseDialog` confirms, with an optional result or reason, and keeps a failed save's message and text. Its dismiss button beside "Cancel task" reads "Keep task". The dialog sits outside the Tasks section, so Escape closes it without closing the details. Closed Tasks show neither action. Who hears about it: [Task closing notifications](./tasks-timers.md#d-tasks-close-notifications).
 
 ### D-webui-tasks-navigation
 
@@ -60,6 +62,7 @@ The [Management Center](./webui-management.md) owns the section's slots, tab pla
 
 ## Tests
 
+- `mainHostTaskClose.e2e.mjs` completes an unowned Task on a desktop and cancels an owned one on a phone.
 - `mainHostManagement.e2e.mjs` covers status-bar detail navigation, split layout and phone detail, `mainHostSearchTab.e2e.mjs` and `mainHostSessionPanel.e2e.mjs` exercise linked Tasks, and `sessionListAndWorkbenchState.test.mjs` restores old tabs.
 
 Mobile-specific navigation, headers, and preferences follow the [mobile shell contract](../threads/webui-mobile-shell.md); desktop data and workbench owners remain unchanged.

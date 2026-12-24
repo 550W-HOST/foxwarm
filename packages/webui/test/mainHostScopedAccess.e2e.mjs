@@ -258,6 +258,11 @@ try {
     assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/assign`, { ownerSessionId })).status, 403)
   }
   assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/assign`, { ownerSessionId: fork.body.newSessionId })).status, 200)
+  // Completing and cancelling follow the same boundary as every other Task change.
+  for (const action of ['complete', 'cancel'])
+    assert.equal((await worker('POST', `/api/tasks/${hidden.body.task.id}/${action}`, {})).status, 403)
+  assert.equal((await admin('GET', `/api/tasks/${hidden.body.task.id}`)).body.task.status, 'active')
+  assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/complete`, { result: 'Finished' })).status, 200)
   const memberWs = await ws(workerToken, 'future'); await until(() => memberWs.closed, 'private work refused')
   const workWs = await ws(workerToken, work), workSse = await sse(workerToken, work)
   await until(() => workWs.frames.some(frame => frame.type === 'subscriptions-applied'), 'work subscriptions')

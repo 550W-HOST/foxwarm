@@ -1,6 +1,7 @@
 import { isMember, personalKey } from '../memberAccess'
 import ContextMenu, {type ContextMenuEntry} from './ContextMenu'
 import { createPortal } from 'react-dom'
+import TaskCloseDialog, { type TaskCloseAction } from './TaskCloseDialog'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ClipboardList, Copy, X, Plus, RefreshCw, List, Columns3, SlidersHorizontal, Search } from 'lucide-react'
 import { makeApiUrl } from '../config'
@@ -200,6 +201,7 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
   const [createSaving, setCreateSaving] = useState(false)
   const [createError, setCreateError] = useState('')
   const [taskWarning, setTaskWarning] = useState('')
+  const [closing, setClosing] = useState<{ task: TaskDetails['task']; action: TaskCloseAction } | null>(null)
   const [comment, setComment] = useState('')
   const [commentNotify, setCommentNotify] = useState(true)
   const [commentSaving, setCommentSaving] = useState(false)
@@ -263,7 +265,8 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     const pane = detailRef.current
     pane?.querySelector<HTMLButtonElement>('[data-task-details-close]')?.focus({ preventScroll: true })
     const trapFocus = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || !pane) return
+      // A modal dialog over the panel keeps focus itself.
+      if (event.key !== 'Tab' || !pane || document.querySelector('dialog[open]')) return
       const items = [...pane.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')].filter(item => item.getClientRects().length > 0)
       const first = items[0], last = items[items.length - 1]
       if (event.shiftKey && (document.activeElement === first || !pane.contains(document.activeElement))) { event.preventDefault(); last?.focus() }
@@ -408,6 +411,12 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     }
   }
 
+  const submitClose = async (task: TaskDetails['task'], action: TaskCloseAction, text: string) => {
+    const result = await writeTask<TaskWriteResult>(`/tasks/${encodeURIComponent(task.id)}/${action}`, text ? { [action === 'complete' ? 'result' : 'reason']: text } : {})
+    setTaskWarning(result.warning || '')
+    setRefresh(value => value + 1)
+  }
+
   const openCreate = () => { setCreateError(''); setTaskWarning(''); setCreateOwner(readLastTaskOwner()); setCreateOpen(true) }
   const mobileActions = <>
     <button type="button" className="mobile-header-circle" aria-label={t('tasks.search')} data-filtered={!!search || undefined} aria-expanded={mobileSearchOpen} onClick={() => {setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true}))}}><Search size={20} /></button>
@@ -428,6 +437,10 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
         : details && <>
           <TaskStatusBadge status={details.task.status} /><h4 className="tasks-detail-title">{details.task.title}</h4>
           <p className="mb-4 break-all text-xs text-fw-text-muted">{details.task.id}</p>
+          {details.task.status !== 'completed' && details.task.status !== 'cancelled' && <div className="mb-4 flex flex-wrap gap-2">
+            <button type="button" data-task-complete className="fw-button min-h-11 md:min-h-0" onClick={() => setClosing({ task: details.task, action: 'complete' })}>{t('tasks.complete.open')}</button>
+            <button type="button" data-task-cancel className="fw-button min-h-11 md:min-h-0" onClick={() => setClosing({ task: details.task, action: 'cancel' })}>{t('tasks.cancel.open')}</button>
+          </div>}
           <dl className="space-y-3 text-sm">
             {[
 
@@ -571,5 +584,9 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
         <div className="mt-5 flex justify-end gap-2"><button type="button" className={buttonClass} onClick={() => setCreateOpen(false)} disabled={createSaving}>{t('common.cancel')}</button><button type="submit" className={`${buttonClass} bg-fw-accent-surface text-fw-accent`} disabled={createSaving || isMember() && !createOwner}>{createSaving ? t('tasks.create.creating') : t('tasks.create.submit')}</button></div>
       </form>
     </div>, document.body)}
-  </section></SessionNames.Provider>
+  </section>
+    {/* Outside the section, so its Escape closes only this dialog. */}
+    {active && closing && <TaskCloseDialog action={closing.action} title={closing.task.title} hasOwner={!!closing.task.ownerSessionId}
+      onSubmit={text => submitClose(closing.task, closing.action, text)} onClose={() => setClosing(null)} />}
+  </SessionNames.Provider>
 }

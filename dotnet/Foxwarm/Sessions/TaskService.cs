@@ -99,9 +99,14 @@ internal sealed class TaskService : IDisposable
                 warnings.Add("Comment saved, but the owner notification could not be delivered.");
             }
         }
+        if (result.Completed)
+            await DeliverCompletionAsync(result.Payload["task"]!.AsObject(), null, warnings, receipt, null);
+        if (result.Cancelled)
+            await DeliverCancellationAsync(
+                result.Payload["task"]!.AsObject(), null, Text(normalized["reason"]), warnings, receipt, null);
         if (warnings.Count > 0)
             result.Payload["warning"] = string.Join(" ", warnings);
-        if (result.Assignment is not null || result.CommentOwner is not null)
+        if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
             result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId! }, null, work: work))
                 .Payload["task"]!.DeepClone();
         result.Payload["sentNotifications"] = receipt.Count;
@@ -253,6 +258,9 @@ internal sealed class TaskService : IDisposable
                 delivered
             );
         }
+        if (result.Cancelled)
+            await DeliverCancellationAsync(
+                result.Payload["task"]!.AsObject(), actor!, Text(args["reason"]), warnings, receipt, delivered);
         if (warnings.Count > 0)
             result.Payload["warning"] = string.Join(" ", warnings);
         if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
@@ -484,29 +492,85 @@ internal sealed class TaskService : IDisposable
         }
     }
 
-    private async Task DeliverCompletionAsync(
+    /// <summary>
+    /// [2026-12-24, user decision] A cancelled Task tells its owner, unless the owner cancelled it,
+    /// so it stops working on it; a user's cancellation also tells the creator. The owner is not
+    /// woken: a running one reads the notice at its next step. The creator is woken only when
+    /// another Session owned the Task, because only then can it be waiting for the result.
+    /// </summary>
+    private async Task DeliverCancellationAsync(
         JsonObject task,
-        string actor,
+        string? actor,
+        string? reason,
         List<string> warnings,
         NotificationReceipt receipt,
         Action<SessionDelivery>? delivered
     )
     {
         var taskId = Text(task["id"])!;
-        var creator =
-            Text(task["createdByKind"]) == "session" ? Text(task["createdBySessionId"]) : null;
-        if (creator is null || await resolveSessionId(creator) == await resolveSessionId(actor))
+        var title = Text(task["title"]) ?? taskId;
+        var source = actor is null ? null : await resolveSessionId(actor) ?? actor;
+        var owner = Text(task["ownerSessionId"]) is { } ownerId ? await resolveSessionId(ownerId) ?? ownerId : null;
+        var creator = actor is null ? await CreatorSessionAsync(task) : null;
+        var message = $"Task cancelled: {taskId} — {title}\nStatus: cancelled"
+            + (string.IsNullOrWhiteSpace(reason) ? "" : $"\nReason: {reason}");
+        if (owner is not null && owner != source)
+            await SendAsync(owner, message + "\nStop any remaining work on this Task.", false, "note");
+        if (creator is not null && creator != owner)
+            await SendAsync(creator, message, owner is not null, "completion");
+
+        async Task SendAsync(string target, string text, bool trigger, string recipient)
+        {
+            try
+            {
+                await manager.SendTaskNotificationAsync(
+                    source, target, text, trigger, taskId, "cancelled", recipient,
+                    TaskDelivery(delivered, taskId, "cancelled", title, recipient)
+                );
+                receipt.Count++;
+            }
+            catch
+            {
+                warnings.Add(
+                    $"Task cancelled, but the {(recipient == "note" ? "owner" : "creator")} notification could not be delivered."
+                );
+            }
+        }
+    }
+
+    /// <summary>The Session that created a Task, or null when a user did.</summary>
+    private async Task<string?> CreatorSessionAsync(JsonObject task) =>
+        Text(task["createdByKind"]) == "session" && Text(task["createdBySessionId"]) is { } creator
+            ? await resolveSessionId(creator) ?? creator
+            : null;
+
+    /// <param name="actor">The completing Session, or null for a user.</param>
+    private async Task DeliverCompletionAsync(
+        JsonObject task,
+        string? actor,
+        List<string> warnings,
+        NotificationReceipt receipt,
+        Action<SessionDelivery>? delivered
+    )
+    {
+        var taskId = Text(task["id"])!;
+        var creator = await CreatorSessionAsync(task);
+        if (creator is null || actor is not null && creator == (await resolveSessionId(actor) ?? actor))
         {
             await store.MarkNotificationAsync(taskId, "completionNotificationStatus", "skipped");
             return;
         }
+        // A user can close a Task nobody else worked on. Its creator isn't waiting for a result
+        // then, so it reads the notice later instead of starting a turn for it.
+        var owner = Text(task["ownerSessionId"]) is { } ownerId ? await resolveSessionId(ownerId) ?? ownerId : null;
+        var trigger = actor is not null || owner is not null && owner != creator;
         var usage = await OwnerUsageLineAsync(task);
         await DeliverAsync(
             taskId,
             actor,
             creator,
             $"Task completed: {Summary(task, includeResult: true)}{(usage is null ? "" : "\n" + usage)}",
-            true,
+            trigger,
             "completionNotificationStatus",
             null,
             warnings,

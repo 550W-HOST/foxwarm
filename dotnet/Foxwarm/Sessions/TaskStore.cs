@@ -51,7 +51,8 @@ internal sealed record TaskStoreResult(
     JsonObject Payload,
     TaskAssignmentPlan? Assignment = null,
     bool Completed = false,
-    string? CommentOwner = null
+    string? CommentOwner = null,
+    bool Cancelled = false
 );
 
 internal sealed class TaskStore : IDisposable
@@ -560,6 +561,7 @@ internal sealed class TaskStore : IDisposable
         );
         TaskAssignmentPlan? plan = null;
         var completed = false;
+        var cancelled = false;
         string? commentOwner = null;
         var now2 = Now();
         if (action == "claim")
@@ -722,12 +724,13 @@ internal sealed class TaskStore : IDisposable
                     );
                     if (args["reason"] is not null)
                         db.AddNote(taskId, actor!, actorKind, Text(args["reason"])!, now2);
+                    cancelled = true;
                     break;
             }
         }
         var payload = new JsonObject { ["task"] = Public(db, taskId) };
         work?.Project(db, payload["task"]!.AsObject());
-        return new(payload, plan, completed, commentOwner);
+        return new(payload, plan, completed, commentOwner, cancelled);
     }
 
     private JsonObject Details(ITaskRows db, string id, TaskWorkScope? work)
@@ -1082,7 +1085,7 @@ internal sealed class TaskStore : IDisposable
     private static void ValidateUser(JsonObject args)
     {
         var action = Text(args["action"]);
-        if (action is not ("create" or "assign" or "comment"))
+        if (action is not ("create" or "assign" or "comment" or "complete" or "cancel"))
             throw new TaskError("TASK_INVALID_ARGS", "Invalid user task operation.");
         foreach (var key in args.Select(item => item.Key))
         {
@@ -1099,6 +1102,8 @@ internal sealed class TaskStore : IDisposable
                         )
                 : action == "assign"
                     ? key is not ("action" or "taskId" or "ownerSessionId" or "notifySession")
+                : action == "complete" ? key is not ("action" or "taskId" or "result")
+                : action == "cancel" ? key is not ("action" or "taskId" or "reason")
                 : key is not ("action" or "taskId" or "note" or "notifySession")
             )
                 throw new TaskError(
@@ -1118,6 +1123,8 @@ internal sealed class TaskStore : IDisposable
         Limit(args, "description", 20000);
         Limit(args, "taskId", 128);
         Limit(args, "note", 2000);
+        Limit(args, "result", 20000);
+        Limit(args, "reason", 1000);
         if (action == "create" && string.IsNullOrWhiteSpace(Text(args["title"])))
             throw new TaskError("TASK_INVALID_ARGS", "task create requires a non-empty title.");
         if (action != "create" && string.IsNullOrWhiteSpace(Text(args["taskId"])))

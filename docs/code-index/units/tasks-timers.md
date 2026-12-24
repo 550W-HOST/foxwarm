@@ -86,6 +86,16 @@ Session-local recovery failures follow the [bootstrap isolation boundary](./sess
 
 [2026-10-06] Retire Goal writes and its model tool in favor of self-created, self-owned active tasks. Preserve legacy Goal text through an idempotent Main mapping at the existing exact-owner authority save. Use fixed-30 reminders with persisted visible-message progress and no idle wake; their delivery is now owned by [D-tasks-reminder-history](#d-tasks-reminder-history), which superseded the original request-only delivery. Keep historical compact Goal rows readable; new compact completion has only its lifecycle marker.
 
+### D-tasks-close-notifications
+
+[User decision, 2026-12-24] A user can complete or cancel any nonterminal Task from the WebUI, and a cancelled Task tells the Session working on it.
+
+- Cancelling, by a user or by the creator Session, sends the owner a `cancelled` notice (`recipient="owner"`) that asks it to stop. It is delivered without a wake: a running owner reads it at its next step, and an idle one has nothing to stop. An owner that cancels its own Task tells nobody.
+- A user's completion or cancellation tells the Session creator (`recipient="creator"`). It wakes the creator only when another Session owned the Task, since only then can the creator be waiting for a result. Clearing out old unowned or self-owned Tasks therefore starts no turns. A creator that is also the owner gets the owner notice alone.
+- User-created Tasks have no Session creator to notify. A failed delivery warns and doesn't undo the change.
+
+`TaskUserCloseTests` covers recipients, wakes and terminal Tasks; `mainHostScopedAccess.e2e.mjs` checks that a member can't close a Task outside its work scope.
+
 ### D-tasks-reminder-history
 
 [2026-11-10] User decision: a due Task reminder is a persisted system history row, as the earlier Goal reminder was, not request-only context. A per-request block after history becomes the request's cache breakpoint and its cache entry cannot be reused, which conflicts with [request-prefix stability](../overview.md#d-request-prefix-stability). The row is appended once through the canonical append path before the normal owner request that consumes it; eligibility, the fixed-30 interval, text, progress persistence, no idle wake and the exclusion of auxiliary/detached requests are unchanged. The row does not count towards the next interval and is transparent to Continue/idle classification.

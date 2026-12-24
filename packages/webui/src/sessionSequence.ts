@@ -367,6 +367,7 @@ const TASK_EVENTS = {
   released: 'sequence.task.released',
   note: 'timeline.task.note',
   completed: 'timeline.task.completed',
+  cancelled: 'timeline.task.cancelled',
 } as const
 
 export function sequenceLinkTitle(link: SequenceLink): string {

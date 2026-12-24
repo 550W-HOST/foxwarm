@@ -209,7 +209,7 @@ internal sealed partial class WebUIChannel
                 if (target is not null) work?.Require(target);
                 if (SessionWait.Text(body["ownerSessionId"]) is { } owner) work?.Require(owner);
                 var result =
-                    comment || (action is "create" or "assign" && target is null)
+                    comment || (action is "create" or "assign" or "complete" or "cancel" && target is null)
                         ? await sessions.Tasks.ExecuteAsUserAsync(body, work)
                         : await sessions.Tasks.ExecuteForWebUiAsync(body, target, work: work);
                 context.Response.StatusCode = success;

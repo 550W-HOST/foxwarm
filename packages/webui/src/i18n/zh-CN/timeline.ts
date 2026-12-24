@@ -185,6 +185,7 @@ const zh: Translation<typeof en> = {
   'timeline.task.assigned': '任务已分配',
   'timeline.task.reassigned': '任务已转派',
   'timeline.task.completed': '任务已完成',
+  'timeline.task.cancelled': '任务已取消',
   'timeline.task.note': '任务备注',
   'timeline.task.open': '打开任务 {taskId}',
   'timeline.communication.you': '你',

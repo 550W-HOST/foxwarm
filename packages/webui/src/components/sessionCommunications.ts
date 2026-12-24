@@ -41,13 +41,14 @@ function taskRecipient(attrs: Record<string, string>): TaskRecipientRole | null 
 
 /** A Task delivery that hands over work, a note or a result is communication; a notice to a previous owner stays process detail. */
 export const isTaskCommunication = (task: SessionCommunicationTask | undefined): boolean =>
-  !task || task.recipient !== 'previous-owner' && ['assigned', 'transferred', 'note', 'completed'].includes(task.event)
+  !task || task.recipient !== 'previous-owner' && ['assigned', 'transferred', 'note', 'completed', 'cancelled'].includes(task.event)
 
 export function taskEventLabel(task: SessionCommunicationTask): string {
   switch (task.event) {
     case 'assigned': return t('timeline.task.assigned')
     case 'transferred': return t('timeline.task.reassigned')
     case 'completed': return t('timeline.task.completed')
+    case 'cancelled': return t('timeline.task.cancelled')
     case 'note': return t('timeline.task.note')
     default: return t('timeline.task.label')
   }
@@ -58,6 +59,7 @@ function taskLead(task: SessionCommunicationTask): { lead: string, status: boole
   switch (task.event) {
     case 'assigned': case 'transferred': return { lead: 'You have been assigned a task: ', status: true }
     case 'completed': return { lead: 'Task completed: ', status: true }
+    case 'cancelled': return { lead: 'Task cancelled: ', status: true }
     case 'note': return { lead: 'Note on task ', status: false }
     default: return null
   }
