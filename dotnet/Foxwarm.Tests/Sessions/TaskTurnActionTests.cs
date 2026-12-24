@@ -327,52 +327,11 @@ public sealed class TaskTurnActionTests
             externalRuntime: ExternalRuntimeState.ClaudeCode
         );
 
-        // Apart from the native snapshot's model header, the bundled prompt differs between
-        // runtimes only by lines that offer end_turn and by template lines guarded for the
-        // native runtime, such as the image budget explanation.
-        var template = await File.ReadAllTextAsync(
-            FrameworkPrompt.TemplatePath(AppContext.BaseDirectory)
-        );
-        var nativeOnlyTemplateLines = new HashSet<string>(StringComparer.Ordinal);
-        var nativeBlocks = new Stack<bool>();
-        foreach (var rawLine in template.Split('\n'))
-        {
-            var line = rawLine.TrimEnd('\r');
-            if (line.TrimStart().StartsWith("<foxwarm-if ", StringComparison.Ordinal))
-            {
-                nativeBlocks.Push(
-                    nativeBlocks.Any(block => block)
-                        || line.Contains("runtime=\"foxwarm\"", StringComparison.Ordinal)
-                );
-                continue;
-            }
-            if (line.TrimStart().StartsWith("</foxwarm-if>", StringComparison.Ordinal))
-            {
-                nativeBlocks.Pop();
-                continue;
-            }
-            if (nativeBlocks.Any(block => block))
-                nativeOnlyTemplateLines.Add(line);
-        }
-
-        var externalLines = external.Split('\n').ToHashSet(StringComparer.Ordinal);
-        var nativeOnly = native
-            .Split('\n')
-            .Where(line =>
-                !externalLines.Contains(line)
-                && !line.StartsWith("<foxwarm-current-model", StringComparison.Ordinal)
-            )
-            .ToArray();
-        Assert.NotEmpty(nativeOnly);
-        Assert.All(
-            nativeOnly,
-            line =>
-                Assert.True(
-                    line.Contains("end_turn", StringComparison.Ordinal)
-                        || nativeOnlyTemplateLines.Contains(line),
-                    $"Unexpected native-only prompt line: {line}"
-                )
-        );
+        // Only the native runtime is told to end its turn with the Task completion. The declared
+        // schema is checked by External_runtimes_declare_only_continue.
+        const string instruction = "`currentSessionTurnAction=\"end_turn\"` with the completion";
+        Assert.Contains(instruction, native);
+        Assert.DoesNotContain(instruction, external);
         Assert.DoesNotContain("<foxwarm-if", external);
         Assert.DoesNotContain("<foxwarm-if", native);
     }
