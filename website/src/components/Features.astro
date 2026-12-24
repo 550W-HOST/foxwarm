@@ -39,14 +39,11 @@ const { history, keep, interrupt, background, watch, review, fork, sandbox, redo
       </div>
       <div class="tree-intro"><h3>{history.figure}</h3><p>{history.rule}</p></div>
       <LongHistory t={history} speakers={t.speakers} />
-      <div class="story-foot">
-        <p>{history.tested + gap + history.limits}</p>
-        <p class="story-links">{history.links.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</p>
-      </div>
+      <p class="story-links">{history.links.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</p>
       <div class="habits" id={keep.id}>
         <h3>{keep.title}</h3>
         <div class="small-list">
-          {keep.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h4>{item.title}</h4><p>{item.body}</p>{item.limits && <p class="story-note">{item.limits}</p>}</article>)}
+          {keep.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h4>{item.title}</h4><p>{item.body}</p></article>)}
         </div>
       </div>
     </div>
@@ -58,13 +55,11 @@ const { history, keep, interrupt, background, watch, review, fork, sandbox, redo
       <p class="deck">{interrupt.lede}</p>
     </div>
     <InterruptDemo t={interrupt} />
-    <p class="story-note">{interrupt.limits + gap + interrupt.example}</p>
   </section>
 
   <section class="story container" id={background.id} aria-labelledby="background-title">
     <div class="story-head"><h2 id="background-title">{background.title}</h2><p class="deck">{background.lede}</p></div>
     <BackgroundStory art={background.art} />
-    <p class="story-note">{background.limits}</p>
   </section>
 
   <section class="story story-watch" id={watch.id} aria-labelledby="watch-title">
@@ -74,23 +69,23 @@ const { history, keep, interrupt, background, watch, review, fork, sandbox, redo
         <p class="deck">{watch.lede + gap + watch.ours}</p>
       </div>
       <NightWatch t={watch} />
-      <p class="story-note">{watch.limits + gap + watch.example} <a class="more" href={watch.link.href}>{watch.link.label} →</a></p>
+      <p class="story-links"><a class="more" href={watch.link.href}>{watch.link.label} →</a></p>
     </div>
   </section>
 
   <section class="story container story-side is-flipped" id={review.id} aria-labelledby="review-title">
-    <div><h2 id="review-title">{review.title}</h2><p class="deck">{review.lede}</p><p class="story-note">{review.limits}</p></div>
+    <div><h2 id="review-title">{review.title}</h2><p class="deck">{review.lede}</p></div>
     <CrossReview art={review.art} />
   </section>
 
   <section class="story container story-side" id={fork.id} aria-labelledby="fork-title">
-    <div><h2 id="fork-title">{fork.title}</h2><p class="deck">{fork.lede}</p><p class="story-note">{fork.limits}</p></div>
+    <div><h2 id="fork-title">{fork.title}</h2><p class="deck">{fork.lede}</p></div>
     <ForkPicture art={fork.art} />
   </section>
 
   <section class="story story-sandbox" id={sandbox.id} aria-labelledby="sandbox-title">
     <div class="container story-side is-flipped">
-      <div><h2 id="sandbox-title">{sandbox.title}</h2><p class="deck">{sandbox.lede}</p><p class="story-note">{sandbox.limits}</p></div>
+      <div><h2 id="sandbox-title">{sandbox.title}</h2><p class="deck">{sandbox.lede}</p></div>
       <SandboxPlan art={sandbox.art} />
     </div>
   </section>
@@ -98,7 +93,7 @@ const { history, keep, interrupt, background, watch, review, fork, sandbox, redo
   <section class="story container" id={redo.id} aria-labelledby="redo-title">
     <h2 id="redo-title">{redo.title}</h2>
     <div class="small-list is-three">
-      {redo.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h3>{item.title}</h3><p>{item.body}</p>{item.limits && <p class="story-note">{item.limits}</p>}</article>)}
+      {redo.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h3>{item.title}</h3><p>{item.body}</p></article>)}
     </div>
   </section>
 

@@ -18,8 +18,6 @@
 .story { padding-block: clamp(64px, 7.5vw, 116px); }
 .story .deck { max-width: 39em; margin-top: 18px; color: var(--ink-soft); font-size: clamp(1rem, 1.35vw, 1.14rem); line-height: 1.8; text-wrap: pretty; }
 .story-head { max-width: 860px; }
-.story-note { max-width: 56em; margin-top: 18px; color: var(--muted); font-size: .88rem; text-wrap: pretty; }
-.story-note .more { font-size: inherit; }
 .story button { font: inherit; color: inherit; cursor: pointer; }
 
 /* A long session: the strip the model reads, and under it the tree on a true time axis. */
@@ -135,8 +133,7 @@
 .own .tree-lead { margin-top: -12px; }
 .own-zoom { display: flex; gap: 4px; }
 .own-zoom i { flex: 1; min-width: 0; padding: 5px 0; border: 1px solid var(--brand); border-radius: 5px; background: color-mix(in srgb, var(--brand) calc(10% + var(--l) * 4%), var(--surface)); color: var(--ink); font-size: .86rem; font-style: normal; font-weight: 600; text-align: center; }
-.story-foot { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px 6%; margin-top: 36px; color: var(--muted); font-size: .9rem; }
-.story-links { display: grid; gap: 6px; align-content: start; justify-items: end; text-align: right; }
+.story-links { display: flex; flex-wrap: wrap; gap: 8px 32px; margin-top: 32px; }
 
 /* Pieces of the WebUI. */
 .ui { color: var(--ui-text); background: var(--ui-canvas); border: 1px solid var(--ui-border); }
@@ -253,7 +250,6 @@
 .small-list.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 5%; margin-top: 48px; }
 .small-list :is(h3, h4) { margin: 22px 0 6px; color: var(--ink); font-size: 1.14rem; line-height: 1.45; }
 .small-list article > p { color: var(--ink-soft); font-size: .96rem; text-wrap: pretty; }
-.small-list article > .story-note { margin-top: 8px; color: var(--muted); font-size: .86rem; }
 .small-art { display: block; width: 100%; max-width: 420px; overflow: visible; }
 .small-art :is(path, rect) { fill: none; stroke-width: 1.4; }
 .small-art .p-old { fill: var(--line-strong); }
@@ -368,7 +364,6 @@
 .more-art { min-width: 0; }
 .landing main .story-more h3 { font-size: clamp(1.3rem, 2vw, 1.65rem); }
 .story-more h3 + p { margin-top: 12px; color: var(--ink-soft); }
-.story-more h3 + p small { color: var(--muted); }
 .logs { position: relative; display: grid; grid-template-columns: .8fr 1.2fr; align-items: center; }
 .logs svg { width: 100%; height: 230px; }
 .logs svg path { fill: none; stroke: var(--line-strong); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
@@ -404,9 +399,8 @@
 .features-close h2 { margin-right: auto; }
 
 @media (max-width: 980px) {
-  .rounds, .features-head, .talk, .watch, .story-side, .tree-own, .story-foot, .tree-intro { grid-template-columns: minmax(0, 1fr); }
+  .rounds, .features-head, .talk, .watch, .story-side, .tree-own, .tree-intro { grid-template-columns: minmax(0, 1fr); }
   .story-side.is-flipped > :first-child { order: 0; }
-  .story-links { justify-items: start; text-align: left; }
   .watch-session { min-height: 330px; }
   .tree-facts { grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .nap-after, .story-more article, .small-list.is-three { grid-template-columns: minmax(0, 1fr); }
