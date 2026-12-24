@@ -1835,6 +1835,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       return
     }
     if (pending.loading) return
+    // Originals under a merged CTX-BLOCK join the loaded rows only once its ranges are read.
+    if (pending.loaded && !continuousHistoryReady && !earlierHistoryError) return
     // One load around the turn; a seq it does not contain is not a displayable row (cleared
     // or deleted history, which only the History view still reads).
     // A message jump that finds no row returns the view to the latest messages from the page
@@ -1859,7 +1861,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
       void loadArchivePage('around', () => pendingTurnNavigationRef.current === pending, pending.seq).then(loaded, loaded)
     }, 120)
-  }, [captureCurrentViewportState, handleBottomNavigation, historyMode, loadArchivePage, messages, scrollToTurn, setBottomFollow, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
+  }, [captureCurrentViewportState, continuousHistoryReady, earlierHistoryError, handleBottomNavigation, historyMode, loadArchivePage, messages, scrollToTurn, setBottomFollow, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
 
   // A question's timeline card, for the dock: left alone when fully visible, otherwise its top
   // goes to the top of the visible timeline, below an overlaying header (the container's

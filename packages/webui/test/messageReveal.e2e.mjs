@@ -143,6 +143,30 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
   })
 }
 
+test('a message under a merged CTX-BLOCK is shown once the block ranges are read', async () => {
+  const page = await openAtLatest('?merged', { width: 1440, height: 900 })
+  await page.evaluate(() => { window.hold.block = true })
+  await openQuote(page, 5)
+  await heldRead(page, 'block')
+  await frames(page, 10)
+  assert.deepEqual(await page.evaluate(() => window.fallbacks), [], 'the jump waits for the ranges')
+  await page.evaluate(() => window.release('block'))
+  await page.waitForSelector('[data-chat-message-anchor-key="seq-local-5"].fw-exec-link-flash')
+  await staysAt(page, 5, await rowTop(page, 5))
+  assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
+  await page.close()
+})
+
+test('a jump whose CTX-BLOCK ranges cannot be read falls back once', async () => {
+  const page = await openAtLatest('?merged', { width: 1440, height: 900 })
+  await page.evaluate(() => { window.failBlocks = true })
+  await openQuote(page, 5)
+  await page.waitForFunction(() => window.fallbacks.length > 0)
+  await frames(page, 10)
+  assert.deepEqual(await page.evaluate(() => window.fallbacks), ['msg#5'])
+  await page.close()
+})
+
 test('reader scrolling drops a jump that is still loading, with its page', async () => {
   const page = await openAtLatest('', { width: 1440, height: 900 })
   await page.evaluate(() => { window.hold.page = true })
