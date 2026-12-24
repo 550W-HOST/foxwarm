@@ -83,7 +83,7 @@ Agent 在节点上启动了网页服务后，你可以通过 Foxwarm 在浏览�
 
 ## 处理编辑器里的项目
 
-在 Zed 中使用 Foxwarm 时，编辑器连着期间，它所在的电脑会成为这个项目对应会话的临时节点。见[在 Zed 中使用 Foxwarm](/zh/docs/zed/)。
+通过 ACP 在编辑器中使用 Foxwarm 时，编辑器连着期间，它所在的电脑会成为这个项目对应会话的临时节点。见[在编辑器中使用 Foxwarm](/zh/docs/acp/)。
 
 ## 由 Provider 创建的节点
 

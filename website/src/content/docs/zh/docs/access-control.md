@@ -183,4 +183,4 @@ GitHub、Cloudflare 和监控工具可以通过 Webhook 身份（`surfaces.webho
 
 ## 编辑器
 
-Zed 通过编辑器身份（`surfaces.acp`）接入，可以在身份列出的 Agent 下创建会话。连接期间，编辑器所在的电脑是一个节点，只有这些会话及其下级会话能使用，并且照常受 Agent 工具规则的约束。见[在 Zed 中使用 Foxwarm](/zh/docs/zed/#权限)。
+支持 ACP 的编辑器通过编辑器身份（`surfaces.acp`）接入，可以在身份列出的 Agent 下创建会话。连接期间，编辑器所在的电脑是一个节点，只有这些会话及其下级会话能使用，并且照常受 Agent 工具规则的约束。见[在编辑器中使用 Foxwarm](/zh/docs/acp/#权限)。

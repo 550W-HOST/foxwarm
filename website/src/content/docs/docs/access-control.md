@@ -183,4 +183,4 @@ GitHub, Cloudflare and monitoring tools can notify one Session through a webhook
 
 ## Editors
 
-Zed connects with an editor identity (`surfaces.acp`) that may start Sessions in the Agents it lists. While connected, the editor's computer is a Node that only those Sessions and their descendants can use, under the Agent's tool rules. See [Use Foxwarm in Zed](/docs/zed/#permissions).
+An editor that supports ACP connects with an editor identity (`surfaces.acp`) that may start Sessions in the Agents it lists. While connected, the editor's computer is a Node that only those Sessions and their descendants can use, under the Agent's tool rules. See [Use Foxwarm in your editor](/docs/acp/#permissions).

@@ -83,7 +83,7 @@ When an agent starts a web server on a Node, you can open it in your browser thr
 
 ## Work on an editor's project
 
-When you use Foxwarm from Zed, the computer running the editor becomes a temporary Node for that project's Session while the editor is connected. See [Use Foxwarm in Zed](/docs/zed/).
+When you use Foxwarm from an editor over ACP, the computer running the editor becomes a temporary Node for that project's Session while the editor is connected. See [Use Foxwarm in your editor](/docs/acp/).
 
 ## Provider-created Nodes
 
