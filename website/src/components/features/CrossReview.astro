@@ -1,7 +1,6 @@
 ---
 // A change written by one model, with the line another provider's model objected to.
 import type { FeaturesStrings } from '../../i18n/features.zh';
-import Icon from '../Icon.astro';
 
 interface Props { art: FeaturesStrings['review']['art'] }
 const { art } = Astro.props;
@@ -16,6 +15,4 @@ const { art } = Astro.props;
   <div class="ui cross-note"><small>{art.from} <u>{art.session}</u></small><p>{art.finding}</p></div>
   <p class="cross-who">{art.fixed}</p>
   <pre class="ui cross-code"><span class="add">+  const left = Math.max(0, end - changedAt)</span></pre>
-  <p class="cross-file"><span><Icon name="server" />build-box</span><i><code>{art.file}</code></i><span><Icon name="laptop" />qa-laptop</span></p>
-  <p class="cross-moved">{art.moved}</p>
 </div>

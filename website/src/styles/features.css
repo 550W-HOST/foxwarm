@@ -321,11 +321,32 @@
 .cross-note { justify-self: end; width: 84%; padding: 13px 16px; border-color: var(--brand); border-radius: 10px; }
 .cross-note small { color: var(--ui-muted); }
 .cross-note p { margin-top: 4px; color: var(--ui-strong); }
-.cross-file { display: flex; align-items: center; gap: 12px; margin-top: 26px; color: var(--ink-soft); font: 400 .86rem var(--font-mono); }
-.cross-file span { display: flex; align-items: center; gap: 6px; }
-.cross-file i { flex: 1; display: grid; place-items: center; background: linear-gradient(var(--brand), var(--brand)) center/100% 1.5px no-repeat; font-style: normal; }
-.cross-file code { padding: 3px 9px; border: 1.5px solid var(--brand); border-radius: 6px; background: var(--bg); }
-.cross-moved { color: var(--muted); font-size: .86rem; text-align: center; }
+
+/* A file on its own road, with a check on each route. */
+.haul { display: grid; gap: 26px; }
+.haul-route { position: relative; height: 250px; font-size: .88rem; }
+.haul-route > :not(svg) { position: absolute; transform: translate(-50%, -50%); }
+.haul-route > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.haul-route path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; }
+.haul-route .open { stroke: var(--brand); stroke-width: 7; }
+.haul-route .held { stroke: var(--line-strong); stroke-width: 3; stroke-dasharray: 3 9; }
+.haul-node { display: grid; justify-items: center; gap: 4px; min-width: 104px; padding: 12px 10px; border: 1.5px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.haul-node b { font: 500 .84rem var(--font-mono); }
+.haul-node.is-from { left: 10%; top: 50%; }
+.haul-node.is-to { left: 90%; top: 22%; border-color: var(--brand); }
+.haul-node.is-prod { left: 90%; top: 78%; }
+.haul-file { left: 28%; top: 22%; padding: 6px 11px; border: 1.5px solid var(--brand); border-radius: 7px; background: var(--accent-soft); color: var(--ink); font: 500 .8rem/1.5 var(--font-mono); white-space: nowrap; }
+.haul-file::after { content: ''; position: absolute; left: 50%; top: 100%; height: 32px; border-left: 1.5px solid var(--brand); }
+.haul-file small { display: block; color: var(--accent-strong); font-size: .78rem; }
+.haul-hub { left: 50%; top: 50%; padding: 9px 14px; border-radius: 9px; background: var(--ink); color: var(--bg); font-weight: 600; }
+.haul-route em { left: 68%; padding: 2px 10px; border: 1.5px solid; border-radius: 99px; background: var(--bg); font-size: .82rem; font-style: normal; font-weight: 600; white-space: nowrap; }
+.haul-route .is-open { top: 34%; color: var(--accent-strong); }
+.haul-route .is-held { top: 66%; color: var(--ink-soft); }
+.haul-model { padding: 16px 18px; border-radius: 12px; }
+.haul-model p { color: var(--ui-muted); font-size: .86rem; }
+.haul-model dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 10px 0 0; font-size: .86rem; }
+.haul-model dt { color: var(--ui-muted); }
+.haul-model dd { margin: 0; color: var(--ui-strong); font-family: var(--font-mono); font-size: .82rem; overflow-wrap: anywhere; }
 
 /* One call, two answers. */
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
@@ -451,7 +472,14 @@
   .cross-code { font-size: .74rem; }
   .cross-code span { padding: 0 11px; }
   .cross-note { width: 92%; }
-  .cross-file { gap: 7px; font-size: .74rem; }
+  .haul-node { min-width: 82px; padding: 9px 6px; }
+  .haul-node b { font-size: .76rem; }
+  .haul-node.is-from { left: 11.5%; }
+  .haul-node:is(.is-to, .is-prod) { left: 88.5%; }
+  .haul-file { font-size: .7rem; left: 32%; top: 18%; }
+  .haul-file::after { left: 40%; height: 48px; }
+  .haul-hub { padding: 8px 10px; font-size: .8rem; left: 47%; }
+  .haul-route em { left: 68.5%; padding: 1px 7px; font-size: .74rem; }
   .plan span { font-size: .72rem; padding: 2px 6px; }
   .logs { grid-template-columns: .34fr 1fr; }
   .logs pre { font-size: .76rem; padding: 13px; }

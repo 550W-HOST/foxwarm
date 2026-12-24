@@ -6,6 +6,7 @@ import NightWatch from './features/NightWatch.astro';
 import SmallPicture from './features/SmallPicture.astro';
 import BackgroundStory from './features/BackgroundStory.astro';
 import CrossReview from './features/CrossReview.astro';
+import TransferPicture from './features/TransferPicture.astro';
 import ForkPicture from './features/ForkPicture.astro';
 import SandboxPlan from './features/SandboxPlan.astro';
 import MoreFeatures from './features/MoreFeatures.astro';
@@ -19,7 +20,7 @@ interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = lang === 'en' ? featuresEn : featuresZh;
 const gap = lang === 'en' ? ' ' : '';
-const { history, keep, interrupt, background, watch, review, fork, sandbox, redo } = t;
+const { history, keep, interrupt, background, watch, review, transfer, fork, sandbox, redo } = t;
 ---
 <HomeFrame lang={lang} meta={t.meta} paths={{ en: featuresPath('en'), zh: featuresPath('zh') }} current="features">
   <header class="container features-head">
@@ -78,13 +79,18 @@ const { history, keep, interrupt, background, watch, review, fork, sandbox, redo
     <CrossReview art={review.art} />
   </section>
 
-  <section class="story container story-side" id={fork.id} aria-labelledby="fork-title">
+  <section class="story container story-side" id={transfer.id} aria-labelledby="transfer-title">
+    <div><h2 id="transfer-title">{transfer.title}</h2><p class="deck">{transfer.lede}</p></div>
+    <TransferPicture art={transfer.art} />
+  </section>
+
+  <section class="story container story-side is-flipped" id={fork.id} aria-labelledby="fork-title">
     <div><h2 id="fork-title">{fork.title}</h2><p class="deck">{fork.lede}</p></div>
     <ForkPicture art={fork.art} />
   </section>
 
   <section class="story story-sandbox" id={sandbox.id} aria-labelledby="sandbox-title">
-    <div class="container story-side is-flipped">
+    <div class="container story-side">
       <div><h2 id="sandbox-title">{sandbox.title}</h2><p class="deck">{sandbox.lede}</p></div>
       <SandboxPlan art={sandbox.art} />
     </div>

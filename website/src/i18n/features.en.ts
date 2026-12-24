@@ -175,12 +175,18 @@ export const featuresEn: FeaturesStrings = {
   review: {
     id: 'review',
     title: 'Written by one model, checked by a rival.',
-    lede: 'Child sessions can each use a different model and work on a different machine. Have one model write the change and a model from another provider read it cold. What one misses, the other often catches. The session that handed out the work hears when it’s done, and build files move between machines without passing through the conversation.',
+    lede: 'Child sessions can each use a different model and work on a different machine. Have one model write the change and a model from another provider read it cold. What one misses, the other often catches. The session that handed out the work hears when it’s done.',
     art: {
       writer: 'One model writes', reviewer: 'Another reads', from: 'From', session: 'Review the credit change',
-      finding: 'If changedAt is after end, left goes negative and the customer gets charged instead of credited.', fixed: 'Fixed by the writer',
-      file: 'tidepool-0.5.0.zip', moved: 'Outside the conversation'
+      finding: 'If changedAt is after end, left goes negative and the customer gets charged instead of credited.', fixed: 'Fixed by the writer'
     }
+  },
+
+  transfer: {
+    id: 'transfer',
+    title: 'Move a build without giving the model your SSH keys.',
+    lede: 'Once machines are connected to Foxwarm, one command copies a file from one to another. They don’t need SSH access to each other. The model gives the order and gets a receipt. It never reads a 200 MB installer and writes it out again, so the file takes no context and picks up no typos. Rules decide who may copy and between which machines: allow it, refuse it, or ask you first.',
+    art: { allow: 'Allowed', ask: 'Asks you', model: 'On the model’s side', command: 'Command', result: 'Receipt' }
   },
 
   fork: {
