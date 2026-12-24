@@ -19,7 +19,7 @@ The Apple SDK writes the bundle to `bin/Release/net10.0-macos/osx-arm64/` and le
 
 ## Desktop producer and qualification
 
-Both extracted-app acceptances take the interface text they look for from `dotnet/scripts/desktop-ui.mjs`: WebUI labels come from the English catalogs by key, and native shell text is listed there. They run only on release runners (macOS not on pushes to `testing`), so `desktop-ui.test.mjs` in the ordinary script tests checks that the WebUI still uses those keys, the native sources still contain that text, and the scripts' `data-*`, `foxwarm-*` and `setup-*` selectors still occur in the WebUI source.
+Both extracted-app acceptances take the interface text they look for from `dotnet/scripts/desktop-ui.mjs`: WebUI labels come from the English catalogs by key, and native shell text is listed by platform. They run only on release runners (macOS not on pushes to `testing`), so `desktop-ui.test.mjs` in the ordinary script tests checks that the WebUI still uses those keys, each platform's sources still contain its own shell text, and the scripts' `data-*`, `foxwarm-*` and `setup-*` selectors still occur in the WebUI source.
 
 ### Windows Desktop app
 

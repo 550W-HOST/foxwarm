@@ -5,12 +5,14 @@
 #   modules -ProcessId N   the loaded module names
 #   close   -ProcessId N   the window's close request (WM_CLOSE)
 #   open    -ProcessId N   a double-click notification from the icon
-#   exit    -ProcessId N   opens the icon's menu and clicks its Exit item with the mouse; reports the
+#   exit    -ProcessId N -ExitLabel TEXT
+#                          opens the icon's menu and clicks the named item with the mouse; reports the
 #                          menu's items in order, a separator as null, and the checked items
 # Prints one JSON object in ASCII, non-ASCII characters as \u escapes.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('window', 'tray', 'modules', 'close', 'open', 'exit')][string]$Action,
-  [Parameter(Mandatory = $true)][int]$ProcessId
+  [Parameter(Mandatory = $true)][int]$ProcessId,
+  [string]$ExitLabel
 )
 $ErrorActionPreference = 'Stop'
 
@@ -126,6 +128,7 @@ switch ($Action) {
   'close' { Write-Result @{ posted = [FoxwarmDesktopWindow]::PostMessage((Get-MainWindow), 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) } }
   'open' { Write-Result @{ posted = [FoxwarmDesktopWindow]::PostMessage((Get-MainWindow), [FoxwarmDesktopWindow]::TrayMessage, [UIntPtr]::new(1), [IntPtr]0x0203) } }
   'exit' {
+    if (-not $ExitLabel) { throw 'The exit action requires -ExitLabel' }
     # WM_RBUTTONUP from the icon opens the native menu (TrackPopupMenu, window class #32768).
     $hwnd = Get-MainWindow
     [void][FoxwarmDesktopWindow]::PostMessage($hwnd, [FoxwarmDesktopWindow]::TrayMessage, [UIntPtr]::new(1), [IntPtr]0x0205)
@@ -149,11 +152,11 @@ switch ($Action) {
         if ($state -band 0x8) { $checked += $text.ToString() } # MF_CHECKED
       }
     }
-    $index = [array]::IndexOf($items, 'Exit')
-    if ($index -lt 0) { throw "The menu has no Exit item: $($items -join ', ')" }
+    $index = [array]::IndexOf($items, $ExitLabel)
+    if ($index -lt 0) { throw "The menu has no '$ExitLabel' item: $($items -join ', ')" }
     $rect = New-Object FoxwarmDesktopWindow+Rect
-    if (-not [FoxwarmDesktopWindow]::GetMenuItemRect([IntPtr]::Zero, $menu, $index, [ref]$rect)) { throw 'The Exit item has no screen position' }
+    if (-not [FoxwarmDesktopWindow]::GetMenuItemRect([IntPtr]::Zero, $menu, $index, [ref]$rect)) { throw "The '$ExitLabel' item has no screen position" }
     [FoxwarmDesktopWindow]::Click([int](($rect.Left + $rect.Right) / 2), [int](($rect.Top + $rect.Bottom) / 2))
-    Write-Result @{ items = $items; checked = $checked; clicked = 'Exit' }
+    Write-Result @{ items = $items; checked = $checked; clicked = $ExitLabel }
   }
 }

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
 import { readPack, packName, codePrefix } from '../../scripts/asset-pack.mjs'
 import { runCleanup } from './desktop-cleanup.mjs'
-import { shell, webUi } from './desktop-ui.mjs'
+import { macShell as shell, webUi } from './desktop-ui.mjs'
 
 const run = promisify(execFile)
 assert.equal(`${process.platform}-${process.arch}`, 'darwin-arm64', 'macOS Desktop qualification requires Apple Silicon macOS')

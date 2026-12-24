@@ -20,9 +20,11 @@ export const webUi = Object.fromEntries(Object.entries(webUiKeys).map(([name, ke
 }))
 
 // The native shells have no catalog.
-export const shell = {
+export const macShell = {
   starting: 'Starting Foxwarm…',
   quit: 'Quit Foxwarm',
+}
+export const windowsShell = {
   trayOpen: 'Open',
   traySwitchInstance: 'Switch instance…',
   trayDesktopControl: 'Allow desktop control',

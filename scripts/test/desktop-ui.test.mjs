@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { shell, webUi, webUiKeys } from '../../dotnet/scripts/desktop-ui.mjs'
+import { macShell, windowsShell, webUi, webUiKeys } from '../../dotnet/scripts/desktop-ui.mjs'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const read = file => fs.readFileSync(path.join(repo, file), 'utf8')
@@ -24,10 +24,12 @@ test('the WebUI still shows the catalog entries the Desktop qualifications read'
   for (const key of Object.values(webUiKeys)) assert(webUiSource.includes(`'${key}'`), `No component uses ${key}`)
 })
 
-test('the native shells still have the text the Desktop qualifications read', () => {
-  const native = sources('dotnet/Foxwarm.Desktop', /\/(?:bin|obj)\//) + sources('dotnet/Foxwarm.Desktop.Mac', /\/(?:bin|obj)\//)
-  for (const text of Object.values(shell)) assert(native.includes(`"${text}"`), `No Desktop source has "${text}"`)
-})
+for (const [directory, shell] of [['dotnet/Foxwarm.Desktop', windowsShell], ['dotnet/Foxwarm.Desktop.Mac', macShell]]) {
+  test(`${directory} still has the text its Desktop qualification reads`, () => {
+    const native = sources(directory, /\/(?:bin|obj)\//)
+    for (const text of Object.values(shell)) assert(native.includes(`"${text}"`), `No source in ${directory} has "${text}"`)
+  })
+}
 
 test('the selectors of the Desktop qualifications still exist in the WebUI', () => {
   const attributes = [

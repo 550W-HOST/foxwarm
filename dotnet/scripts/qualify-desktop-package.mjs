@@ -15,7 +15,7 @@ import puppeteer from 'puppeteer-core'
 import { validateDesktopPackage } from './validate-desktop-package.mjs'
 import { missingImports } from '../../scripts/release/windows-imports.mjs'
 import { killProcessTree, runCleanup } from './desktop-cleanup.mjs'
-import { shell, webUi } from './desktop-ui.mjs'
+import { windowsShell as shell, webUi } from './desktop-ui.mjs'
 import { describeProcesses, listProcesses, processTree, survivors } from './desktop-processes.mjs'
 import { waitForWebUiReady } from '../../packages/webui/test/webuiReadiness.mjs'
 
@@ -28,7 +28,8 @@ const windowScript = fileURLToPath(new URL('./desktop-window.ps1', import.meta.u
 // The Desktop's own window and notification icon, see desktop-window.ps1.
 async function desktop(action, pid) {
   const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowScript,
-    '-Action', action, '-ProcessId', String(pid)], { windowsHide: true, timeout: 60_000, maxBuffer: 16 << 20 })
+    '-Action', action, '-ProcessId', String(pid), ...(action === 'exit' ? ['-ExitLabel', shell.trayExit] : [])],
+  { windowsHide: true, timeout: 60_000, maxBuffer: 16 << 20 })
   return JSON.parse(stdout.trim().split(/\r?\n/).pop())
 }
 const modules = async pid => (await desktop('modules', pid)).modules.map(name => name.toLowerCase())
