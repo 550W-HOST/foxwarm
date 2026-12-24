@@ -14,6 +14,7 @@ export type RecorderOptions = {
   chunkBytes?: number
   flushMs?: number
   indexedDB?: IDBFactory | null
+  database?: string
   /** Values that must never be stored, read at most every few seconds. */
   knownSecrets?: () => string[]
   channel?: Pick<BroadcastChannel, 'postMessage' | 'onmessage'> | null
@@ -23,6 +24,8 @@ export type BrowserLog = ReturnType<typeof createRecorder>
 
 export const DATABASE = 'foxwarm-browser-log'
 const STORE = 'chunks'
+/** Deployments under different paths of one origin keep separate logs; the path is read as config.ts reads it. */
+export const storageName = (pathname: string) => DATABASE + pathname.replace(/\/preview-enter$/, '').replace(/\/+$/, '')
 export const entryBytes = (entry: LogEntry) => entry.m.length + entry.s.length + 40
 
 /** Entries in arrival order within a byte limit; the oldest are dropped first. */
@@ -50,7 +53,9 @@ export function createRecorder(options: RecorderOptions) {
   const flushMs = options.flushMs ?? 1000
   const page = options.page ?? Math.random().toString(36).slice(2, 6).padEnd(4, '0')
   const ring = new LogRing(maxBytes)
-  const listeners = new Set<() => void>()
+  const listeners = new Set<(cleared: boolean) => void>()
+  // Entries the database has confirmed; the others are read from memory.
+  const saved = new WeakSet<LogEntry>()
   let owner = ''
   let sequence = 0
   let chunkSequence = 0
@@ -64,14 +69,14 @@ export function createRecorder(options: RecorderOptions) {
   let secrets: string[] = []
   let secretsRead = 0
 
-  const notify = () => { for (const listener of listeners) try { listener() } catch { /* A viewer's failure stays there. */ } }
+  const notify = (cleared = false) => { for (const listener of listeners) try { listener(cleared) } catch { /* A viewer's failure stays there. */ } }
 
   const ready = new Promise<void>(resolve => {
     try {
       const factory = options.indexedDB
       const unavailable = () => { memoryOnly = true; pending = []; resolve() }
       if (!factory) return unavailable()
-      const request = factory.open(DATABASE, 1)
+      const request = factory.open(options.database ?? DATABASE, 1)
       request.onupgradeneeded = () => {
         // The index lets trimming read each chunk's age and size without loading its entries.
         request.result.createObjectStore(STORE, { keyPath: 'id' }).createIndex('age', ['last', 'bytes'])
@@ -118,7 +123,10 @@ export function createRecorder(options: RecorderOptions) {
     pending = []
     const done = transaction('readwrite', store => { for (const chunk of writes) store.put(chunk) })
     if (sealed) trim()
-    return done.then(() => { try { options.channel?.postMessage({ type: 'written' }) } catch { /* Other tabs are optional. */ } })
+    return done.then(written => {
+      if (written) for (const chunk of writes) for (const entry of chunk.entries) saved.add(entry)
+      try { options.channel?.postMessage({ type: 'written' }) } catch { /* Other tabs are optional. */ }
+    })
   }
 
   /** Keeps the stored chunks of all pages within the limit, dropping the least recently written. */
@@ -176,8 +184,14 @@ export function createRecorder(options: RecorderOptions) {
   }
 
   if (options.channel) options.channel.onmessage = (event: MessageEvent) => {
-    if ((event.data as { type?: string } | null)?.type === 'cleared') forget()
-    notify()
+    const message = event.data as { type?: string; stop?: boolean } | null
+    const cleared = message?.type === 'cleared'
+    if (cleared) {
+      forget()
+      // Another page signed out: this one records nothing more as that account.
+      if (message.stop) closed = true
+    }
+    notify(cleared)
   }
 
   /** Says who is signed in: what another account left is deleted and never shown. */
@@ -198,21 +212,25 @@ export function createRecorder(options: RecorderOptions) {
           current.continue()
         }
       })
-    }).then(notify)
+    }).then(() => notify())
   }
 
   /** Everything this account may see, one chunk or more per page load. */
   async function read(): Promise<LogChunk[]> {
     await ready
+    if (closed) return []
     await flush()
     let stored: LogChunk[] | null = null
     const ok = await transaction('readonly', store => {
       const request = store.getAll()
       request.onsuccess = () => { stored = request.result as LogChunk[] }
     })
-    if (ok && stored) return (stored as LogChunk[]).filter(chunk => !chunk.owner || chunk.owner === owner)
-    const entries = ring.values()
-    return entries.length ? [{ id: page, page, kind: options.kind, owner, last: entries[entries.length - 1].t, bytes: ring.bytes, entries }] : []
+    const chunks = ok && stored ? (stored as LogChunk[]).filter(chunk => !chunk.owner || chunk.owner === owner) : null
+    // What a failed write left out follows from memory. A chunk written later may hold it already.
+    const kept = new Set(chunks?.flatMap(chunk => chunk.page === page ? chunk.entries.map(entry => entry.n) : []))
+    const entries = chunks ? ring.values().filter(entry => !saved.has(entry) && !kept.has(entry.n)) : ring.values()
+    const memory: LogChunk[] = entries.length ? [{ id: `${page}-memory`, page, kind: options.kind, owner, last: entries[entries.length - 1].t, bytes: entries.reduce((sum, entry) => sum + entryBytes(entry), 0), entries }] : []
+    return [...chunks ?? [], ...memory]
   }
 
   /** Empties the log. `stop` also ends recording, for a page that is signing out. */
@@ -221,8 +239,8 @@ export function createRecorder(options: RecorderOptions) {
     if (stop) closed = true
     await ready
     await transaction('readwrite', store => { store.clear() })
-    try { options.channel?.postMessage({ type: 'cleared' }) } catch { /* Other tabs are optional. */ }
-    notify()
+    try { options.channel?.postMessage({ type: 'cleared', stop }) } catch { /* Other tabs are optional. */ }
+    notify(true)
   }
 
   return {
@@ -232,6 +250,6 @@ export function createRecorder(options: RecorderOptions) {
     clear,
     setOwner,
     flush,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    subscribe(listener: (cleared: boolean) => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
 }

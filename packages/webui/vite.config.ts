@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { bootHtmlPlugin } from './build/bootHtml.ts'
 import { browserLogHtmlPlugin } from './build/browserLogHtml.ts'
+import { katexQuietPlugin } from './build/katexQuietPlugin.ts'
 import { startupPreloadPlugin } from './build/startupPreload.ts'
 import { loginHtmlPlugin } from './build/loginHtml.ts'
 import { operatorConsolePlugin } from './build/operatorConsole.ts'
@@ -13,7 +14,7 @@ export const webuiConfig = ({ hosted }: { hosted: boolean }) => defineConfig({
   plugins: [
     ctlRegistryPlugin(), react(), loginHtmlPlugin(),
     ...(hosted ? [operatorConsolePlugin(), accountPagesPlugin()] : []),
-    browserLogHtmlPlugin(), bootHtmlPlugin(), startupPreloadPlugin(),
+    katexQuietPlugin(), browserLogHtmlPlugin(), bootHtmlPlugin(), startupPreloadPlugin(),
   ],
   base: './', // Use relative paths for assets
   build: {

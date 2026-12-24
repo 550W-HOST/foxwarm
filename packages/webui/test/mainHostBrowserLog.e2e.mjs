@@ -2,6 +2,7 @@
 // members and simple mode, redaction and an account switch.
 import assert from 'node:assert/strict'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { catalog } from './i18nCatalog.mjs'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
@@ -11,6 +12,33 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 const host = await createHostFixture('browser-log'), shots = screenshotDir(import.meta.url)
 const downloads = join(host.root, 'downloads')
 const DOWNLOAD = '[data-download-browser-log]'
+// A reply whose formulas make KaTeX print what the message says.
+const REPLY = [
+  'Private formulas: \\(\\message{privateMessageText}\\) \\(\\errmessage{privateErrorText}\\) \\(\\show x+321\\text{privateShowText}\\) rendered-marker',
+  '```mermaid\nsequenceDiagram\n  A->>B: $$\\message{privateDiagramText}$$\n```',
+].join('\n\n')
+const model = createServer(async (req, res) => {
+  for await (const part of req) void part
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  res.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: REPLY }] }], usage: { input_tokens: 30, output_tokens: 12 } } }) + '\n\n')
+})
+await new Promise(done => model.listen(0, '127.0.0.1', done))
+const modelUrl = `http://127.0.0.1:${model.address().port}`
+
+// The log script of the served page, under two deployment paths of one origin.
+async function deploymentsStayApart(browser) {
+  const script = /<script>[\s\S]*?<\/script>/.exec(await readFile(new URL('../dist/index.html', import.meta.url), 'utf8'))[0]
+  const site = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html>' + script) })
+  await new Promise(done => site.listen(0, '127.0.0.1', done))
+  const open = async path => { const page = await browser.newPage(); await page.goto(`http://127.0.0.1:${site.address().port}${path}`); return page }
+  const one = await open('/one/'), two = await open('/two/')
+  await one.evaluate(async () => { window.foxwarmLog.setOwner('admin:'); console.log('entry of deployment one'); await window.foxwarmLog.flush() })
+  await two.evaluate(async () => { window.foxwarmLog.setOwner('admin:'); console.log('entry of deployment two'); await window.foxwarmLog.flush() })
+  assert(!(await read(two)).includes('deployment one'), 'another deployment\'s log is not readable')
+  await two.evaluate(() => window.foxwarmLog.clear(true))
+  assert((await read(one)).includes('entry of deployment one'), 'another deployment\'s sign-out leaves this log')
+  await one.close(); await two.close(); site.close()
+}
 const sidebar = await catalog('sidebar', 'zh-CN')
 const read = page => page.evaluate(async () => (await window.foxwarmLog.read()).flatMap(chunk => chunk.entries.map(entry => `${chunk.page} ${entry.l} ${entry.s}: ${entry.m}`)).join('\n'))
 const pageId = page => page.evaluate(() => window.foxwarmLog.page)
@@ -45,7 +73,7 @@ try {
   await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, access: { identities: {
     sam: { token: 'synthetic-sam', surfaces: { webui: { role: 'member', agents: ['design'], sessions: [] } } },
   } } }))
-  await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: host.origin, models: ['local'] } } }))
+  await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: modelUrl, models: ['local'] } } }))
   await host.start()
   assert.equal((await host.api('POST', '/api/agents', { agentId: 'design' })).status, 201)
   assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'review' })).status, 200)
@@ -78,6 +106,29 @@ try {
   await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
   assert.notEqual(await pageId(page), before)
   assert.match(await read(page), new RegExp(`${before} error error: Error: uncaught from the page`))
+
+  // Formulas in a message print nothing that the log would keep.
+  await page.evaluate(() => window.foxwarmTest.switchToSession('review'))
+  assert.equal((await host.api('POST', '/api/sessions/review/message', { text: 'show the formulas' })).status, 202)
+  await page.waitForFunction(() => document.body.textContent.includes('rendered-marker') && document.querySelector('.katex'))
+  await page.waitForSelector('svg[id^="foxwarm-mermaid-"], [data-mermaid-error]')
+  await sleep(500)
+  const afterReply = await read(page)
+  for (const text of ['privateMessageText', 'privateErrorText', 'privateShowText', 'privateDiagramText']) assert(!afterReply.includes(text), `KaTeX wrote ${text} to the log:\n${afterReply}`)
+
+  await deploymentsStayApart(page.browser())
+
+  // Entries the database refused are still read and downloaded.
+  const refused = await page.evaluate(async () => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) { const request = put.apply(this, args); this.transaction.abort(); return request }
+    try {
+      console.error('kept although the write failed')
+      const chunks = await window.foxwarmLog.read()
+      return chunks.flatMap(chunk => chunk.entries).filter(entry => entry.m === 'kept although the write failed').length
+    } finally { IDBObjectStore.prototype.put = put }
+  })
+  assert.equal(refused, 1)
 
   // Two tabs write side by side.
   const second = await page.browser().newPage()
@@ -178,10 +229,30 @@ try {
   })
   console.log('10000 entries in Chromium:', JSON.stringify(cost))
   assert(cost.bytes <= 4 * 1024 * 1024 + 64 * 1024 && cost.oldestGone, JSON.stringify(cost))
+  // Signing out empties another tab's Logs page, also while it shows history, and ends its recording.
+  assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
+  const viewer = await page.browser().newPage()
+  await viewer.setViewport({ width: 1440, height: 900 })
+  await viewer.goto(host.origin + '/?foxwarmPopupVersion=1&foxwarmPopup=logs', { waitUntil: 'networkidle0' }); await waitForWebUiReady(viewer)
+  await viewer.click('[data-log-source="browser"]')
+  await viewer.evaluate(() => console.log('seen before signing out'))
+  await viewer.waitForFunction(() => document.querySelector('[data-logs-text]')?.textContent.includes('seen before signing out'))
+  const logs = await catalog('logs', 'zh-CN')
+  await viewer.evaluate(label => [...document.querySelectorAll('[data-logs-toolbar] button')].find(button => button.textContent.trim() === label).click(), logs.text('logs.jump'))
+  await viewer.evaluate(() => console.log('logged while showing history'))
+  await sleep(1500)
+  assert(!(await viewer.$eval('[data-logs-text]', element => element.textContent)).includes('logged while showing history'), 'the page shows history')
+  await page.evaluate(() => window.foxwarmLog.clear(true))
+  await sleep(1500)
+  assert.equal(await viewer.$eval('[data-logs-text]', element => element.textContent), '', 'nothing of the signed-out account stays on screen')
+  await viewer.evaluate(async () => { console.log('logged after signing out'); await window.foxwarmLog.flush() })
+  assert.equal(await read(viewer), '')
+  await viewer.close()
   console.log('browser log e2e passed')
 } catch (error) {
   console.error(host.output)
   throw error
 } finally {
+  model.close()
   await host.cleanup()
 }

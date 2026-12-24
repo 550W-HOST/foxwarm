@@ -68,6 +68,14 @@ export default function BrowserLogsView() {
     return () => { active = false; unsubscribe?.(); if (timer !== null) window.clearTimeout(timer) }
   }, [live, epoch])
 
+  // Cleared or signed out, here or in another page: what is on screen goes, live or not.
+  useEffect(() => browserLog()?.subscribe(cleared => {
+    if (!cleared) return
+    setShown(EMPTY)
+    setLive(true)
+    setEpoch(value => value + 1)
+  }), [])
+
   useLayoutEffect(() => {
     if (live && follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
   }, [shown, live])

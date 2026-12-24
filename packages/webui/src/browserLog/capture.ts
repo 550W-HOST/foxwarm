@@ -1,7 +1,7 @@
 // Runs as its own inline script before the app (build/browserLogHtml.ts), so startup failures are
 // recorded too. DevTools ignore-lists this script, which keeps console call sites at their callers.
 import { formatArguments } from './format'
-import { createRecorder, type BrowserLog, type LogLevel } from './recorder'
+import { createRecorder, storageName, type BrowserLog, type LogLevel } from './recorder'
 
 declare global {
   interface Window { foxwarmLog?: BrowserLog }
@@ -34,8 +34,9 @@ function install() {
   let factory: IDBFactory | null = null
   try { factory = window.indexedDB } catch { /* Storage can be disabled. */ }
   let channel: BroadcastChannel | null = null
-  try { channel = new BroadcastChannel('foxwarm-browser-log') } catch { /* Optional. */ }
-  const log = createRecorder({ kind: pageKind(), indexedDB: factory, knownSecrets: signInValues, channel })
+  const name = storageName(location.pathname)
+  try { channel = new BroadcastChannel(name) } catch { /* Optional. */ }
+  const log = createRecorder({ kind: pageKind(), indexedDB: factory, database: name, knownSecrets: signInValues, channel })
   window.foxwarmLog = log
 
   // Anything logged while an entry is being written is left out, so the log can't feed itself.

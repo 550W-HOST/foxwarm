@@ -16,7 +16,7 @@ async function load(entry) {
 }
 
 const { redact, formatArguments, cleanMessage, MAX_MESSAGE_CHARS } = await load('../src/browserLog/format.ts')
-const { LogRing, createRecorder, entryBytes } = await load('../src/browserLog/recorder.ts')
+const { LogRing, createRecorder, entryBytes, storageName } = await load('../src/browserLog/recorder.ts')
 
 const entry = (n, size = 100) => ({ t: n, l: 'info', s: 'console', m: String(n).padEnd(size, '.'), n })
 
@@ -85,6 +85,28 @@ test('without storage the recorder keeps a bounded log in memory and never throw
   await log.clear(true)
   log.record('info', 'console', 'after sign-out')
   assert.deepEqual(await log.read(), [], 'a signed-out page records nothing')
+})
+
+test('each deployment path has its own storage', () => {
+  assert.equal(storageName('/'), 'foxwarm-browser-log')
+  assert.equal(storageName('/preview-enter'), 'foxwarm-browser-log')
+  assert.equal(storageName('/one/'), 'foxwarm-browser-log/one')
+  assert.notEqual(storageName('/one/'), storageName('/two/'))
+})
+
+test('another page signing out ends recording and reading here', async () => {
+  const channel = { postMessage() {}, onmessage: null }
+  const log = createRecorder({ kind: 'main', indexedDB: null, channel })
+  const seen = []
+  log.subscribe(cleared => seen.push(cleared))
+  log.record('info', 'console', 'before')
+  channel.onmessage({ data: { type: 'cleared', stop: false } })
+  log.record('info', 'console', 'after a clear')
+  assert.equal((await log.read())[0].entries.length, 1)
+  channel.onmessage({ data: { type: 'cleared', stop: true } })
+  log.record('info', 'console', 'after signing out')
+  assert.deepEqual(await log.read(), [])
+  assert.deepEqual(seen.filter(Boolean), [true, true])
 })
 
 test('writing ten thousand entries stays cheap', () => {
