@@ -50,23 +50,26 @@ before(async () => {
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
       if (url.pathname.endsWith('/history/continuous')) {
         const before = Number(url.searchParams.get('beforeSeq')), after = Number(url.searchParams.get('afterSeq'))
-        if (before && after === 0) await gate('page')
+        if (before && after === 0) {
+          await gate('page')
+          if (window.failPages) return new Response('{}', { status: 500 })
+        }
         const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after ? all.slice(after, after + 100) : all.slice(-100)
         const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
-        return Response.json({ messages, firstSeq, lastSeq, latestSeq: LAST, historyVersion: 1, hasMore: after ? lastSeq < LAST : firstSeq > 1 })
+        return Response.json({ messages, firstSeq, lastSeq, latestSeq: all.length, historyVersion: 1, hasMore: after ? lastSeq < all.length : firstSeq > 1 })
       }
       if (url.pathname.includes('/context-blocks/')) {
         await gate('block')
         return window.failBlocks ? new Response('{}', { status: 500 }) : Response.json({ messages: leaves })
       }
-      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: LAST, nextMessageSeq: LAST + 1, prefixLength: 0, historyComplete: true })
+      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, prefixLength: 0, historyComplete: true })
       if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
       if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
       return Response.json({})
     }
     class Socket {
       static CLOSED = 3
-      constructor() { this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      constructor() { window.socket = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
       close() { this.readyState = Socket.CLOSED }
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
@@ -75,6 +78,14 @@ before(async () => {
       }) }
     }
     window.WebSocket = Socket
+    // A message committed while the page is open.
+    window.commit = text => {
+      const row = { role: 'user', parts: [{ text }], __meta: { seq: all.length + 1, timestamp: 1765000000000 + (all.length + 1) * 7000 } }
+      all.push(row); active.push(row)
+      session.messageCount = active.length; session.latestMessageSeq = all.length
+      window.socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+      window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+    }
     createRoot(document.getElementById('root')).render(<Chat historyMode="continuous" sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView="conversation" onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'message-reveal-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
@@ -203,5 +214,24 @@ test('scroll keys on the clicked quote button drop a jump that is still loading'
   await frames(page, 20)
   assert.equal(await rowTop(page, 5), null, 'the page around the target is not shown')
   assert.ok(Math.abs(await rowTop(page, 597) - before) <= 20, 'the reader stays where they scrolled')
+  await page.close()
+})
+
+test('a dropped jump whose page fails leaves no failed state', async () => {
+  const page = await openAtLatest('', { width: 1440, height: 900 })
+  await page.evaluate(() => { window.hold.page = true; window.failPages = true })
+  await openQuote(page, 5)
+  await heldRead(page, 'page')
+  await page.mouse.move(600, 400)
+  await page.mouse.wheel({ deltaY: -200 })
+  await page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight > 100 }, {}, SCROLLER)
+  await page.evaluate(() => { window.commit('Committed meanwhile'); window.release('page') })
+  await frames(page, 20)
+  await page.mouse.wheel({ deltaY: 4000 })
+  await page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight <= 1 && e.querySelector('[data-chat-message-anchor-key="seq-local-601"]') }, {}, SCROLLER)
+  await frames(page, 20)
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Retry')), false, 'no failed load is shown')
+  assert.equal(await page.$('button[aria-label="Scroll to bottom"]'), null, 'the reader follows the latest messages again')
+  assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
   await page.close()
 })

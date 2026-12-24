@@ -319,6 +319,11 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       if (windowed && page.historyVersion !== representedHistoryVersionRef.current) throw new Error(t('chat.history.failedShort'))
       return page
     }
+    // Nobody waits for this page any more: keep the loaded rows, with commits held meanwhile.
+    const dropPage = () => {
+      if (!windowed) dispatchTimeline({ type: 'archive', messages: [] })
+      setArchivePage(previous => ({ ...previous, loading: false, hasLater: !!archiveBoundaryRef.current.hasLater }))
+    }
     try {
       // Two bounded pages surround the saved row, leaving room to restore its pixel offset.
       // No previously loaded pages or whole-Archive scan are needed after a remount.
@@ -335,9 +340,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       if (controller.signal.aborted) return []
       const rows = Array.isArray(data.messages) ? data.messages as Message[] : []
       if (beforePublish?.(rows) === false) {
-        // Nobody waits for this page any more: keep the loaded rows, with commits held meanwhile.
-        if (!windowed) dispatchTimeline({ type: 'archive', messages: [] })
-        setArchivePage(previous => ({ ...previous, loading: false, hasLater: !!archiveBoundaryRef.current.hasLater }))
+        dropPage()
         return []
       }
       archiveBoundaryRef.current = {
@@ -363,7 +366,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       return rows
     } catch (error) {
       if (!controller.signal.aborted) {
-        setArchivePage(previous => ({ ...previous, loading: false, error: true }))
+        // A failed page of a dropped jump is dropped the same way.
+        if (direction === 'around' && beforePublish?.([]) === false) dropPage()
+        else setArchivePage(previous => ({ ...previous, loading: false, error: true }))
         controller.abort()
       }
       return []
