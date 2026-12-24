@@ -425,9 +425,13 @@ test('a failed check for connections can be retried', async () => {
   const page = await open()
   try {
     await waitText(page, '[data-setup-load-error]', en.text('connections.loadFailed'))
-    await click(page, '[data-setup-load-retry]')
-    await page.waitForSelector('[data-setup-loading]', { hidden: true })
-    await page.waitForSelector('[data-setup-load-error]')
+    // The previous error can still be visible before the retry starts.
+    const [retry] = await Promise.all([
+      page.waitForRequest(request => request.method() === 'GET' && request.url().endsWith('/connections/cloudflare')),
+      click(page, '[data-setup-load-retry]'),
+    ])
+    await until(() => retry.failure(), 'the offline connection check fails again')
+    await waitText(page, '[data-setup-load-error]', en.text('connections.loadFailed'))
     cloud.offline = false
     await click(page, '[data-setup-load-retry]')
     await page.waitForSelector(`[data-connection="${uuid(10)}"]`)
