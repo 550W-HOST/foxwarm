@@ -16,6 +16,12 @@ export const readConversationWorkInterval = (value: any): Span | undefined => {
   const end = timestamp(value?.completedAt)
   return start !== undefined && end !== undefined && end >= start && Number.isFinite(value?.durationMs) && value.durationMs >= 0 ? { start, end } : undefined
 }
+/** A call that was turned down or timed out: it never ran, and its wait for the decision is known. */
+const heldWithoutRunning = (response: any): boolean => {
+  const approval = response?.__meta?.approval
+  return !readConversationWorkInterval(response?.executionTiming) && approval?.status !== 'approved'
+    && timestamp(approval?.requestedAt) !== undefined && timestamp(approval?.decidedAt) !== undefined
+}
 const MIN_WAITING_GAP_MS = 2000
 const measureIntervals = (spans: readonly Span[], start: number, end: number, waitingStart = start): { busy: number; waiting: number } => {
   const clipped = spans.map(span => ({ start: Math.max(start, span.start), end: Math.min(end, span.end) }))
@@ -166,14 +172,14 @@ export function applyConversationTiming(
         if (retry && !covers(time)) complete = false
         else if (message.role === 'model' && !retry && !request && !liveCovers) complete = false
         for (const part of message.parts) {
-          if (part.functionResponse && !readConversationWorkInterval(part.functionResponse.executionTiming) && !liveCovers) complete = false
+          if (part.functionResponse && !readConversationWorkInterval(part.functionResponse.executionTiming) && !heldWithoutRunning(part.functionResponse) && !liveCovers) complete = false
           if (part.functionCall) {
             const response = responses.get(part.functionCall.id)
             // The runner publishes one receipt after the whole batch, including adjacent parallel execs.
             // Runtime identity confirms this pending batch; only already-measured work/short dispatch gaps may precede it.
             const awaitingReceipt = !liveCovers && !response && live && activeBatchConfirmed && message === activeBatch && time !== undefined
               && measureIntervals(spans, time, Math.min(live.start, end)).waiting === 0
-            if (!readConversationWorkInterval(response?.executionTiming) && !liveCovers && !awaitingReceipt) complete = false
+            if (!readConversationWorkInterval(response?.executionTiming) && !heldWithoutRunning(response) && !liveCovers && !awaitingReceipt) complete = false
           }
         }
       }

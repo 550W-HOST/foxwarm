@@ -15,6 +15,8 @@ export type OverviewRow = {
   model?: string
   node?: string
   state?: string
+  /** The turn is held for a tool approval; a background script's approval doesn't hold it. */
+  awaitingApproval?: boolean
   since?: number
   queue?: number
   compacting?: boolean
@@ -177,6 +179,7 @@ function readRow(value: any): OverviewRow | null {
     model: text(value.model),
     node: text(value.node),
     state: text(value.state),
+    awaitingApproval: value.awaitingApproval === true || undefined,
     since: number(value.since),
     queue: number(value.queue),
     compacting: value.compacting === true || undefined,
@@ -644,6 +647,10 @@ export function rowActivity(store: OverviewStore, row: OverviewRow, now: number)
 }
 
 export type RowView = { row: OverviewRow; activity: RowActivity; tone: RowTone; since?: number }
+
+/** Counts as waiting, not running: an open approval alone doesn't, because the turn may go on beside it. */
+const isWaiting = ({ row, tone }: RowView) => tone === 'wait' || row.awaitingApproval === true || row.tool?.approval === 'pending' || tone === 'ask' && row.state === 'waiting'
+
 export type AgentView = { agent: string; sessions: number; active: number; waiting: number; rows: RowView[]; more: number; folded: boolean; expanded: boolean }
 
 /** Sessions grouped by Agent, capped per Agent and overall; Agents with nothing to show are quiet. */
@@ -661,8 +668,8 @@ export function sessionGroups(store: OverviewStore, now: number, expanded: Reado
   let shown = 0
   for (const agent of [...byAgent.keys()].sort((a, b) => a.localeCompare(b))) {
     const views = byAgent.get(agent)!.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone] || a.row.id.localeCompare(b.row.id))
-    const active = views.filter(view => view.row.active && view.tone !== 'wait' && view.tone !== 'ask').length
-    const waiting = views.filter(view => view.tone === 'wait' || view.tone === 'ask').length
+    const active = views.filter(view => view.row.active && !isWaiting(view)).length
+    const waiting = views.filter(isWaiting).length
     const open = expanded.has(agent)
     const room = open ? views.length : Math.max(0, Math.min(AGENT_ROW_LIMIT, TOTAL_ROW_LIMIT - shown))
     const rows = views.slice(0, room)

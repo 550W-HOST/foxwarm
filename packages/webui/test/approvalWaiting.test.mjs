@@ -47,6 +47,23 @@ test('a watched turn that was only seen held still notifies when it ends', () =>
   assert.equal(tracker.observe([{ id: 'main/a', runtimeState: idle }], modes).length, 1)
 })
 
+test('Overview counts a turn as running while only a background script asks', () => {
+  const store = new OverviewStore()
+  const tool = { name: 'exec', source: 'node' }
+  store.apply({
+    type: 'overview-snapshot', overviewId: 'ov', at: 1_000, topology: { agents: [{ agent: 'main', sessions: 3 }] },
+    sessions: [
+      { id: 'main/a', agent: 'main', active: true, state: 'running-tool', since: 900, tool },
+      { id: 'main/b', agent: 'main', active: true, state: 'waiting', since: 900 },
+      { id: 'main/c', agent: 'main', active: true, state: 'running-tool', awaitingApproval: true, since: 900 },
+    ],
+    inFlight: { models: [], tools: [], asks: ['a', 'b', 'c'].map(id => ({ approvalId: id, sessionId: `main/${id}`, tool, startedAt: 950 })) }, recent: [], cooldowns: [], counters: {},
+  }, 1_000)
+  const [group] = sessionGroups(store, 1_000).agents
+  assert.deepEqual([group.active, group.waiting], [1, 2])
+  assert.deepEqual(group.rows.map(view => view.tone), ['ask', 'ask', 'ask'], 'every row still says that an approval is open')
+})
+
 test('Overview counts a Session that asks for approval as waiting', () => {
   const store = new OverviewStore()
   store.apply({
@@ -117,4 +134,15 @@ test('a running turn lists its approval wait apart from its work, during and aft
   const next = [...opening, message('tool', 280, [{ functionResponse: { tool_use_id: 'c1', name: 'exec', response: { output: 'ok' }, executionTiming: timing(250, 280) } }])]
   const requesting = { state: 'requesting-model', busy: true, queueLength: 0, since: T + 280 * SECOND, active: { phase: 'normal-turn' }, approvalWaits: calls.approvalWaits }
   assert.match(summary(next, requesting, 290), /^Worked for 50s · Waited 4m( 0s)?\b/)
+})
+
+test('a call turned down or timed out lists its approval wait too', () => {
+  for (const status of ['rejected', 'expired']) {
+    const approval = { id: 'a-1', status, requestedAt: T + 10 * SECOND, decidedAt: T + 250 * SECOND }
+    const ended = [...opening,
+      message('tool', 250, [{ functionResponse: { tool_use_id: 'c1', name: 'exec', response: { error: status }, __meta: { approval } } }]),
+      message('model', 260, [{ text: 'Not deployed.' }], { llmRequestId: 'r2', llmRequestTiming: timing(250, 260) }),
+    ]
+    assert.match(summary(ended, idle, 300), /^Worked for 20s · Waited 4m( 0s)?\b/, status)
+  }
 })

@@ -21,8 +21,9 @@ const text = value => [{ type: 'message', role: 'assistant', content: [{ type: '
 const model = createServer(async (request, response) => {
   let raw = ''; for await (const chunk of request) raw += chunk
   const input = JSON.parse(raw).input
-  const done = input.some(row => row.type === 'function_call_output' && row.call_id === 'deploy')
-  const output = done ? text('Staging runs 0.9.2.') : [{ type: 'function_call', call_id: 'deploy', name: 'exec', arguments: JSON.stringify({ summary: 'Deploy 0.9.2 to staging', command: 'true' }) }]
+  const id = JSON.stringify(input).includes('Deploy again') ? 'again' : 'deploy'
+  const done = input.some(row => row.type === 'function_call_output' && row.call_id === id)
+  const output = done ? text(id === 'again' ? 'Not deployed.' : 'Staging runs 0.9.2.') : [{ type: 'function_call', call_id: id, name: 'exec', arguments: JSON.stringify({ summary: 'Deploy 0.9.2 to staging', command: 'true' }) }]
   response.writeHead(200, { 'content-type': 'text/event-stream' })
   response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
 })
@@ -88,5 +89,21 @@ test('the waterfall draws the wait apart, live and after the decision', async ()
   await page.waitForSelector('[data-waterfall-row="call"]')
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await shot(page, { journey: 'J03', step: 'approval', caption: 'Waterfall after the decision, phone', name: `13-waterfall-phone-${locale}` })
+  assert.deepEqual(errors, [])
+})
+
+test('a rejected call still lists its wait apart from the work', async () => {
+  await page.setViewport({ width: 1440, height: 900 })
+  await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
+  assert((await host.api('POST', route + '/message', { text: 'Deploy again.' })).status < 300)
+  const pending = await until(async () => (await host.api('GET', route + '/questions')).body.approvals?.find(item => item.status === 'pending'), 'the second approval')
+  await sleep(3500)
+  assert((await host.api('POST', `${route}/approvals/${encodeURIComponent(pending.id)}`, { decision: 'reject' })).status < 300)
+  await until(async () => !(await host.api('GET', route + '/history')).body.session?.busy, 'the turn ends')
+  await page.waitForFunction(() => document.body.innerText.includes('Not deployed.'))
+  // The first call waited too: both finished turns say so.
+  const summaries = () => page.evaluate(() => document.body.innerText.split('\n').filter(line => /^(Worked|工作) .*(Waited|等待) [345]/.test(line)))
+  await until(async () => (await summaries()).length === 2, 'both waits listed')
   assert.deepEqual(errors, [])
 })
