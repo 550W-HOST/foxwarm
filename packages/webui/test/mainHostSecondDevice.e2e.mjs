@@ -47,9 +47,14 @@ const desktop = () => page.setViewport({ width: 1440, height: 900, deviceScaleFa
 const phone = () => page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
 const shot = async name => { if (shots) { await sleep(300); await page.screenshot({ path: join(shots, name + '.png'), captureBeyondViewport: false }) } }
 const openNodesMenu = async () => { await page.click('[data-sidebar-nav="nodes"]'); await page.waitForSelector('[data-nodes-popover]', { visible: true }) }
+// The dialog's platform and action buttons are disabled while it loads or creates, and a click on
+// a disabled button does nothing. They are still enabled on its very first render, before loading
+// starts, so a new dialog is ready only once the loaded address shows its notice.
+const commandsLoaded = () => page.waitForSelector('[data-node-address-notice]')
+const clickEnabled = async selector => { await page.waitForSelector(selector + ':not(:disabled)'); await page.click(selector) }
 const openNewNodes = async () => {
   await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
-  await page.waitForSelector('[data-node-platform="linux"]'); await page.click('[data-node-platform="linux"]')
+  await commandsLoaded(); await clickEnabled('[data-node-platform="linux"]')
   await page.waitForSelector('[data-node-address-notice]')
 }
 
@@ -122,17 +127,17 @@ test('the Nodes menu approves a pending request in place', async () => {
 
 test("the app method warns too, and the config link waits for the unused Node's check", async () => {
   await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
-  await page.waitForSelector('[data-node-platform="windows"]'); await page.click('[data-node-platform="windows"]')
+  await commandsLoaded(); await clickEnabled('[data-node-platform="windows"]')
   await page.waitForSelector('[data-node-app-connect]')
   assert.equal(await page.$eval('[data-node-address-notice]', node => node.getAttribute('data-node-address-notice')), 'loopback')
   // Headless Chromium would hold the app link's external-protocol request open and swallow the
   // page's later input; the link is recorded instead of opened.
   await page.evaluate(() => { const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('foxwarm-node:')) window.appLink = this.href; else click.call(this) } })
-  await page.click('[data-node-app-connect]')
+  await clickEnabled('[data-node-app-connect]')
   await page.waitForFunction(() => window.appLink?.startsWith('foxwarm-node://pair?p='))
   await page.waitForSelector('[data-node-app-status="waiting"]')
   // The created Node never comes online; leaving for the config file offers to remove it first.
-  await page.click('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-address-config]')
+  await clickEnabled('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-address-config]')
   await page.click('[data-node-address-config]')
   await page.waitForSelector('[data-node-app-unused]')
   assert.equal(await page.$('[data-management-section-content="config"]'), null)
@@ -243,7 +248,7 @@ test('screenshots in both languages and on a phone', { skip: !shots }, async () 
     if (suffix === 'desktop') { await openNodesMenu(); await shot(`nodes-menu-${suffix}-${locale}`); await page.keyboard.press('Escape'); await openNewNodes() }
     else {
       await page.evaluate(() => { location.hash = '#nodes' }); await page.waitForSelector('[data-node-onboarding-open]', { visible: true })
-      await page.click('[data-node-onboarding-open]'); await page.waitForSelector('[data-node-platform="linux"]'); await page.click('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-address-notice]')
+      await page.click('[data-node-onboarding-open]'); await commandsLoaded(); await clickEnabled('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-address-notice]')
     }
     await page.evaluate(() => document.querySelector('[data-node-address-notice]').scrollIntoView({ block: 'center' })); await shot(`add-node-${suffix}-${locale}`); await page.keyboard.press('Escape')
   }
