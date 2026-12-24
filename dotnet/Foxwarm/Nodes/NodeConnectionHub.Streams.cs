@@ -99,6 +99,7 @@ internal sealed partial class NodeConnectionHub
     }
 
     private static JsonObject StreamControl(
+        Connection connection,
         string id,
         string path,
         SessionOwner owner,
@@ -117,6 +118,7 @@ internal sealed partial class NodeConnectionHub
             ["restrictToAgentDir"] = restrict,
         };
         AddSessionCwd(control, sessionCwd);
+        ExpectPath(control, connection, owner, read ? "read" : "write", path);
         return control;
     }
 
@@ -172,7 +174,7 @@ internal sealed partial class NodeConnectionHub
         {
             await SendAsync(
                 invocation.Connection,
-                StreamControl(id, path, owner, restrict, true, sessionCwd),
+                StreamControl(invocation.Connection, id, path, owner, restrict, true, sessionCwd),
                 token,
                 () => RequireCurrentFileConnection(node, invocation.Connection)
             );
@@ -250,7 +252,7 @@ internal sealed partial class NodeConnectionHub
         invocation.Progress = progress;
         try
         {
-            var control = StreamControl(id, path, owner, restrict, false, sessionCwd);
+            var control = StreamControl(invocation.Connection, id, path, owner, restrict, false, sessionCwd);
             control["overwrite"] = overwrite;
             control["sizeBytes"] = length;
             await SendAsync(

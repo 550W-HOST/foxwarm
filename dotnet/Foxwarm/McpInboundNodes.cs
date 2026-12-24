@@ -65,6 +65,19 @@ internal sealed class McpInboundNodes(
             paths: Paths(node, name, args)
         );
 
+    // The exec a record stands for: its paths as they were authorized, against today's directories.
+    private Task<ToolAuthorizationRequest> ResultPermissionAsync(
+        McpExternalContext context,
+        ExternalExecOwnership.Record record,
+        CancellationToken token
+    )
+    {
+        var permission = Permission(context, record.Node, "exec", record.Args);
+        if (record.Authorized is { } authorized)
+            permission = permission with { Paths = authorized.Paths, NodePaths = authorized.NodePaths };
+        return authorization.ResolvePathsAsync(nodes, permission, null, token);
+    }
+
     internal IReadOnlyList<JsonObject> Tools(McpExternalContext context, NodeListFilter filter = default)
     {
         context.Require();
@@ -151,7 +164,15 @@ internal sealed class McpInboundNodes(
                 throw new McpInboundSafeException(error.Message);
             }
         }
-        var permission = Permission(context, node, name, args);
+        context.Require();
+        var selection = context.Selection;
+        var cwd = selection.Node == node ? selection.Cwd : null;
+        var permission = await authorization.ResolvePathsAsync(
+            nodes,
+            Permission(context, node, name, args),
+            cwd,
+            token
+        );
         await authorization.RequireAsync(context, permission, token);
         if (
             !nodes.SupportsExternal(node)
@@ -163,8 +184,6 @@ internal sealed class McpInboundNodes(
             throw new McpInboundSafeException(
                 "Node or Node capability is not available to external callers."
             );
-        var selection = context.Selection;
-        var cwd = selection.Node == node ? selection.Cwd : null;
         ExternalExecOwnership.Record? record = null;
         if (name == "exec")
             record = nodes.ExternalExec.Reserve(
@@ -173,6 +192,8 @@ internal sealed class McpInboundNodes(
                 args,
                 selection.Node == node ? selection.Generation : -1
             );
+        if (record is not null)
+            record.Authorized = permission;
         try
         {
             var value = await nodes.ExecuteExternalAsync(
@@ -183,7 +204,8 @@ internal sealed class McpInboundNodes(
                 cwd,
                 record,
                 () => authorization.Require(context, permission),
-                token
+                token,
+                permission.Paths
             );
             if (record is null)
                 return value;
@@ -242,7 +264,7 @@ internal sealed class McpInboundNodes(
             {
                 await authorization.RequireAsync(
                     context,
-                    Permission(context, record.Node, "exec", record.Args),
+                    await ResultPermissionAsync(context, record, token),
                     token
                 );
                 allowed.Add(record);
@@ -292,9 +314,9 @@ internal sealed class McpInboundNodes(
         }
         if (Completed() is { } completed)
             return completed;
+        var permission = await ResultPermissionAsync(context, selected, token);
         try
         {
-            var permission = Permission(context, selected.Node, "exec", selected.Args);
             var answer = await nodes.QueryExternalAsync(
                 context,
                 selected.Node,
@@ -335,10 +357,7 @@ internal sealed class McpInboundNodes(
         catch
         {
             context.Require();
-            authorization.Require(
-                context,
-                Permission(context, selected.Node, "exec", selected.Args)
-            );
+            authorization.Require(context, permission);
             return Completed()
                 ?? new JsonObject
                 {

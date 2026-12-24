@@ -66,6 +66,8 @@ Raster reads classify header signatures, not extensions, and return inline image
 
 Transfer paths use Agent roots rather than Session cwd, preserve caller restriction flags, classify transfer MIME by extension and retain the existing checksum/receipt fields. Reads follow symlinks and reject nonregular targets before reading, unlike ordinary tool read. Trailing separators do not erase the transfer basename or extension metadata. Same-directory temporary-file publication replaces a final symlink on overwrite; no-overwrite publication does not replace an existing destination. Transfer publication is distinct from ordinary content writes and from Provider chunk operations.
 
+File tools, transfers and exec also [check authorized locations](./remote-directory-rules.md#recheck-before-the-effect).
+
 ## CLI browser and Main image boundary
 
 The [managed browser host](./browser-host.md) owns the `browser_*` contract, process-local tabs, the cancellable call path (browser calls register a cancellation controller so `tool_call_cancel` reaches the host) and final disposal with the CLI. Main image routing is unchanged.

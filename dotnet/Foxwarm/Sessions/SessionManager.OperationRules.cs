@@ -14,13 +14,14 @@ internal sealed partial class SessionManager
         ResolvedTool resolved,
         ToolAuthorizationRequest request,
         WorkspaceTools? files = null,
-        ToolAuthorizationPolicy? policy = null
+        ToolAuthorizationPolicy? policy = null,
+        AuthorizationPath? remoteCwd = null
     )
     {
         var operations = OperationPlan.AuthorizationOperations(
             resolved,
             request,
-            OperationContext(owner, files, policy: policy)
+            OperationContext(owner, files, policy: policy, remoteCwd: remoteCwd)
         );
         // Agents this call creates: every operation on them targets a new descendant.
         var created = operations
@@ -41,7 +42,8 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         WorkspaceTools? files,
         AuthorizationAssessment? assessment = null,
-        ToolAuthorizationPolicy? policy = null
+        ToolAuthorizationPolicy? policy = null,
+        AuthorizationPath? remoteCwd = null
     ) =>
         new(CurrentNode(owner))
         {
@@ -105,8 +107,9 @@ internal sealed partial class SessionManager
                 }
             },
             PairingNodeId = (pendingId, nodeId) => Nodes.Registry.PreviewApprovalId(pendingId, nodeId),
-            DefaultExecCwd = files is null
-                ? null
+            DefaultExecCwd =
+                remoteCwd is not null ? () => remoteCwd
+                : files is null ? null
                 : () =>
                 {
                     try

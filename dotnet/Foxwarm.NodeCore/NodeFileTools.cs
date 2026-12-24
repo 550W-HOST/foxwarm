@@ -13,7 +13,8 @@ internal sealed class NodeFileTools(NodePaths paths, bool project = false)
         JsonObject? args,
         string? agent,
         string? cwd,
-        bool programmatic
+        bool programmatic,
+        ExpectedPaths? expected = null
     )
     {
         if (tool == "get_default_cwd")
@@ -29,11 +30,15 @@ internal sealed class NodeFileTools(NodePaths paths, bool project = false)
         string Resolve(string raw)
         {
             var path = paths.Resolve(raw, agent, cwd);
+            NodePathPolicy.Require(path, expected?.For(raw), raw);
             activePath = path;
             resolved.Add((JsonNode)new JsonObject { ["raw"] = raw, ["resolved"] = path });
             return path;
         }
         JsonObject result;
+        // Every path of a patch is checked before its first change.
+        foreach (var raw in expected?.Paths ?? [])
+            NodePathPolicy.Require(paths.Resolve(raw, agent, cwd), expected!.For(raw), raw);
         try
         {
             switch (tool)
@@ -210,6 +215,11 @@ internal sealed class NodeFileTools(NodePaths paths, bool project = false)
                                     throw new InvalidDataException(
                                         "Cannot delete missing file: " + operation.Path
                                     );
+                                NodePathPolicy.RequireEntry(
+                                    path,
+                                    expected?.For(operation.Path),
+                                    operation.Path
+                                );
                                 Remove(path);
                             }
                             summaries.Add(

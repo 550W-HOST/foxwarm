@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Nodes;
 
@@ -19,6 +20,10 @@ internal sealed class ExternalExecOwnership(RemoteExecAuthority capabilities)
         internal string Node = node;
         internal string Id = id;
         internal JsonObject Args = args;
+
+        // The paths and directories resolved when the call was authorized; reading its result is
+        // authorized as that same call.
+        internal ToolAuthorizationRequest? Authorized;
         internal string Capability = capability;
         internal long Generation = generation;
         internal volatile string State = "reserved";

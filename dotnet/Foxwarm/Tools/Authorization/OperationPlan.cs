@@ -698,11 +698,14 @@ internal sealed partial record OperationPlan(
                 value = path is null ? null : path.Resolved ?? path.Raw;
                 if (value is null && expression == "path?:cwd" && Text("cwd") is null)
                 {
-                    // An exec without cwd runs in the Session's working directory on master. On
-                    // another Node it runs in that Node's directory, which no path selector
-                    // matches (they hold only for resolved master paths); an inbound caller's
-                    // paths are never resolved either.
-                    if (resolved.ExecutionNode != "master" || facts is { Principal: not "internal" })
+                    // An exec without cwd runs in the Session's working directory on master, and on
+                    // another Node in the directory that Node reported, when it was asked. An
+                    // inbound caller's default directory is never resolved.
+                    if (
+                        facts is { Principal: not "internal" }
+                        || resolved.ExecutionNode != "master"
+                            && context.DefaultExecCwd?.Invoke() is not { Resolved: not null }
+                    )
                     {
                         value = ".";
                         return true;
@@ -1085,7 +1088,10 @@ internal sealed partial record OperationPlan(
                 operation = operation with
                 {
                     Path =
-                        facts?.Paths.FirstOrDefault(path => (path.Resolved ?? path.Raw) == text)
+                        facts?.Paths.FirstOrDefault(path =>
+                            (path.Resolved ?? path.Raw) == text
+                            && (SessionWait.Text(resources["node"]) is not { } on || on == path.Node)
+                        )
                         ?? (
                             template.Resources["path"] == "path?:cwd"
                                 ? context.DefaultExecCwd?.Invoke()

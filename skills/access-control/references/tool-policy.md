@@ -262,7 +262,22 @@ Discovery and default tool injection conservatively project the ordered policy w
 
 `path` accepts optional `arg` (one name or a list), `allWithin`, and/or `anyNotWithin`. At least one containment condition is required. Omitted `arg` selects all derived path records; no selected records means no match. Supported variables are `${agent.dir}`, `${agent.memoryDir}`, and `${workspace}` (the instance Agent directory root, not the Session cwd). Agent variables cannot match an external caller with no Agent.
 
-Path facts are derived for supported file/memory tools (a memory tool's `agentName` makes the fact the target Agent's file, so `${agent.memoryDir}` covers only the caller's own memory), patch headers, file delivery/image saves, policy candidates, copy legs, and `exec.cwd`; an unrelated MCP tool named `read` gains no filesystem facts. Master paths canonicalize existing symlinks and the nearest existing ancestor for prospective paths. Remote paths remain Node-owned/opaque: they cannot satisfy host `allWithin` rules and count as outside for `anyNotWithin`. Use trusted Node/environment boundaries rather than pretending a Main path base restricts remote files.
+Path facts are derived for supported file/memory tools (a memory tool's `agentName` makes the fact the target Agent's file, so `${agent.memoryDir}` covers only the caller's own memory), patch headers, file delivery/image saves, policy candidates, copy legs, and `exec.cwd`; an unrelated MCP tool named `read` gains no filesystem facts. Master paths canonicalize existing symlinks and the nearest existing ancestor for prospective paths. An absolute directory applies on the Node each path is on; limit the rule with `targetNode` (or `node` in the short form) to keep it to some Nodes.
+
+For a path on another Node, that Node resolves both the path and the directory (`..`, symlinks, files that don't exist yet), and checks the path again right before the effect. A directory with a `${...}` variable, or a relative one, is on the Main server, so every path on another Node is outside it. When the location can't be established (the Node is offline, its client is too old, it is a Provider Node, or the path can't be resolved), `allow` rules with a directory don't match and `deny` and `ask` rules do. On Windows and macOS a path that differs from the directory only in letter case is treated the same way.
+
+```yaml
+- id: docs-writable
+  match:
+    agent: writer
+    tool: {source: node, name: [read, write, edit]}
+    targetNode: sandboxed-master
+    path: {allWithin: /srv/project/docs}
+  action: allow
+- {agent: writer, op: [env.read, env.write], node: sandboxed-master, path: {within: /srv/project/docs}, action: allow}
+```
+
+Breaking change (2026-12): directory rules used to see every path on another Node as outside. Before upgrading Main, review rules with an absolute directory and no Node condition: they now also apply on other Nodes, and a `deny` or `ask` among them applies to every file call on a Node that can't resolve paths. An `allow` with `anyNotWithin` or `notWithin` no longer covers such Nodes.
 
 Even a permitted `exec` with a matched cwd can execute commands that access other paths or the network. Path containment is not an OS sandbox and does not promise protection against concurrent symlink replacement between authorization and the filesystem effect.
 

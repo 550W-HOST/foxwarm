@@ -45,7 +45,7 @@ internal sealed partial class SessionToolExecutor
         CancellationToken token
     )
     {
-        var scope = new ToolApprovalScope(hosted) { Primary = slice };
+        var scope = new ToolApprovalScope(hosted) { Primary = slice, Placement = sliceScope?.Placement };
         using var entered = ToolApprovalScope.Enter(scope);
         while (true)
         {

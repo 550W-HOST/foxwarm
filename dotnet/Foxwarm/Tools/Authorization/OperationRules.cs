@@ -485,7 +485,8 @@ internal static class OperationRules
         }
     }
 
-    // `within` holds when the path is on master inside the root; `notWithin` when it is not.
+    // `within` holds when the path is inside the root, on its own Node; `notWithin` when it is
+    // not. A remote path that could not be resolved satisfies restrictive rules and no grant.
     // Agent path variables never match for external principals. A tree path (a copy leg) holds
     // a selector only when every path in it does. When only part of the tree does (the
     // selector's root lies inside it), a restrictive rule still applies and a grant does not.
@@ -508,6 +509,19 @@ internal static class OperationRules
                 return OperationMatch.Unknown;
             if (root is null && store is null)
                 return OperationMatch.No;
+            if (RemotePaths.IsRemote(path.Node))
+            {
+                var inside = RemotePaths.Inside(path, text, request);
+                var holdsRoot = path.Tree && inside != true ? RemotePaths.Holds(path, text, request) : false;
+                // The whole path satisfies the selector; for a tree that holds the root, only part does.
+                bool? matches =
+                    inside is null ? null
+                    : holdsRoot == false ? (name == "within") == inside.Value
+                    : null;
+                if (!(matches ?? restrictive))
+                    return OperationMatch.No;
+                continue;
+            }
             var master = path.Node == "master";
             // An Agent store path is inside a store root only; a master path inside a physical
             // root only.

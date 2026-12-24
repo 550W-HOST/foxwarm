@@ -87,7 +87,7 @@ internal sealed partial class NodeClient
                 ? supplied
                 : paths.StartupDirectory;
             if (tool != "exec")
-                return await tools.Execute(tool, frame["args"] as JsonObject, null, cwd, false);
+                return await tools.Execute(tool, frame["args"] as JsonObject, null, cwd, false, ExpectedPaths.Parse(frame["expectedPaths"]));
             var id = Text(frame, "backgroundExecId");
             var capability = Text(frame, "completionCapability");
             if (

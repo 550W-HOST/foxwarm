@@ -101,6 +101,8 @@ The `recall` resolver gives no Session target to any call with `agentName`, and 
 
 The exact builtin `task` selector may use `args.taskId: {task: {owned: true}}`. `SessionManager.AuthorizeToolAsync` resolves current canonical ownership through `TaskService.OwnerSessionId`/`TaskStore.OwnerSessionId`, then the Session catalog, on each real evaluation. Proposed owner arguments never establish ownership. Missing/unowned/other-owned Tasks and external principals do not match. This optional policy fact does not change shared Task get/description/note authority or introduce a new mutation transaction.
 
+Paths on other Nodes: [remote directory rules](./remote-directory-rules.md).
+
 ### Sharing warnings
 
 `UnrestrictedSessionAccess` checks `view_session` (`session.view`), `recall` (`history.read`) and `send_to_session` (`session.send`) for the Agent sharing UI, including installations without a master Node. The same builtin must be unconditionally allowed through every effective layer. The first matching rule for the caller and capability decides; a conditional target, mode or argument, an approval or a denial does not establish unrestricted access. Unmatched layers use their ordinary defaults. This projection only warns; the actual call always goes through normal authorization.

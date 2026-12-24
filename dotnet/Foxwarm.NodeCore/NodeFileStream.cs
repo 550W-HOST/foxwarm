@@ -50,10 +50,12 @@ internal sealed class NodeFileStream(NodePaths paths, string host, string nodeId
         string agent,
         bool restrict,
         CancellationToken token,
-        string? sessionCwd = null
+        string? sessionCwd = null,
+        string? expected = null
     )
     {
         var path = paths.Transfer(raw, agent, restrict, sessionCwd);
+        NodePathPolicy.Require(path, expected, raw);
         await using var input = OpenSource(path, raw);
         var length = input.Length;
         if (length < Threshold)
@@ -173,12 +175,14 @@ internal sealed class NodeFileStream(NodePaths paths, string host, string nodeId
         bool overwrite,
         long length,
         CancellationToken token,
-        string? sessionCwd = null
+        string? sessionCwd = null,
+        string? expected = null
     )
     {
         if (length < 0)
             throw new InvalidDataException("Invalid file transfer size.");
         var path = paths.Transfer(raw, agent, restrict, sessionCwd);
+        NodePathPolicy.RequireEntry(path, expected, raw);
         var existed = NodeFileTools.Exists(path);
         if (existed && !overwrite)
             throw new InvalidDataException(
@@ -251,6 +255,8 @@ internal sealed class NodeFileStream(NodePaths paths, string host, string nodeId
                 if (total != length)
                     throw new IOException("Source changed or transfer was interrupted.");
                 deadline.Token.ThrowIfCancellationRequested();
+                // The body can take long to arrive.
+                NodePathPolicy.RequireEntry(path, expected, raw);
                 File.Move(temporary, path, overwrite);
                 return new JsonObject
                 {
