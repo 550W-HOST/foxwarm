@@ -157,7 +157,8 @@ test('totals cover the time in view, and missing costs never look complete', asy
   const all = waterfallData(now, { running: false }).events
   const [range, cost, tokens, models, tools, errors] = await stats(page)
   const priced = all.filter(event => event.usage?.cost !== undefined).reduce((sum, event) => sum + event.usage.cost, 0)
-  assert.match(range[1], /^\d\d:\d\d–\d\d:\d\d$/)
+  // A range that crosses local midnight names both days.
+  assert.match(range[1], /^(\d\d:\d\d–\d\d:\d\d|[A-Z][a-z]{2} \d{1,2} \d\d:\d\d–[A-Z][a-z]{2} \d{1,2} \d\d:\d\d)$/)
   assert.equal(cost[1], `$${priced.toFixed(2)}+`)
   assert.equal(cost[2], '3 calls without a cost')
   assert.match(tokens[1], /^[\d.]+M$/)
