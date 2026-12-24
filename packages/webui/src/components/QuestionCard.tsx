@@ -81,6 +81,17 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   const canSubmit = canSubmitQuestionDraft(draft, record.questions, secretValues)
   const submit = () => { if (canSubmit && !pending) void send(buildQuestionAnswerBody(draft, note, record.questions, secretValues)) }
   const advance = () => { if (last) submit(); else setStep(value => value + 1) }
+  // In a set of several, Skip leaves only the shown question unanswered. On the last one it sends
+  // the other answers, or skips the whole set when there are none.
+  const skip = () => {
+    if (total === 1) { void send(buildQuestionSkipBody(note)); return }
+    const entries = draft.map((item, index) => index === step ? { selected: [], text: '' } : item)
+    const secrets = { ...secretValues }
+    delete secrets[step]
+    updateDraft(current => ({ ...current, entries, step: last ? step : step + 1 }))
+    setSecretValues(secrets)
+    if (last) void send(canSubmitQuestionDraft(entries, record.questions, secrets) ? buildQuestionAnswerBody(entries, note, record.questions, secrets) : buildQuestionSkipBody(note))
+  }
   const shortcut = sendShortcutLabel(sendKeyMode)
   const ariaShortcut = sendKeyMode === 'enter' ? 'Enter Control+Enter Meta+Enter' : 'Control+Enter Meta+Enter'
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -134,7 +145,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
             <ChevronLeft size={14} aria-hidden="true" />{t('questions.back')}
           </button>
         )}
-        <button type="button" disabled={pending} onClick={() => void send(buildQuestionSkipBody(note))} className="foxwarm-touch-target rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
+        <button type="button" disabled={pending} onClick={skip} className="foxwarm-touch-target rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
         <span className="flex-1" />
         {last ? (
           <button type="button" disabled={pending || !canSubmit} onClick={submit} title={shortcut} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
