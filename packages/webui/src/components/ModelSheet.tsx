@@ -18,6 +18,7 @@ import {
 } from '../setupModels'
 import { ModelMarkTile } from './BrandMarks'
 import ModelConnectionRow from './ModelConnectionRow'
+import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { modelInlineFieldClass, sameJsonValue, ModelDialog, SourcePill, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
@@ -827,7 +828,7 @@ export default function ModelSheet({
           </div>
 
           {/* Connection */}
-          <ModelConnectionRow
+          {leaf.service !== CHATGPT_SERVICE && <ModelConnectionRow
             leaf={leaf}
             provider={provider}
             rawProvider={rawProvider}
@@ -843,7 +844,7 @@ export default function ModelSheet({
               onClose()
               onOpenYaml()
             }}
-          />
+          />}
 
           {/* History reasoning field (Chat Completions) */}
           {showHistoryReasoning && (

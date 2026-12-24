@@ -50,15 +50,16 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   // The provider's and the server's own text stays in Details, untranslated.
   const details = message.parts.map(part => part.text).join('\n').slice(0, 32768)
   const connecting = retry?.cause === 'connection-failed'
+  const usageLimit = final && retry?.cause === 'chatgpt-usage-limit'
   return withPlatformFailure({
     version: 1, id: `retry:${message.__meta.seq || message.__meta.timestamp || 'legacy'}`,
     source: 'model-request', severity: final ? 'error' : 'warning',
-    title: final ? t('runtimeStatus.failed') : t('timeline.notice.retryTitle', { attempt: retry?.attempt || 1 }),
+    title: usageLimit ? t('timeline.notice.chatgptLimitTitle') : final ? t('runtimeStatus.failed') : t('timeline.notice.retryTitle', { attempt: retry?.attempt || 1 }),
     summary: final ? finalFailureSummary(retry) : connecting
       ? t('timeline.notice.retryConnection', { host: retry.host || t('timeline.notice.modelService') })
       : t('timeline.notice.attemptFailed'),
     ...(details ? { details } : {}),
-    ...(final && typeof retry?.cause === 'string' ? { action: 'open-model-settings' as const } : {}),
+    ...(final && typeof retry?.cause === 'string' ? { action: usageLimit ? 'manage-chatgpt-usage' as const : 'open-model-settings' as const } : {}),
   }, retry)
 }
 
@@ -78,6 +79,10 @@ export function finalFailureSummary(retry?: FinalFailure): string {
     case 'connection-failed': return typeof retry.host === 'string' && retry.host
       ? t('timeline.notice.cause.connectionFailed', { host: retry.host }) : t('timeline.notice.cause.platformConnectionFailed')
     case 'context-length-exceeded': return t('timeline.notice.cause.contextLengthExceeded')
+    case 'chatgpt-usage-limit': return t('timeline.notice.cause.chatgptUsageLimit')
+    case 'chatgpt-sign-in': return t('timeline.notice.cause.chatgptSignIn')
+    case 'chatgpt-not-eligible': return t('timeline.notice.cause.chatgptNotEligible')
+    case 'chatgpt-unsupported': return t('timeline.notice.cause.chatgptUnsupported')
     case 'missing-api-key': return t('timeline.notice.cause.missingApiKey')
     case 'authentication': return t('timeline.notice.cause.authentication')
     case 'permission': return model ? t('timeline.notice.cause.permission', { model }) : t('timeline.notice.cause.rejected')

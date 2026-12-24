@@ -1,0 +1,163 @@
+// Using a ChatGPT plan, from first run to a reply, in the shipped App against a real Main and a
+// loopback stand-in for OpenAI. Debug Main reads the stand-in's address from FOXWARM_TEST_CHATGPT_ORIGIN.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes desktop and phone screenshots in Chinese.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createChatGptPeer } from '../../../dotnet/Foxwarm.Tests/ChatGpt/Fixtures/chatgpt-peer.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+
+const directory = process.env.FOXWARM_SCREENSHOT_DIR
+// Widths only: turning touch emulation on reloads the page and drops the sign-in on it.
+const desktop = { width: 1280, height: 860 }, phone = { width: 390, height: 844 }
+
+async function start(name, options) {
+  if (directory) await mkdir(directory, { recursive: true })
+  const peer = await createChatGptPeer()
+  const fixture = await createHostFixture(name, { ...options, env: { FOXWARM_TEST_CHATGPT_ORIGIN: peer.url } })
+  await fixture.start()
+  const page = await fixture.openApp()
+  await page.setViewport(desktop)
+  if (directory) {
+    await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+  }
+  const shoot = async (label, phoneToo = true) => {
+    if (!directory) return
+    for (const [suffix, viewport] of [['desktop', desktop], ...(phoneToo ? [['phone', phone]] : [])]) {
+      await page.setViewport(viewport); await sleep(500)
+      await page.screenshot({ path: join(directory, `${label}-${suffix}.png`), captureBeyondViewport: false })
+    }
+    if (phoneToo) { await page.setViewport(desktop); await sleep(500) }
+  }
+  const see = selector => page.waitForSelector(selector, { visible: true, timeout: 15_000 })
+  // The sign-in opens its own tab; bring the App back to keep working in it.
+  const press = async selector => { await see(selector); await page.click(selector); await page.bringToFront() }
+  return { peer, fixture, page, shoot, see, press, async close() { await fixture.cleanup(); await peer.close() } }
+}
+
+test('first run signs in to ChatGPT, replies on the plan and manages the account', async () => {
+  const { peer, fixture, page, shoot, see, press, close } = await start('chatgpt')
+  try {
+    // The scope note is on screen before anything is authorized.
+    await see('[data-chatgpt-offer]')
+    await shoot('oobe-start')
+    peer.state.decision = 'hold'
+    await press('[data-chatgpt-continue]')
+    await see('[data-chatgpt-waiting] [data-chatgpt-open]')
+    await shoot('oobe-waiting')
+    await press('[data-chatgpt-cancel]')
+    await see('[data-chatgpt-offer]')
+
+    peer.state.decision = 'decline'
+    await press('[data-chatgpt-continue]')
+    await see('[data-chatgpt-failure="declined"]')
+    await shoot('oobe-declined')
+    peer.state.decision = 'identity'
+    await press('[data-chatgpt-retry]')
+    await see('[data-chatgpt-failure="no-plan"]')
+    peer.state.decision = 'approve'
+    await press('[data-chatgpt-retry]')
+
+    // Every listed model is offered with the account's own context window, in its order.
+    await see('[data-chatgpt-models] [data-add-model-row]')
+    assert.deepEqual(await page.$$eval('[data-add-model-row]', rows => rows.map(row => [row.dataset.addModelRow, row.querySelector('input').checked])),
+      [['gpt-6.3-astra', true], ['gpt-6.2-sol', true]])
+    assert.match(await page.$eval('[data-add-model-row="gpt-6.3-astra"]', row => row.textContent), /500K/)
+    await shoot('oobe-connected')
+    await press('[data-add-confirm]')
+    await see('[data-mode-choice]')
+    const yaml = await readFile(fixture.modelPath, 'utf8')
+    assert.match(yaml, /^default: chatgpt\/gpt-6\.3-astra$/m)
+    assert.match(yaml, /chatgpt:\n\s+service: chatgpt\n\s+models:/)
+    assert.doesNotMatch(yaml, /apiKey|baseUrl|cgpt-/)
+
+    await press('[data-mode-option="full"]')
+    await press('[data-mode-choice-continue]')
+    await page.waitForSelector('.foxwarm-chat-messages [data-chat-message-anchor-key]', { timeout: 15_000 })
+    const say = async text => assert.equal((await fixture.api('POST', '/api/sessions/main/message', { text })).status, 202)
+    const shows = text => page.waitForFunction(wanted => document.querySelector('.foxwarm-chat-messages')?.textContent.includes(wanted), { timeout: 20_000 }, text)
+    await say('Hello there.')
+    await shows(peer.state.reply)
+    assert.ok(peer.state.requests.every(request => request.transport === 'http' && request.headers.session_id === request.body.prompt_cache_key))
+
+    await press('.foxwarm-model-selector-trigger')
+    await see('[data-model-chatgpt-plan] [data-chatgpt-usage]')
+    await shoot('chat-picker', false)
+    await page.keyboard.press('Escape')
+
+    // The limit stops at once and offers the account's usage page first.
+    const before = peer.state.requests.length
+    peer.state.failures = [{ status: 429, code: 'subscription_sharing_usage_limit_exceeded' }]
+    await say('And another.')
+    const card = '[data-event-severity="error"]'
+    await see(`${card} [data-chatgpt-usage]`)
+    assert.equal(peer.state.requests.length, before + 1)
+    assert.equal(await page.$eval(`${card} [data-chatgpt-usage]`, link => link.href), 'https://chatgpt.com/settings/usage')
+    await shoot('chat-limit')
+
+    // Management shows the account, announces a new model and keeps the models across a sign-out.
+    peer.state.models.unshift({ ...peer.state.models[0], slug: 'gpt-6.4-astra', display_name: 'GPT-6.4 Astra' })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await see('[data-chatgpt-new-models]')
+    assert.match(await page.$eval('[data-chatgpt-new-models]', node => node.textContent), /GPT-6\.4 Astra/)
+    const row = '[data-provider-row="chatgpt"]'
+    assert.match(await page.$eval(row, node => node.textContent), /you@example\.com/)
+    await shoot('manage-connected')
+    await press('[data-chatgpt-new-models] button')
+    await see('[data-chatgpt-models] [data-add-model-row="gpt-6.4-astra"]')
+    await page.keyboard.press('Escape')
+
+    await press('[data-chatgpt-sign-out]')
+    await see('[data-confirm-dialog]')
+    await shoot('manage-signout', false)
+    await page.evaluate(() => [...document.querySelectorAll('[data-confirm-dialog] button')].at(-1).click())
+    await see('[data-chatgpt-reconnect]')
+    assert.equal(peer.state.revocations, 1)
+    await shoot('manage-reconnect')
+    await say('Anyone there?')
+    await until(async () => JSON.stringify((await fixture.api('GET', '/api/sessions/main/history')).body).includes('chatgpt-sign-in'), 'signed-out request names its cause')
+
+    // Another account needs its own registration, chosen explicitly.
+    peer.state.subject = 'user-2'; peer.state.email = 'other@example.com'
+    await press('[data-chatgpt-reconnect] [data-chatgpt-continue]')
+    await see('[data-chatgpt-dialog] [data-chatgpt-failure="other-account"]')
+    await shoot('manage-other-account', false)
+    await press('[data-chatgpt-another]')
+    await page.waitForFunction(selector => !document.querySelector('[data-chatgpt-dialog]') && !document.querySelector('[data-chatgpt-reconnect]')
+      && document.querySelector(selector)?.textContent.includes('other@example.com'), { timeout: 15_000 }, row)
+    assert.equal(peer.state.clients, 2)
+  } finally {
+    await close()
+  }
+})
+
+test('a page on another address finishes by pasting where the browser ended', async () => {
+  const { peer, fixture, page, shoot, see, press, close } = await start('chatgpt-remote', {
+    chromeArgs: ['--host-resolver-rules=MAP fox.example 127.0.0.1'],
+    onPage: page => { const go = page.goto.bind(page); page.goto = (url, options) => go(String(url).replace('127.0.0.1', 'fox.example'), options) },
+  })
+  try {
+    await press('[data-chatgpt-continue]')
+    await see('[data-chatgpt-paste]')
+    await shoot('oobe-paste')
+    await page.type('[data-chatgpt-address]', 'https://chatgpt.com/')
+    await press('[data-chatgpt-paste] [type="submit"]')
+    await see('[data-chatgpt-paste] [role="alert"]')
+    const link = await page.$eval('[data-chatgpt-open]', node => node.href)
+    const ended = (await fetch(link, { redirect: 'manual' })).headers.get('location')
+    assert.match(ended, /^http:\/\/127\.0\.0\.1:18455\/auth\/callback\?/)
+    await page.$eval('[data-chatgpt-address]', node => node.select())
+    await page.type('[data-chatgpt-address]', ended)
+    await press('[data-chatgpt-paste] [type="submit"]')
+    await see('[data-chatgpt-models] [data-add-model-row]')
+    assert.equal((await fixture.api('GET', '/api/setup/chatgpt')).body.state, 'connected')
+    assert.equal(peer.state.exchanges, 1)
+  } finally {
+    await close()
+  }
+})

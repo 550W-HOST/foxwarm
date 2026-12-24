@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react'
 import { Box, Server } from 'lucide-react'
 import { BRAND_MARKS, modelFamilyMarkId, serviceMarkId, type BrandMarkId } from '../brandMarks'
 
-function BrandGlyph({ mark, className }: { mark: BrandMarkId; className: string }) {
+export function BrandGlyph({ mark, className }: { mark: BrandMarkId; className: string }) {
   const { evenodd, body, className: themeClass = '' } = BRAND_MARKS[mark]
   // Gradient ids must be unique per instance: a duplicate in a hidden panel would blank the visible one.
   const uid = 'fw-mark' + useId().replace(/[^A-Za-z0-9_-]/g, '')

@@ -7,7 +7,9 @@ import { useI18n } from '../i18n/react'
 import { useAnchorBox, useMenuDismissal } from './menuPositioning'
 import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
 import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
+import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
+import { ManageUsageLink } from './ChatGptConnect'
 
 export type ModelOption = {
   key: string
@@ -695,7 +697,14 @@ export function ModelSelector({
             <span className="truncate">{name(childKey)}{childEffortDefault ? ` · ${formatEffortLabel(childEffortDefault)}` : ''}</span>
           </span>
       )}
-      actions={close => (
+      actions={close => (<>
+          {currentCapability?.service === CHATGPT_SERVICE && !isMember() && (
+            <div data-model-chatgpt-plan className="flex shrink-0 items-center gap-2 border-t border-fw-border px-3 py-2 text-fw-control text-fw-text-strong">
+              <ServiceMark size="inline" serviceId={CHATGPT_SERVICE} />
+              <span className="min-w-0 flex-1 truncate">{t('setup.chatgpt.using')}</span>
+              <ManageUsageLink className="inline-flex shrink-0 items-center gap-1 font-medium text-fw-accent hover:underline" />
+            </div>
+          )}
           <div
             className="flex shrink-0 items-center gap-1.5 border-t border-fw-border px-2 py-1.5 dark:border-fw-border"
             data-model-actions="true"
@@ -725,7 +734,7 @@ export function ModelSelector({
               </button>
             )}
           </div>
-      )}
+      </>)}
     />
   )
 }

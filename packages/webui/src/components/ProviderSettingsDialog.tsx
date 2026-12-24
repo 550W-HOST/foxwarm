@@ -12,6 +12,7 @@ import {
   type ProviderSettingsPatch,
   type RawProviderInfo,
 } from '../setupModels'
+import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
 import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
@@ -53,6 +54,8 @@ export default function ProviderSettingsDialog({
   const protocolEditable = isFieldEditable('providerType') && isFieldEditable('provider')
   const serviceSwitchable = isFieldEditable('service') && isFieldEditable('baseUrl') && protocolEditable
   const initialServiceId = rawProvider.service ?? ''
+  // ChatGPT is added by signing in; its provider has no key, address or list prices of its own.
+  const plan = initialServiceId === CHATGPT_SERVICE
   const initialSelectedService = services.find((s) => s.id === initialServiceId) ?? null
   // Keep undeclared providerType distinct from an explicit one so untouched Apply writes nothing.
   const initialDeclaredProtocol = rawProvider.providerType ?? ''
@@ -296,13 +299,13 @@ export default function ProviderSettingsDialog({
               <span>{t('setup.models.providerDialog.service')}</span>
               <Select
                 value={serviceId}
-                disabled={!serviceSwitchable || !catalogLoaded}
+                disabled={plan || !serviceSwitchable || !catalogLoaded}
                 onChange={handleServiceChange}
                 className={inputClass}
                 options={[
                   { value: '', label: t('setup.models.otherService') },
                   ...(serviceId && !selectedService ? [{ value: serviceId, label: serviceId }] : []),
-                  ...services.map((svc) => ({ value: svc.id, label: svc.name })),
+                  ...services.filter((svc) => plan || svc.id !== CHATGPT_SERVICE).map((svc) => ({ value: svc.id, label: svc.name })),
                 ]}
               />
             </label>
@@ -347,7 +350,7 @@ export default function ProviderSettingsDialog({
             </label>
           )}
 
-          <div>
+          {!plan && <div>
             <label className="block text-sm font-medium text-fw-text-strong" htmlFor="provider-dialog-apikey">
               {t('setup.models.providerDialog.apiKey')}
             </label>
@@ -387,7 +390,7 @@ export default function ProviderSettingsDialog({
                 <span>{t('setup.models.add.saveAsSecret')}</span>
               </label>
             )}
-          </div>
+          </div>}
 
           <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium text-fw-text-strong">
@@ -419,7 +422,7 @@ export default function ProviderSettingsDialog({
           </div>
 
           <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-            {!perMessageUnsupported && (
+            {!perMessageUnsupported && !plan && (
               <label className="block text-sm font-medium text-fw-text-strong">
                 <span>{t('setup.models.providerDialog.perMessageEffort')}</span>
                 <Select
@@ -436,7 +439,7 @@ export default function ProviderSettingsDialog({
               </label>
             )}
 
-            <label className="block text-sm font-medium text-fw-text-strong">
+            {!plan && <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.listPrices')}</span>
               <Select
                 disabled={!isFieldEditable('listPrices')}
@@ -449,9 +452,9 @@ export default function ProviderSettingsDialog({
                   { value: 'off', label: t('setup.models.providerDialog.listPricesOff') },
                 ]}
               />
-            </label>
+            </label>}
 
-            {listPrices !== 'off' && (
+            {!plan && listPrices !== 'off' && (
               <label className="block text-sm font-medium text-fw-text-strong">
                 <span>{t('setup.models.providerDialog.listPricesScale')}</span>
                 <input

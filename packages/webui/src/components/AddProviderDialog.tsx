@@ -41,7 +41,9 @@ import {
   type ListedProviderModel,
   type RawProviderInfo,
 } from '../setupModels'
+import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
+import { ChatGptBar, ChatGptModels, ChatGptOffer, ChatGptSignInPanel } from './ChatGptConnect'
 import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 
@@ -93,7 +95,7 @@ const VALID_PROVIDER_KEY = /^[A-Za-z0-9._-]+$/
 
 export default function AddProviderDialog({
   mode,
-  services,
+  services: allServices,
   knownModels,
   allEntryKeys,
   existingServiceIds,
@@ -105,6 +107,15 @@ export default function AddProviderDialog({
 }: AddProviderDialogProps) {
   const { t } = useI18n()
   const { protocolLabel } = useModelFormatters()
+
+  // ChatGPT signs in instead of taking a key, so it isn't one of the services below.
+  const services = useMemo(() => allServices.filter((service) => service.id !== CHATGPT_SERVICE), [allServices])
+  const chatGpt = allServices.find((service) => service.id === CHATGPT_SERVICE)
+  const offerChatGpt = Boolean(chatGpt) && !existingProvider && !existingServiceIds.includes(CHATGPT_SERVICE)
+  const existingChatGpt = (existingProvider?.resolvedServiceDeclared ?? existingProvider?.raw.service) === CHATGPT_SERVICE
+  const account = useChatGptAccount(offerChatGpt || existingChatGpt)
+  const [planOpen, setPlanOpen] = useState(false)
+  const closePlan = () => { if (account.signingIn) account.cancel(); setPlanOpen(false) }
 
   const isAddModelsMode = Boolean(existingProvider)
   const [step, setStep] = useState<'pick' | 'connect'>(isAddModelsMode ? 'connect' : 'pick')
@@ -427,7 +438,7 @@ export default function AddProviderDialog({
 
   // In "Add models to existing provider" mode, trigger listing on open if supported.
   useEffect(() => {
-    if (!existingProvider) return
+    if (!existingProvider || existingChatGpt) return
     const key = `existing:${existingProvider.key}`
     if (autoListRef.current === key) return
     autoListRef.current = key
@@ -737,6 +748,17 @@ export default function AddProviderDialog({
     <div className={mode === 'modal' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'space-y-4'}>
       {step === 'pick' ? (
         <div className="space-y-4">
+          {offerChatGpt && (
+            <>
+              <ChatGptOffer
+                onContinue={() => {
+                  setPlanOpen(true)
+                  if (account.status?.state !== 'connected') void account.begin()
+                }}
+              />
+              <h2 className="pt-2 text-fw-ui font-semibold text-fw-text-strong">{t('setup.chatgpt.orKey')}</h2>
+            </>
+          )}
           {/* Smart search / paste input */}
           <div className="relative">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fw-text-muted">
@@ -754,7 +776,7 @@ export default function AddProviderDialog({
                   ? t('setup.firstRun.pastePlaceholder')
                   : t('setup.models.add.searchPlaceholder')
               }
-              autoFocus
+              autoFocus={!offerChatGpt}
               className={`w-full rounded-lg border border-fw-border-strong bg-fw-input py-2.5 pl-9 ${hasDetectedKeyInSearch ? 'pr-9 font-mono' : 'pr-3'} text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20`}
             />
             {hasDetectedKeyInSearch && (
@@ -1332,13 +1354,13 @@ export default function AddProviderDialog({
     </div>
   )
 
+  const footerClass =
+    mode === 'modal'
+      ? 'flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3'
+      : 'mt-4 flex flex-wrap items-center gap-3'
   const footer = step === 'connect' && (
     <div
-      className={
-        mode === 'modal'
-          ? 'flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3'
-          : 'mt-4 flex flex-wrap items-center gap-3'
-      }
+      className={footerClass}
     >
       <span className="text-fw-small text-fw-text-muted">
         {mode === 'inline' && trimmedFilter && !idsToSave.length
@@ -1371,11 +1393,42 @@ export default function AddProviderDialog({
     </div>
   )
 
+  const planContent = !(planOpen || existingChatGpt) ? null : account.signingIn ? (
+    <div className={mode === 'modal' ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4' : 'space-y-4'}>
+      <ChatGptBar onBack={closePlan} />
+      <ChatGptSignInPanel account={account} onCancel={closePlan} onUseKey={closePlan} />
+    </div>
+  ) : (
+    <ChatGptModels
+      account={account}
+      existing={existingChatGpt ? existingModelSet : null}
+      firstRun={mode === 'inline'}
+      busy={busy}
+      footerClassName={footerClass}
+      onBack={existingChatGpt ? undefined : closePlan}
+      onClose={mode === 'modal' ? onClose : undefined}
+      onAdd={(models, model) => {
+        if (existingProvider) onAddModels?.(existingProvider.key, models)
+        else
+          void onAddProvider?.({
+            providerKey: uniqueProviderKey(CHATGPT_SERVICE, allEntryKeys),
+            serviceId: CHATGPT_SERVICE,
+            serviceDefaultProtocol: chatGpt?.providerType ?? null,
+            providerType: chatGpt?.providerType ?? 'openai-responses',
+            apiKey: '',
+            requiresKey: false,
+            models,
+            defaultModelId: model,
+            setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
+          })
+      }}
+    />
+  )
+
   if (mode === 'inline') {
     return (
       <div data-first-run-add-flow className="space-y-4">
-        {body}
-        {footer}
+        {planContent ?? <>{body}{footer}</>}
       </div>
     )
   }
@@ -1400,8 +1453,7 @@ export default function AddProviderDialog({
             </button>
           )}
         </div>
-        {body}
-        {footer}
+        {planContent ?? <>{body}{footer}</>}
       </div>
     </ModelDialog>
   )

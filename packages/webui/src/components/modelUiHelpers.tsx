@@ -118,6 +118,8 @@ export function useModelFormatters() {
         return field === 'pricing' ? t('setup.models.sheet.src.listPrice') : t('setup.models.sheet.src.builtin')
       case 'family':
         return t('setup.models.sheet.src.family')
+      case 'account':
+        return 'ChatGPT'
       case 'standard':
         return t('setup.models.sheet.src.standard')
       default:

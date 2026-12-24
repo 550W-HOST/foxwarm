@@ -31,7 +31,10 @@ import {
   type PricingNote,
   type RedundantSetting,
 } from '../setupModels'
+import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
+import { ChatGptButton, ChatGptSignInPanel, ManageUsageLink } from './ChatGptConnect'
+import { useConfirm } from './ConfirmDialog'
 import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
 type ConnectionState =
@@ -103,6 +106,16 @@ export default function ModelsOverview({
   const { t } = useI18n()
   const live = useLiveEntry()?.status
   const { protocolLabel, formatEffortRange, formatInputModalities, sourceLabel } = useModelFormatters()
+
+  const chatGpt = useChatGptAccount(outline.ok && Object.values(outline.providers).some((provider) => provider.service === CHATGPT_SERVICE))
+  const { confirm, dialog: confirmDialog } = useConfirm()
+  const signOutOfChatGpt = () =>
+    void confirm({
+      title: t('setup.chatgpt.signOutTitle'),
+      body: t('setup.chatgpt.signOutBody', { email: chatGpt.status?.email ?? 'ChatGPT' }),
+      confirmLabel: t('setup.chatgpt.signOutConfirm'),
+      onConfirm: chatGpt.signOut,
+    })
 
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
   const [connChecks, setConnChecks] = useState<Record<string, ConnectionCheck>>({})
@@ -373,7 +386,7 @@ export default function ModelsOverview({
             {t('setup.models.badge.default')}
           </span>
         )}
-        {leaf.match.step === 'none' && (
+        {leaf.match.step === 'none' && ctx?.source !== 'account' && (
           <span className="whitespace-nowrap rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
             {t('setup.models.badge.noInfo')}
           </span>
@@ -425,7 +438,9 @@ export default function ModelsOverview({
       { key: 'output', label: t('setup.models.col.output'), value: renderCellValue(formatTokenCount(out?.value as number), out?.source) },
       { key: 'effort', label: t('setup.models.col.effort'), value: renderCellValue(formatEffortRange(effortAllowedList), effortSource) },
       { key: 'input', label: t('setup.models.col.input'), value: renderCellValue(formatInputModalities(Boolean(img?.value), Boolean(aud?.value)), inputSource) },
-      { key: 'price', label: t('setup.models.col.price'), value: renderCellValue(formatPricingCompact(priceVal), price?.source) },
+      { key: 'price', label: t('setup.models.col.price'), value: leaf.service === CHATGPT_SERVICE && !priceVal
+        ? <span className="text-fw-text-muted">{t('setup.chatgpt.included')}</span>
+        : renderCellValue(formatPricingCompact(priceVal), price?.source) },
     ]
     const remove = count > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
       <button
@@ -577,11 +592,18 @@ export default function ModelsOverview({
               const expanded = isExpanded(pKey, idx)
               const status = connectionState(pKey)
               const missingSecrets = concrete?.missingSecrets ?? []
+              const plan = raw.service === CHATGPT_SERVICE
+              const planState = plan ? chatGpt.status?.state : undefined
+              const planEnded = planState !== undefined && planState !== 'connected'
+              const newModels = plan && !planEnded
+                ? (chatGpt.status?.models ?? []).filter((model) => chatGpt.status?.newModels.includes(model.id) && !raw.modelIds.includes(model.id))
+                : []
 
               const metaParts: string[] = []
               if (svc && svc.group === 'local') metaParts.push(t('setup.models.thisComputer'))
               else if (!svc) metaParts.push(t('setup.models.otherService'))
-              if (hostDisplay) metaParts.push(hostDisplay)
+              if (plan) metaParts.push(...(chatGpt.status?.email ? [chatGpt.status.email] : []))
+              else if (hostDisplay) metaParts.push(hostDisplay)
               if (proto) metaParts.push(proto)
               metaParts.push(t('setup.models.modelsCount', { count: modelCount }))
 
@@ -607,35 +629,41 @@ export default function ModelsOverview({
                       <div className="truncate text-xs text-fw-text-muted">{metaParts.join(' · ')}</div>
                     </div>
 
-                    <ApiKeyChip apiKey={raw.apiKey} missingSecrets={missingSecrets} />
+                    {!plan && <ApiKeyChip apiKey={raw.apiKey} missingSecrets={missingSecrets} />}
 
                     {/* Connection status */}
                     <span className="ml-auto inline-flex min-w-24 items-center justify-end gap-1.5 text-xs text-fw-text-muted">
-                      {status.kind === 'checking' && (
+                      {planEnded && (
+                        <>
+                          <span className="h-2 w-2 rounded-full bg-fw-warning" />
+                          <span data-chatgpt-ended className="text-fw-warning">{t('setup.chatgpt.disconnected')}</span>
+                        </>
+                      )}
+                      {!planEnded && status.kind === 'checking' && (
                         <>
                           <Loader2 className="h-3 w-3 animate-spin" />
                           <span>{t('setup.models.statusChecking')}</span>
                         </>
                       )}
-                      {status.kind === 'ok' && (
+                      {!planEnded && (status.kind === 'ok' || (status.kind === 'idle' && planState === 'connected')) && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-success" />
                           <span className="text-fw-success">{t('setup.models.statusConnected')}</span>
                         </>
                       )}
-                      {status.kind === 'notListed' && (
+                      {!planEnded && status.kind === 'notListed' && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-warning" />
                           <span className="text-fw-warning">{t('setup.models.statusNotListed')}</span>
                         </>
                       )}
-                      {status.kind === 'error' && (
+                      {!planEnded && status.kind === 'error' && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-danger" />
                           <span className="text-fw-danger">{t('setup.models.statusError')}</span>
                         </>
                       )}
-                      {status.kind === 'idle' && (
+                      {status.kind === 'idle' && !planState && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-border-strong" />
                           <span>{t('setup.models.statusNotChecked')}</span>
@@ -650,7 +678,28 @@ export default function ModelsOverview({
 
                   {expanded && (
                     <div className="border-t border-fw-border bg-fw-surface-sunken/35 px-4 pb-3 pt-2">
-                      {status.kind === 'error' && (
+                      {planEnded && (
+                        <div role="alert" data-chatgpt-reconnect className="mb-3 mt-1 flex flex-col gap-3 rounded-fw-md border border-fw-warning-border bg-fw-warning-surface px-3 py-3 text-fw-control text-fw-text sm:flex-row sm:items-center">
+                          <span className="min-w-0 flex-1">{t(planState === 'disconnected' ? 'setup.chatgpt.disconnectedBody' : 'setup.chatgpt.signedOutBody')}</span>
+                          <div className="flex shrink-0 flex-col items-stretch gap-1">
+                            <ChatGptButton onClick={() => void chatGpt.begin()} />
+                            <button type="button" className="fw-button fw-button-ghost" onClick={() => void chatGpt.begin(true)}>
+                              {t('setup.chatgpt.otherAccount')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {newModels.length > 0 && (
+                        <div data-chatgpt-new-models className="mb-3 mt-1 flex flex-wrap items-center gap-2 rounded-fw-md border border-fw-accent-border bg-fw-accent-surface/60 px-3 py-2 text-fw-control text-fw-text-strong">
+                          <span className="min-w-0 flex-1">
+                            {t('setup.chatgpt.newModels', { count: newModels.length, models: newModels.map((model) => model.name).join(', ') })}
+                          </span>
+                          <button type="button" className="fw-button fw-button-compact" disabled={!effectiveCurrent || !concrete} onClick={() => onOpenAddModels(pKey)}>
+                            {t('setup.chatgpt.addThem')}
+                          </button>
+                        </div>
+                      )}
+                      {!planEnded && status.kind === 'error' && (
                         <div className="mb-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
                           {status.message}
                         </div>
@@ -744,7 +793,7 @@ export default function ModelsOverview({
                           <button
                             type="button"
                             data-provider-add-models={pKey}
-                            disabled={!effectiveCurrent || !concrete}
+                            disabled={!effectiveCurrent || !concrete || planEnded}
                             onClick={() => onOpenAddModels(pKey)}
                             className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
                           >
@@ -759,7 +808,7 @@ export default function ModelsOverview({
                         <button
                           type="button"
                           data-provider-test={pKey}
-                          disabled={status.kind === 'checking' || !effectiveCurrent || !concrete}
+                          disabled={status.kind === 'checking' || !effectiveCurrent || !concrete || planEnded}
                           onClick={() => void runTestConnection(pKey)}
                           className="rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
                         >
@@ -776,6 +825,12 @@ export default function ModelsOverview({
                           <Settings2 className="h-3.5 w-3.5" />
                           {t('setup.models.providerSettings')}
                         </button>
+                        {plan && <ManageUsageLink className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover" />}
+                        {plan && !planEnded && planState && (
+                          <button type="button" data-chatgpt-sign-out className="rounded-lg px-2.5 py-1 text-xs font-medium text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong" onClick={signOutOfChatGpt}>
+                            {t('setup.chatgpt.signOut')}
+                          </button>
+                        )}
                         <div className="flex-1" />
                         <button
                           type="button"
@@ -832,6 +887,23 @@ export default function ModelsOverview({
             ))}
           </ul>
         </div>
+      )}
+
+      {confirmDialog}
+      {chatGpt.signingIn && (
+        <ModelDialog aria-labelledby="chatgpt-sign-in-title" data-chatgpt-dialog onClose={chatGpt.cancel}>
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-fw-lg border border-fw-border bg-fw-surface shadow-fw-float">
+            <div className="flex items-center justify-between border-b border-fw-border px-5 py-3">
+              <h3 id="chatgpt-sign-in-title" className="text-fw-title font-semibold text-fw-text-strong">{t('setup.chatgpt.signInTitle')}</h3>
+              <button type="button" aria-label={t('setup.models.sheet.cancel')} title={t('setup.models.sheet.cancel')} className="fw-button fw-button-ghost fw-button-icon" onClick={chatGpt.cancel}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 overflow-y-auto px-5 py-4">
+              <ChatGptSignInPanel account={chatGpt} onCancel={chatGpt.cancel} />
+            </div>
+          </div>
+        </ModelDialog>
       )}
 
       {/* Cleanup Review modal */}

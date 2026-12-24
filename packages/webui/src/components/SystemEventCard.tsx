@@ -1,5 +1,7 @@
 import { createContext, useContext, useLayoutEffect } from 'react'
 import type { SessionNotice } from '../../../shared/src/sessionNotice'
+import { isMember } from '../memberAccess'
+import { ManageUsageLink } from './ChatGptConnect'
 import RuntimeFox from './RuntimeFox'
 import { useI18n } from '../i18n/react'
 
@@ -34,6 +36,7 @@ export default function SystemEventCard({ notice, reveal = false, searchSurface 
   const onShown = current?.onShown
   useLayoutEffect(() => onShown?.(notice.id), [onShown, notice.id])
   const showSettings = notice.action === 'open-model-settings' && !!openModelSettings
+  const showUsage = notice.action === 'manage-chatgpt-usage' && !isMember()
   const buttonClass = 'rounded-lg border border-fw-border px-3 py-1.5 text-sm font-medium text-fw-text-strong hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring disabled:cursor-not-allowed disabled:opacity-60'
   return <section aria-label={notice.title} data-system-event data-event-source={notice.source} data-event-severity={notice.severity} className={`my-2 flex w-full max-w-[52rem] gap-3 rounded-md border border-fw-border-muted border-l-2 ${tone.border} bg-fw-surface-sunken/40 p-3 text-fw-text`}>
     <span className={`shrink-0 pt-0.5 ${tone.ink}`}><RuntimeFox kind={notice.severity === 'error' ? 'error' : notice.source === 'compaction' ? 'compact' : 'unknown'} size={20} animated={false} /></span>
@@ -41,7 +44,8 @@ export default function SystemEventCard({ notice, reveal = false, searchSurface 
       <h3 className="whitespace-pre-wrap break-words text-sm font-normal leading-6 text-fw-text-muted">
         {rich('timeline.notice.heading', { title: <span className="font-semibold text-fw-text-strong">{notice.title}</span>, summary: notice.summary })}
       </h3>
-      {(showSettings || current?.onRetry) && <div className="mt-2 flex flex-wrap gap-2">
+      {(showSettings || showUsage || current?.onRetry) && <div className="mt-2 flex flex-wrap gap-2">
+        {showUsage && <ManageUsageLink className="fw-button fw-button-primary" />}
         {showSettings && <button type="button" data-event-action="open-model-settings" onClick={openModelSettings!} className={buttonClass}>{t('timeline.notice.openModelSettings')}</button>}
         {current?.onRetry && <button type="button" data-event-action="retry" disabled={current.disabled} onClick={current.onRetry} className={buttonClass}>{t('common.retry')}</button>}
       </div>}

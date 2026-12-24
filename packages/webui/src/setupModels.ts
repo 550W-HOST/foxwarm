@@ -120,6 +120,7 @@ export type FieldSource =
   | 'app'
   | 'builtin'
   | 'family'
+  | 'account'
   | 'standard'
 
 export type EffectiveFieldProvenance<T = unknown> = {

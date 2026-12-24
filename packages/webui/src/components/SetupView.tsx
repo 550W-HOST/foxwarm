@@ -37,6 +37,7 @@ import ModelsOverview from './ModelsOverview'
 import ModelSheet from './ModelSheet'
 import ProviderSettingsDialog from './ProviderSettingsDialog'
 import AddProviderDialog from './AddProviderDialog'
+import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
 import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, HOSTED_MODELS_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
@@ -1031,7 +1032,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             </div>
           )}
           <h1 id="setup-first-run-title" className={`${showBrand ? 'mt-6' : ''} text-2xl font-semibold text-fw-text-strong`}>{t('setup.firstRun.title')}</h1>
-          <p className="mt-2 text-sm text-fw-text">{t('setup.firstRun.subtitle')}</p>
+          <p className="mt-2 text-sm text-fw-text">{t(catalogServices.some(service => service.id === CHATGPT_SERVICE) ? 'setup.chatgpt.firstRunSubtitle' : 'setup.firstRun.subtitle')}</p>
           {status && error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger">{error}</div>}
           <section ref={modelsSectionRef} id="setup-panel-models" aria-labelledby="setup-first-run-title" data-setup-section="models" className="mt-6 flex flex-col">
             {status ? modelsBody : <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />}

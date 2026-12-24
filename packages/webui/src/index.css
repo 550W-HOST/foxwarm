@@ -98,6 +98,13 @@
   .fw-button-danger:hover:not(:disabled) { @apply bg-fw-danger-surface; }
   .fw-button-compact { @apply h-fw-control-compact px-2.5; }
   .fw-button-icon { @apply aspect-square px-0; }
+  /* OpenAI requires its own black (inverted in dark mode) for the ChatGPT sign-in button. */
+  .fw-chatgpt-button { background: #000; color: #fff; }
+  .fw-chatgpt-button:hover { background: #262626; }
+  .fw-chatgpt-button:focus-visible { @apply outline-none ring-2 ring-fw-focus-ring ring-offset-2 ring-offset-fw-surface; }
+  .dark .fw-chatgpt-button { background: #fff; color: #000; }
+  .dark .fw-chatgpt-button:hover { background: #e5e5e5; }
+  .fw-chatgpt-button svg { color: inherit; }
   /* An action in the bar beside selected text: menu-row height, on the bar's raised surface. */
   .fw-selection-action { @apply h-auto min-h-fw-menu-item px-2.5 text-fw-text-strong; border-radius: var(--foxwarm-menu-item-radius); }
   .fw-selection-action:hover:not(:disabled) { background: var(--foxwarm-menu-highlight); }
