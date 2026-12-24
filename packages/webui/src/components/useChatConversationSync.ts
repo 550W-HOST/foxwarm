@@ -284,14 +284,14 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   }, [blockExpansionCache, contextDemandKey, contextHistoryRetry, historyMode, loadContextRanges, rememberContextRanges, resolvedContext.cache, resolvedContext.key])
   const [archivePage, setArchivePage] = useState({ loaded: !!preparedArchive, loading: false, error: false, hasEarlier: !!preparedArchive?.hasEarlier, hasLater: !!preparedArchive?.hasLater, direction: 'initial' as ArchivePageDirection })
   const archiveRequestRef = useRef<AbortController | null>(null)
-  const archiveBoundaryRef = useRef<{ firstSeq?: number; lastSeq?: number }>({firstSeq:preparedArchive?.firstSeq,lastSeq:preparedArchive?.lastSeq})
+  const archiveBoundaryRef = useRef<{ firstSeq?: number; lastSeq?: number; hasLater?: boolean }>({firstSeq:preparedArchive?.firstSeq,lastSeq:preparedArchive?.lastSeq,hasLater:!!preparedArchive?.hasLater})
   const [historySnapshotRevision, setHistorySnapshotRevision] = useState(0)
   // A prepared Archive window is only a seed: its read can precede the
   // parallel active snapshot even when that snapshot already matches live state.
   const archiveSnapshotRevisionRef = useRef(-1)
   // The last turn jump's seq, so Retry after a failed 'around' load repeats it.
   const lastAroundSeqRef = useRef<number | undefined>(undefined)
-  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => void, aroundSeq?: number): Promise<Message[]> => {
+  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => boolean | void, aroundSeq?: number): Promise<Message[]> => {
     if (direction === 'around') {
       aroundSeq ??= lastAroundSeqRef.current
       if (aroundSeq === undefined) return []
@@ -334,10 +334,16 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       } else data = await fetchPage(query)
       if (controller.signal.aborted) return []
       const rows = Array.isArray(data.messages) ? data.messages as Message[] : []
-      beforePublish?.(rows)
+      if (beforePublish?.(rows) === false) {
+        // Nobody waits for this page any more: keep the loaded rows, with commits held meanwhile.
+        if (!windowed) dispatchTimeline({ type: 'archive', messages: [] })
+        setArchivePage(previous => ({ ...previous, loading: false, hasLater: !!archiveBoundaryRef.current.hasLater }))
+        return []
+      }
       archiveBoundaryRef.current = {
         firstSeq: direction === 'later' ? boundary.firstSeq ?? data.firstSeq : data.firstSeq ?? boundary.firstSeq,
         lastSeq: direction === 'earlier' ? boundary.lastSeq ?? data.lastSeq : data.lastSeq ?? boundary.lastSeq,
+        hasLater: restoringAnchor ? !!data.hasLater : direction === 'earlier' ? archiveBoundaryRef.current.hasLater : direction === 'later' && !!data.hasMore,
       }
       if (windowed) {
         dispatchTimeline({

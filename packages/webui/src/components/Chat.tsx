@@ -695,6 +695,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         : container.scrollTop > lastNativeScrollTopRef.current
       if (!moved) return null
     }
+    // A jump still loading its message owns the position: the loading row must not re-attach
+    // the reader to the bottom.
+    if (pendingTurnNavigationRef.current) return null
     // A pending restore owns the position until its rows and host layout are ready,
     // or user input cancels it.
     const pending = pendingViewportRestoreRef.current
@@ -819,6 +822,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     pendingQuestionRevealRef.current = null
   }, [])
 
+  // Reader scrolling also drops a jump still loading its message, with the page it asked for.
+  const markReaderScroll = useCallback(() => {
+    pendingTurnNavigationRef.current = null
+    markUserViewportInteraction()
+  }, [markUserViewportInteraction])
+
   const handleBottomNavigation = useCallback(() => {
     if (historyMode === 'continuous' && archivePage.hasLater) void loadArchivePage('latest')
     if (historyMode === 'continuous') {
@@ -867,7 +876,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const scrollToTop = useCallback(() => {
     const container = messagesContainerRef.current
     if (container) {
-      markUserViewportInteraction()
+      markReaderScroll()
       setBottomFollow(false)
       setTimelineWindow({ key: TIMELINE_WINDOW_START, before: 0, after: TIMELINE_WINDOW_INITIAL_ITEMS })
       if (historyMode === 'active' && !showFullTimeline && messages.length > DEFAULT_VISIBLE_TIMELINE_MESSAGES) {
@@ -882,7 +891,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
       container.scrollTop = 0
     }
-  }, [historyMode, markUserViewportInteraction, messages, setBottomFollow, showFullTimeline])
+  }, [historyMode, markReaderScroll, messages, setBottomFollow, showFullTimeline])
 
   const scrollToContextScrollbarAnchor = useCallback((anchorKey: string, fraction: number): boolean => {
     const container = messagesContainerRef.current
@@ -1093,6 +1102,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const container = messagesContainerRef.current
     if (container) {
       const handleWheel = (event: WheelEvent) => {
+        if (event.deltaY) markReaderScroll()
         const readingAwayFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight > CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX
         // Reading navigation away from the actual tail outranks pending reflow.
         if (event.deltaY < 0 || (event.deltaY > 0 && readingAwayFromBottom)) {
@@ -1111,7 +1121,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           || event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight < HISTORY_PRELOAD_DISTANCE_PX)) handleScroll()
       }
       const handleTouchStart = (event: TouchEvent) => {
-        markUserViewportInteraction()
+        markReaderScroll()
         touchScrollStartYRef.current = event.touches[0]?.clientY ?? null
       }
       const handleTouchMove = (event: TouchEvent) => {
@@ -1132,7 +1142,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         touchScrollStartYRef.current = null
       }
       const handlePointerDown = () => {
-        markUserViewportInteraction()
+        markReaderScroll()
         // A fresh pointer gesture supersedes an unfinished earlier wheel leave.
         if (pendingUserLeaveBottomRef.current) setBottomFollow(false)
         pointerScrollInteractionRef.current = true
@@ -1147,6 +1157,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         }
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
           const leavesBottom = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)
+          markReaderScroll()
           if (leavesBottom) leaveBottomFollow()
           else markUserViewportInteraction()
           continuousPagingIntentRef.current = leavesBottom ? 'earlier' : 'later'
@@ -1175,7 +1186,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   const updateCompactPrewarm = useCallback(async (compactPrewarm: 'off' | 'busy' | 'always' | null) => {
     const res = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/model`, {
@@ -1797,6 +1808,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
     if ((!pending.exact || index >= 0) && scrollToTurn(pending.seq, pending.flash, timelineMessages.some(message => message.__meta?.seq === pending.seq))) {
       pendingTurnNavigationRef.current = null
+      // The row reached is the reading position from here on, in place of the follow state and
+      // corrections from before the jump, so later layout and history loads keep it.
+      pendingContentResizeRef.current = null
+      pendingViewportRestoreRef.current = null
+      setBottomFollow(false, true)
+      captureCurrentViewportState()
       pending.settle?.(true)
       return
     }
@@ -1840,9 +1857,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         pending.windowed = false
         setTurnNavigationRevision(revision => revision + 1)
       }
-      void loadArchivePage('around', undefined, pending.seq).then(loaded, loaded)
+      void loadArchivePage('around', () => pendingTurnNavigationRef.current === pending, pending.seq).then(loaded, loaded)
     }, 120)
-  }, [handleBottomNavigation, historyMode, loadArchivePage, messages, scrollToTurn, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
+  }, [captureCurrentViewportState, handleBottomNavigation, historyMode, loadArchivePage, messages, scrollToTurn, setBottomFollow, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
 
   // A question's timeline card, for the dock: left alone when fully visible, otherwise its top
   // goes to the top of the visible timeline, below an overlaying header (the container's

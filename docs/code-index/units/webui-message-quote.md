@@ -1,6 +1,6 @@
 # Unit: webui-message-quote
 
-Files: packages/webui/src/messageQuote.ts, packages/webui/src/components/timelineSelection.ts, packages/webui/src/components/SelectionActionBar.tsx, packages/webui/src/components/MessageQuote.tsx, packages/webui/test/messageQuote.test.mjs, packages/webui/test/messageQuote.e2e.mjs, packages/webui/test/mainHostMessageQuote.e2e.mjs
+Files: packages/webui/src/messageQuote.ts, packages/webui/src/components/timelineSelection.ts, packages/webui/src/components/SelectionActionBar.tsx, packages/webui/src/components/MessageQuote.tsx, packages/webui/test/messageQuote.test.mjs, packages/webui/test/messageQuote.e2e.mjs, packages/webui/test/messageReveal.e2e.mjs, packages/webui/test/mainHostMessageQuote.e2e.mjs
 Secondary files: packages/webui/src/components/Chat.tsx, packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ChatComposer.tsx, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/composerEditorModel.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/conversationTurns.ts, dotnet/Foxwarm/Channels/WebUi/WebUiTurnIndex.cs
 
 ## Purpose
@@ -42,7 +42,7 @@ A quote is part of the user message's own text, at its place:
 - Releasing a drag that selected text inside a collapsed card doesn't count as a click on the card, which would expand it and replace the text.
 - Each Chat watches only its own message scroller, so the composer, dialogs, headers and other panes never show the bar. A read-only view, a missing Session and a frozen Agent offer no quoting; read-only views still open quotes.
 - Opening a quote, from a chip or a sent message, uses the Chat's [message reveal](./webui-global-search.md): the row comes to the top of the visible timeline and flashes; a range opens at its first message. A block is found among the loaded rows. When the source isn't there, App opens the Search tab with the reference; hosts without that tab show a short notice in the Chat.
-- A tool result opens at its call's row, also when it ends the history. A loaded message that no mounted row shows settles as not found at once; nothing stays pending for a later row.
+- A tool result opens at its call's row, also when it ends the history; the Activity it is folded into stays collapsed. A loaded message that no mounted row shows settles as not found at once; nothing stays pending for a later row.
 - A quote made in the timeline goes in at the head of the draft's kept selection and replaces nothing.
 - A sent quote shows four lines and expands in place. It has more room above than below, so it reads with the reply under it. The line break typed next to a quote is absorbed by its block. Find in chat matches its excerpt as part of the user's text.
 - Composer chips are `quote` segments of the ordered draft ([composer](./webui-chat-composer.md)). A quote made while input is locked for recording is inserted when it unlocks.
