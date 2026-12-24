@@ -1,0 +1,20 @@
+---
+// Placeholder line drawings for features whose finished picture is still to come.
+interface Props { id: string; label: string; alt: string }
+const { id, label, alt } = Astro.props;
+const lines = (x: number, y: number, widths: number[], gap = 13) => widths.map((w, i) => `<path d="M${x} ${y + i * gap}h${w}"/>`).join('');
+const drawings: Record<string, string> = {
+  background: `<path d="M16 62h60"/><path class="a" d="M16 62h60M236 62h68"/><path stroke-dasharray="3 6" d="M76 62c40 34 120 34 160 0"/><rect x="76" y="106" width="160" height="16" rx="8"/><path class="a" d="M236 106V70"/><circle class="a" cx="236" cy="62" r="6"/><path d="M140 40h12l-12 12h12M160 26h8l-8 8h8"/><rect x="262" y="84" width="44" height="80" rx="8"/><rect class="a" x="268" y="118" width="32" height="12" rx="4"/><rect x="268" y="136" width="32" height="12" rx="4"/>${lines(268, 98, [32, 22], 9)}`,
+  review: `<rect x="20" y="22" width="112" height="84" rx="8"/>${lines(34, 42, [70, 84, 52, 78])}<rect x="188" y="22" width="112" height="84" rx="8"/>${lines(202, 42, [70, 84, 52, 78])}<ellipse class="a" cx="230" cy="68" rx="36" ry="10"/><path class="a" d="M262 60l18-18"/><path d="M140 56h40M172 50l8 6-8 6M180 78h-40M148 72l-8 6 8 6"/><rect x="40" y="134" width="60" height="28" rx="5"/><rect x="220" y="134" width="60" height="28" rx="5"/><path stroke-dasharray="3 5" d="M100 148h120"/><rect class="a" x="150" y="138" width="20" height="20" rx="3"/>`,
+  script: `${Array.from({ length: 20 }, (_, i) => `<path d="M12 ${14 + i * 8}C80 ${14 + i * 8} 80 ${70 + i * 2} 128 ${70 + i * 2}"/>`).join('')}<rect class="a" x="128" y="48" width="76" height="84" rx="8"/>${lines(142, 68, [30, 44, 36, 22])}<path class="a" d="M204 90h100"/>`,
+  channels: `<rect x="16" y="24" width="180" height="132" rx="8"/><path d="M16 42h180"/><rect x="236" y="14" width="68" height="152" rx="11"/><rect class="a" x="110" y="56" width="74" height="18" rx="7"/>${lines(32, 90, [96, 70])}<rect class="a" x="254" y="56" width="42" height="18" rx="7"/>${lines(246, 90, [46, 34])}<rect class="a" x="262" y="122" width="34" height="18" rx="7"/><path stroke-dasharray="3 5" d="M184 65h70M140 90h100"/>`,
+  artifacts: `${lines(24, 20, [270, 210], 12)}<rect x="24" y="48" width="272" height="88" rx="8"/><path d="M40 118l24-36 20 22 22-44 24 34 24-26 26 30 24-38 26 14 30-28"/><path class="a" d="M40 112c60-28 120-18 160-30s60-12 80-18"/><path d="M180 152h100"/><circle class="a" cx="232" cy="152" r="7"/>${lines(24, 152, [110, 80], 12)}`,
+  previews: `<rect x="18" y="62" width="82" height="60" rx="6"/><rect class="a" x="44" y="80" width="26" height="20" rx="3"/><path stroke-dasharray="3 5" d="M70 90h68"/><rect x="138" y="20" width="166" height="140" rx="8"/><path d="M138 40h166"/><rect class="a" x="154" y="54" width="134" height="40" rx="4"/>${lines(154, 110, [120, 96, 60])}`,
+  memory: `<rect x="24" y="18" width="136" height="146" rx="6"/>${lines(42, 42, [60, 96, 84], 16)}<path d="M42 96h80"/><path class="a" d="M42 114h92"/>${lines(42, 132, [70])}<path d="M38 100l88-8"/>${[0, 1, 2, 3].map(i => `<rect x="${184 + i * 18}" y="58" width="12" height="104" rx="2"/>`).join('')}<path class="a" d="M262 70l20-8 20 8v92l-20-8-20 8zM282 62v92"/>`,
+  waterfall: `<path d="M16 18v146M112 18v146M208 18v146M304 18v146" opacity=".4"/>${[[16, 30, 40], [58, 48, 22], [82, 66, 120], [96, 84, 46], [142, 102, 54], [204, 120, 26], [232, 138, 60]].map(([x, y, w], i) => `<rect class="${i === 2 ? 'a' : ''}" x="${x}" y="${y}" width="${w}" height="11" rx="3"/>`).join('')}${lines(214, 68, [44, 30], 8)}`
+};
+---
+<figure class="sketch" role="img" aria-label={alt}>
+  <svg viewBox="0 0 320 180" aria-hidden="true" set:html={drawings[id]} />
+  <figcaption aria-hidden="true">{label}</figcaption>
+</figure>

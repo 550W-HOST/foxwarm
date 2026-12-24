@@ -1,0 +1,29 @@
+---
+// Three features from the features page, each with a small mark taken from its picture there.
+import { featuresPath, type Lang } from '../../i18n/home';
+import { featuresZh } from '../../i18n/features.zh';
+import { featuresEn } from '../../i18n/features.en';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = lang === 'en' ? featuresEn : featuresZh;
+const items = [t.history, t.interrupt, t.watch].map(({ id, title }) => ({ id, title }));
+const stairs = [[0, 0, 60], [62, 16, 28], [92, 16, 28], [122, 32, 13], [137, 32, 13], [152, 48, 6], [160, 48, 6]];
+---
+<section class="chapter container teaser" aria-labelledby="teaser-title">
+  <div class="teaser-head"><h2 id="teaser-title">{t.home.title}</h2><a class="more" href={featuresPath(lang)}>{t.home.all} →</a></div>
+  <ul>
+    {items.map(({ id, title }) => (
+      <li>
+        <a href={`${featuresPath(lang)}#${id}`}>
+          <svg viewBox="0 0 170 72" aria-hidden="true">
+            {id === 'long-sessions' && stairs.map(([x, y, w]) => <><rect class="t-on" x={x} y={y} width={w} height="13" rx="2" /><rect class="t-off" x={x} y={y + 16} width={w} height={Math.max(0, 56 - y)} rx="2" /></>)}
+            {id === 'interrupt' && <><rect class="t-off" x="0" y="4" width="112" height="13" rx="6" /><rect class="t-off" x="0" y="28" width="80" height="13" rx="6" /><rect class="t-line" x="78" y="48" width="91" height="20" rx="8" /></>}
+            {id === 'watch' && Array.from({ length: 60 }, (_, i) => <circle class={i === 37 ? 't-on' : 't-off'} cx={6 + i % 12 * 14} cy={6 + Math.floor(i / 12) * 14} r={i === 37 ? 6 : 3.4} />)}
+          </svg>
+          <h3>{title}</h3>
+        </a>
+      </li>
+    ))}
+  </ul>
+</section>

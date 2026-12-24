@@ -11,6 +11,7 @@ import ReachMatrix from './landing/ReachMatrix.astro';
 import DeviceShelf from './landing/DeviceShelf.astro';
 import RulesDemo from './landing/RulesDemo.astro';
 import MaskingSample from './landing/MaskingSample.astro';
+import FeaturesTeaser from './landing/FeaturesTeaser.astro';
 import { demoLinks, docsPath, githubUrl, type Lang } from '../i18n/home';
 import { landingZh } from '../i18n/landing.zh';
 import { landingEn } from '../i18n/landing.en';
@@ -152,6 +153,7 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
       </div>
     </div>
   </section>
+  <FeaturesTeaser lang={lang} />
   <Downloads lang={lang} download={download} />
   <section class="closing" aria-labelledby="closing-title">
     <div class="container">

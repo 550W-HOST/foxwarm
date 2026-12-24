@@ -1,0 +1,297 @@
+---
+// The long-session story: a tree computed from the compaction rule that the reader can grow and open.
+// The build renders one readable state, so the picture works without scripting.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+import { contextBlocks, drawTree, growTree, recentShare, rowsFor } from '../../scripts/summaryTree';
+
+interface Props { t: FeaturesStrings['history']; speakers: FeaturesStrings['speakers'] }
+const { t, speakers } = Astro.props;
+const start = 22;
+const all = growTree();
+const blocks = contextBlocks(all, start);
+const size = { width: 1120, height: 300 };
+const svg = drawTree(all.filter(block => block.born <= start), { n: start, from: 0, to: start, rows: rowsFor(blocks) }, size);
+
+// Blocks in context against compactions, for the small curve.
+const curve = Array.from({ length: 101 }, (_, i) => i * 10).map(n => [n, contextBlocks(all, n).length]);
+const cx = (n: number) => 8 + n * .244;
+const cy = (count: number) => 96 - count * 3.4;
+const line = curve.map(([n, count], i) => `${i ? 'L' : 'M'}${cx(n).toFixed(1)} ${cy(count).toFixed(1)}`).join('');
+const marks = [100, 1000].map(n => ({ n, count: contextBlocks(all, n).length }));
+const decay = Array.from({ length: 14 }, (_, i) => 78 / (i + 1) ** .8);
+const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.samples, count: t.count, play: t.controls.play, pause: t.controls.pause, speakers };
+---
+<div class="tree-figure" data-tree data-strings={JSON.stringify(messages)}>
+  <div class="tree-bar">
+    <p class="tree-count" aria-live="polite" data-count>{t.count[0]}<b>{start}</b>{t.count[1]}<b>{blocks.length}</b>{t.count[2]}</p>
+    <div class="tree-controls">
+      <button type="button" class="tree-play" data-play>{t.controls.play}</button>
+      <button type="button" data-step>{t.controls.step}</button>
+      <input type="range" min="0" max="1000" value="395" step="1" aria-label={t.controls.slider} data-slider />
+      <span class="tree-jumps" role="group" aria-label={t.controls.jump}>
+        {[4, 10, 100, 1000].map(n => <button type="button" data-jump={n}>{n}</button>)}
+      </span>
+    </div>
+  </div>
+
+  <div class="tree-stage">
+    <p class="tree-label">{t.contextLabel}</p>
+    <div class="tree-strip" data-strip style={`--recent:${recentShare(blocks.length)}`}>
+      {blocks.map(block => <button type="button" data-block={block.id} aria-label={t.open.block.replace('{id}', String(block.id)).replace('{level}', String(block.level))}><i>L</i>{block.level}</button>)}
+      <span class="tree-recent">{t.recent}</span>
+    </div>
+    <svg viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true" data-svg set:html={svg} />
+    <p class="tree-axis" aria-hidden="true"><span data-from>{t.oldest}</span><span>{t.archiveLabel}</span><span data-to>{t.newest}</span></p>
+  </div>
+
+  <div class="tree-open" data-open aria-live="polite"><p class="tree-hint">{t.open.hint}</p></div>
+  <ul class="tree-legend">
+    <li class="is-live">{t.legend.live}</li><li class="is-old">{t.legend.old}</li><li class="is-raw">{t.legend.raw}</li>
+  </ul>
+</div>
+
+<div class="tree-facts">
+  <figure class="tree-curve">
+    <svg viewBox="0 0 268 112" role="img" aria-label={t.curve}>
+      <path class="cv-axis" d="M8 96.5H260" />
+      <path class="cv-line" d={line} />
+      {marks.map(({ n, count }) => <g><circle cx={cx(n)} cy={cy(count)} r="4" /><text x={cx(n)} y={cy(count) - 9} text-anchor={n > 500 ? 'end' : 'middle'}>{count}</text><text class="cv-n" x={cx(n)} y="109" text-anchor={n > 500 ? 'end' : 'middle'}>{n}</text></g>)}
+    </svg>
+    <figcaption>{t.growth}</figcaption>
+  </figure>
+  {t.why.map(({ id, title, body }) => (
+    <figure>
+      {id === 'decay' ? (
+        <svg viewBox="0 0 268 112" aria-hidden="true">
+          <path class="cv-axis" d="M8 96.5H260" />
+          {decay.map((h, i) => <rect class="cv-bar" x={245 - i * 18} y={96 - h} width="13" height={h} rx="2" style={`opacity:${1 - i * .055}`} />)}
+        </svg>
+      ) : (
+        <svg viewBox="0 0 268 112" aria-hidden="true">
+          <g class="cv-merge">
+            <rect class="up" x="8" y="16" width="118" height="26" rx="5" /><text x="67" y="34">L2</text>
+            <path d="M36 66V56a6 6 0 0 1 6-6h50a6 6 0 0 1 6 6v10M67 50v-6" />
+            {[0, 1, 2, 3].map(i => <g><rect class={i < 2 ? 'gone' : ''} x={8 + i * 64} y="68" width="56" height="26" rx="5" /><text x={36 + i * 64} y="86">L1</text></g>)}
+          </g>
+        </svg>
+      )}
+      <figcaption><strong>{title}</strong>{body}</figcaption>
+    </figure>
+  ))}
+</div>
+
+<div class="tree-own">
+  <div><h3>{t.own.title}</h3><p>{t.own.body}</p></div>
+  <div class="own-strip" role="img" aria-label={t.own.label + t.own.levels.map(level => `L${level}`).join(' ')}>
+    {t.own.levels.map(level => <span style={`--h:${level}`}><b>{level}</b></span>)}
+    <span class="own-recent"></span>
+  </div>
+</div>
+
+<script>
+  import { contextBlocks, drawTree, geometry, growTree, maxCompactions, recentShare, rowsFor, type Block, type View } from '../../scripts/summaryTree';
+
+  const root = document.querySelector<HTMLElement>('[data-tree]')!;
+  const find = <T extends Element>(name: string) => root.querySelector<T>(`[data-${name}]`)!;
+  const text = JSON.parse(root.dataset.strings!);
+  const [svg, strip, opened, slider, play, count] = [find<SVGSVGElement>('svg'), find<HTMLElement>('strip'), find<HTMLElement>('open'),
+    find<HTMLInputElement>('slider'), find<HTMLButtonElement>('play'), find<HTMLElement>('count')];
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const all = growTree();
+  const byId = (id: number) => all[id - 1];
+  const el = (tag: string, className = '', content = '') => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = content;
+    return node;
+  };
+
+  // The slider is logarithmic: the first compactions explain the rule, the later ones the growth.
+  const toCount = (value: number) => Math.round(maxCompactions ** (value / 1000));
+  const toSlider = (n: number) => Math.round(1000 * Math.log(n) / Math.log(maxCompactions));
+
+  let n = 22;
+  let view: View = { n, from: 0, to: n, rows: 4 };
+  let frame = 0;
+  let playing = 0;
+
+  const paint = () => {
+    const width = svg.clientWidth;
+    const height = svg.clientHeight;
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.innerHTML = drawTree(all, view, { width, height });
+  };
+
+  function moveTo(target: View, duration = 420) {
+    cancelAnimationFrame(frame);
+    const from = { ...view };
+    if (calm.matches || !duration) { view = target; return paint(); }
+    const began = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - began) / duration);
+      const ease = 1 - (1 - t) ** 3;
+      const mix = (a: number, b: number) => a + (b - a) * ease;
+      view = { ...target, from: mix(from.from, target.from), to: mix(from.to, target.to), rows: mix(from.rows, target.rows) };
+      paint();
+      if (t < 1) frame = requestAnimationFrame(tick);
+      else view = target;
+    };
+    frame = requestAnimationFrame(tick);
+  }
+
+  const name = (block: Block) => text.block.replace('{id}', block.id).replace('{level}', block.level);
+  const blockButton = (block: Block) => {
+    const button = el('button', 'tree-child') as HTMLButtonElement;
+    button.type = 'button';
+    button.dataset.block = String(block.id);
+    button.setAttribute('aria-label', name(block));
+    button.append(el('b', '', `L${block.level}`), el('code', '', `B#${block.id}`), el('span', '', range(block)));
+    return button;
+  };
+  const range = (block: Block) => (block.end - block.start === 1 ? text.coversOne : text.covers)
+    .replace('{a}', String(block.start + 1)).replace('{b}', String(block.end));
+
+  function drawStrip() {
+    const blocks = contextBlocks(all, n);
+    strip.style.setProperty('--recent', String(recentShare(blocks.length)));
+    const recent = strip.querySelector('.tree-recent')!;
+    strip.querySelectorAll('button').forEach(button => button.remove());
+    for (const block of blocks) {
+      const button = el('button') as HTMLButtonElement;
+      button.type = 'button';
+      button.dataset.block = String(block.id);
+      button.setAttribute('aria-label', name(block));
+      const holds = !!view.open && block.start <= view.open.start && block.end >= view.open.end;
+      button.setAttribute('aria-pressed', String(holds));
+      button.append(el('i', '', 'L'), String(block.level));
+      recent.before(button);
+    }
+    strip.classList.toggle('is-dense', blocks.length > 14);
+    const [a, b, c] = text.count;
+    count.replaceChildren(a, el('b', '', n.toLocaleString('en-US')), b, el('b', '', String(blocks.length)), c);
+    slider.value = String(toSlider(n));
+    slider.setAttribute('aria-valuetext', count.textContent!);
+    // The ends of the time axis, or of the opened block.
+    find('from').textContent = view.open ? '' : text.oldest;
+    find('to').textContent = view.open ? '' : text.newest;
+  }
+
+  function grow(next: number, duration = 420) {
+    n = Math.max(1, Math.min(maxCompactions, next));
+    const target: View = { n, from: 0, to: n, rows: rowsFor(contextBlocks(all, n)) };
+    if (view.open) opened.replaceChildren(el('p', 'tree-hint', text.hint));
+    view = { ...view, n, open: undefined };
+    drawStrip();
+    moveTo(target, duration);
+  }
+
+  function open(block?: Block) {
+    stop();
+    if (!block) {
+      moveTo({ n, from: 0, to: n, rows: rowsFor(contextBlocks(all, n)) });
+      opened.replaceChildren(el('p', 'tree-hint', text.hint));
+      view.open = undefined;
+      return drawStrip();
+    }
+    const target: View = { n, from: block.start, to: block.end, rows: Math.max(block.level, 3), open: block };
+    moveTo(target);
+    view.open = block;
+    drawStrip();
+
+    const path = el('p', 'tree-path');
+    const crumb = (label: string, id: string) => {
+      const button = el('button', '', label) as HTMLButtonElement;
+      button.type = 'button';
+      button.dataset.block = id;
+      return button;
+    };
+    path.append(crumb(text.whole, 'all'));
+    const above: Block[] = [];
+    for (let up = block.parent; up && up.born <= n; up = up.parent) above.unshift(up);
+    for (const up of above) path.append(' › ', crumb(`B#${up.id}`, String(up.id)));
+    path.append(' › ', el('b', '', `B#${block.id}`), el('span', '', ` L${block.level} · ${range(block)}`));
+
+    const body = el('div', 'tree-body');
+    if (block.children) {
+      const pair = el('div', 'tree-pair');
+      pair.append(...block.children.map(blockButton));
+      body.append(el('p', '', text.made), pair);
+    } else {
+      const sample = text.samples[(block.end * 3 + 1) % text.samples.length];
+      const summary = el('p', 'tree-summary');
+      summary.append(el('b', '', text.summary), sample.summary);
+      const raw = el('div', 'tree-raw');
+      raw.append(el('p', '', text.raw), ...sample.raw.map((line: { who: string; text: string }) => {
+        const row = el('p', `raw-${line.who}`);
+        row.append(el('b', '', text.speakers[line.who]), line.text);
+        return row;
+      }));
+      body.append(summary, raw);
+    }
+    opened.replaceChildren(path, body);
+  }
+
+  const stop = () => {
+    clearTimeout(playing);
+    cancelAnimationFrame(playing);
+    playing = 0;
+    play.textContent = text.play;
+    count.setAttribute('aria-live', 'polite');
+  };
+  function start() {
+    if (n >= 1000) grow(1, 0);
+    play.textContent = text.pause;
+    count.setAttribute('aria-live', 'off');
+    if (calm.matches) {
+      const stills = [4, 10, 22, 100, 1000].filter(still => still > n);
+      const show = () => {
+        grow(stills.shift()!);
+        if (stills.length) playing = window.setTimeout(show, 1800);
+        else stop();
+      };
+      return show();
+    }
+    // One compaction at a time while each merge can be followed, then ever faster up to a thousand.
+    const slow = () => {
+      grow(n + 1, 380);
+      if (n < 13) playing = window.setTimeout(slow, 760);
+      else fast(performance.now(), n);
+    };
+    const fast = (began: number, first: number) => {
+      const tick = (now: number) => {
+        const next = Math.min(1000, Math.round(first * Math.exp((now - began) / 2000)));
+        if (next !== n) grow(next, 0);
+        if (next < 1000) playing = requestAnimationFrame(tick);
+        else stop();
+      };
+      playing = requestAnimationFrame(tick);
+    };
+    playing = window.setTimeout(slow, 200);
+  }
+
+  play.addEventListener('click', () => playing ? stop() : start());
+  find('step').addEventListener('click', () => { stop(); grow(n + 1); });
+  slider.addEventListener('input', () => { stop(); grow(toCount(Number(slider.value)), 0); });
+  root.addEventListener('click', event => {
+    const button = (event.target as Element).closest<HTMLElement>('[data-jump], [data-block]');
+    if (!button) return;
+    if (button.dataset.jump) { stop(); return grow(Number(button.dataset.jump)); }
+    // The controls are redrawn, so keyboard focus moves to the opened block's path.
+    const inside = opened.contains(button);
+    open(button.dataset.block === 'all' ? undefined : byId(Number(button.dataset.block)));
+    if (inside) (opened.querySelector<HTMLElement>('.tree-pair button') ?? opened.querySelector<HTMLElement>('.tree-path button') ?? play).focus({ preventScroll: true });
+    else strip.querySelector<HTMLElement>(`[data-block="${button.dataset.block}"]`)?.focus({ preventScroll: true });
+  });
+  svg.addEventListener('click', event => {
+    const box = svg.getBoundingClientRect();
+    const { plot, row, y } = geometry(view, { width: box.width, height: box.height });
+    const at = view.from + (event.clientX - box.left) / plot * (view.to - view.from);
+    const level = Math.max(1, Math.ceil((y(0) - (event.clientY - box.top)) / row));
+    let block = all.find(b => b.born <= n && b.level === level && b.start <= at && b.end > at);
+    // A hairline can't be aimed at, so a press on one opens the nearest block above it that can.
+    while (block?.parent && block.parent.born <= n && (block.end - block.start) / (view.to - view.from) * plot < 10) block = block.parent;
+    if (block) open(block);
+  });
+  new ResizeObserver(paint).observe(svg);
+  drawStrip();
+</script>

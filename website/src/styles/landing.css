@@ -104,6 +104,22 @@ html.landing[data-theme='dark'] {
 .tile h3 span { float: right; margin-inline-start: 4px; color: var(--muted); font-weight: 400; }
 .tile:last-child { grid-column: span 2; }
 
+/* Three features that lead to the features page. */
+.teaser-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px 24px; }
+.teaser ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 5%; margin: 40px 0 0; padding: 0; list-style: none; }
+.teaser li a { display: block; padding-top: 24px; border-top: 1px solid var(--line-strong); text-decoration: none; }
+.teaser li a:hover { border-color: var(--brand); }
+.teaser li a:hover h3 { color: var(--accent-strong); }
+.teaser svg { display: block; width: 170px; height: 72px; margin-bottom: 18px; }
+.teaser h3 { font-size: 1.18rem; }
+.landing:lang(zh) .teaser :is(h2, h3) { word-break: keep-all; overflow-wrap: anywhere; }
+.t-on { fill: var(--brand); }
+.t-off { fill: var(--line-strong); }
+.t-line { fill: var(--accent-soft); stroke: var(--brand); stroke-width: 1.4; }
+@media (max-width: 720px) {
+  .teaser ul { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Installation and closing */
 .anchor-list { margin: 24px 0 40px; display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .anchor-list a { text-decoration: none; color: var(--accent-strong); font-size: .96rem; font-weight: 500; }

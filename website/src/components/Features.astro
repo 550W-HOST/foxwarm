@@ -1,0 +1,91 @@
+---
+import HomeFrame from './HomeFrame.astro';
+import LongHistory from './features/LongHistory.astro';
+import InterruptDemo from './features/InterruptDemo.astro';
+import NightWatch from './features/NightWatch.astro';
+import Sketch from './features/Sketch.astro';
+import { docsPath, featuresPath, strings, type Lang } from '../i18n/home';
+import { featuresZh } from '../i18n/features.zh';
+import { featuresEn } from '../i18n/features.en';
+import '../styles/landing.css';
+import '../styles/features.css';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = lang === 'en' ? featuresEn : featuresZh;
+const gap = lang === 'en' ? ' ' : '';
+const { history, interrupt, background, watch, review } = t;
+---
+<HomeFrame lang={lang} meta={t.meta} paths={{ en: featuresPath('en'), zh: featuresPath('zh') }} current="features">
+  <header class="container features-head">
+    <h1>{t.title[0]}<br />{t.title[1]}</h1>
+    <p>{t.lede}</p>
+  </header>
+
+  <section class="story story-history" id={history.id} aria-labelledby="history-title">
+    <div class="container">
+      <div class="story-head">
+        <h2 id="history-title">{history.title}</h2>
+        <p class="deck">{history.lede}</p>
+      </div>
+      <div class="tree-intro"><h3>{history.figure}</h3><p>{history.rule}</p></div>
+      <LongHistory t={history} speakers={t.speakers} />
+      <div class="story-foot">
+        <p>{history.tested + gap + history.limits}</p>
+        <p class="story-links">{history.links.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="story container story-interrupt" id={interrupt.id} aria-labelledby="interrupt-title">
+    <div class="story-head">
+      <h2 id="interrupt-title">{interrupt.title}</h2>
+      <p class="deck">{interrupt.lede}</p>
+    </div>
+    <InterruptDemo t={interrupt} />
+    <p class="story-note">{interrupt.limits + gap + interrupt.example}</p>
+  </section>
+
+  <section class="story container story-side" id={background.id} aria-labelledby="background-title">
+    <div><h2 id="background-title">{background.title}</h2><p class="deck">{background.lede}</p><p class="story-note">{background.limits}</p></div>
+    <Sketch id="background" label={t.sketchLabel} alt={background.sketch} />
+  </section>
+
+  <section class="story story-watch" id={watch.id} aria-labelledby="watch-title">
+    <div class="container">
+      <div class="story-head">
+        <h2 id="watch-title">{watch.title}</h2>
+        <p class="deck">{watch.lede + gap + watch.ours}</p>
+      </div>
+      <NightWatch t={watch} />
+      <p class="story-note">{watch.limits + gap + watch.example} <a class="more" href={watch.link.href}>{watch.link.label} →</a></p>
+    </div>
+  </section>
+
+  <section class="story container story-side is-flipped" id={review.id} aria-labelledby="review-title">
+    <div><h2 id="review-title">{review.title}</h2><p class="deck">{review.lede}</p><p class="story-note">{review.limits}</p></div>
+    <Sketch id="review" label={t.sketchLabel} alt={review.sketch} />
+  </section>
+
+  <section class="story container story-more" aria-labelledby="more-title">
+    <h2 id="more-title">{t.moreTitle}</h2>
+    <div class="more-list">
+      {t.more.map(item => (
+        <article id={item.id}>
+          <Sketch id={item.id} label={t.sketchLabel} alt={item.sketch} />
+          <h3>{item.title}</h3>
+          <p>{item.body}</p>
+          {item.limits && <p class="story-note">{item.limits}</p>}
+        </article>
+      ))}
+    </div>
+  </section>
+
+  <section class="features-close">
+    <div class="container">
+      <h2>{t.close.title}</h2>
+      <a class="cta primary" href={`${strings[lang].path}#download`}>{t.close.download}</a>
+      <a class="cta" href={docsPath(lang, 'quick-start/')}>{t.close.docs} →</a>
+    </div>
+  </section>
+</HomeFrame>

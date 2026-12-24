@@ -1,0 +1,223 @@
+---
+// A session that is busy fixing tests, redrawn from the WebUI. Nothing moves until the reader sends something.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+import Icon from '../Icon.astro';
+
+interface Props { t: FeaturesStrings['interrupt'] }
+const { t } = Astro.props;
+const { ui, script } = t;
+---
+<div class="talk" data-talk data-strings={JSON.stringify({ ui, script, announce: t.announce, sends: t.sends })}>
+  <div class="talk-sends">
+    <p>{t.points}</p>
+    {t.sends.map(send => (
+      <button type="button" data-send={send.id}>
+        <span class="send-text">{send.text}</span>
+        <span class="send-how"><b>{send.how}</b>{send.note}</span>
+      </button>
+    ))}
+    <button type="button" class="talk-again" data-again hidden>{t.restart}</button>
+  </div>
+  <div class="ui talk-window">
+    <div class="ui-head">
+      <span class="ui-glyph"><Icon name="chat" /></span>
+      <div><strong>{ui.title}</strong><small><code>{ui.session}</code> · <span class="ui-node"><Icon name="server" />{ui.node}</span></small></div>
+    </div>
+    <div class="ui-log" data-log tabindex="0" role="group" aria-label={ui.log}>
+      <p class="ui-user">{script.ask}</p>
+      <p class="ui-tool is-done"><Icon name="check" />{script.read}</p>
+      <p class="ui-tool is-running"><span class="ui-spin"></span>{script.test}<small>{ui.running}</small></p>
+    </div>
+    <div class="ui-queue" data-queue>
+      <div class="ui-queued talk-static"><p class="ui-user">{t.sends[0].text}</p></div>
+    </div>
+    <p class="ui-status" data-status><span class="talk-static">{ui.queued.replace('{n}', '1')}</span></p>
+    <div class="ui-composer" aria-hidden="true">
+      <span data-draft>{ui.placeholder}</span>
+      <span class="ui-stop" data-stop></span>
+    </div>
+  </div>
+  <p class="visually-hidden" role="status" data-announce></p>
+</div>
+
+<script>
+  type Delivery = 'now' | 'no-wake' | 'when-idle';
+  type Item = { id: string; text: string; delivery: Delivery };
+  type Step = { tool?: string; say?: string; time: number };
+
+  const root = document.querySelector<HTMLElement>('[data-talk]')!;
+  const find = (name: string) => root.querySelector<HTMLElement>(`[data-${name}]`)!;
+  const { ui, script, announce, sends } = JSON.parse(root.dataset.strings!);
+  const [log, queueBox, status, live, again, stopMark] = ['log', 'queue', 'status', 'announce', 'again', 'stop'].map(find);
+  const check = log.querySelector('svg')!;
+
+  let steps: Step[], queue: Item[], timer = 0, menu: string | undefined, euro: boolean, started: boolean, finished: boolean, run = 0;
+
+  const el = (tag: string, className = '', content = '') => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = content;
+    return node;
+  };
+  const add = (node: HTMLElement) => {
+    node.classList.add('is-new');
+    log.append(node);
+    log.scrollTo({ top: log.scrollHeight });
+  };
+  const toolRow = (label: string) => {
+    const row = el('p', 'ui-tool is-running');
+    row.append(el('span', 'ui-spin'), label, el('small', '', ui.running));
+    return row;
+  };
+  const settle = () => {
+    const row = log.querySelector('.is-running');
+    row?.classList.replace('is-running', 'is-done');
+    row?.querySelector('.ui-spin')?.replaceWith(check.cloneNode(true));
+    row?.querySelector('small')?.remove();
+  };
+
+  function drawQueue() {
+    queueBox.replaceChildren(...queue.map(item => {
+      const box = el('div', 'ui-queued');
+      const foot = el('div', 'ui-queued-foot');
+      if (item.delivery !== 'now') foot.append(el('span', '', item.delivery === 'when-idle' ? ui.heldIdle : ui.heldNoWake));
+      const more = el('button', 'ui-more', '⋯') as HTMLButtonElement;
+      more.type = 'button';
+      more.setAttribute('aria-label', ui.manage);
+      more.setAttribute('aria-expanded', String(menu === item.id));
+      more.addEventListener('click', () => { menu = menu === item.id ? undefined : item.id; drawQueue(); if (menu) queueBox.querySelector<HTMLElement>('.ui-menu button')?.focus(); else refocus(item.id); });
+      foot.append(more);
+      box.dataset.item = item.id;
+      box.append(el('p', 'ui-user', item.text), foot);
+      if (menu === item.id) {
+        const list = el('div', 'ui-menu');
+        const choose = (label: string, act: () => void, className = '', on?: boolean) => {
+          const button = el('button', className, label) as HTMLButtonElement;
+          button.type = 'button';
+          if (on !== undefined) button.setAttribute('aria-pressed', String(on));
+          button.addEventListener('click', () => { menu = undefined; act(); drawQueue(); refocus(item.id); });
+          list.append(button);
+        };
+        const modes: [Delivery, string][] = [['now', ui.sendNow], ['when-idle', ui.whenIdle], ['no-wake', ui.noWake]];
+        for (const [mode, label] of modes) choose(label, () => { item.delivery = mode; }, '', item.delivery === mode);
+        choose(ui.remove, () => {
+          queue = queue.filter(other => other !== item);
+          enable(item.id, true);
+          live.textContent = announce.removed;
+        }, 'is-danger');
+        box.append(list);
+      }
+      return box;
+    }));
+    status.textContent = queue.length ? ui.queued.replace('{n}', String(queue.length)) : '';
+    // The menu holds the clock, so there is always time to take a message back.
+    root.classList.toggle('is-held', !!menu);
+  }
+  const refocus = (id: string) => (queueBox.querySelector<HTMLElement>(`[data-item="${id}"] .ui-more`) ?? root.querySelector<HTMLElement>(`[data-send="${id}"]`))?.focus();
+  const enable = (id: string, on: boolean) => { root.querySelector<HTMLButtonElement>(`[data-send="${id}"]`)!.disabled = !on; };
+
+  /** Messages the session reads at this point join the conversation in order. */
+  function read(ready: (item: Item) => boolean) {
+    const items = queue.filter(ready);
+    queue = queue.filter(item => !ready(item));
+    for (const item of items) {
+      const row = el('div', 'ui-sent');
+      row.append(el('p', 'ui-user', item.text));
+      if (item.delivery !== 'now') row.append(el('small', '', item.delivery === 'when-idle' ? ui.sentIdle : ui.sentNoWake));
+      add(row);
+    }
+    if (items.length) { menu = undefined; drawQueue(); live.textContent = announce.read; }
+    return items;
+  }
+  const work = (item: Item): Step[] => item.id === 'now'
+    ? [{ say: script.heard, time: 700 }, { tool: script.euro, time: 2600 }]
+    : [{ tool: script.changelog, time: 2200 }, { say: script.changelogDone, time: 300 }];
+
+  function next() {
+    settle();
+    const joined = read(item => item.delivery !== 'when-idle');
+    if (joined.some(item => item.id === 'now')) euro = true;
+    // A correction joins the work in progress; after the closing answer it gets an answer of its own.
+    const closing = steps.findIndex(step => step.say === script.done);
+    for (const item of joined) {
+      const extra = work(item);
+      if (item.id !== 'now') steps.push(...extra);
+      else if (closing >= 0) steps.unshift(...extra);
+      else steps.unshift(...extra, { say: script.doneEuro, time: 700 });
+    }
+    let step = steps.shift();
+    if (!step) {
+      const held = read(() => true);
+      if (held.length) { steps.push(...held.flatMap(work)); step = steps.shift(); }
+    }
+    if (!step) {
+      finished = true;
+      stopMark.hidden = true;
+      again.hidden = false;
+      live.textContent = announce.done;
+      root.querySelectorAll<HTMLButtonElement>('[data-send]').forEach(button => { button.disabled = true; });
+      return;
+    }
+    if (step.tool) add(toolRow(step.tool));
+    else add(el('p', 'ui-say', step.say === script.done && euro ? script.doneEuro : step.say));
+    wait(step.time);
+  }
+  function wait(time: number) {
+    const current = run;
+    let left = time;
+    const tick = () => {
+      if (current !== run) return;
+      if (!menu) left -= 100;
+      if (left > 0) timer = window.setTimeout(tick, 100);
+      else next();
+    };
+    timer = window.setTimeout(tick, 100);
+  }
+
+  function reset() {
+    clearTimeout(timer);
+    run++;
+    [queue, menu, euro, started, finished] = [[], undefined, false, false, false];
+    steps = [{ tool: script.edit, time: 2400 }, { tool: script.retest, time: 3000 }, { say: script.done, time: 900 }];
+    log.replaceChildren(el('p', 'ui-user', script.ask));
+    const done = el('p', 'ui-tool is-done');
+    done.append(check.cloneNode(true), script.read);
+    log.append(done, toolRow(script.test));
+    stopMark.hidden = false;
+    again.hidden = true;
+    sends.forEach((send: { id: string }) => enable(send.id, true));
+    drawQueue();
+  }
+
+  root.addEventListener('click', event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('[data-send]');
+    if (!button || button.disabled || finished) return;
+    const id = button.dataset.send!;
+    const send = sends.find((item: { id: string }) => item.id === id);
+    button.disabled = true;
+    if (!started) { started = true; wait(3600); }
+    if (id === 'btw') {
+      const current = run;
+      window.setTimeout(() => {
+        if (current !== run) return;
+        const card = el('div', 'ui-btw');
+        card.append(el('small', '', '📝 [BTW result]'), el('p', '', script.btw));
+        add(card);
+        live.textContent = announce.btw;
+      }, 1300);
+      return;
+    }
+    queue.push({ id, text: send.text, delivery: id === 'idle' ? 'when-idle' : 'now' });
+    live.textContent = announce.queued;
+    drawQueue();
+  });
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !menu) return;
+    const id = menu;
+    menu = undefined;
+    drawQueue();
+    refocus(id);
+  });
+  again.addEventListener('click', () => { reset(); root.querySelector<HTMLElement>('[data-send]')?.focus({ preventScroll: true }); });
+  reset();
+</script>

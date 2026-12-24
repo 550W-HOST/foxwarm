@@ -32,7 +32,7 @@ const noindex = /<meta name="robots" content="noindex(?:, nofollow)?"/i;
 test('stable public routes and language feeds are published', async () => {
   const sitemap = await read('sitemap-0.xml');
   for (const locale of ['', '/zh']) {
-    const routes = ['/', '/docs/', '/blog/', ...docs.map(slug => `/docs/${slug}/`)];
+    const routes = ['/', '/features/', '/docs/', '/blog/', ...docs.map(slug => `/docs/${slug}/`)];
     for (const suffix of routes) {
       const route = locale + suffix;
       const html = await read(target(route));

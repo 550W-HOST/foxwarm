@@ -9,8 +9,14 @@ import ThemeInit from './ThemeInit.astro';
 import { strings, siteUrl, type Lang } from '../i18n/home';
 import heroLight from '../assets/screens/hero-light.png';
 
-interface Props { lang: Lang; meta: { title: string; description: string } }
-const { lang, meta } = Astro.props;
+interface Props {
+  lang: Lang;
+  meta: { title: string; description: string };
+  /** This page's path in each language; the homepage by default. */
+  paths?: Record<Lang, string>;
+  current?: 'features';
+}
+const { lang, meta, paths = { en: strings.en.path, zh: strings.zh.path }, current } = Astro.props;
 const t = strings[lang];
 const other: Lang = lang === 'en' ? 'zh' : 'en';
 ---
@@ -25,20 +31,20 @@ const other: Lang = lang === 'en' ? 'zh' : 'en';
     <meta property="og:title" content={meta.title} />
     <meta property="og:description" content={meta.description} />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content={siteUrl + t.path} />
+    <meta property="og:url" content={siteUrl + paths[lang]} />
     <meta property="og:image" content={siteUrl + heroLight.src} />
     <meta property="og:locale" content={lang === 'en' ? 'en_US' : 'zh_CN'} />
-    <link rel="canonical" href={siteUrl + t.path} />
-    <link rel="alternate" hreflang="en" href={siteUrl + strings.en.path} />
-    <link rel="alternate" hreflang="zh-CN" href={siteUrl + strings.zh.path} />
-    <link rel="alternate" hreflang="x-default" href={siteUrl + strings.en.path} />
+    <link rel="canonical" href={siteUrl + paths[lang]} />
+    <link rel="alternate" hreflang="en" href={siteUrl + paths.en} />
+    <link rel="alternate" hreflang="zh-CN" href={siteUrl + paths.zh} />
+    <link rel="alternate" hreflang="x-default" href={siteUrl + paths.en} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32x32.png" sizes="32x32" />
     <ThemeInit />
     <slot name="head" />
   </head>
   <body>
-    <SiteHeader lang={lang} path={strings[lang].path} languageHref={strings[other].path}>
+    <SiteHeader lang={lang} path={paths[lang]} languageHref={paths[other]} current={current}>
       <slot name="navigation" />
     </SiteHeader>
 
@@ -47,6 +53,6 @@ const other: Lang = lang === 'en' ? 'zh' : 'en';
       <span class="visually-hidden" role="status" data-copy-status data-copied={t.install.copied}></span>
     </main>
 
-    <SiteFooter lang={lang} languageHref={strings[other].path} />
+    <SiteFooter lang={lang} languageHref={paths[other]} />
   </body>
 </html>
