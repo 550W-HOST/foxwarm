@@ -352,6 +352,10 @@ const setup: Translation<typeof en> = {
   'setup.chatgpt.signOutBody': '{email}。使用这些模型的会话将无法工作，重新登录后恢复。模型仍保留在设置里。',
   'setup.chatgpt.signOutConfirm': '退出登录',
   'setup.chatgpt.using': '正在使用 ChatGPT 套餐',
+  'setup.chatgpt.signedInAs': '已登录 {email}',
+  'setup.chatgpt.interruptedBody': '这次登录中断了，请重新开始。',
+  'setup.chatgpt.notRevoked': 'Foxwarm 已退出，但 ChatGPT 没有确认。请重试，或在 ChatGPT 设置里断开 Foxwarm。',
+  'setup.chatgpt.notSaved': '已退出 ChatGPT，但 Foxwarm 没能保存这个更改。请重试。',
   'setup.chatgpt.newModels': '有 {count} 个新模型可用：{models}',
 }
 

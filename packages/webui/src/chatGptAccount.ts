@@ -16,7 +16,11 @@ export interface ChatGptSignIn {
   failure: string | null
   /** The browser can't return to this page's address; the user pastes where it ended. */
   paste: boolean
+  /** The page to open, while the sign-in waits for it. */
+  authorizationUrl: string | null
 }
+
+export interface ChatGptError { code?: string; message: string }
 
 export interface ChatGptStatus {
   state: 'connected' | 'no-plan' | 'disconnected' | 'signed-out'
@@ -42,6 +46,8 @@ function messageOf(code: unknown): string {
     case 'not-eligible': return t('setup.chatgpt.notEligibleBody')
     case 'models': return t('setup.chatgpt.modelsFailed')
     case 'connection': return t('setup.chatgpt.unreachable')
+    case 'not-revoked': return t('setup.chatgpt.notRevoked')
+    case 'not-saved': return t('setup.chatgpt.notSaved')
     default: return t('setup.chatgpt.failedBody')
   }
 }
@@ -49,61 +55,66 @@ function messageOf(code: unknown): string {
 /** The page address without a path below the deployment, for the loopback callback. */
 const appUrl = () => new URL('.', new URL(API_BASE_PATH, location.href)).href
 
-/** The installation's ChatGPT account and this page's sign-in, if it started one. */
+/** The installation's ChatGPT account and its running sign-in, which a reloaded page picks up again. */
 export function useChatGptAccount(enabled: boolean) {
   const [status, setStatus] = useState<ChatGptStatus | null>(null)
   const [signingIn, setSigningIn] = useState(false)
-  const [link, setLink] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [listing, setListing] = useState(false)
+  const [error, setError] = useState<ChatGptError | null>(null)
   const apply = (data: unknown) => setStatus(data as ChatGptStatus)
 
   const refreshModels = useCallback(async () => {
-    try { apply(await call('/models', {})); setError(null) } catch (cause) {
-      setError((cause as Error).message)
-      apply(await call())
-    }
+    setListing(true); setError(null)
+    try { apply(await call('/models', {})) } catch (cause) {
+      setError(cause as ChatGptError)
+      await call().then(apply).catch(() => {})
+    } finally { setListing(false) }
   }, [])
+  const load = useCallback(async () => {
+    setError(null)
+    const data = await call()
+    apply(data)
+    const phase = (data.signIn as ChatGptSignIn | null)?.phase
+    if (phase === 'waiting' || phase === 'completing') setSigningIn(true)
+    else if (data.state === 'connected') await refreshModels()
+  }, [refreshModels])
   useEffect(() => {
-    if (!enabled) return
-    let current = true
-    void call().then(data => {
-      if (!current) return
-      apply(data)
-      if (data.state === 'connected') return refreshModels()
-    }).catch(cause => { if (current) setError((cause as Error).message) })
-    return () => { current = false }
-  }, [enabled, refreshModels])
+    if (enabled) void load().catch(cause => setError(cause as ChatGptError))
+  }, [enabled, load])
 
   const signIn = status?.signIn ?? null
-  const pending = signingIn && !!link && (signIn?.phase === 'waiting' || signIn?.phase === 'completing')
+  const pending = signingIn && !starting && (signIn?.phase === 'waiting' || signIn?.phase === 'completing')
   useEffect(() => {
     if (!pending) return
     const timer = setInterval(() => { void call().then(apply).catch(() => {}) }, 1000)
     return () => clearInterval(timer)
   }, [pending])
+  const finished = signingIn && !starting && signIn?.phase === 'done'
+  const listed = !!status?.models.length
   useEffect(() => {
-    if (signingIn && link && signIn?.phase === 'done') { setSigningIn(false); setLink(null) }
-  }, [link, signIn?.phase, signingIn])
+    if (!finished) return
+    setSigningIn(false)
+    // The sign-in couldn't list the models: load them now, or show why that fails.
+    if (!listed) void refreshModels()
+  }, [finished, listed, refreshModels])
 
   /** Call it from a click, so the browser lets the page open. */
   const begin = async (another = false) => {
     const tab = window.open('', '_blank')
     if (tab) tab.opener = null
-    setSigningIn(true); setLink(null); setError(null)
+    setSigningIn(true); setStarting(true); setError(null)
     try {
-      const { authorizationUrl, ...started } = await call('/sign-in', { pageUrl: appUrl(), another })
-      setStatus(previous => ({
-        state: 'signed-out', email: null, models: [], newModels: [], ...previous, signIn: started as unknown as ChatGptSignIn,
-      }))
-      setLink(authorizationUrl as string)
-      if (tab) tab.location.href = authorizationUrl as string
+      const started = await call('/sign-in', { pageUrl: appUrl(), another }) as unknown as ChatGptSignIn
+      setStatus(previous => ({ state: 'signed-out', email: null, models: [], newModels: [], ...previous, signIn: started }))
+      if (tab) tab.location.href = started.authorizationUrl!
     } catch (cause) {
       tab?.close()
-      setError((cause as Error).message)
-    }
+      setError(cause as ChatGptError)
+    } finally { setStarting(false) }
   }
   const cancel = useCallback(() => {
-    setSigningIn(false); setLink(null); setError(null)
+    setSigningIn(false); setError(null)
     void call('/sign-in/cancel', {}).then(apply).catch(() => {})
   }, [])
   // Leaving the page or dialog ends a sign-in nobody is waiting for.
@@ -118,9 +129,15 @@ export function useChatGptAccount(enabled: boolean) {
       throw cause
     }
   }
-  const signOut = async () => { apply(await call('/sign-out', {})) }
+  /** Rejects when part of it failed; calling it again retries that part. */
+  const signOut = async () => {
+    try { apply(await call('/sign-out', {})) } catch (cause) {
+      await call().then(apply).catch(() => {})
+      throw cause
+    }
+  }
   const markModelsSeen = useCallback(() => { void call('/models/seen', {}).then(apply).catch(() => {}) }, [])
-  return { status, signingIn, link, error, begin, cancel, complete, signOut, refreshModels, markModelsSeen }
+  return { status, signingIn, starting, listing, error, begin, cancel, complete, signOut, refreshModels, markModelsSeen }
 }
 
 export type ChatGptAccount = ReturnType<typeof useChatGptAccount>

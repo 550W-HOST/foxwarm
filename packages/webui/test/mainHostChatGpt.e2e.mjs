@@ -16,8 +16,16 @@ const desktop = { width: 1280, height: 860 }, phone = { width: 390, height: 844 
 async function start(name, options) {
   if (directory) await mkdir(directory, { recursive: true })
   const peer = await createChatGptPeer()
-  const fixture = await createHostFixture(name, { ...options, env: { FOXWARM_TEST_CHATGPT_ORIGIN: peer.url } })
-  await fixture.start()
+  let fixture
+  const close = async () => { try { await fixture?.cleanup() } finally { await peer.close() } }
+  try {
+    fixture = await createHostFixture(name, { ...options, env: { FOXWARM_TEST_CHATGPT_ORIGIN: peer.url } })
+    await fixture.start()
+    return { peer, fixture, close, ...await open(fixture) }
+  } catch (error) { await close(); throw error }
+}
+
+async function open(fixture) {
   const page = await fixture.openApp()
   await page.setViewport(desktop)
   if (directory) {
@@ -34,9 +42,13 @@ async function start(name, options) {
     if (phoneToo) { await page.setViewport(desktop); await sleep(500) }
   }
   const see = selector => page.waitForSelector(selector, { visible: true, timeout: 15_000 })
-  // The sign-in opens its own tab; bring the App back to keep working in it.
-  const press = async selector => { await see(selector); await page.click(selector); await page.bringToFront() }
-  return { peer, fixture, page, shoot, see, press, async close() { await fixture.cleanup(); await peer.close() } }
+  // Model actions stay disabled until the page has checked the saved models. The sign-in opens its
+  // own tab; bring the App back to keep working in it.
+  const press = async selector => {
+    const enabled = selector + ':not(:disabled)'
+    await see(enabled); await page.click(enabled); await page.bringToFront()
+  }
+  return { page, shoot, see, press }
 }
 
 test('first run signs in to ChatGPT, replies on the plan and manages the account', async () => {
@@ -136,9 +148,54 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
   }
 })
 
+test('an interrupted sign-in continues after a reload and a signed-in account stays manageable', async () => {
+  const { peer, fixture, page, shoot, see, press, close } = await start('chatgpt-resume')
+  const reload = async () => { await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page) }
+  try {
+    peer.state.decision = 'hold'
+    await press('[data-chatgpt-continue]')
+    await see('[data-chatgpt-waiting] [data-chatgpt-open]')
+    await reload()
+    await see('[data-chatgpt-waiting] [data-chatgpt-open]')
+    // Cancelled elsewhere: the page says so instead of waiting on.
+    await fixture.api('POST', '/api/setup/chatgpt/sign-in/cancel', {})
+    await see('[data-chatgpt-failure="interrupted"]')
+
+    // Signed in, but the list fails: the reason and Retry, never an endless spinner.
+    peer.state.decision = 'approve'; peer.state.modelsStatus = 500
+    await press('[data-chatgpt-retry]')
+    await see('[data-chatgpt-list-retry]')
+    await shoot('oobe-list-failed')
+    peer.state.modelsStatus = 200
+    await press('[data-chatgpt-list-retry]')
+    await see('[data-chatgpt-models] [data-add-model-row]')
+
+    // Left before adding the provider: the account is shown and can be changed or signed out.
+    await reload()
+    await see('[data-chatgpt-signed-in]')
+    assert.match(await page.$eval('[data-chatgpt-signed-in]', node => node.textContent), /you@example\.com/)
+    await shoot('oobe-signed-in')
+    peer.state.modelsStatus = 403; peer.state.subject = 'user-2'; peer.state.email = 'other@example.com'
+    await press('[data-chatgpt-signed-in] [data-chatgpt-another]')
+    await see('[data-chatgpt-failure="not-eligible"] [data-chatgpt-another]')
+    await press('[data-add-back]')
+    await page.waitForFunction(() => document.querySelector('[data-chatgpt-signed-in]')?.textContent.includes('other@example.com'), { timeout: 15_000 })
+    peer.state.revokeStatus = 400
+    await press('[data-chatgpt-sign-out]')
+    await see('[data-chatgpt-offer] [role="alert"]')
+    assert.equal(await page.$('[data-chatgpt-signed-in]'), null)
+    peer.state.revokeStatus = 200
+    await press('[data-chatgpt-offer] [role="alert"] button')
+    await page.waitForFunction(() => !document.querySelector('[data-chatgpt-offer] [role="alert"]'), { timeout: 15_000 })
+    assert.equal((await fixture.api('GET', '/api/setup/chatgpt')).body.state, 'signed-out')
+  } finally {
+    await close()
+  }
+})
+
 test('a page on another address finishes by pasting where the browser ended', async () => {
   const { peer, fixture, page, shoot, see, press, close } = await start('chatgpt-remote', {
-    chromeArgs: ['--host-resolver-rules=MAP fox.example 127.0.0.1'],
+    chromeArgs: ['--no-proxy-server', '--host-resolver-rules=MAP fox.example 127.0.0.1'],
     onPage: page => { const go = page.goto.bind(page); page.goto = (url, options) => go(String(url).replace('127.0.0.1', 'fox.example'), options) },
   })
   try {

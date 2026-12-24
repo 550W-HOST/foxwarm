@@ -115,6 +115,8 @@ export default function AddProviderDialog({
   const existingChatGpt = (existingProvider?.resolvedServiceDeclared ?? existingProvider?.raw.service) === CHATGPT_SERVICE
   const account = useChatGptAccount(offerChatGpt || existingChatGpt)
   const [planOpen, setPlanOpen] = useState(false)
+  // A sign-in that a reload interrupted, or one started from the offer, continues to the models.
+  useEffect(() => { if (account.signingIn) setPlanOpen(true) }, [account.signingIn])
   const closePlan = () => { if (account.signingIn) account.cancel(); setPlanOpen(false) }
 
   const isAddModelsMode = Boolean(existingProvider)
@@ -751,9 +753,11 @@ export default function AddProviderDialog({
           {offerChatGpt && (
             <>
               <ChatGptOffer
+                account={account}
                 onContinue={() => {
                   setPlanOpen(true)
                   if (account.status?.state !== 'connected') void account.begin()
+                  else if (!account.status.models.length) void account.refreshModels()
                 }}
               />
               <h2 className="pt-2 text-fw-ui font-semibold text-fw-text-strong">{t('setup.chatgpt.orKey')}</h2>
@@ -1393,7 +1397,7 @@ export default function AddProviderDialog({
     </div>
   )
 
-  const planContent = !(planOpen || existingChatGpt) ? null : account.signingIn ? (
+  const planContent = !(planOpen || existingChatGpt || account.signingIn) ? null : account.signingIn ? (
     <div className={mode === 'modal' ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4' : 'space-y-4'}>
       <ChatGptBar onBack={closePlan} />
       <ChatGptSignInPanel account={account} onCancel={closePlan} onUseKey={closePlan} />

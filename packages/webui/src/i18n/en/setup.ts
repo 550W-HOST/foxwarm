@@ -370,5 +370,9 @@ export default {
   'setup.chatgpt.signOutBody': '{email}. Sessions that use these models stop working until you sign in again. The models stay in your settings.',
   'setup.chatgpt.signOutConfirm': 'Sign out',
   'setup.chatgpt.using': 'Using ChatGPT plan',
+  'setup.chatgpt.signedInAs': 'Signed in as {email}',
+  'setup.chatgpt.interruptedBody': 'This sign-in was interrupted. Start again.',
+  'setup.chatgpt.notRevoked': "Foxwarm signed out, but ChatGPT didn't confirm it. Try again, or disconnect Foxwarm in ChatGPT settings.",
+  'setup.chatgpt.notSaved': "ChatGPT is signed out, but Foxwarm couldn't save the change. Try again.",
   'setup.chatgpt.newModels': { one: '{count} new model is available: {models}', other: '{count} new models are available: {models}' },
 } as const

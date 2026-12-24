@@ -28,17 +28,44 @@ export function ManageUsageLink({ className }: { className: string }) {
 
 const linkClass = 'inline-flex items-center gap-1 font-medium text-fw-accent hover:underline'
 
-/** The first choice when adding a provider. */
-export function ChatGptOffer({ onContinue }: { onContinue: () => void }) {
+/** The first choice when adding a provider. An account that is already signed in is shown and can be changed here. */
+export function ChatGptOffer({ account, onContinue }: { account: ChatGptAccount; onContinue: () => void }) {
   const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const { status } = account
+  const signedIn = status?.state === 'connected' || status?.state === 'no-plan'
+  const signOut = async () => {
+    setBusy(true); setFailure(null)
+    try { await account.signOut() } catch (cause) { setFailure((cause as Error).message) } finally { setBusy(false) }
+  }
   return (
-    <section data-chatgpt-offer className="flex flex-col gap-4 rounded-fw-md border border-fw-border bg-fw-surface p-4 sm:flex-row sm:items-center sm:p-5">
-      <div className="min-w-0 flex-1">
-        <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('setup.chatgpt.offerTitle')}</h2>
-        <p className="mt-1 text-fw-control text-fw-text">{t('setup.chatgpt.offerBody')}</p>
-        <p className="mt-1 text-fw-small text-fw-text-muted">{t('setup.chatgpt.offerScope')}</p>
+    <section data-chatgpt-offer className="rounded-fw-md border border-fw-border bg-fw-surface p-4 sm:p-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('setup.chatgpt.offerTitle')}</h2>
+          <p className="mt-1 text-fw-control text-fw-text">{t('setup.chatgpt.offerBody')}</p>
+          <p className="mt-1 text-fw-small text-fw-text-muted">{t('setup.chatgpt.offerScope')}</p>
+        </div>
+        <ChatGptButton onClick={onContinue} className="w-full shrink-0 sm:w-auto" />
       </div>
-      <ChatGptButton onClick={onContinue} className="w-full shrink-0 sm:w-auto" />
+      {signedIn && (
+        <div data-chatgpt-signed-in className="mt-3 flex flex-wrap items-center gap-2 border-t border-fw-border pt-3 text-fw-control text-fw-text">
+          <span className="min-w-0 flex-1 break-words">{t('setup.chatgpt.signedInAs', { email: status.email ?? 'ChatGPT' })}</span>
+          <button type="button" data-chatgpt-another className="fw-button fw-button-compact" disabled={busy} onClick={() => void account.begin(true)}>
+            {t('setup.chatgpt.otherAccount')}
+          </button>
+          <button type="button" data-chatgpt-sign-out className="fw-button fw-button-ghost fw-button-compact" disabled={busy} onClick={() => void signOut()}>
+            {t('setup.chatgpt.signOutConfirm')}
+          </button>
+        </div>
+      )}
+      {failure && (
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-fw-control text-fw-danger">
+          <span className="min-w-0 flex-1">{failure}</span>
+          <button type="button" className="fw-button fw-button-compact" disabled={busy} onClick={() => void signOut()}>{t('common.retry')}</button>
+        </div>
+      )}
     </section>
   )
 }
@@ -57,7 +84,7 @@ export function ChatGptBar({ onBack, account }: { onBack?: () => void; account?:
         <div className="text-fw-ui font-semibold text-fw-text-strong">ChatGPT</div>
         {account?.status?.email && <div className="truncate text-fw-small text-fw-text-muted">{account.status.email}</div>}
       </div>
-      {account && (
+      {account?.status?.state === 'connected' && (
         <span className="inline-flex items-center gap-1.5 text-fw-small text-fw-success">
           <span aria-hidden="true" className="h-2 w-2 rounded-full bg-fw-success" />{t('setup.models.statusConnected')}
         </span>
@@ -70,13 +97,15 @@ export function ChatGptBar({ onBack, account }: { onBack?: () => void; account?:
 export function ChatGptSignInPanel({ account, onCancel, onUseKey }: { account: ChatGptAccount; onCancel: () => void; onUseKey?: () => void }) {
   const { t } = useI18n()
   const signIn = account.status?.signIn ?? null
-  const failure = account.error ? 'request' : account.link && signIn?.phase === 'failed' ? signIn.failure : null
+  const link = signIn?.authorizationUrl
+  // No sign-in left to wait for: Foxwarm restarted, or another page cancelled it.
+  const failure = account.error ? 'request' : account.starting ? null : !signIn ? 'interrupted' : signIn.phase === 'failed' ? signIn.failure : null
   const [pasting, setPasting] = useState(false)
   const [address, setAddress] = useState('')
   const [wrong, setWrong] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const openAgain = (className: string) => account.link && (
-    <a href={account.link} target="_blank" rel="noreferrer" data-chatgpt-open className={className}>
+  const openAgain = (className: string) => link && (
+    <a href={link} target="_blank" rel="noreferrer" data-chatgpt-open className={className}>
       <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t('setup.chatgpt.openAgain')}
     </a>
   )
@@ -88,7 +117,8 @@ export function ChatGptSignInPanel({ account, onCancel, onUseKey }: { account: C
       : failure === 'other-account' ? [t('setup.chatgpt.otherTitle'), t('setup.chatgpt.otherBody', { email })]
       : failure === 'not-eligible' ? [t('setup.chatgpt.noPlanTitle'), t('setup.chatgpt.notEligibleBody')]
       : failure === 'expired' ? [t('setup.chatgpt.declinedTitle'), t('setup.chatgpt.expiredBody')]
-      : [t('setup.chatgpt.declinedTitle'), account.error ?? t('setup.chatgpt.failedBody')]
+      : failure === 'interrupted' ? [t('setup.chatgpt.declinedTitle'), t('setup.chatgpt.interruptedBody')]
+      : [t('setup.chatgpt.declinedTitle'), account.error?.message ?? t('setup.chatgpt.failedBody')]
     const retry = () => { setPasting(false); setAddress(''); setWrong(null) }
     return (
       <section role="alert" data-chatgpt-failure={failure} className="rounded-fw-md border border-fw-warning-border bg-fw-warning-surface p-5">
@@ -159,7 +189,7 @@ export function ChatGptSignInPanel({ account, onCancel, onUseKey }: { account: C
           <button type="button" data-chatgpt-cancel className="fw-button fw-button-ghost" onClick={onCancel}>{t('setup.models.sheet.cancel')}</button>
         </div>
       </section>
-      {account.link && (
+      {link && (
         <button type="button" data-chatgpt-paste-instead className={`${linkClass} text-fw-control`} onClick={() => setPasting(true)}>
           {t('setup.chatgpt.pasteInstead')}
         </button>
@@ -191,11 +221,18 @@ export function ChatGptModels({ account, existing, firstRun, busy, footerClassNa
   const defaultModel = preferred && selected.includes(preferred) ? preferred : selected[0] ?? ''
   const toggle = (id: string) => setChoice(selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id])
   let list: ReactNode
+  const error = account.error ?? { message: t('setup.chatgpt.modelsFailed') }
   if (!listed)
-    list = account.error
+    list = (status || account.error) && !account.listing
       ? <div role="alert" className="flex flex-wrap items-center gap-3 rounded-fw-md border border-fw-warning-border bg-fw-warning-surface px-3 py-2.5 text-fw-control text-fw-text">
-          <span className="min-w-0 flex-1">{account.error}</span>
-          <button type="button" className="fw-button fw-button-compact" onClick={() => void account.refreshModels()}>{t('common.retry')}</button>
+          <span className="min-w-0 flex-1">{error.message}</span>
+          {(error.code === 'not-eligible' || error.code === 'sign-in-required') && (
+            <button type="button" data-chatgpt-another className="fw-button fw-button-compact" onClick={() => void account.begin(true)}>{t('setup.chatgpt.otherAccount')}</button>
+          )}
+          <button type="button" data-chatgpt-list-retry className="fw-button fw-button-compact"
+            onClick={() => void (error.code === 'sign-in-required' ? account.begin() : account.refreshModels())}>
+            {error.code === 'sign-in-required' ? t('setup.chatgpt.signInTitle') : t('common.retry')}
+          </button>
         </div>
       : <p role="status" className="flex items-center gap-2 text-fw-control text-fw-text-muted"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t('setup.models.add.listingModels')}</p>
   else
@@ -221,7 +258,7 @@ export function ChatGptModels({ account, existing, firstRun, busy, footerClassNa
   return (
     <>
       <div data-chatgpt-models className={onClose ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4' : 'space-y-4'}>
-        {!existing && (
+        {!existing && status?.state === 'connected' && account.error?.code !== 'not-eligible' && (
           <section className="rounded-fw-md border border-fw-success-border bg-fw-success-surface px-4 py-3">
             <h2 className="flex items-center gap-2 text-fw-ui font-semibold text-fw-text-strong">
               <Check className="h-4 w-4 shrink-0 text-fw-success" aria-hidden="true" />{t('setup.chatgpt.connectedTitle')}
