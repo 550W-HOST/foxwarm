@@ -267,6 +267,65 @@ test('connected to a session leaves unrelated sessions out', async () => {
 const call = (sessionId, seq, start, end, extra = {}) => ({ sessionId, seq, kind: 'llm', start, end, modelId: 'demo/one', ...extra })
 const answer = (now, events, extra = {}) => ({ version: 2, generatedAt: now, sessions: [...new Set(events.map(event => event.sessionId))].map(id => ({ id })), peers: [], links: [], events, cursors: {}, hasMore: false, next: null, range: { from: Math.min(...events.map(event => event.start)) }, ...extra })
 
+const shownSpan = page => page.$eval('[data-waterfall-span]', item => item.textContent)
+
+test('connected, the zoom fits the latest stretch of work, up to an hour, until the user zooms', async () => {
+  const now = Date.now()
+  const work = (id, from, to, seq = 1) => call(id, seq, now - from * MINUTE, now - to * MINUTE)
+  const cases = [
+    // [calls, expected]: one short stretch after a long break; a stretch with a folded pause; a long day.
+    [[work('lead', 60, 50), work('lead', 4, 0.2, 2)], '5m'],
+    [[work('lead', 34, 26), work('lead', 14, 0.2, 2)], '30m'],
+    [[work('lead', 300, 0.2)], '1h'],
+    [[work('lead', 90, 89.5)], '1m'],
+  ]
+  for (const [events, expected] of cases) {
+    respond = body => body.after ? answer(now, [], { sessions: [], range: undefined }) : answer(now, events)
+    const page = await open({ current: 'lead' })
+    assert.equal(await shownSpan(page), expected, JSON.stringify(events.map(event => [(now - event.start) / MINUTE, (now - event.end) / MINUTE])))
+    await page.close()
+  }
+  respond = body => body.after ? answer(now, [], { sessions: [], range: undefined }) : answer(now, cases[1][0])
+  const page = await open({ current: 'lead' })
+  await page.click('[data-sequence-shown="all"]'); await sleep(200)
+  assert.equal(await shownSpan(page), '5m', 'All keeps its own zoom')
+  await page.click('[data-sequence-shown="connected"]'); await sleep(200)
+  assert.equal(await shownSpan(page), '30m')
+  await page.click('[aria-label="Zoom in"]'); await sleep(1500)
+  assert.equal(await shownSpan(page), '10m', 'a chosen zoom stays')
+  assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm.timeline.waterfallSpan')), String(5 * MINUTE))
+  await page.close()
+})
+
+test('connected, a total of the shown sessions stands beside the time in view', async () => {
+  const now = Date.now()
+  const events = [call('lead', 1, now - 3 * MINUTE, now - 2 * MINUTE, { usage: { cachedTokens: 100, inputTokens: 20, outputTokens: 3, cost: 1.49 } }), call('other', 1, now - 3 * MINUTE, now - 2 * MINUTE)]
+  const sessions = [{ id: 'lead', tokenUsage: { cachedTokens: 30_000_000, inputTokens: 4_000_000, outputTokens: 200_000, cost: 4.1 } }, { id: 'other', tokenUsage: { cachedTokens: 1, inputTokens: 1, outputTokens: 1, cost: 9 } }]
+  respond = body => body.after ? answer(now, [], { sessions: [], range: undefined }) : answer(now, events, { sessions })
+  for (const phone of [false, true]) {
+    const page = await open({ current: 'lead', phone })
+    const total = await page.$eval('[data-waterfall-lifetime]', item => item.innerText)
+    assert.match(total, /Session total\s+\$4\.10\s+34\.2M tokens/)
+    assert.equal((await stats(page))[1][1], '$1.49')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.click('[data-sequence-shown="all"]'); await sleep(200)
+    assert.equal(await page.$('[data-waterfall-lifetime]'), null)
+    await page.close()
+  }
+})
+
+test('a long wait for approval folds like any time in which nothing ran', async () => {
+  const now = Date.now()
+  const held = { state: 'running-tool', busy: true, queueLength: 0, awaitingApproval: true, approvalWaits: [{ start: now - 600 * MINUTE }], tool: { name: 'exec', argsPreview: 'Deploy', startedAt: now - 600 * MINUTE } }
+  respond = body => body.after ? answer(now, [], { sessions: [], range: undefined }) : answer(now, [call('lead', 1, now - 602 * MINUTE, now - 600 * MINUTE)], { sessions: [{ id: 'lead', busy: true, runtimeState: held }] })
+  const page = await open({ current: 'lead' })
+  const labels = (await rows(page)).map(row => row.label)
+  assert.ok(labels.some(label => label.startsWith('Waiting for approval') && label.includes('10h')), labels.join(' | '))
+  assert.ok(labels.some(label => label.startsWith('one')), labels.join(' | '))
+  assert.deepEqual(await layoutProblems(page), [])
+  await page.close()
+})
+
 // Pages of `minutes(index)` each, filled with back-to-back calls; `requested` lists the pages read.
 function pagedMock({ minutes, pages, session = () => 'active' }) {
   const now = Math.floor(Date.now() / MINUTE) * MINUTE

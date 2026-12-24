@@ -10,6 +10,8 @@ export interface SequenceSession {
   busy?: boolean
   queueLength?: number
   runtimeState?: SessionRuntimeState
+  /** Everything the Session has used, not only the loaded rows. */
+  tokenUsage?: { cachedTokens?: number; inputTokens?: number; outputTokens?: number; cost?: number }
   lastMessageTime?: number
   parentSessionId?: string
   firstSeq?: number

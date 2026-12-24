@@ -15,6 +15,7 @@ Renders the Waterfall form of the Sessions Timeline defined by [D-session-waterf
 | `buildWaterfallModel` | Sessions with their calls in time order, nested under the nearest shown ancestor; running work from runtime state; `partial` text left out |
 | `isWork` | False for an approval wait, which every count, sum, running time and "slowest" leaves out |
 | `buildTimeScale` | Time to pixel mapping: proportional segments and folded idle ones |
+| `latestStretchStart` / `fittingSpan` | Where the latest stretch of work began, and the smallest zoom step that shows it |
 | `timeTicks` | Clock-aligned ticks of the visible part |
 | `waterfallItems` | Calls or groups of short calls for one Session, by scale only |
 | `waterfallRows` | Rows for a time window, with the keep margin for rows already shown, collapsed Sessions and opened groups and scripts |

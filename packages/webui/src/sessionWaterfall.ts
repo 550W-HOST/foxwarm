@@ -141,11 +141,12 @@ function segmentAt<T>(segments: T[], before: (segment: T) => boolean): T {
 
 /**
  * A proportional time axis from `from` to `to` on which stretches where nothing ran, once they
- * would take more than a sliver of the screen, are folded to a fixed width.
+ * would take more than a sliver of the screen, are folded to a fixed width. A wait for approval
+ * runs nothing, so a long one folds too.
  */
 export function buildTimeScale(model: WaterfallModel, from: number, to: number, pxPerMs: number): TimeScale {
   const spans: Array<[number, number]> = []
-  for (const session of model.sessions.values()) for (const call of session.calls) if (call.end > from && call.start < to) spans.push([Math.max(from, call.start), Math.min(to, call.end)])
+  for (const session of model.sessions.values()) for (const call of session.calls) if (isWork(call) && call.end > from && call.start < to) spans.push([Math.max(from, call.start), Math.min(to, call.end)])
   spans.sort((a, b) => a[0] - b[0])
   const segments: TimeSegment[] = []
   let x = 0
@@ -187,6 +188,28 @@ export function buildTimeScale(model: WaterfallModel, from: number, to: number, 
       return segment.from + Math.min(1, Math.max(0, (position - segment.x) / segment.width)) * (segment.to - segment.from)
     },
   }
+}
+
+/** Idle time that ends a stretch of work. */
+const STRETCH_BREAK_MS = 15 * 60_000
+
+/** Start of the latest stretch of work: going back from the newest call, up to the first long idle time. */
+export function latestStretchStart(model: WaterfallModel): number | null {
+  const calls = [...model.sessions.values()].flatMap(session => session.calls.filter(isWork)).sort((a, b) => a.start - b.start)
+  let start: number | null = null
+  let reached = -Infinity
+  for (const call of calls) {
+    if (start === null || call.start - reached >= STRETCH_BREAK_MS) start = call.start
+    reached = Math.max(reached, call.end)
+  }
+  return start
+}
+
+/** The smallest of the spans (ascending) that shows the latest stretch of work in `width` pixels, idle time folded; else the largest. */
+export function fittingSpan(model: WaterfallModel, now: number, width: number, spans: readonly number[]): number | null {
+  const start = latestStretchStart(model)
+  if (start === null) return null
+  return spans.find(span => buildTimeScale(model, start, Math.max(start + 1, now), width / span).width <= width) ?? spans.at(-1)!
 }
 
 const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 21_600, 43_200, 86_400].map(seconds => seconds * 1000)

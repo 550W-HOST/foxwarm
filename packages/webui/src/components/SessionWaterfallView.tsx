@@ -3,7 +3,7 @@ import { ArrowRight, ChevronRight, CircleX, ShieldAlert, Layers, RefreshCw, Zoom
 import { openSessionAtSeq } from '../chatViewportState'
 import { connectedSequenceSessions, sessionLabel } from '../sessionSequence'
 import {
-  WATERFALL_FOLD_PX, buildTimeScale, buildWaterfallModel, busyIntervals, intervalsMs, isWork, timeTicks, waterfallItems, waterfallRows, waterfallTotals,
+  WATERFALL_FOLD_PX, buildTimeScale, buildWaterfallModel, busyIntervals, fittingSpan, intervalsMs, isWork, timeTicks, waterfallItems, waterfallRows, waterfallTotals,
   type TimeScale, type WaterfallCall, type WaterfallRow, type WaterfallTotals,
 } from '../sessionWaterfall'
 import { formatUsdCostCompact } from '../usageCost'
@@ -31,6 +31,8 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const SPANS = [MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 30 * MINUTE, HOUR, 3 * HOUR, 12 * HOUR]
 const DEFAULT_SPAN = 5 * MINUTE
+// Connected to a Session, the view picks one of these itself until the user zooms.
+const AUTO_SPANS = SPANS.filter(span => span <= HOUR)
 const SPAN_KEY = 'foxwarm.timeline.waterfallSpan'
 
 const readSpan = () => {
@@ -248,7 +250,11 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   const [connectedOnly, setConnectedOnly] = useState(!!pinned)
   useEffect(() => { setConnectedOnly(!!pinned) }, [pinned])
   const [now, setNow] = useState(Date.now())
-  const [span, setSpan] = useState(readSpan)
+  // The zoom of All is remembered; one chosen while Connected lasts while the view stays on that Session.
+  const [allSpan, setAllSpan] = useState(readSpan)
+  const [connectedSpan, setConnectedSpan] = useState<number | null>(null)
+  useEffect(() => { setConnectedSpan(null) }, [pinned])
+  const autoSpanRef = useRef(DEFAULT_SPAN)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const [view, setView] = useState({ left: 0, top: 0, width: 0, height: 0 })
@@ -279,10 +285,17 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   const laneWidth = Math.max(0, phone ? view.width : view.width - NAME_WIDTH)
   const endRoom = phone ? PHONE_END_ROOM : END_ROOM
   const rowHeight = phone ? 48 : 30
-  const pxPerMs = Math.max(120, laneWidth - endRoom) / span
+  const windowWidth = Math.max(120, laneWidth - endRoom)
 
   const connected = useMemo(() => pinned && connectedOnly && data ? connectedSequenceSessions(data, pinned) : null, [pinned, connectedOnly, data])
   const model = useMemo(() => data ? buildWaterfallModel(data, now, connected) : null, [data, now, connected])
+  // Only while following: moving back through time never changes the zoom.
+  const autoSpan = useMemo(() => {
+    if (connected && model && laneWidth && following && connectedSpan === null) autoSpanRef.current = fittingSpan(model, now, windowWidth, AUTO_SPANS) ?? DEFAULT_SPAN
+    return autoSpanRef.current
+  }, [connected, model, laneWidth, following, connectedSpan, now, windowWidth])
+  const span = connected ? connectedSpan ?? autoSpan : allSpan
+  const pxPerMs = windowWidth / span
   // With no history when the view opened, the axis begins with the first activity that arrives.
   const from = useMemo(() => {
     if (paging.loadedFrom !== null || !model) return paging.loadedFrom
@@ -299,6 +312,18 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   const inView = useCallback((call: WaterfallCall) => !!scale && scale.x(call.end) >= left && scale.x(call.start) <= left + laneWidth, [scale, left, laneWidth])
   const viewCalls = useMemo(() => model ? [...model.sessions.values()].flatMap(session => session.calls.filter(inView)) : [], [model, inView])
   const totals = useMemo(() => waterfallTotals(viewCalls), [viewCalls])
+  // All the shown Sessions ever used, so the time in view reads as a part of it.
+  const lifetime = useMemo(() => {
+    if (!connected || !data) return null
+    const used = data.sessions.flatMap(session => connected.has(session.id) && session.tokenUsage ? [session.tokenUsage] : [])
+    if (!used.length) return null
+    const priced = used.filter(usage => usage.cost !== undefined)
+    return {
+      sessions: used.length,
+      cost: partialSum(formatUsdCostCompact(priced.reduce((sum, usage) => sum + usage.cost!, 0)), priced.length, used.length - priced.length),
+      tokens: used.reduce((sum, usage) => sum + (usage.cachedTokens ?? 0) + (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0), 0),
+    }
+  }, [connected, data])
   const slowest = useMemo(() => {
     const work = viewCalls.filter(isWork)
     return work.length < 3 ? undefined : work.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a).key
@@ -394,9 +419,12 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
       const at = px ?? laneWidth / 2
       anchorRef.current = { time: scale.time(element.scrollLeft + at), px: at }
     }
-    localStorage.setItem(SPAN_KEY, String(next))
-    setSpan(next)
-  }, [scale, span, laneWidth])
+    if (connected) setConnectedSpan(next)
+    else {
+      localStorage.setItem(SPAN_KEY, String(next))
+      setAllSpan(next)
+    }
+  }, [scale, span, laneWidth, connected])
   const zoomRef = useRef(zoom); zoomRef.current = zoom
 
   // Ctrl or pinch with the wheel zooms; dragging with a mouse moves through time.
@@ -555,13 +583,19 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
       </div>
       {error ? <div role="alert" className="rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-small text-fw-danger">{error}</div> : null}
       <div className="relative overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface">
-        <div className={`grid border-b border-fw-border-muted ${phone ? 'grid-cols-3' : 'grid-cols-[1.4fr_1fr_1fr_1fr_1fr_1fr]'}`} aria-label={t('waterfall.totals')} role="group" data-waterfall-totals>
+        <div className={`grid border-b border-fw-border-muted ${phone ? 'grid-cols-3' : lifetime ? 'grid-cols-[1.4fr_1fr_1fr_1fr_1fr_1fr_1.2fr]' : 'grid-cols-[1.4fr_1fr_1fr_1fr_1fr_1fr]'}`} aria-label={t('waterfall.totals')} role="group" data-waterfall-totals>
           <Stat divided={!phone} label={t('waterfall.inView')} value={range} note={t('waterfall.active', { duration: formatSpanDuration(activeMs) })} />
           <Stat divided={!phone} label={t('waterfall.cost')} value={costText(totals) || '—'} note={missing('waterfall.withoutCost', totals.withoutCost)} />
           <Stat divided={!phone} label={t('waterfall.tokens')} value={partialSum(formatCompactCount(totals.tokens), totals.withTokens, totals.withoutTokens) || '—'} note={totals.withoutTokens ? missing('waterfall.withoutTokens', totals.withoutTokens) : totals.cachedTokens ? t('waterfall.cached', { tokens: formatCompactCount(totals.cachedTokens) }) : undefined} />
           <Stat divided={!phone} label={t('waterfall.modelCallsTotal')} value={formatCount(totals.modelCalls)} />
           <Stat divided={!phone} label={t('waterfall.toolCallsTotal')} value={formatCount(totals.toolCalls)} />
           <Stat divided={!phone} label={t('waterfall.errors')} value={formatCount(totals.failed)} tone={totals.failed ? 'danger' : undefined} />
+          {lifetime ? (
+            <div className={phone ? 'col-span-3 border-t border-fw-border-muted' : 'min-w-0 border-l border-fw-border-muted bg-fw-surface-muted'} title={t('waterfall.sessionTotalTitle')} data-waterfall-lifetime>
+              <Stat divided={false} label={lifetime.sessions > 1 ? t('waterfall.sessionsTotal', { count: lifetime.sessions }) : t('waterfall.sessionTotal')}
+                value={lifetime.cost || t('waterfall.tokenCount', { tokens: formatCompactCount(lifetime.tokens) })} note={lifetime.cost ? t('waterfall.tokenCount', { tokens: formatCompactCount(lifetime.tokens) }) : undefined} />
+            </div>
+          ) : null}
         </div>
         <div ref={scrollRef} onScroll={onScroll} tabIndex={0} role="treegrid" aria-label={t('waterfall.label')} aria-description={t('waterfall.keys')} aria-rowcount={rows.length} aria-activedescendant={activeIndex >= firstRow && activeIndex < lastRow ? rowId(activeIndex) : undefined} onKeyDown={onKeyDown} onBlur={() => setActiveKey(null)} style={{ overflowAnchor: 'none', height: fitHeight ?? 'calc(100vh - 340px)' }}
           className="relative overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring" data-waterfall-scroll
