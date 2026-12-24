@@ -20,12 +20,13 @@ export async function createChatGptPeer() {
   const state = {
     decision: 'approve', subject: 'user-1', email: 'you@example.com', tokenSeconds: 3600, renewSeconds: 3240,
     wrongNonce: false, wrongSignature: false, modelsStatus: 200, refreshStatus: 0, refreshError: null,
-    refreshDelayMs: 0, exchangeDelayMs: 0,
+    refreshDelayMs: 0, exchangeDelayMs: 0, modelsDelayMs: 0, revokeStatus: 200, lists: 0,
     models: [
       model('gpt-6.3-astra', 'GPT-6.3 Astra', 500000), model('gpt-6.2-sol', 'GPT-6.2 Sol', 272000),
       model('gpt-hidden', 'Hidden', 272000, { visibility: 'hide' }),
     ],
-    // Errors for the next Responses requests: {status, code, param} or {status, body}.
+    // Errors for the next Responses requests: {status, code, param} or {status, body};
+    // with afterOutput, the stream fails after its first text.
     failures: [], reply: 'Hello from your ChatGPT plan.',
     authorizations: [], exchanges: 0, refreshes: 0, revocations: 0, clients: 0, requests: [],
   }
@@ -58,7 +59,7 @@ export async function createChatGptPeer() {
   function respond(headers, payload, transport) {
     state.requests.push({ transport, headers, body: payload })
     const failure = state.failures.shift()
-    if (failure) return { error: { status: failure.status, body: failure.body ?? { error: { code: failure.code, message: 'Fixture ' + failure.code, param: failure.param ?? null, type: 'invalid_request_error' } } } }
+    if (failure && !failure.afterOutput) return { error: { status: failure.status, body: failure.body ?? { error: { code: failure.code, message: 'Fixture ' + failure.code, param: failure.param ?? null, type: 'invalid_request_error' } } } }
     const unsupported = UNSUPPORTED.find(field => field in payload)
       || (payload.input || []).some?.(item => item.type === 'configuration_update' || item.role === 'system') && 'input'
       || (payload.tools || []).some(tool => tool.type === 'image_generation') && 'tools'
@@ -68,13 +69,14 @@ export async function createChatGptPeer() {
     const id = 'resp_' + randomBytes(8).toString('hex')
     const item = { type: 'message', id: 'msg_' + id, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: state.reply, annotations: [] }] }
     const base = { id, object: 'response', model: payload.model, prompt_cache_key: headers.session_id ?? null }
-    return { events: [
+    const events = [
       { type: 'response.created', response: { ...base, status: 'in_progress', output: [] } },
       { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
       { type: 'response.output_text.delta', output_index: 0, content_index: 0, item_id: item.id, delta: state.reply },
       { type: 'response.output_item.done', output_index: 0, item },
       { type: 'response.completed', response: { ...base, status: 'completed', output: [item], usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 900 }, output_tokens: 20, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 1020 } } },
-    ] }
+    ]
+    return { events: failure ? [...events.slice(0, 3), { type: 'response.failed', response: { ...base, status: 'failed', output: [], error: { code: failure.code, message: 'Fixture ' + failure.code } } }] : events }
   }
 
   const server = createServer(async (request, response) => {
@@ -122,9 +124,14 @@ export async function createChatGptPeer() {
       refresh.delete(form.refresh_token)
       return send(response, 200, issue(grant))
     }
-    if (route === 'POST /api/accounts/oauth/revoke') { state.revocations++; access.clear(); refresh.delete(new URLSearchParams(await body(request)).get('token')); response.writeHead(200); return response.end() }
+    if (route === 'POST /api/accounts/oauth/revoke') { state.revocations++; if (state.revokeStatus !== 200) return send(response, state.revokeStatus, {}); access.clear(); refresh.delete(new URLSearchParams(await body(request)).get('token')); response.writeHead(200); return response.end() }
     if (target.pathname.startsWith('/v1/') && !authorized(request)) return send(response, 401, { detail: { error_code: 'invalid_token' } })
-    if (route === 'GET /v1/models') return send(response, state.modelsStatus, state.modelsStatus === 200 ? { models: state.models } : { error: { code: 'subscription_sharing_user_not_eligible' } })
+    if (route === 'GET /v1/models') {
+      const status = state.modelsStatus
+      state.lists++
+      await sleep(state.modelsDelayMs)
+      return send(response, status, status === 200 ? { models: state.models } : { error: { code: status === 403 ? 'subscription_sharing_user_not_eligible' : 'server_error' } })
+    }
     if (route === 'POST /v1/responses') {
       const result = respond(request.headers, JSON.parse(await body(request)), 'http')
       if (result.error) return send(response, result.error.status, result.error.body)

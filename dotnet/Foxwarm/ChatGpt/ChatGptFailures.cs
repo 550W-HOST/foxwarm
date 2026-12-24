@@ -17,7 +17,15 @@ internal static class ChatGptFailures
     /// <summary>A failure to get a token, before anything was sent.</summary>
     internal static ModelAttemptFailure Access(Exception error) =>
         error is ChatGptException
-            ? new ModelAttemptFailure(error.Message, "request-error", false, false, cause: SignIn)
+            ? new ModelAttemptFailure(
+                error.Message,
+                "request-error",
+                false,
+                false,
+                cause: (error as ChatGptException)?.Code == ChatGptException.SignInRequired
+                    ? SignIn
+                    : null
+            )
             {
                 BeforeSend = true,
             }
@@ -31,6 +39,21 @@ internal static class ChatGptFailures
             {
                 BeforeSend = true,
             };
+
+    /// <summary>The failure of a request made outside the request owner's attempts.</summary>
+    internal static ModelAttemptFailure Of(Exception error) =>
+        Classify(
+            error,
+            error switch
+            {
+                ModelAttemptFailure known => known,
+                ResponsesHttpException { StatusCode: { } status } http => ModelAttemptFailure.Http(
+                    (int)status,
+                    http.ClassificationBody
+                ),
+                _ => new ModelAttemptFailure(error.Message, "request-error", true, true),
+            }
+        );
 
     /// <summary>
     /// Names the plan's reason for a failed attempt. Failures with a cause aren't repeated; the

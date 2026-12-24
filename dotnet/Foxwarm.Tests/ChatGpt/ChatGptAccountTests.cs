@@ -32,6 +32,11 @@ public sealed class ChatGptAccountTests
         Assert.Equal("signed-out", State(account));
 
         var begun = account.BeginSignIn("http://127.0.0.1:3001/", false);
+        // A reloaded page finds the page to open again.
+        Assert.Equal(
+            begun["authorizationUrl"]!.GetValue<string>(),
+            account.Status()["signIn"]!["authorizationUrl"]!.GetValue<string>()
+        );
         Assert.False(begun["paste"]!.GetValue<bool>());
         Assert.Contains(
             "redirect_uri=http://127.0.0.1:3001/auth/callback",
@@ -60,7 +65,7 @@ public sealed class ChatGptAccountTests
 
         var token = await account.AccessAsync(default);
         var restarted = peer.Account(temp.Path);
-        Assert.Equal(token, await restarted.AccessAsync(default));
+        Assert.Equal(token.Token, (await restarted.AccessAsync(default)).Token);
 
         // The first sign-in names the app; the next one reuses the registration and its hints.
         await peer.SignInAsync(restarted);
@@ -69,7 +74,9 @@ public sealed class ChatGptAccountTests
         Assert.Equal("Foxwarm", authorizations[0]!["agent_name_hint"]!.GetValue<string>());
         Assert.Equal("oaiapp_fixture_1", authorizations[1]!["client_id"]!.GetValue<string>());
         Assert.Null(authorizations[1]!["agent_name_hint"]);
-        Assert.NotNull(authorizations[1]!["id_token_hint"]);
+        // No token appears in the address the browser opens.
+        Assert.Null(authorizations[1]!["id_token_hint"]);
+        Assert.Equal("you@example.com", authorizations[1]!["login_hint"]!.GetValue<string>());
         Assert.Equal(
             authorizations[0]!["ext_agent_host_id"]!.GetValue<string>(),
             authorizations[1]!["ext_agent_host_id"]!.GetValue<string>()
@@ -224,7 +231,10 @@ public sealed class ChatGptAccountTests
         Assert.Equal(1, await peer.CountAsync("refreshes"));
 
         // The rotated token was saved before use.
-        Assert.Equal(renewed, await peer.Account(temp.Path, clock).AccessAsync(default));
+        Assert.Equal(
+            renewed.Token,
+            (await peer.Account(temp.Path, clock).AccessAsync(default)).Token
+        );
         // A request rejected with the old token gets the new one without another renewal.
         Assert.Equal(renewed, await account.ReplaceAsync(first, default));
         Assert.Equal(1, await peer.CountAsync("refreshes"));
@@ -268,7 +278,7 @@ public sealed class ChatGptAccountTests
         await using var peer = await ChatGptPeer.StartAsync();
         var account = peer.Account(temp.Path);
         await peer.SignInAsync(account);
-        Assert.True(await account.SignOutAsync());
+        await account.SignOutAsync();
         Assert.Equal(1, await peer.CountAsync("revocations"));
         Assert.Equal("signed-out", State(account));
         Assert.Null(
@@ -280,6 +290,162 @@ public sealed class ChatGptAccountTests
         );
         await peer.SignInAsync(account);
         Assert.Equal(1, await peer.CountAsync("clients"));
+    }
+
+    private static string StateFile(TempDirectory temp) =>
+        Path.Combine(temp.Path, "state", "chatgpt-account.json");
+
+    // A directory in the file's place makes every write fail.
+    private static void BlockWrites(TempDirectory temp)
+    {
+        File.Delete(StateFile(temp));
+        Directory.CreateDirectory(Path.Combine(StateFile(temp), "blocked"));
+    }
+
+    [Fact]
+    public async Task A_renewal_that_cant_be_saved_keeps_working_and_is_saved_later()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        var clock = new Clock();
+        var account = peer.Account(temp.Path, clock);
+        await peer.SignInAsync(account);
+        await peer.SetAsync(new() { ["tokenSeconds"] = 9000, ["renewSeconds"] = 8000 });
+        clock.Offset = TimeSpan.FromMinutes(55);
+        BlockWrites(temp);
+        var renewed = await account.AccessAsync(default);
+        Assert.Equal(renewed, await account.AccessAsync(default));
+        Assert.Equal(1, await peer.CountAsync("refreshes"));
+
+        Directory.Delete(StateFile(temp), true);
+        await account.AccessAsync(default);
+        Assert.Equal(
+            renewed.Token,
+            (await peer.Account(temp.Path, clock).AccessAsync(default)).Token
+        );
+    }
+
+    [Fact]
+    public async Task Sign_out_reports_and_retries_what_failed()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        var account = peer.Account(temp.Path);
+        await peer.SignInAsync(account);
+
+        await peer.SetAsync(new() { ["revokeStatus"] = 400 });
+        var error = await Assert.ThrowsAsync<ChatGptException>(account.SignOutAsync);
+        Assert.Equal("not-revoked", error.Code);
+        Assert.Equal("signed-out", State(account));
+
+        // The file can't be written, but OpenAI still ends the session.
+        await peer.SetAsync(new() { ["revokeStatus"] = 200 });
+        BlockWrites(temp);
+        error = await Assert.ThrowsAsync<ChatGptException>(account.SignOutAsync);
+        Assert.Equal("not-saved", error.Code);
+        Assert.Equal(2, await peer.CountAsync("revocations"));
+
+        Directory.Delete(StateFile(temp), true);
+        await account.SignOutAsync();
+        Assert.Equal(2, await peer.CountAsync("revocations"));
+        Assert.Equal("signed-out", State(peer.Account(temp.Path)));
+    }
+
+    [Fact]
+    public async Task Work_started_on_one_account_never_continues_on_another()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        var clock = new Clock();
+        var account = peer.Account(temp.Path, clock);
+        await peer.SignInAsync(account);
+        var old = await account.AccessAsync(default);
+        await peer.SetAsync(
+            new()
+            {
+                ["subject"] = "user-2",
+                ["email"] = "other@example.com",
+                ["refreshDelayMs"] = 1500,
+                ["modelsDelayMs"] = 1500,
+                ["tokenSeconds"] = 9000,
+                ["renewSeconds"] = 8000,
+            }
+        );
+        var lists = await peer.CountAsync("lists");
+        var listing = account.ListModelsAsync(default);
+        while (await peer.CountAsync("lists") == lists)
+            await Task.Delay(10);
+        clock.Offset = TimeSpan.FromMinutes(55);
+        var renewing = account.AccessAsync(default);
+        while (await peer.CountAsync("refreshes") == 0)
+            await Task.Delay(10);
+
+        await peer.SetAsync(new() { ["modelsStatus"] = 500 });
+        var switching = peer.SignInAsync(account, another: true);
+        foreach (var work in new Task[] { listing, renewing })
+            Assert.Equal("replaced", (await Assert.ThrowsAsync<ChatGptException>(() => work)).Code);
+        await switching;
+        Assert.Equal(
+            "replaced",
+            (
+                await Assert.ThrowsAsync<ChatGptException>(() => account.ReplaceAsync(old, default))
+            ).Code
+        );
+        account.MarkDisconnected(old);
+        Assert.Equal("connected", State(account));
+        Assert.Equal("other@example.com", account.Status()["email"]!.GetValue<string>());
+        // The first account's models are gone although the second one's couldn't be listed.
+        Assert.Empty(account.Catalog);
+    }
+
+    [Fact]
+    public async Task Sign_in_succeeds_without_a_model_list_but_not_for_an_ineligible_account()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        var account = peer.Account(temp.Path);
+        async Task<bool?> CompleteAsync() =>
+            await account.CompleteAsync(
+                ChatGptAccount.Query(
+                    new Uri(await peer.BrowseAsync(account.BeginSignIn(null, false))).Query
+                )
+            );
+        await peer.SetAsync(new() { ["modelsStatus"] = 500 });
+        Assert.True(await CompleteAsync());
+        Assert.Equal("connected", State(account));
+        Assert.Equal(
+            "models",
+            (
+                await Assert.ThrowsAsync<ChatGptException>(() => account.ListModelsAsync(default))
+            ).Code
+        );
+
+        await peer.SetAsync(new() { ["modelsStatus"] = 403 });
+        Assert.False(await CompleteAsync());
+        Assert.Equal("not-eligible", Failure(account));
+
+        // The callback page reports this attempt, not the account that stays connected.
+        await peer.SetAsync(new() { ["modelsStatus"] = 200, ["subject"] = "user-2" });
+        Assert.False(await CompleteAsync());
+        Assert.True(account.Connected);
+        Assert.Null(await account.CompleteAsync(new() { ["state"] = "other" }));
+    }
+
+    [Fact]
+    public async Task Cancelling_while_the_models_load_leaves_the_account_signed_in()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        await peer.SetAsync(new() { ["modelsDelayMs"] = 300 });
+        var account = peer.Account(temp.Path);
+        var running = peer.SignInAsync(account);
+        while (await peer.CountAsync("lists") == 0)
+            await Task.Delay(10);
+        account.CancelSignIn();
+        Assert.Equal("connected", State(account));
+        await running;
+        Assert.Equal("connected", State(account));
+        Assert.Null(account.Status()["signIn"]);
     }
 
     [Fact]
@@ -294,7 +460,7 @@ public sealed class ChatGptAccountTests
             peer.Endpoints
         );
         await peer.SignInAsync(account);
-        Assert.True(secrets.Redactor.IsKnownValue(await account.AccessAsync(default)));
+        Assert.True(secrets.Redactor.IsKnownValue((await account.AccessAsync(default)).Token));
     }
 
     [Fact]

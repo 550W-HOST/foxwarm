@@ -195,6 +195,28 @@ internal sealed partial class SessionManager
         CancellationToken cancellationToken
     )
     {
+        try
+        {
+            return await TestSetupProviderAsync(input, null, cancellationToken);
+        }
+        catch (ChatGptTokenRejectedException error)
+        {
+            return await TestSetupProviderAsync(input, error.Access, cancellationToken);
+        }
+    }
+
+    // OpenAI rejected a ChatGPT token for the first time; the check runs once more with a new one.
+    private sealed class ChatGptTokenRejectedException(Foxwarm.ChatGpt.ChatGptAccess access) : Exception
+    {
+        internal Foxwarm.ChatGpt.ChatGptAccess Access => access;
+    }
+
+    private async Task<ChatResult> TestSetupProviderAsync(
+        JsonObject input,
+        Foxwarm.ChatGpt.ChatGptAccess? rejectedAccess,
+        CancellationToken cancellationToken
+    )
+    {
         var explicitProviderKey = TextOrDefault(input["providerKey"] ?? input["provider"], "");
         var providerKey = explicitProviderKey.Length > 0 ? explicitProviderKey : "openai";
         var serviceId = TextOrDefault(input["service"], "");
@@ -247,14 +269,15 @@ internal sealed partial class SessionManager
             secrets,
             explicitProviderKey.Length > 0 ? models.Capture() : null
         );
+        Foxwarm.ChatGpt.ChatGptAccess? planAccess = null;
         if (model.UsesChatGptPlan)
             model = await WithChatGptAsync(async account =>
-                model with
-                {
-                    BaseUrl = account.Endpoints.Api,
-                    Token = await account.AccessAsync(cancellationToken),
-                }
-            );
+            {
+                planAccess = rejectedAccess is null
+                    ? await account.AccessAsync(cancellationToken)
+                    : await account.ReplaceAsync(rejectedAccess, cancellationToken);
+                return model with { BaseUrl = account.Endpoints.Api, Token = planAccess.Token };
+            });
         // A key and model check: the request declares no tools.
         var options = ConfiguredModelRequests.Plan(
             model,
@@ -414,6 +437,20 @@ internal sealed partial class SessionManager
                             journalError.Message
                         );
                     }
+                if (
+                    planAccess is not null
+                    && Foxwarm.ChatGpt.ChatGptFailures.Of(error).Cause == "authentication"
+                )
+                {
+                    if (rejectedAccess is null)
+                        throw new ChatGptTokenRejectedException(planAccess);
+                    models.ConfigurationOwner?.ChatGpt?.MarkDisconnected(planAccess);
+                    throw new SetupProviderRequestException(
+                        "request",
+                        Foxwarm.ChatGpt.ChatGptAccount.SignInAgain().Message,
+                        400
+                    );
+                }
                 throw new SetupProviderRequestException("request", SetupTestFailure(error, model), 400);
             }
         }
@@ -428,7 +465,7 @@ internal sealed partial class SessionManager
         {
             if (Foxwarm.Net.EgressFailure.Reason(error) is { } reason)
                 return reason;
-            var failure = error switch
+            var failure = model.UsesChatGptPlan ? Foxwarm.ChatGpt.ChatGptFailures.Of(error) : error switch
             {
                 ModelAttemptFailure known => known,
                 ResponsesHttpException http when http.StatusCode is not null =>

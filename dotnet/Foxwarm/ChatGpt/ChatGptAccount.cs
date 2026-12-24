@@ -58,7 +58,7 @@ internal sealed partial class ChatGptAccount
     internal const string PlanScope = "chatgpt.tokens.use.direct";
     private const string KeyPurpose = "chatgpt-account";
 
-    private sealed record Tokens(string Access, string Refresh, string? Id);
+    private sealed record Tokens(string Access, string Refresh);
 
     private readonly object gate = new();
     private readonly IStateDocument document;
@@ -68,8 +68,11 @@ internal sealed partial class ChatGptAccount
     private JsonObject account;
     private Tokens? tokens;
 
-    // Advances when another sign-in or a sign-out replaces the tokens, so that a renewal
-    // started before it cannot publish its result.
+    // The record in memory is newer than the file, because writing it failed.
+    private bool unsaved;
+
+    // Advances when a sign-in or the end of one replaces the tokens. Work that started before
+    // neither publishes its result nor continues with the new account.
     private long generation;
 
     internal ChatGptEndpoints Endpoints { get; }
@@ -158,15 +161,14 @@ internal sealed partial class ChatGptAccount
     {
         lock (gate)
         {
-            if (tokens is null)
-                return [];
-            var values = new List<KnownSecret>
+            var values = new List<KnownSecret>();
+            if (tokens is not null)
             {
-                new("chatgpt.access-token", tokens.Access),
-                new("chatgpt.refresh-token", tokens.Refresh),
-            };
-            if (tokens.Id is { } id)
-                values.Add(new("chatgpt.id-token", id));
+                values.Add(new("chatgpt.access-token", tokens.Access));
+                values.Add(new("chatgpt.refresh-token", tokens.Refresh));
+            }
+            if (unrevoked is { } old)
+                values.Add(new("chatgpt.old-refresh-token", old.Refresh));
             return values;
         }
     }
@@ -189,23 +191,45 @@ internal sealed partial class ChatGptAccount
         return new JsonObject { ["version"] = 1 };
     }
 
-    // Requires the gate. The tokens are sealed with a key derived from the instance key, so a
-    // copy of the state directory alone doesn't contain them.
-    private void Save(JsonObject next, Tokens? nextTokens)
+    // Requires the gate. A rotated refresh token is the only usable one even when it can't be
+    // saved, so the new state applies first; AccessAsync writes it again.
+    private bool Save(JsonObject next, Tokens? nextTokens)
     {
         next.Remove("sealed");
-        if (nextTokens is not null)
-            next["sealed"] = Seal(nextTokens);
+        account = next;
+        tokens = nextTokens;
+        unsaved = true;
+        secrets.Invalidate();
+        return Write();
+    }
+
+    // Requires the gate. The tokens are sealed with a key derived from the instance key, so a
+    // copy of the state directory alone doesn't contain them.
+    private bool Write()
+    {
         try
         {
-            document.ReplaceText(next.ToJsonText());
+            var saved = (JsonObject)account.DeepClone();
+            if (tokens is not null)
+                saved["sealed"] = Seal(tokens);
+            document.ReplaceText(saved.ToJsonText());
+            unsaved = false;
+            return true;
         }
-        finally
+        catch (Exception error)
+            when (error
+                    is IOException
+                        or UnauthorizedAccessException
+                        or CryptographicException
+                        or InvalidDataException
+                        or SecretStoreLockedException
+            )
         {
-            // A rotated refresh token is the only usable one even when it couldn't be saved.
-            account = next;
-            tokens = nextTokens;
-            secrets.Invalidate();
+            MainLog.Diagnostic(
+                "ChatGPT sign-in couldn't be saved: " + error.GetType().Name,
+                failure: true
+            );
+            return false;
         }
     }
 
@@ -214,12 +238,7 @@ internal sealed partial class ChatGptAccount
         var (key, keyId) = secrets.DeriveKey(KeyPurpose);
         var nonce = RandomNumberGenerator.GetBytes(12);
         var input = Encoding.UTF8.GetBytes(
-            new JsonObject
-            {
-                ["access"] = value.Access,
-                ["refresh"] = value.Refresh,
-                ["id"] = value.Id,
-            }.ToJsonText()
+            new JsonObject { ["access"] = value.Access, ["refresh"] = value.Refresh }.ToJsonText()
         );
         var output = new byte[input.Length + 16];
         using var aes = new AesGcm(key, 16);
@@ -259,7 +278,7 @@ internal sealed partial class ChatGptAccount
                 JsonNode.Parse(output) is JsonObject plain
                 && Text(plain["access"]) is { } access
                 && Text(plain["refresh"]) is { } refresh
-                ? new(access, refresh, Text(plain["id"]))
+                ? new(access, refresh)
                 : null;
         }
         catch (Exception error)
@@ -296,6 +315,24 @@ internal sealed partial class ChatGptAccount
     }
 
     private async Task<Reply> SendAsync(
+        HttpMethod method,
+        string url,
+        Dictionary<string, string>? form,
+        string? bearer,
+        CancellationToken token
+    )
+    {
+        try
+        {
+            return await SendCoreAsync(method, url, form, bearer, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested)
+        {
+            throw new HttpRequestException("ChatGPT didn't answer in time.", error);
+        }
+    }
+
+    private async Task<Reply> SendCoreAsync(
         HttpMethod method,
         string url,
         Dictionary<string, string>? form,

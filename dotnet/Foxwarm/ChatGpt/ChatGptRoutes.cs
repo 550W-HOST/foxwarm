@@ -53,10 +53,8 @@ internal static class ChatGptRoutes
             () =>
                 RunAsync(async () =>
                 {
-                    var revoked = await account.SignOutAsync();
-                    var status = account.Status();
-                    status["revoked"] = revoked;
-                    return status;
+                    await account.SignOutAsync();
+                    return account.Status();
                 })
         );
         app.MapPost(
@@ -87,7 +85,7 @@ internal static class ChatGptRoutes
                 var completed =
                     await account.CompleteAsync(
                         ChatGptAccount.Query(context.Request.QueryString.Value ?? "")
-                    ) && account.Connected;
+                    ) == true;
                 var chinese = context
                     .Request.Headers.AcceptLanguage.ToString()
                     .StartsWith("zh", StringComparison.OrdinalIgnoreCase);

@@ -46,8 +46,13 @@ internal sealed class ResponsesWsChatService(
             ["originator"] = "codex-tui",
         };
         // Foxwarm identifies itself to OpenAI's plan API; Plan supplies its user agent.
+        // Its prompt cache follows session_id, which must match the body's cache key.
         if (options.ChatGptPlan)
+        {
             headers.Remove("originator");
+            if (SessionWait.Text(body["prompt_cache_key"]) is { } cache)
+                headers["session_id"] = cache;
+        }
         if (options.Token.Length > 0)
             headers["Authorization"] = "Bearer " + options.Token;
         foreach (var (key, value) in options.ExtraHeaders ?? new JsonObject())

@@ -14,13 +14,16 @@ Lets an installation run models with the usage in its owner's ChatGPT plan, thro
 
 - `ModelConfiguration.ChatGpt` holds the installation's one account; it is null in hosted runtimes. State is `state/chatgpt-account.json` (owner-only): the registration (`clientId`, host ID, subject, email), granted scopes, times, the last model list, and the tokens sealed with a key derived from the [instance key](./dotnet-secrets.md). Current tokens are a redaction source. They never appear in routes, YAML or logs; diagnostics carry only status, error code and request ID.
 - The first sign-in registers the app dynamically (`dynamic_agent_client`), and OpenAI's callback returns the client ID. Later sign-ins reuse it, and their callback has no `client_id`. Another account needs an explicit choice, which registers anew.
-- `BeginSignIn` creates one in-memory attempt (state, nonce, PKCE; ten minutes). When the page is this Main at the root of a plain-HTTP loopback address, the callback is `http://127.0.0.1:<page port>/auth/callback`, which also works through a published container port or SSH tunnel. Otherwise the redirect goes to a loopback port where nothing listens and the user pastes the address. OpenAI accepts a different port for an existing registration.
+- `BeginSignIn` creates one in-memory attempt (state, nonce, PKCE; ten minutes). When the page is this Main at the root of a plain-HTTP loopback address, the callback is `http://127.0.0.1:<page port>/auth/callback`, which also works through a published container port or SSH tunnel. Otherwise the redirect goes to a loopback port where nothing listens and the user pastes the address. OpenAI accepts a different port for an existing registration. The address carries `login_hint` but no `id_token_hint`, so no token reaches the browser or a route; the returned subject must still match the saved account. `Status` includes the address while an attempt waits, so a reloaded page continues it.
+- Tokens are accepted before the model list loads. From then on the account is connected, also when the list fails or the user cancels. An ineligible account ends the attempt with that reason.
 - `GET /auth/callback` is public because the system browser has no Foxwarm cookie. The random single-use state is its authority. It returns fixed text and removes the query from the address and history. All `/api/setup/chatgpt*` routes are administrator-only.
 - ID tokens are verified (RS256 against OpenAI's keys, issuer, audience, nonce, expiry). Signing in without `chatgpt.tokens.use.direct` is the `no-plan` state; the next attempt asks for consent again.
 
 ## Tokens
 
-`AccessAsync` renews only on use, after the server's `earliest_refresh_at`. One renewal runs at a time, shared by all callers; stopping a caller doesn't cancel it. The rotated refresh token is saved before the new access token is used. A failed connection keeps a token that is still valid and waits a minute before the next try. Terminal OAuth errors such as `invalid_grant` end the connection (`disconnected`) and keep the registration and models. Sign-out clears local tokens first, then revokes.
+`AccessAsync` renews only on use, after the server's `earliest_refresh_at`. One renewal runs at a time, shared by all callers; stopping a caller doesn't cancel it. The rotated refresh token is saved before the new access token is used. A failed connection keeps a token that is still valid and waits a minute before the next try. Terminal OAuth errors such as `invalid_grant` end the connection (`disconnected`) and keep the registration and models. Sign-out clears local tokens first, then revokes; it reports a failed write or revocation, and signing out again retries what is left. When a renewed token can't be written, memory keeps the new one and the next `AccessAsync` writes it.
+
+Every `ChatGptAccess` names its sign-in generation. Renewal waiters, resends and list results from an earlier generation fail or are dropped, never continuing on another account.
 
 The one-shot CLI rejects ChatGPT models: two processes renewing one sign-in could end it.
 
@@ -32,7 +35,7 @@ The one-shot CLI rejects ChatGPT models: two processes renewing one sign-in coul
 
 ## Requests and errors
 
-`ModelRequestOwner` puts the current token on the leaf before each attempt. Requests use HTTP by default and `openai-ws` optionally, both with `user-agent: foxwarm/<version>` and `session_id` equal to `prompt_cache_key`. `max_output_tokens` is omitted. `perMessageEffort`, `audioInput`, image generation and compaction prewarm are fixed off, because the route rejects them or they would spend the plan. Changing the ordinary `reasoning.effort` keeps the prompt cache.
+`ModelRequestOwner` puts the current token on the leaf before each attempt. Requests use HTTP by default and `openai-ws` optionally, both with `user-agent: foxwarm/<version>` and `session_id` equal to the final body's `prompt_cache_key`. `max_output_tokens` is omitted. `perMessageEffort`, `audioInput`, image generation and compaction prewarm are fixed off, because the route rejects them or they would spend the plan. Changing the ordinary `reasoning.effort` keeps the prompt cache.
 
 `ChatGptFailures.Classify` reads `error.code`, terminal event codes and `detail.error_code`:
 
@@ -41,14 +44,14 @@ The one-shot CLI rejects ChatGPT models: two processes renewing one sign-in coul
 | `chatgpt-usage-limit` | plan or app limit reached | stop; the card's first action is ChatGPT's usage page |
 | `chatgpt-not-eligible` | account can't use its plan here | stop |
 | `chatgpt-unsupported` | request feature refused; `param` is kept | stop |
-| `authentication` | 401 or `invalid_user` | renew and resend once; a second rejection ends the connection |
+| `authentication` | 401 or `invalid_user` | renew and resend once: immediately if nothing was output, otherwise through the ordinary retry; a second rejection ends the connection. Setup's connection test does the same |
 | `chatgpt-sign-in` | no usable sign-in | stop without sending |
 
 Temporary outages (`usage_unavailable`, `user_unavailable`, 503) keep the [ordinary retries](../threads/model-routing.md).
 
 ## WebUI
 
-`useChatGptAccount` reads status, opens the browser and polls while it waits. `AddProviderDialog` offers the plan before the API-key services, in first run and Management; `ModelsOverview` shows the account, new models, reconnection, usage link and sign-out; `ModelPicker` shows a plan line when the current model uses it. The sign-in button keeps OpenAI's black, inverted in dark mode, in every theme.
+`useChatGptAccount` reads status, opens the browser and polls while it waits. An account signed in without a provider is shown on the offer, with sign-out and another account. `AddProviderDialog` offers the plan before the API-key services, in first run and Management; `ModelsOverview` shows the account, new models, reconnection, usage link and sign-out; `ModelPicker` shows a plan line when the current model uses it. The sign-in button keeps OpenAI's black, inverted in dark mode, in every theme.
 
 ## Tests
 

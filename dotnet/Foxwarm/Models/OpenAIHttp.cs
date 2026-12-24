@@ -26,6 +26,9 @@ internal static class OpenAIHttp
             headers["user-agent"] = userAgent;
         if (!string.IsNullOrEmpty(options.Token))
             headers["Authorization"] = "Bearer " + options.Token;
+        // The plan's prompt cache follows session_id, which must match the body's cache key.
+        if (options.ChatGptPlan && Foxwarm.Sessions.SessionWait.Text(body["prompt_cache_key"]) is { } cache)
+            headers["session_id"] = cache;
         using var request = ProviderHttpRequest.Create(endpoint, body, options, headers);
         using var activity = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var watchdog = new StreamActivityWatchdog(

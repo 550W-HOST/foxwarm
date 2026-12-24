@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.ChatGpt;
 using Foxwarm.Models;
@@ -44,6 +45,8 @@ public sealed class ChatGptRequestTests
             };
         }
 
+        internal int Prepared { get; private set; }
+
         internal async Task<string> AskAsync(params string[] texts)
         {
             var owner = new ModelRequestOwner(
@@ -86,7 +89,13 @@ public sealed class ChatGptRequestTests
                 null,
                 null,
                 null,
-                CancellationToken.None
+                CancellationToken.None,
+                ModelRequestScope.Canonical,
+                prepareRetry: _ =>
+                {
+                    Prepared++;
+                    return Task.FromResult<IReadOnlyList<JsonObject>?>(null);
+                }
             );
             result.FinalizeHistory(null);
             Assert.Null(result.Usage?["cost"]);
@@ -284,6 +293,88 @@ public sealed class ChatGptRequestTests
                 Assert.Contains("tools[0]", error.Final.Reason);
         }
         Assert.True(rig.Account.Connected);
+    }
+
+    [Theory]
+    [InlineData("openai-responses")]
+    [InlineData("openai-ws")]
+    public async Task A_rejection_after_output_takes_the_ordinary_retry(string type)
+    {
+        await using var rig = await Rig.StartAsync(
+            Models.Replace("service: chatgpt", "service: chatgpt\n    providerType: " + type)
+        );
+        var failure = Failure(401, "subscription_sharing_invalid_user");
+        failure["afterOutput"] = true;
+        await rig.Peer.SetAsync(new() { ["failures"] = new JsonArray(failure) });
+        Assert.Equal("Hello from your ChatGPT plan.", await rig.AskAsync("one"));
+        Assert.Single(rig.Notices);
+        Assert.Equal(1, rig.Prepared);
+        Assert.Equal(1, await rig.Peer.CountAsync("refreshes"));
+    }
+
+    [Theory]
+    [InlineData("openai-responses")]
+    [InlineData("openai-ws")]
+    public async Task The_session_header_follows_a_configured_cache_key(string type)
+    {
+        await using var rig = await Rig.StartAsync(
+            Models.Replace(
+                "service: chatgpt",
+                "service: chatgpt\n    extraFields: { prompt_cache_key: own-key }\n    providerType: "
+                    + type
+            )
+        );
+        await rig.AskAsync("one");
+        var request = Assert.Single(await rig.Peer.RequestsAsync());
+        Assert.Equal("own-key", request["body"]!["prompt_cache_key"]!.GetValue<string>());
+        Assert.Equal("own-key", request["headers"]!["session_id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_settings_check_renews_a_rejected_token_once_and_then_disconnects()
+    {
+        await using var rig = await Rig.StartAsync();
+        var settings = (
+            await HttpServerSettings.CaptureAsync(rig.Configuration, rig.Temp.Path)
+        ) with
+        {
+            Port = 0,
+            BindAddress = "127.0.0.1",
+            Address = new("http://127.0.0.1", "", "/", false),
+        };
+        await using var host = await MainHost.CreateAsync([], rig.Configuration, settings);
+        await host.StartAsync();
+        using var admin = new HttpClient { BaseAddress = new Uri(host.App.Urls.Single()) };
+        admin.DefaultRequestHeaders.Authorization = new(
+            "Bearer",
+            (await File.ReadAllTextAsync(Path.Combine(rig.Temp.Path, "state", "token"))).Trim()
+        );
+        async Task<(bool Ok, string Text)> CheckAsync()
+        {
+            using var response = await admin.PostAsJsonAsync(
+                "/api/setup/models/test",
+                new
+                {
+                    providerKey = "chatgpt",
+                    service = "chatgpt",
+                    model = "gpt-6.3-astra",
+                }
+            );
+            return (response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        }
+        var rejected = Failure(401, "subscription_sharing_invalid_user");
+        await rig.Peer.SetAsync(new() { ["failures"] = new JsonArray(rejected.DeepClone()) });
+        var check = await CheckAsync();
+        Assert.True(check.Ok, check.Text);
+        Assert.Equal(1, await rig.Peer.CountAsync("refreshes"));
+
+        await rig.Peer.SetAsync(
+            new() { ["failures"] = new JsonArray(rejected.DeepClone(), rejected.DeepClone()) }
+        );
+        check = await CheckAsync();
+        Assert.False(check.Ok);
+        Assert.Contains("Sign in again", check.Text);
+        Assert.Equal("disconnected", rig.Account.Status()["state"]!.GetValue<string>());
     }
 
     [Fact]

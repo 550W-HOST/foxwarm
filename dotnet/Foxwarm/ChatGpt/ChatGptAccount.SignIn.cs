@@ -76,8 +76,6 @@ internal sealed partial class ChatGptAccount
                 query["agent_name_hint"] = "Foxwarm";
             else
             {
-                if (tokens?.Id is { } hint)
-                    query["id_token_hint"] = hint;
                 if (Text(account["email"]) is { } email)
                     query["login_hint"] = email;
                 // The user asked for the plan after leaving it out, so consent is shown again.
@@ -94,12 +92,13 @@ internal sealed partial class ChatGptAccount
                 clientId is null ? null : Text(account["subject"]),
                 Now + (long)SignInTime.TotalMilliseconds
             );
-            var status = SignInStatus()!;
-            status["authorizationUrl"] = attempt.AuthorizationUrl;
-            return status;
+            return SignInStatus()!;
         }
     }
 
+    /// <summary>
+    /// Stops waiting. A sign-in whose tokens were already accepted stays: the account is connected.
+    /// </summary>
     internal void CancelSignIn()
     {
         lock (gate)
@@ -121,6 +120,8 @@ internal sealed partial class ChatGptAccount
             ["phase"] = current.Phase,
             ["failure"] = current.Failure,
             ["paste"] = current.RedirectUri == PasteCallback,
+            // Lets a reloaded page continue. It holds no token, only this attempt's state.
+            ["authorizationUrl"] = current.Phase == "waiting" ? current.AuthorizationUrl : null,
         };
     }
 
@@ -145,7 +146,7 @@ internal sealed partial class ChatGptAccount
             && uri.AbsolutePath == CallbackPath
                 ? Query(uri.Query)
                 : null;
-        if (query is null || !await CompleteAsync(query).ConfigureAwait(false))
+        if (query is null || await CompleteAsync(query).ConfigureAwait(false) is null)
             throw new ChatGptException("address", "This isn't the address from this sign-in.");
     }
 
@@ -156,10 +157,10 @@ internal sealed partial class ChatGptAccount
 
     /// <summary>
     /// Handles OpenAI's callback. Its random state is the only authority: the system browser has
-    /// no Foxwarm cookie. False when it doesn't belong to the waiting attempt; the outcome of one
-    /// that does is in <see cref="Status"/>.
+    /// no Foxwarm cookie. Null when it doesn't belong to the waiting attempt, otherwise whether
+    /// this attempt signed in; <see cref="Status"/> has the reason when it didn't.
     /// </summary>
-    internal async Task<bool> CompleteAsync(Dictionary<string, string> query)
+    internal async Task<bool?> CompleteAsync(Dictionary<string, string> query)
     {
         Attempt current;
         lock (gate)
@@ -172,7 +173,7 @@ internal sealed partial class ChatGptAccount
                     Encoding.UTF8.GetBytes(waiting.State)
                 )
             )
-                return false;
+                return null;
             current = waiting;
             current.Phase = "completing";
         }
@@ -196,7 +197,7 @@ internal sealed partial class ChatGptAccount
             current.Phase = failure is null ? "done" : "failed";
             current.Failure = failure;
         }
-        return true;
+        return failure is null;
     }
 
     // Returns why the plan can't be used, or null when it can.
@@ -281,7 +282,13 @@ internal sealed partial class ChatGptAccount
             generation++;
             renewal = null;
             retryRenewalAt = 0;
+            unrevoked = null;
             Save(next, accepted);
+            if (next["models"] is null)
+            {
+                catalog = [];
+                Interlocked.Increment(ref catalogVersion);
+            }
             plan = Plan(next);
         }
         if (!plan)
@@ -292,30 +299,52 @@ internal sealed partial class ChatGptAccount
         }
         catch (ChatGptException error) when (error.Code != "not-eligible")
         {
-            // Signed in; the model step offers to load the list again.
+            // Signed in; the model step loads the list again and shows why it can't.
         }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
-        { }
+        catch (HttpRequestException) { }
         return null;
     }
 
+    // A signed-out session that OpenAI hasn't confirmed ending; signing out again retries it.
+    private (string Refresh, string ClientId)? unrevoked;
+
     /// <summary>
-    /// Stops using the account and removes its tokens. Returns whether OpenAI confirmed the end
-    /// of the session; the registration stays for a later sign-in.
+    /// Stops using the account at once, then ends its session at OpenAI. The registration stays
+    /// for a later sign-in. Throws when either part couldn't be completed; calling it again
+    /// retries what is left.
     /// </summary>
-    internal async Task<bool> SignOutAsync()
+    internal async Task SignOutAsync()
     {
-        Tokens? old;
-        string? clientId;
+        bool saved;
+        (string Refresh, string ClientId)? ending;
         lock (gate)
         {
             attempt = null;
-            old = tokens;
-            clientId = Text(account["clientId"]);
-            End("signed-out");
+            if (tokens is not null)
+                unrevoked = (tokens.Refresh, Text(account["clientId"])!);
+            ending = unrevoked;
+            saved = End("signed-out");
         }
-        if (old is null || clientId is null)
-            return true;
+        if (
+            ending is { } old
+            && !await RevokeAsync(old.Refresh, old.ClientId).ConfigureAwait(false)
+        )
+            throw new ChatGptException(
+                "not-revoked",
+                "Foxwarm signed out, but ChatGPT didn't confirm it. Try again, or disconnect Foxwarm in ChatGPT settings."
+            );
+        lock (gate)
+            if (unrevoked == ending)
+                unrevoked = null;
+        if (!saved)
+            throw new ChatGptException(
+                "not-saved",
+                "ChatGPT is signed out, but Foxwarm couldn't save the change. Try again."
+            );
+    }
+
+    private async Task<bool> RevokeAsync(string refresh, string clientId)
+    {
         for (var tries = 0; tries < 2; tries++)
         {
             try
@@ -325,7 +354,7 @@ internal sealed partial class ChatGptAccount
                         Endpoints.Revoke,
                         new()
                         {
-                            ["token"] = old.Refresh,
+                            ["token"] = refresh,
                             ["token_type_hint"] = "refresh_token",
                             ["client_id"] = clientId,
                         },
@@ -339,8 +368,7 @@ internal sealed partial class ChatGptAccount
                 if (reply.Status < 500)
                     return false;
             }
-            catch (Exception error)
-                when (error is HttpRequestException or OperationCanceledException)
+            catch (HttpRequestException error)
             {
                 MainLog.Diagnostic(
                     "ChatGPT sign-out wasn't confirmed: " + error.GetType().Name,

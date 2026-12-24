@@ -4,6 +4,9 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.ChatGpt;
 
+/// <summary>An access token and the sign-in it belongs to.</summary>
+internal sealed record ChatGptAccess(string Token, long Generation);
+
 internal sealed partial class ChatGptAccount
 {
     private static readonly TimeSpan RenewalRetry = TimeSpan.FromMinutes(1);
@@ -37,13 +40,15 @@ internal sealed partial class ChatGptAccount
     /// The access token for one request, renewed first when OpenAI allows it. Stopping the
     /// caller stops only its wait: other requests share the renewal, and its result must be kept.
     /// </summary>
-    internal async Task<string> AccessAsync(CancellationToken token)
+    internal async Task<ChatGptAccess> AccessAsync(CancellationToken token)
     {
-        string current;
+        ChatGptAccess current;
         Task running;
         lock (gate)
         {
-            current = Usable().Access;
+            if (unsaved)
+                Write();
+            current = Current(generation);
             if (
                 Now < Number(account["refreshAt"])
                 || renewal is null && Now < retryRenewalAt && Fresh()
@@ -55,47 +60,58 @@ internal sealed partial class ChatGptAccount
         {
             await running.WaitAsync(token).ConfigureAwait(false);
         }
-        catch (Exception error)
-            when (error is HttpRequestException or TaskCanceledException
-                && !token.IsCancellationRequested
-            )
+        catch (HttpRequestException)
         {
             // Not reaching the sign-in server doesn't end a token that is still valid.
             lock (gate)
-                if (tokens is not null && Fresh())
-                    return Usable().Access;
+            {
+                var kept = Current(current.Generation);
+                if (Fresh())
+                    return kept;
+            }
             throw;
         }
         RefreshOldCatalog();
         lock (gate)
-            return Usable().Access;
+            return Current(current.Generation);
     }
 
     /// <summary>
     /// The token to resend a request with after OpenAI rejected <paramref name="rejected"/> with
     /// 401. Another request may have renewed it already.
     /// </summary>
-    internal async Task<string> ReplaceAsync(string rejected, CancellationToken token)
+    internal async Task<ChatGptAccess> ReplaceAsync(ChatGptAccess rejected, CancellationToken token)
     {
         Task? running = null;
         lock (gate)
-            if (Usable().Access == rejected)
-                running = Renew();
-        if (running is not null)
-            await running.WaitAsync(token).ConfigureAwait(false);
+        {
+            var current = Current(rejected.Generation);
+            if (current.Token != rejected.Token)
+                return current;
+            running = Renew();
+        }
+        await running.WaitAsync(token).ConfigureAwait(false);
         lock (gate)
-            return Usable().Access;
+            return Current(rejected.Generation);
     }
 
     /// <summary>OpenAI refused a token it had just issued: the connection has ended.</summary>
-    internal void MarkDisconnected(string rejected)
+    internal void MarkDisconnected(ChatGptAccess rejected)
     {
         lock (gate)
-            if (tokens?.Access == rejected)
+            if (generation == rejected.Generation && tokens?.Access == rejected.Token)
                 End("disconnected");
     }
 
-    private Tokens Usable() => tokens is not null && Plan(account) ? tokens : throw SignInAgain();
+    // Requires the gate. The token now, if the sign-in is still the one the caller started with.
+    private ChatGptAccess Current(long expected) =>
+        tokens is null || !Plan(account) ? throw SignInAgain()
+        : generation != expected
+            ? throw new ChatGptException(
+                "replaced",
+                "The ChatGPT account changed while this request was running. Try again."
+            )
+        : new(tokens.Access, generation);
 
     private bool Fresh() => Now < Number(account["expiresAt"]) - 30_000;
 
@@ -106,7 +122,8 @@ internal sealed partial class ChatGptAccount
     {
         if (renewal is { } running)
             return running;
-        var started = Task.Run(() => RenewAsync(tokens!, Text(account["clientId"])!, generation));
+        var (old, clientId, current) = (tokens!, Text(account["clientId"])!, generation);
+        var started = Task.Run(() => RenewAsync(old, clientId, current));
         renewal = started;
         // Registered on the task itself, so waiters that stopped don't leave it published.
         _ = started.ContinueWith(
@@ -153,23 +170,13 @@ internal sealed partial class ChatGptAccount
         var ended = false;
         lock (gate)
         {
-            if (generation != started)
-                return;
+            // Another sign-in or a sign-out came first: this result is dropped.
+            _ = Current(started);
             if (reply.Ok && Text(reply.Body["access_token"]) is not null)
             {
                 var next = (JsonObject)account.DeepClone();
                 var renewed = Accept(next, reply.Body, old);
-                try
-                {
-                    Save(next, renewed);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    MainLog.Diagnostic(
-                        "ChatGPT sign-in couldn't be saved: " + error.GetType().Name,
-                        failure: true
-                    );
-                }
+                Save(next, renewed);
                 retryRenewalAt = 0;
                 return;
             }
@@ -194,7 +201,7 @@ internal sealed partial class ChatGptAccount
     }
 
     // Requires the gate. Keeps the registration so the same account can sign in again.
-    private void End(string reason)
+    private bool End(string reason)
     {
         generation++;
         renewal = null;
@@ -202,7 +209,7 @@ internal sealed partial class ChatGptAccount
         next["ended"] = reason;
         next.Remove("expiresAt");
         next.Remove("refreshAt");
-        Save(next, null);
+        return Save(next, null);
     }
 
     // Copies a token response into the record. A renewal may omit what didn't change.
@@ -237,8 +244,7 @@ internal sealed partial class ChatGptAccount
                 ?? throw new ChatGptException(
                     "failed",
                     "ChatGPT returned an incomplete sign-in. Try again."
-                ),
-            Text(body["id_token"]) ?? old?.Id
+                )
         );
     }
 
@@ -271,13 +277,13 @@ internal sealed partial class ChatGptAccount
     internal async Task<IReadOnlyList<ChatGptModel>> ListModelsAsync(CancellationToken token)
     {
         var access = await AccessAsync(token).ConfigureAwait(false);
-        var reply = await SendAsync(HttpMethod.Get, Endpoints.Api + "/models", null, access, token)
-            .ConfigureAwait(false);
+        Task<Reply> ListAsync() =>
+            SendAsync(HttpMethod.Get, Endpoints.Api + "/models", null, access.Token, token);
+        var reply = await ListAsync().ConfigureAwait(false);
         if (reply.Status == 401)
         {
             access = await ReplaceAsync(access, token).ConfigureAwait(false);
-            reply = await SendAsync(HttpMethod.Get, Endpoints.Api + "/models", null, access, token)
-                .ConfigureAwait(false);
+            reply = await ListAsync().ConfigureAwait(false);
             if (reply.Status == 401)
             {
                 MarkDisconnected(access);
@@ -300,8 +306,8 @@ internal sealed partial class ChatGptAccount
         var listed = ChatGptModel.ParseListed(rows);
         lock (gate)
         {
-            if (tokens is null)
-                throw SignInAgain();
+            // The list belongs to the account it was read from.
+            _ = Current(access.Generation);
             var next = (JsonObject)account.DeepClone();
             next["models"] = new JsonArray(
                 listed.Select(model => (JsonNode?)model.ToJson()).ToArray()
