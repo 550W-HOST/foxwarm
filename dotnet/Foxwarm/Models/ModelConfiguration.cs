@@ -204,10 +204,15 @@ internal sealed partial class ModelConfiguration
     internal ModelConfiguration(string dataRoot)
         : this(HostPaths.ForDataRoot(dataRoot)) { }
 
-    internal ModelConfiguration(HostPaths paths)
-        : this(paths, null) { }
+    // Tests pass the addresses of their ChatGPT stand-in.
+    internal ModelConfiguration(HostPaths paths, Foxwarm.ChatGpt.ChatGptEndpoints? chatGpt = null)
+        : this(paths, null, chatGpt) { }
 
-    internal ModelConfiguration(HostPaths paths, ConfigurationSources? sources)
+    internal ModelConfiguration(
+        HostPaths paths,
+        ConfigurationSources? sources,
+        Foxwarm.ChatGpt.ChatGptEndpoints? chatGpt = null
+    )
     {
         deployment = sources?.Deployment;
         Platform = sources?.Platform;
@@ -233,6 +238,8 @@ internal sealed partial class ModelConfiguration
         Access = new(app);
         Secrets = sources?.Secrets(Paths) ?? new Foxwarm.Secrets.InstanceSecrets(Paths.DataRoot);
         RegisterSecretSources();
+        if (sources is null)
+            ChatGpt = new(new Foxwarm.Storage.FileStateDocuments(Paths.DataRoot), Secrets, chatGpt);
         sessionAutoTitle = AppConfigurationRules.SessionAutoTitle(app);
         agentDefaultNode = AppConfigurationRules.AgentDefaultNode(app);
         var llm = app["llm"] as JsonObject;

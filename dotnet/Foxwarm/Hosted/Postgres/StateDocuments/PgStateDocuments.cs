@@ -37,6 +37,7 @@ internal sealed class PgStateDocuments(TenantDb database, Func<InstanceKeys>? ke
             StateDocumentName.Previews => "previews",
             StateDocumentName.SessionSeen => "session-seen",
             StateDocumentName.CodeWorkspaces => "code-workspaces",
+            StateDocumentName.ChatGptAccount => "chatgpt-account",
             _ => throw new ArgumentOutOfRangeException(nameof(name)),
         };
 

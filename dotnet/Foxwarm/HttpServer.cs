@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Channels.WebUi;
+using Foxwarm.ChatGpt;
 using Foxwarm.Sessions;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
@@ -274,6 +275,7 @@ internal sealed class HttpServer
                     || context.Request.Path.StartsWithSegments("/node/transfer")
                     || Foxwarm.Nodes.NodeBootstrap.IsPublicPath(context.Request.Path)
                     || McpOAuthRoutes.IsPublic(context.Request)
+                    || ChatGptRoutes.IsPublic(context.Request)
                     || code?.IsCapabilityRequest(context) == true
                     || McpNodeFileDownload.IsRequest(context.Request)
                         && authentication?.HasLoginCandidate(context.Request) != true
@@ -565,6 +567,8 @@ internal sealed class HttpServer
         );
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);
+        if (sessions.Models.ConfigurationOwner?.ChatGpt is { } chatGpt)
+            ChatGptRoutes.Register(app, chatGpt);
         InboundMcp.Register(app);
         new RuntimeMcpService(sessions.RuntimeCredentials).Register(app);
         app.Lifetime.ApplicationStarted.Register(() =>

@@ -16,6 +16,7 @@ Leading instruction composition follows [conditional memory and request prefixes
 - [Text redaction observability](../units/model-text-redaction-observability.md)
 - [Text redaction persistence](../units/model-text-redaction-persistence.md)
 - [Model configuration and routing](../units/model-configuration.md)
+- [ChatGPT plan models](../units/chatgpt-plan.md)
 - [Provider-neutral request history and OpenAI wire helpers](../units/model-common-wire.md)
 - [Anthropic and Chat Completions adapters](../units/model-anthropic-completions.md)
 - [Responses HTTP and WebSocket adapters](../units/model-responses.md)
