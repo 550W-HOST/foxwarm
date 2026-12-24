@@ -380,8 +380,8 @@ public sealed class QQBotChannelTests
                 && call.Body["msg_type"]?.ToString() == "0"
             )
         );
-        // A restart (here: reload) forgets the outcome and tries Markdown again.
-        await f.Manager.ManagedChannels!.ReloadAsync();
+        // A restart forgets the outcome and tries Markdown again (an unchanged save no longer restarts it).
+        await f.Manager.ManagedChannels!.ChangeAsync("restart", "qq");
         peer.Respond = null;
         before = peer.Sent.Count();
         await f.Manager.ChannelRegistry.Get("qq")!.Send("group:room", "**third**", new(), default);

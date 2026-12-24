@@ -227,8 +227,8 @@ public sealed class QQBotButtonsTests
         var later = Assert.Single(peer.Sent.Skip(before));
         Assert.Null(later.Body["keyboard"]);
         Assert.Equal("2", later.Body["msg_type"]!.ToString());
-        // A restart (here: reload) tries buttons again.
-        await f.Manager.ManagedChannels!.ReloadAsync();
+        // A restart tries buttons again (an unchanged save no longer restarts the channel).
+        await f.Manager.ManagedChannels!.ChangeAsync("restart", "qq");
         peer.Respond = null;
         before = peer.Sent.Count();
         await f
