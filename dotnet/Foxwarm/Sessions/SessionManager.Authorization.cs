@@ -256,7 +256,7 @@ internal sealed partial class SessionManager
                     denied,
                     assessment.Request.Secrets
                 )
-            )
+            ) + string.Concat(assessment.DirectoryProblems.Select(problem => " " + problem))
         );
     }
 

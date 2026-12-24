@@ -139,6 +139,9 @@ internal sealed record AuthorizationAssessment(
     // transfers or history images): it is not authorizable, so every valid layer passes it.
     internal string? Self { get; init; }
 
+    internal IEnumerable<string> DirectoryProblems =>
+        (Request.NodePaths ?? []).Select(node => node.Problem).OfType<string>();
+
     internal AuthorizationLayerDecision? Denied =>
         Layers.FirstOrDefault(layer => layer.Decision.Effect == ToolAuthorizationEffect.Deny);
 
@@ -1049,9 +1052,10 @@ internal static class ToolAuthorizationEvaluation
         string text,
         string? root,
         string? store,
-        ToolAuthorizationRequest request
+        ToolAuthorizationRequest request,
+        bool restrictive
     ) =>
-        RemotePaths.IsRemote(path.Node) ? RemotePaths.Inside(path, text, request)
+        RemotePaths.IsRemote(path.Node) ? RemotePaths.Inside(path, text, request, restrictive)
         : path.Node == AgentStorePaths.Endpoint
             ? store is not null && path.Resolved is { } resolved && AgentStorePaths.Within(resolved, store)
             : path.Node == "master" && root is not null && Within(path.Resolved, root);
@@ -1145,7 +1149,7 @@ internal static class ToolAuthorizationEvaluation
             var store = StoreBase(all, request);
             if (
                 root is null && store is null
-                || !paths.All(path => Inside(path, all, root, store, request) ?? restrictive)
+                || !paths.All(path => Inside(path, all, root, store, request, restrictive) ?? restrictive)
             )
                 return false;
         }
@@ -1155,7 +1159,7 @@ internal static class ToolAuthorizationEvaluation
             var store = StoreBase(any, request);
             if (
                 root is null && store is null
-                || !paths.Any(path => !Inside(path, any, root, store, request) ?? restrictive)
+                || !paths.Any(path => !Inside(path, any, root, store, request, restrictive) ?? restrictive)
             )
                 return false;
         }
@@ -1362,7 +1366,7 @@ internal static class AuthorizationPaths
     }
 
     // The same rule for another Node's paths: the probe asks the Node, a replay only reuses.
-    internal static async Task<Foxwarm.Nodes.NodePathAnswer?> RemoteAsync(
+    internal static async Task<Foxwarm.Nodes.NodePathAnswer> RemoteAsync(
         Foxwarm.Nodes.NodeConnectionHub hub,
         string node,
         string? agent,
@@ -1379,6 +1383,9 @@ internal static class AuthorizationPaths
         {
             if (!current.Record.Nodes.TryGetValue(node, out var known))
                 throw new PathNotEstablishedException(items.Count > 0 ? items[0].Raw : roots[0]);
+            foreach (var root in roots)
+                if (!known.Roots.ContainsKey(root))
+                    throw new PathNotEstablishedException(root);
             return new(
                 items
                     .Select(item =>
@@ -1390,8 +1397,7 @@ internal static class AuthorizationPaths
                 known
             );
         }
-        if (await hub.ResolvePathsAsync(node, agent, cwd, items, roots, token) is not { } answer)
-            return null;
+        var answer = await hub.ResolvePathsAsync(node, agent, cwd, items, roots, token);
         for (var index = 0; index < items.Count; index++)
             current.Record.Remote[Key(items[index])] = answer.Paths[index];
         current.Record.Nodes.AddOrUpdate(
@@ -1399,7 +1405,7 @@ internal static class AuthorizationPaths
             answer.Facts,
             (_, earlier) =>
             {
-                var merged = new Dictionary<string, string?>(earlier.Roots, StringComparer.Ordinal);
+                var merged = new Dictionary<string, NodeDirectory?>(earlier.Roots, StringComparer.Ordinal);
                 foreach (var (root, directory) in answer.Facts.Roots)
                     merged[root] = directory;
                 return answer.Facts with { Roots = merged };

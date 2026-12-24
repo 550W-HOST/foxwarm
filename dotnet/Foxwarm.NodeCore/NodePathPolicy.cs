@@ -54,31 +54,46 @@ internal static class NodePathPolicy
             // A directory that is not absolute here (`C:\x` on Linux) contains no path.
             ["roots"] = new JsonArray(
                 roots
-                    .Select(root =>
-                        (JsonNode?)Result(() =>
-                            NodeFileTools.Text(root) is { } text && Path.IsPathFullyQualified(text)
-                                ? Canonical(text)
-                                : null
-                        )
-                    )
+                    .Select(root => (JsonNode?)DirectoryResult(NodeFileTools.Text(root)))
                     .ToArray()
             ),
         };
     }
 
-    internal static string Canonical(string path)
+    private static JsonObject DirectoryResult(string? text)
+    {
+        try
+        {
+            if (text is null || !Path.IsPathFullyQualified(text)
+                || OperatingSystem.IsWindows() && text[1] == ':'
+                    && !Environment.GetLogicalDrives().Contains(Path.GetPathRoot(text), StringComparer.OrdinalIgnoreCase))
+                return new JsonObject { ["outside"] = true };
+            var location = Canonical(text, true, out var partial);
+            // Older readers must treat a partial answer as unknown, never as a grant.
+            return new JsonObject { [partial ? "partial" : "resolved"] = location };
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return new JsonObject { ["error"] = error.GetType().Name };
+        }
+    }
+
+    internal static string Canonical(string path) => Canonical(path, false, out _);
+
+    private static string Canonical(string path, bool ruleDirectory, out bool partial)
     {
         if (!OperatingSystem.IsWindows())
-            return CanonicalPaths.Potential(path);
+            return CanonicalPaths.Potential(path, ruleDirectory, out partial);
         // Device forms bypass normalization, so their text proves nothing about the location.
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
             throw new InvalidDataException("Device paths cannot be resolved for authorization.");
-        return WindowsName(CanonicalPaths.Potential(path));
+        var location = CanonicalPaths.Potential(path, ruleDirectory, out partial);
+        return WindowsName(location, ruleDirectory, ref partial);
     }
 
     // Windows names one file in several ways (case, 8.3 names, substituted drives). The existing
     // part takes the name the filesystem reports; the rest stays as written.
-    private static string WindowsName(string path)
+    private static string WindowsName(string path, bool ruleDirectory, ref bool partial)
     {
         var rest = new Stack<string>();
         var current = path;
@@ -94,7 +109,14 @@ internal static class NodePathPolicy
             throw new InvalidDataException("Path cannot be resolved for authorization.");
         using var handle = CreateFile(current, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
         if (handle.IsInvalid)
+        {
+            if (ruleDirectory && Marshal.GetLastPInvokeError() == 5 && Path.GetDirectoryName(current) is { } parent)
+            {
+                partial = true;
+                return Path.Combine(WindowsName(parent, true, ref partial), Path.GetRelativePath(parent, path));
+            }
             throw new IOException("Path cannot be resolved for authorization.");
+        }
         var buffer = new char[32768];
         var length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Length, 0);
         if (length == 0 || length >= buffer.Length)
@@ -107,7 +129,7 @@ internal static class NodePathPolicy
         return Path.TrimEndingDirectorySeparator(Path.Combine(rest.Prepend(final).ToArray()));
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW", ExactSpelling = true)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW", ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(
         string path,
         uint access,

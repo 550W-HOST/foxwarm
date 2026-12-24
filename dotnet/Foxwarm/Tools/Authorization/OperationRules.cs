@@ -508,8 +508,8 @@ internal static class OperationRules
                 return OperationMatch.No;
             if (RemotePaths.IsRemote(path.Node))
             {
-                var inside = RemotePaths.Inside(path, text, request);
-                var holdsRoot = path.Tree && inside != true ? RemotePaths.Holds(path, text, request) : false;
+                var inside = RemotePaths.Inside(path, text, request, restrictive);
+                var holdsRoot = path.Tree && inside == false ? RemotePaths.Holds(path, text, request) : false;
                 // The whole path satisfies the selector; for a tree that holds the root, only part does.
                 bool? matches =
                     inside is null ? null

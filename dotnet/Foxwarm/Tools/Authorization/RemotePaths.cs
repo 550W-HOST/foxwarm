@@ -4,15 +4,17 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tools;
 
-// How one Node compares paths, and where the directories the policy names are on it. A directory
-// with a null location contains no path there (it is not absolute on that Node); a directory that
-// is missing could not be resolved. These are rule-side values, re-read whenever a request is
-// assessed, so an approval binds the resolved paths and not these.
+// A null entry is an unknown answer, distinct from a directory that cannot exist on the
+// Node (Location == null). A partial location may narrow restrictions but never grant access.
+internal sealed record NodeDirectory(string? Location, bool Partial = false);
+
+// Rule-side facts and diagnostics are refreshed on each assessment and are not approval inputs.
 internal sealed record NodePathFacts(
     string Node,
     char Separator,
     bool IgnoreCase,
-    IReadOnlyDictionary<string, string?> Roots
+    IReadOnlyDictionary<string, NodeDirectory?> Roots,
+    string? Problem = null
 );
 
 // Directory rules over paths on other Nodes. Only the Node can say where a path is, so Main asks
@@ -30,26 +32,27 @@ internal static class RemotePaths
 
     // Whether a remote path is inside a rule directory; null when that could not be established.
     // Callers let a null satisfy deny and ask rules, and never an allow rule.
-    internal static bool? Inside(AuthorizationPath path, string root, ToolAuthorizationRequest request) =>
-        Contains(root, path, request, reversed: false);
+    internal static bool? Inside(AuthorizationPath path, string root, ToolAuthorizationRequest request, bool restrictive) =>
+        Contains(root, path, request, reversed: false, restrictive);
 
     // Whether a rule directory is inside a remote path: part of a copied tree.
     internal static bool? Holds(AuthorizationPath path, string root, ToolAuthorizationRequest request) =>
-        Contains(root, path, request, reversed: true);
+        Contains(root, path, request, reversed: true, restrictive: true);
 
-    private static bool? Contains(string root, AuthorizationPath path, ToolAuthorizationRequest request, bool reversed)
+    private static bool? Contains(string root, AuthorizationPath path, ToolAuthorizationRequest request, bool reversed, bool restrictive)
     {
         if (!Literal(root))
             return false;
         if (
             request.NodePaths?.FirstOrDefault(facts => facts.Node == path.Node) is not { } node
-            || !node.Roots.TryGetValue(root, out var directory)
+            || !node.Roots.TryGetValue(root, out var fact)
+            || fact is null || fact.Partial && !restrictive
         )
             return null;
-        if (directory is null)
-            return false;
         if (path.Resolved is not { } resolved)
             return null;
+        if (fact.Location is not { } directory)
+            return false;
         var (outer, inner) = reversed ? (resolved, directory) : (directory, resolved);
         if (Within(inner, outer, node.Separator, StringComparison.Ordinal))
             return true;
@@ -137,8 +140,7 @@ internal static class RemotePaths
                 .Select(index => (Cwd: paths[index].Arg == "cwd", paths[index].Raw))
                 .Concat(askCwd ? [(Cwd: true, Raw: "")] : [])
                 .ToArray();
-            if (await AuthorizationPaths.RemoteAsync(hub, node, request.Agent, cwd(node), items, roots, token) is not { } answer)
-                continue;
+            var answer = await AuthorizationPaths.RemoteAsync(hub, node, request.Agent, cwd(node), items, roots, token);
             for (var index = 0; index < asked.Length; index++)
                 paths[asked[index]] = paths[asked[index]] with { Resolved = answer.Paths[index] };
             if (askCwd)

@@ -114,6 +114,9 @@ internal sealed partial class SessionManager
                         : "Current rules: unavailable.")
                 : SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
         };
+        var problems = required.Checks.SelectMany(check => check.Assessment.DirectoryProblems).Distinct().ToArray();
+        if (problems.Length > 0)
+            record["summary"] = string.Join(" ", problems) + " " + SessionWait.Text(record["summary"]);
         if (origin.GrantId is not null)
         {
             record["grantId"] = origin.GrantId;

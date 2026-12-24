@@ -98,6 +98,7 @@ public sealed class RemotePathPolicyTests
                 var item in NodeToolDefinitions.All()
                     .Concat(UnifiedToolDefinitions.All())
                     .Concat(FileDeliveryDefinitions.Definitions())
+                    .Concat(ToolScriptToolDefinitions.Definitions())
             )
                 definitions.Add(item!.DeepClone());
             f.registry = SessionToolExecutor.CreateRegistry(
@@ -126,8 +127,8 @@ public sealed class RemotePathPolicyTests
             return client;
         }
 
-        // A client from before path resolution: it runs tools and knows no such service.
-        internal async Task<System.Net.WebSockets.ClientWebSocket> ConnectOld(string id)
+        // A client that cannot check directories, or one that advertises the service but never answers.
+        internal async Task<ClientWebSocket> ConnectOld(string id, bool advertise = false)
         {
             var credential = Manager.Nodes.Registry.Create(id);
             var socket = new System.Net.WebSockets.ClientWebSocket();
@@ -145,6 +146,7 @@ public sealed class RemotePathPolicyTests
                     {
                         ["tools"] = new JsonArray(new JsonObject { ["name"] = "write" }),
                         ["features"] = new JsonObject(),
+                        ["services"] = advertise ? new JsonObject { [NodePathProtocol.Service] = 1 } : new JsonObject(),
                     },
                     ["nodeProtocol"] = new JsonObject { ["min"] = 1, ["max"] = 3 },
                 }
@@ -497,6 +499,170 @@ public sealed class RemotePathPolicyTests
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_inaccessible_rule_directory_only_narrows_restrictions(bool operations)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        await using var f = await Fixture.Create();
+        var locked = Directory.CreateDirectory(Path.Combine(f.Root, "locked")).FullName;
+        var alias = Path.Combine(f.Root, "alias");
+        Directory.CreateSymbolicLink(alias, locked);
+        var root = Path.Combine(alias, "private", "keys");
+        Directory.CreateDirectory(root);
+        var accessible = Path.Combine(f.Docs, "note");
+        await File.WriteAllTextAsync(accessible, "ok");
+        var mode = File.GetUnixFileMode(locked);
+        try
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.None);
+            try
+            {
+                _ = File.GetAttributes(root);
+                // A privileged test account can traverse mode 000. The synthetic case below
+                // still covers grants and restrictions on such hosts.
+                return;
+            }
+            catch (UnauthorizedAccessException) { }
+            var answer = await f.Manager.Nodes.ResolvePathsAsync("remote", "main", null,
+                [(false, root), (false, accessible)], [root], default);
+            Assert.Null(answer.Paths[0]);
+            Assert.Equal(accessible, answer.Paths[1]);
+            Assert.Equal(new NodeDirectory(Path.Combine(locked, "private", "keys"), true), answer.Facts.Roots[root]);
+            Task Policy(string action, bool outside) => f.Policy(
+                $"version: 1\ndefaultAction: {(action == "allow" ? "deny" : "allow")}\nrules:\n- action: {action}\n"
+                + (operations
+                    ? $"  op: env.read\n  path:\n    {(outside ? "notWithin" : "within")}: '{root}'\n"
+                    : $"  match:\n    path:\n      {(outside ? "anyNotWithin" : "allWithin")}: '{root}'\n"));
+            await Policy("deny", false);
+            Success(await f.Call("read", new() { ["filePath"] = accessible }));
+            var unavailable = await f.Call("read", new() { ["filePath"] = Path.Combine(root, "a") });
+            Assert.Contains("could not resolve a requested path", unavailable!.AsObject().FailureMessage());
+            await Policy("allow", true);
+            Failed(await f.Call("read", new() { ["filePath"] = accessible }));
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, mode);
+        }
+    }
+
+    [Fact]
+    public void A_rule_directory_on_a_missing_Windows_drive_is_outside()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var temp = new TempDirectory();
+        var absent = Enumerable.Range('A', 26).Select(letter => $@"{(char)letter}:\")
+            .Except(Environment.GetLogicalDrives(), StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        if (absent is null)
+            return;
+        var answer = NodePathPolicy.Resolve(new NodePaths(temp.Path, temp.Path), "win",
+            new() { ["roots"] = new JsonArray(absent + "private") });
+        Assert.True(answer["roots"]![0]!["outside"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Partial_locations_never_prove_either_kind_of_grant()
+    {
+        var request = new ToolAuthorizationRequest("node", "read", null, new(), [], "main", "main", "remote", "/", "/", "/")
+        {
+            NodePaths = [new("remote", '/', false, new Dictionary<string, NodeDirectory?> { ["/locked"] = new("/locked", true) })],
+        };
+        var missingDrive = request with
+        {
+            NodePaths = [new("remote", '/', false, new Dictionary<string, NodeDirectory?> { [@"Z:\private"] = new(null) })],
+        };
+        var unknown = new AuthorizationPath("filePath", "a", null, "remote");
+        Assert.Null(RemotePaths.Inside(unknown, @"Z:\private", missingDrive, restrictive: false));
+        Assert.False(RemotePaths.Inside(unknown with { Resolved = "/open" }, @"Z:\private", missingDrive, restrictive: false));
+        foreach (var path in new[] { "/open", "/locked/file" })
+        {
+            var file = new AuthorizationPath("filePath", path, path, "remote");
+            Assert.Null(RemotePaths.Inside(file, "/locked", request, restrictive: false));
+            Assert.Equal(path != "/open", RemotePaths.Inside(file, "/locked", request, restrictive: true));
+        }
+    }
+
+    [Fact]
+    public async Task Unknown_directory_decisions_explain_the_unavailable_Node()
+    {
+        await using var f = await Fixture.Create();
+        using var old = await f.ConnectOld("old");
+        using var slow = await f.ConnectOld("slow", advertise: true);
+        f.Manager.Nodes.Registry.Create("offline");
+        await f.AllowDocs(true);
+        async Task Denied(string node, string reason)
+        {
+            var denial = await Assert.ThrowsAsync<ToolAuthorizationDeniedException>(() =>
+                f.Manager.AuthorizeNodeFileAsync(f.Owner, node, Path.Combine(f.Docs, "a"), "write", f.Manager.IdentityWorkspace(f.Owner), default));
+            Assert.Contains(reason, denial.Message);
+        }
+        await Denied("old", "Upgrade the client");
+        await Denied("offline", "Node is offline: offline");
+        await Denied("slow", "timed out");
+        var provider = await f.Manager.Nodes.ResolvePathsAsync("box/test", "main", null, [(false, "a")], [f.Docs], default);
+        Assert.Contains("does not support directory checks", provider.Facts.Problem);
+        await f.Policy($"version: 1\nrules:\n- {{op: env.write, path: {{within: '{f.Docs}'}}, action: ask}}\n");
+        await f.Manager.SelectNodeAsync(f.Owner, "old");
+        Failed(await f.Decide(f.Write(Path.Combine(f.Docs, "a")), false, () =>
+        {
+            var summary = f.Owner.Entry.WithState(state => SessionApprovals.Pending(state.Meta).Single()["summary"]!.GetValue<string>());
+            Assert.Contains("Upgrade the client", summary);
+        }));
+    }
+
+    [Fact]
+    public async Task Explain_does_not_decide_a_source_read_using_an_uninspected_directory()
+    {
+        await using var f = await Fixture.Create();
+        await f.Policy($$"""
+            version: 1
+            rules:
+              - {tool: {source: builtin, name: run_script}, path: {allWithin: '{{f.Docs}}'}, action: allow}
+              - {tool: {source: node, name: read}, node: remote, path: {allWithin: '{{f.Outside}}'}, action: deny}
+            """);
+        var result = await f.Manager.ExplainToolAuthorizationAsync(f.Owner, f.Manager.IdentityWorkspace(f.Owner), new()
+        {
+            ["probes"] = new JsonArray(new JsonObject
+            {
+                ["sessionId"] = f.Owner.Id, ["toolId"] = "builtin:run_script",
+                ["args"] = new JsonObject { ["filePath"] = Path.Combine(f.Docs, "job.py"), ["node"] = "remote" },
+            }),
+        }, default);
+        var probe = result["probes"]![0]!;
+        Assert.True(probe["active"]?["obligations"] is JsonArray, result.ToJsonString());
+        var read = probe["active"]!["obligations"]!.AsArray().Single(item => item?["id"]?.GetValue<string>() == "source-read")!;
+        Assert.False(read["evaluated"]!.GetValue<bool>());
+        Assert.Contains("not established by the probe", read["reason"]!.GetValue<string>());
+        Assert.Single(f.Sent, item => item.Frame["args"]?["roots"] is JsonArray);
+    }
+
+    [Fact]
+    public async Task Content_retries_and_nested_script_calls_send_the_authorized_location()
+    {
+        await using var f = await Fixture.Create();
+        await f.AllowDocs(true);
+        var file = Path.Combine(f.Docs, "existing");
+        await File.WriteAllTextAsync(file, "old");
+        var failed = await f.Write(file);
+        var message = failed!.AsObject().FailureMessage()!;
+        var reference = System.Text.RegularExpressions.Regex.Match(message, "contentRef: \"(write_[a-f0-9]+)\"").Groups[1].Value;
+        Assert.NotEmpty(reference);
+        f.Sent.Clear();
+        Success(await f.Call("write", new() { ["filePath"] = file, ["contentRef"] = reference, ["overwrite"] = true }));
+        Assert.Equal("x", await File.ReadAllTextAsync(file));
+        var script = await f.Call("run_script", new() { ["code"] = $"return call_tool('read', {{'filePath': {JsonValue.Create(file)!.ToJsonString()}}})" });
+        Assert.Equal("completed", script!["status"]?.GetValue<string>());
+        foreach (var tool in new[] { "write", "read" })
+        {
+            var frame = Assert.Single(f.Sent, item => item.Frame["tool"]?.GetValue<string>() == tool).Frame;
+            Assert.Equal(file, Assert.Single(frame["expectedPaths"]!.AsArray())!["resolved"]!.GetValue<string>());
+        }
+    }
+
     [Fact]
     public async Task An_approval_does_not_cover_a_directory_replaced_while_it_waited()
     {
@@ -645,7 +811,7 @@ public sealed class RemotePathPolicyTests
             "alpha", "alpha/main", "remote", temp.Path, temp.Path, temp.Path
         )
         {
-            NodePaths = [new("remote", Path.DirectorySeparatorChar, false, new Dictionary<string, string?> { [root] = root })],
+            NodePaths = [new("remote", Path.DirectorySeparatorChar, false, new Dictionary<string, NodeDirectory?> { [root] = new(root) })],
         };
         Assert.True(ToolAuthorizationEvaluation.Evaluate(policy, request).Allowed);
     }
@@ -675,7 +841,7 @@ public sealed class RemotePathPolicyTests
                 "alpha", "alpha/main", "win", "/w", "/w/a", "/w/a/memory"
             )
             {
-                NodePaths = [new("win", '\\', true, new Dictionary<string, string?> { [root] = root })],
+                NodePaths = [new("win", '\\', true, new Dictionary<string, NodeDirectory?> { [root] = new(root) })],
             };
             return ToolAuthorizationEvaluation.Evaluate(policy, request).Effect;
         }

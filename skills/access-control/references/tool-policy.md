@@ -266,6 +266,8 @@ Path facts are derived for supported file/memory tools (a memory tool's `agentNa
 
 For a path on another Node, that Node resolves both the path and the directory (`..`, symlinks, files that don't exist yet), and checks the path again right before the effect. A directory with a `${...}` variable, or a relative one, is on the Main server, so every path on another Node is outside it. When the location can't be established (the Node is offline, its client is too old, it is a Provider Node, or the path can't be resolved), `allow` rules with a directory don't match and `deny` and `ask` rules do. On Windows and macOS a path that differs from the directory only in letter case is treated the same way.
 
+If the Node account cannot enter a rule directory, it resolves as much of that directory as it can and keeps the remaining names as written. `deny` and `ask` compare this partial directory with known file locations. `allow` cannot rely on a partial directory, even for an outside match. An inaccessible file location remains unknown. A directory on a missing Windows drive counts as outside.
+
 ```yaml
 - id: docs-writable
   match:

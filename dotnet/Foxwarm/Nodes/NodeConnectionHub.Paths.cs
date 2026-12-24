@@ -23,9 +23,8 @@ internal sealed partial class NodeConnectionHub
     private static bool ResolvesPaths(Connection connection) =>
         ServiceVersion(connection, NodePathProtocol.Service) >= NodePathProtocol.Version;
 
-    // Asks a Node where paths and rule directories are. Null when it cannot say: offline, a
-    // client or Provider without the service, no answer in time, or a malformed answer.
-    internal async Task<NodePathAnswer?> ResolvePathsAsync(
+    // Keep the reason for unavailable locations so a directory decision can explain it.
+    internal async Task<NodePathAnswer> ResolvePathsAsync(
         string node,
         string? agent,
         string? cwd,
@@ -34,8 +33,20 @@ internal sealed partial class NodeConnectionHub
         CancellationToken token
     )
     {
-        if (!ResolvesPaths(node) || items.Count + roots.Count > NodePathProtocol.MaxItems)
-            return null;
+        NodePathAnswer Unknown(string reason) => new(
+            new string?[items.Count],
+            new(node, '/', false, roots.ToDictionary(root => root, _ => (NodeDirectory?)null, StringComparer.Ordinal), reason)
+        );
+        if (!ResolvesPaths(node))
+        {
+            if (node.Contains('/'))
+                return Unknown($"Node `{node}` does not support directory checks.");
+            return Connected(node)
+                ? Unknown($"Upgrade the client on Node `{node}` to check directory rules.")
+                : Unknown($"Node is offline: {node}. Directory rules could not be checked.");
+        }
+        if (items.Count + roots.Count > NodePathProtocol.MaxItems)
+            return Unknown($"Too many paths to check directory rules on Node `{node}`.");
         var args = new JsonObject
         {
             ["paths"] = new JsonArray(
@@ -75,7 +86,9 @@ internal sealed partial class NodeConnectionHub
                         or ObjectDisposedException
             )
         {
-            return null;
+            return Unknown(limit.IsCancellationRequested
+                ? $"Directory check timed out on Node `{node}`."
+                : $"Could not check directory rules on Node `{node}`.");
         }
         if (
             SessionWait.Text(reply["separator"]) is not { Length: 1 } separator
@@ -86,19 +99,24 @@ internal sealed partial class NodeConnectionHub
             || reply["roots"] is not JsonArray directories
             || directories.Count != roots.Count
         )
-            return null;
+            return Unknown($"Node `{node}` returned an invalid directory check result.");
         static string? Resolved(JsonNode? item) =>
             SessionWait.Text((item as JsonObject)?["resolved"]) is { Length: > 0 } text ? text : null;
-        var known = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var known = new Dictionary<string, NodeDirectory?>(StringComparer.Ordinal);
         for (var index = 0; index < roots.Count; index++)
-            if (Resolved(directories[index]) is { } directory)
-                known[roots[index]] = directory;
-            else if ((directories[index] as JsonObject)?["outside"] is not null)
-                known[roots[index]] = null;
-        return new(
-            paths.Select(Resolved).ToArray(),
-            new NodePathFacts(node, separator[0], ignoreCase, known)
-        );
+        {
+            var item = directories[index] as JsonObject;
+            known[roots[index]] = Resolved(item) is { } directory ? new(directory)
+                : SessionWait.Text(item?["partial"]) is { Length: > 0 } partial ? new(partial, Partial: true)
+                : item?["outside"] is JsonValue outside && outside.TryGetValue<bool>(out var absent) && absent ? new(null)
+                : null;
+        }
+        var locations = paths.Select(Resolved).ToArray();
+        var problem = locations.Contains(null) ? $"Node `{node}` could not resolve a requested path."
+            : known.Values.Contains(null) ? $"Node `{node}` could not resolve a directory in the rules."
+            : known.Values.Any(root => root?.Partial == true) ? $"Node `{node}` cannot access a directory in the rules."
+            : null;
+        return new(locations, new NodePathFacts(node, separator[0], ignoreCase, known, problem));
     }
 
     // The locations authorized for the paths of this call, which the Node checks again right
