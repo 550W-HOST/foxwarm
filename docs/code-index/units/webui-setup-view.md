@@ -182,6 +182,8 @@ Protect unsaved model settings before discarding the document. `SetupView` compa
 **User decision (2026-12-25).** Saving stays explicit and the same for every provider, ChatGPT included; nothing is auto-saved for one of them. Instead the user is told when a draft is about to be left or lost:
 
 - Leaving Models with a dirty draft (a chat or another tab, another Management section) doesn't block, because the draft is kept. A `NoticeToast` says it isn't saved, with **Save** and **Back**. It appears once per draft text: again only after the draft changed and was left again. It goes away on return, save or cancel. A failed save from the notice, or a default-model confirmation it needs, opens Models. Nothing is shown while Models is still visible in another pane, or on first run.
+- A save not yet sent is dropped once its draft is discarded (tab close, Refresh, unmount) while the default-model check runs; editing during a save still writes the submitted text.
+- Notices share one stack, so none hides another. From 768px it floats below the tab bar and page header; on a phone the app shell moves down by its height, so it covers nothing tappable. Escape that an input method or a popup handled doesn't close a Models dialog.
 - Closing **Add provider** (Cancel, ×, Escape, backdrop) asks first when a key or address was entered or models were chosen by the user (a service's preselected models don't count), or when ChatGPT is signed in and lists models that haven't been added. An untouched dialog closes at once. **Add models** on an existing provider doesn't ask.
 
 ### D-setup-editor-save-shortcut

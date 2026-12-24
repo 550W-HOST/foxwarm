@@ -340,6 +340,16 @@ html[data-foxwarm-component-treatment="console"] {
   min-height: var(--foxwarm-app-height);
 }
 
+/* A phone's notices get their own strip above the page, so they cover nothing tappable. */
+@media (max-width: 767px) {
+  .foxwarm-fixed-viewport-shell {
+    margin-top: var(--foxwarm-notice-space, 0px);
+    height: calc(var(--foxwarm-app-height) - var(--foxwarm-notice-space, 0px));
+    min-height: calc(var(--foxwarm-app-height) - var(--foxwarm-notice-space, 0px));
+  }
+  [data-simple-setup] { margin-top: var(--foxwarm-notice-space, 0px); }
+}
+
 html, body {
   /* Prevent iOS overscroll bounce */
   overscroll-behavior: none;

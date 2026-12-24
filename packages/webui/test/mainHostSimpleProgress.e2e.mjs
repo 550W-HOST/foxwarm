@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
 import { catalog } from './i18nCatalog.mjs'
@@ -66,6 +66,8 @@ function mockProvider(content, askForResults) {
     ask: [[functionCall('a1', 'ask_user', { questions: [{ question: content.asks.colourQuestion, options: [{ label: 'A' }, { label: 'B' }] }] })]],
   }
   const server = createServer(async (request, response) => {
+    // Model settings ask a provider for its list, which this one doesn't have.
+    if (request.method !== 'POST') { response.writeHead(404).end(); return }
     let raw = ''; for await (const chunk of request) raw += chunk
     const body = JSON.parse(raw), history = responsesHistory(body)
     prompts.push(JSON.stringify(body.input?.[0] ?? ''))
@@ -264,8 +266,35 @@ async function scenario(locale) {
     // Background work that waits for an answer: its topic needs the user, ahead of working.
     const asking = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'trip-colours', parentSessionId: trip })
     assert.equal(asking.status, 200, JSON.stringify(asking.body))
+    // Settings is open with an unsaved model draft, so its notice and the topic's stand together.
+    await page.click('[data-simple-account-card]')
+    await page.click('[data-simple-menu-model]')
+    await page.click(await page.waitForSelector('[data-provider-add-models="local"]:not(:disabled)').then(() => '[data-provider-add-models="local"]'))
+    await page.type('[data-add-model-filter]', 'unsaved')
+    await page.click('[data-add-custom-model]')
+    await page.click(await page.waitForSelector('[data-add-confirm]:not(:disabled)').then(() => '[data-add-confirm]'))
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+    await chooseManagementSection(page, 'appearance')
+    await page.waitForSelector('[data-models-draft-notice]')
     await send(asking.body.sessionId, 'ask', content.asks.colour)
     await page.waitForSelector('[data-simple-topic-notice="waiting"]', { timeout: 25000 })
+    for (const [device, viewport] of [['desktop', DESKTOP], ['phone', { width: PHONE.width, height: PHONE.height }]]) {
+      // Widths only: turning touch emulation on reloads the page and drops the draft.
+      await page.setViewport(viewport)
+      await sleep(300)
+      assert(await page.evaluate(() => {
+        const [first, second] = ['[data-models-draft-notice]', '[data-simple-topic-notice]'].map(selector => document.querySelector(selector).getBoundingClientRect())
+        return first.bottom <= second.top || second.bottom <= first.top
+      }), `${device} notices overlap`)
+      // On a phone the page starts below both.
+      if (device === 'phone') assert(await page.evaluate(() => document.querySelector('[data-simple-setup]').getBoundingClientRect().top
+        >= document.querySelector('[data-notice-stack]').getBoundingClientRect().bottom), 'notices cover the page')
+      await shot(page, `${locale}-${device}-two-notices`)
+    }
+    await page.setViewport(DESKTOP)
+    await page.click('[data-models-draft-notice] [data-notice-close]')
+    await page.click('[data-simple-setup-close]')
+    await page.waitForSelector('[data-simple-setup]', { hidden: true })
     assert(await page.$eval('[data-simple-topic-notice]', (node, text) => node.textContent.includes(text), simple.text('simple.notice.waiting', { name: content.topics.trip })))
     await page.waitForSelector(`[data-simple-topic="${trip}"] [data-simple-topic-mark="waiting"]`)
     await shot(page, `${locale}-desktop-topic-waiting`)

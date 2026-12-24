@@ -1,19 +1,33 @@
 import { type HTMLAttributes, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 
 export const noticeActionClass = 'shrink-0 rounded-full px-2.5 py-0.5 text-sm font-medium text-fw-accent hover:bg-fw-hover disabled:opacity-50 [@media(pointer:coarse)]:min-h-11'
 
+// Notices stack, so none hides another. From `md` up they float below the tab bar and page header.
+// A phone has no free room, so the app shell moves down by the stack's height (index.css).
+function noticeStack() {
+  const existing = document.querySelector<HTMLElement>('[data-notice-stack]')
+  if (existing) return existing
+  const stack = document.createElement('div')
+  stack.dataset.noticeStack = ''
+  stack.className = 'pointer-events-none fixed inset-x-0 top-[calc(var(--foxwarm-safe-area-top,0px)+4px)] z-[60] flex flex-col items-center gap-2 md:top-[7.5rem]'
+  new ResizeObserver(() => document.documentElement.style.setProperty('--foxwarm-notice-space', stack.offsetHeight ? `${stack.offsetHeight + 8}px` : '0px')).observe(stack)
+  return document.body.appendChild(stack)
+}
+
 /** A short non-blocking notice over the page: its text and actions, and a close button. */
 export default function NoticeToast({ onClose, children, ...attributes }: { onClose: () => void; children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
   const { t } = useI18n()
-  return (
+  return createPortal(
     <div role="status" {...attributes}
-      className="fixed inset-x-0 top-14 z-[60] mx-auto flex w-fit max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
+      className="pointer-events-auto flex w-fit max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
       {children}
       <button type="button" data-notice-close onClick={onClose} aria-label={t('common.close')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
         <X className="h-4 w-4" aria-hidden="true" />
       </button>
-    </div>
+    </div>,
+    noticeStack(),
   )
 }

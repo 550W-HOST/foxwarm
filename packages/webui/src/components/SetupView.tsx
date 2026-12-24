@@ -1,5 +1,4 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { RefreshCw } from 'lucide-react'
 import ChannelsPanel from './ChannelsPanel'
 import type { ChannelSave } from './ChannelDialog'
@@ -295,6 +294,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     // A neighboring settings section can keep this shared owner mounted after Models closes.
     // Return just this document to its saved text; switching or moving it keeps an owner.
     if (!modelsOwner && savedModelsYaml !== null && hasUnsavedModels) {
+      modelsSaveGenerationRef.current += 1
+      setSavingModels(false)
       updateModelsYaml(savedModelsYaml)
     }
   }, [modelsOwner, savedModelsYaml, hasUnsavedModels])
@@ -318,6 +319,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }, 150)
     return () => window.clearTimeout(timer)
   }, [modelsActive, modelsOwner, hasUnsavedModels, rawModelsYaml, savingModels, forced])
+
+  useEffect(() => () => { modelsSaveGenerationRef.current += 1 }, [])
 
   const updateConfigYaml = (nextValue: string) => {
     if (configYamlRef.current === nextValue) return
@@ -504,7 +507,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   }, [modelsActive, forced, modelsOutline.ok, modelsYamlShown, rawModelsYaml, status])
 
   // Every way to save the models file ends in saveModels, whichever control changed the default.
-  const confirmDefaultModelChange = async (yaml: string): Promise<boolean> => {
+  const confirmDefaultModelChange = async (yaml: string, discarded: () => boolean): Promise<boolean> => {
     const res = await fetch(`${API_BASE_PATH}/setup/models/default-impact`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -514,6 +517,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     if (res.status === 400) return true
     if (!res.ok) throw new Error(t('setup.error.saveModels', { status: res.status }))
     const impact = await res.json() as DefaultModelImpact
+    if (discarded()) return false
     if (!impact.changed || impact.sessions + impact.timers === 0) return true
     setSavingModels(false)
     // Saved from the notice: the confirmation belongs to the Models page.
@@ -542,7 +546,10 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setError(null)
     try {
       // First run has no earlier default to move anything from.
-      if (!forced && !await confirmDefaultModelChange(submittedYaml)) return
+      // A draft discarded while the check ran (closed, refreshed or unmounted) is not written.
+      const discarded = () => saveGeneration !== modelsSaveGenerationRef.current
+      if (!forced && !await confirmDefaultModelChange(submittedYaml, discarded)) return
+      if (discarded()) return
       const res = await fetch(`${API_BASE_PATH}/setup/models`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1171,11 +1178,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
 
   return <>
     {targets.map(target => target.render(<div className="foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas">{renderSection(target.section)}</div>))}
-    {draftNotice && createPortal(
+    {draftNotice && (
       <NoticeToast data-models-draft-notice onClose={() => setDraftNotice(false)}>
         <span className="min-w-0">{t('setup.models.leftUnsaved')}</span>
         <button type="button" data-models-draft-notice-save disabled={savingModels} onClick={() => void saveFromNotice()} className={noticeActionClass}>{savingModels ? t('common.saving') : t('common.save')}</button>
         <button type="button" data-models-draft-notice-back onClick={() => navigate?.('models')} className={noticeActionClass}>{t('common.back')}</button>
-      </NoticeToast>, document.body)}
+      </NoticeToast>
+    )}
   </>
 }

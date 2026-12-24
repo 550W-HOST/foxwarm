@@ -4,6 +4,7 @@ import { OverlayOwnerVisible } from './menuPositioning'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n/react'
 import { maskApiKey, type FieldSource } from '../setupModels'
+import { isImeComposing } from '../sendKey'
 
 const fieldBase = 'min-w-0 rounded-lg border border-fw-border-strong bg-fw-input text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-60'
 export const modelFieldClass = `${fieldBase} h-[38px] px-3 text-sm`
@@ -20,8 +21,8 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   useEffect(() => {
     if (!visible || !onClose) return
     const onKeyDown = (event: KeyboardEvent) => {
-      // A native dialog on top takes its own Escape.
-      if (event.key !== 'Escape' || (event.target as Element | null)?.closest?.('dialog')) return
+      // An input method's Escape cancels its candidates; a popup or native dialog on top takes its own.
+      if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event) || (event.target as Element | null)?.closest?.('dialog')) return
       // Otherwise the same key press would also dismiss a confirmation that closing opens.
       event.preventDefault()
       onClose()

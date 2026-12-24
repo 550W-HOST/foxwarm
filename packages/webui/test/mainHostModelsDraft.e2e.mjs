@@ -23,6 +23,28 @@ const center = '[data-management-center="center"]'
 const save = `${bar} [data-save-bar-save]`
 const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`
 
+async function assertBelowHeaders(page) {
+  const { top, bottoms } = await page.evaluate(() => {
+    const shown = [...document.querySelectorAll('[data-tab-id], [data-content-header-title]')].filter(node => node.getClientRects().length)
+    return { top: document.querySelector('[data-models-draft-notice]').getBoundingClientRect().top,
+      bottoms: shown.map(node => (node.closest('.border-b') ?? node).getBoundingClientRect().bottom) }
+  })
+  assert.ok(bottoms.length && bottoms.every(bottom => bottom <= top), `notice at ${top} covers a header ending at ${Math.max(...bottoms)}`)
+}
+
+async function assertNothingUnderNotices(page) {
+  await sleep(300)
+  const covered = await page.evaluate(() => {
+    const stack = document.querySelector('[data-notice-stack]'), box = stack.getBoundingClientRect()
+    return [...document.querySelectorAll('button, a[href], input, [data-session-id]')].filter(node => {
+      const rect = node.getBoundingClientRect()
+      return !stack.contains(node) && rect.width && rect.height && rect.top < box.bottom && rect.bottom > box.top
+        && getComputedStyle(node).visibility !== 'hidden'
+    }).map(node => node.outerHTML.slice(0, 120))
+  })
+  assert.deepEqual(covered, [])
+}
+
 async function checkScroll(page) {
   const state = await page.evaluate(() => {
     const scroller = document.querySelector('[data-models-scroll]')
@@ -463,6 +485,7 @@ test('Leaving Models with an unsaved draft says so once per draft, and can save 
     await stays()
     await chat(); await visible(notice)
     assert.match(await page.$eval(notice, node => node.textContent), /aren't saved yet/)
+    await assertBelowHeaders(page)
     await click('[data-models-draft-notice-back]')
     await visible('[data-provider-add-models="local"]'); await hidden(notice)
     await chat(); await stays()
@@ -503,5 +526,102 @@ test('Leaving Models with an unsaved draft says so once per draft, and can save 
     await click('[data-management-open-beside]'); await visible(`${detached} ${dirty}`)
     await chooseManagementSection(page, 'appearance')
     await stays()
+
+    // In a split without Models, the notice still clears both panes' tabs and headers.
+    await click('[data-management-move-back]'); await hidden(detached)
+    // Open beside leaves the previous page in the center, so visit a page other than Models first.
+    await chooseManagementSection(page, 'overview'); await visible(notice)
+    await chooseManagementSection(page, 'appearance')
+    await click('[data-management-open-beside]'); await visible(detached); await visible(notice)
+    assert.equal(await page.$$eval('[data-pane-id]', panes => panes.length), 2)
+    await assertBelowHeaders(page)
+
+    // On a phone the notice covers nothing that can be tapped, on the list or a Management page.
+    await page.setViewport({ width: 390, height: 844 })
+    await page.evaluate(() => { location.hash = '' })
+    await visible('#mobile-tab-sessions'); await visible(notice)
+    await page.waitForSelector('[data-session-id="main"]')
+    await assertNothingUnderNotices(page)
+    await click('#mobile-tab-manage'); await visible(notice)
+    await assertNothingUnderNotices(page)
+  } finally { await fixture.cleanup() }
+})
+
+test('A save from the notice is dropped with its draft, and an input method Escape keeps the dialog', { timeout: 120_000 }, async () => {
+  const fixture = await createHostFixture('models-draft-discard')
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    await page.setViewport({ width: 1440, height: 850 })
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const hidden = selector => page.waitForSelector(selector, { hidden: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const add = '[data-add-provider-dialog]'
+    const saveNotice = '[data-models-draft-notice-save]'
+    let held = null, writes = 0
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      const url = request.url()
+      if (url.endsWith('/api/setup/models/default-impact') && held === null) held = request
+      else {
+        if (url.endsWith('/api/setup/models') && request.method() === 'POST') writes += 1
+        void request.continue()
+      }
+    })
+    page.on('dialog', dialog => { void dialog.accept() })
+    const addModel = async id => {
+      await click('[data-provider-add-models="local"]:enabled')
+      await page.type('[data-add-model-filter]', id)
+      await click('[data-add-custom-model]')
+      await click('[data-add-confirm]:enabled')
+      await hidden(add)
+    }
+    // The check answers only after the draft is gone; nothing is written afterwards.
+    const release = async () => {
+      const response = page.waitForResponse(value => value.url().endsWith('/api/setup/models/default-impact'))
+      await held.continue()
+      await response
+      await sleep(800)
+      held = null
+      assert.equal(writes, 0)
+      assert.doesNotMatch(await readFile(fixture.modelPath, 'utf8'), /discarded/)
+    }
+
+    // An input method's Escape cancels its candidates, and a handled one is not the dialog's.
+    await click('[data-sidebar-nav="management"]'); await chooseManagementSection(page, 'models')
+    await click('[data-add-provider-btn]'); await visible(add)
+    for (const init of [{ isComposing: true }, { keyCode: 229 }, { handled: true }]) {
+      await page.evaluate(({ handled, ...init }) => {
+        const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
+        if (handled) event.preventDefault()
+        document.querySelector('[data-add-provider-search]').dispatchEvent(event)
+      }, init)
+      await sleep(200)
+      assert.ok(await page.$(add), JSON.stringify(init))
+    }
+    await page.keyboard.press('Escape'); await hidden(add)
+
+    // Closing the Models tab while another settings tab keeps the settings alive.
+    await chooseManagementSection(page, 'appearance')
+    await click('[data-management-open-beside]'); await visible(`${detached} [data-setup-section="appearance"]`)
+    await chooseManagementSection(page, 'models'); await addModel('discarded-tab')
+    await chooseManagementSection(page, 'overview')
+    await click(saveNotice); await until(() => held, 'impact check started')
+    await click(close('system:agents')); await hidden(center)
+    assert.ok(await page.$('[data-setup-section="appearance"]'))
+    await release()
+
+    // Closing simple mode's Settings.
+    await click('[data-global-ui-settings-split] button[aria-haspopup="dialog"]')
+    await click('[data-switch-simple-mode]')
+    await click('[data-simple-account-card]'); await click('[data-simple-menu-model]')
+    await addModel('discarded-simple')
+    await chooseManagementSection(page, 'appearance')
+    await click(saveNotice); await until(() => held, 'impact check started')
+    await click('[data-simple-setup-close]'); await hidden('[data-simple-setup]')
+    await release()
   } finally { await fixture.cleanup() }
 })
