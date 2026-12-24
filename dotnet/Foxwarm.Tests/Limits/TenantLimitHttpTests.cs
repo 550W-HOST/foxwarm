@@ -22,7 +22,7 @@ public sealed class TenantLimitHttpTests
         internal HttpClient Client = null!;
         internal Uri Base = null!;
 
-        internal static async Task<Fixture> Create(TenantLimits? limits)
+        internal static async Task<Fixture> Create(TenantLimits? limits, TimeSpan? ownerWait = null)
         {
             var f = new Fixture();
             var data = Path.Combine(f.temp.Path, "data");
@@ -42,7 +42,10 @@ public sealed class TenantLimitHttpTests
                 options,
                 configuration.Models,
                 capabilities: RuntimeCapabilities.File with { Limits = limits }
-            );
+            )
+            {
+                HotOwnerWaitForTest = ownerWait,
+            };
             await f.Manager.LoadMainHostAsync();
             var owner = await f.Manager.CreateNamedAsync("main", "uploads", null, null);
             owner.Registry.TriggerOverride = _ => Task.CompletedTask;
@@ -88,7 +91,11 @@ public sealed class TenantLimitHttpTests
     [Fact]
     public async Task WebUiReturnsTheCommittedSessionWhenItsOwnerCannotBeAdmitted()
     {
-        await using var f = await Fixture.Create(TenantLimits.Defaults with { HotOwnerBytes = HotOwnerBudget.Estimate(0) });
+        // The owner can never be admitted here, so the 30 s default wait would only delay the answer.
+        await using var f = await Fixture.Create(
+            TenantLimits.Defaults with { HotOwnerBytes = HotOwnerBudget.Estimate(0) },
+            TimeSpan.FromMilliseconds(500)
+        );
         using var pin = await f.Manager.UseRequiredAsync("uploads");
         using var response = await f.Client.PostAsJsonAsync("api/sessions", new { sessionId = "durable" });
         response.EnsureSuccessStatusCode();
@@ -101,7 +108,11 @@ public sealed class TenantLimitHttpTests
     [Fact]
     public async Task ManualForkReturnsItsCommittedIdWhenTheParentOccupiesTheBudget()
     {
-        await using var f = await Fixture.Create(TenantLimits.Defaults with { HotOwnerBytes = HotOwnerBudget.Estimate(0) });
+        // The owner can never be admitted here, so the 30 s default wait would only delay the answer.
+        await using var f = await Fixture.Create(
+            TenantLimits.Defaults with { HotOwnerBytes = HotOwnerBudget.Estimate(0) },
+            TimeSpan.FromMilliseconds(500)
+        );
         using var response = await f.Client.PostAsJsonAsync("api/sessions/uploads/fork", new { suffix = "small" });
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<JsonObject>();
