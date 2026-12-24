@@ -13,7 +13,7 @@ namespace Foxwarm.Tests;
 /// the committed identity boundary, read purity, sequence paging and direct effect records.
 /// SQLite schema validation and migration stay in the file-mode test classes.
 /// </summary>
-public abstract class ArchiveStoreContractTests
+public abstract partial class ArchiveStoreContractTests
 {
     private protected abstract Task<ArchiveUnderTest> CreateAsync();
 

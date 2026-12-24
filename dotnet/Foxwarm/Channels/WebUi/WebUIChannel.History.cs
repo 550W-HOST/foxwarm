@@ -301,6 +301,70 @@ internal sealed partial class WebUIChannel
             }
         );
         app.MapGet(
+            "/api/sessions/{id}/history/find",
+            async (string id, HttpRequest request) =>
+            {
+                var hosted = await FindRouteAsync(request, id);
+                if (hosted is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                if (
+                    !TryReadHistoryQuery(
+                        request,
+                        ["query", "view", "beforeSeq"],
+                        out var query,
+                        out var error
+                    )
+                    || !TryParseSafe(
+                        query.GetValueOrDefault("beforeSeq"),
+                        "beforeSeq",
+                        out var before,
+                        out error
+                    )
+                )
+                    return Results.BadRequest(new JsonObject { ["error"] = error });
+                var text = query.GetValueOrDefault("query", "");
+                if (text.Length is 0 or > WebUiSessionFind.MaxQueryLength)
+                    return Results.BadRequest(
+                        new JsonObject
+                        {
+                            ["error"] =
+                                $"Enter text to find (up to {WebUiSessionFind.MaxQueryLength} characters).",
+                        }
+                    );
+                var view = query.GetValueOrDefault("view", "conversation");
+                if (view is not ("conversation" or "detailed"))
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = "view must be conversation or detailed." }
+                    );
+                var canonicalId = hosted.Id;
+                // Closing Find, another query or Cancel aborts the request and stops the scan.
+                var aborted = request.HttpContext.RequestAborted;
+                JsonObject found;
+                try
+                {
+                    found = WebUiSessionFind.Find(
+                        hosted.Archive,
+                        hosted.Entry.Snapshot(),
+                        text,
+                        view == "conversation",
+                        before,
+                        aborted
+                    );
+                }
+                catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                if (await CatalogRouteAsync(request) != canonicalId)
+                    return Results.Json(
+                        new JsonObject { ["error"] = "Session binding changed." },
+                        statusCode: 403
+                    );
+                WebUiAccess.Request(request)?.Require(canonicalId);
+                return Results.Ok(JsonData.WebNode(found));
+            }
+        );
+        app.MapGet(
             "/api/sessions/{id}/history/turns",
             async (string id, HttpRequest request) =>
             {

@@ -224,6 +224,13 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       const page = sliceContinuous(decodeURIComponent(continuous[1]), url.searchParams)
       if (page) return json(page)
     }
+    const find = /^\/sessions\/([^/]+)\/history\/find$/.exec(path)
+    if (find) {
+      const query = (url.searchParams.get('query') || '').toLowerCase()
+      const messages: Json[] = sliceContinuous(decodeURIComponent(find[1]), new URLSearchParams())?.messages || []
+      const matches = messages.filter(message => message.__meta?.seq && JSON.stringify(message.parts).toLowerCase().includes(query)).map(message => message.__meta.seq).reverse()
+      return json({ matches, examined: messages.length, nextBeforeSeq: null })
+    }
     const history = /^\/sessions\/([^/]+)\/history$/.exec(path)
     if (history && url.searchParams.has('tail')) {
       const entry = getIndex.get(path)?.get('tail=100')

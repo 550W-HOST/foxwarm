@@ -24,6 +24,7 @@ before(async () => {
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const merged = new URLSearchParams(location.search).has('merged')
+    const view = new URLSearchParams(location.search).get('view') || 'conversation'
     // Active history keeps the last page, so only a jump needs a block's ranges.
     const LAST = 600, KEPT = 501, id = 'fixture/message-reveal'
     // Turns of four: question, tool call, tool result, reply.
@@ -45,8 +46,21 @@ before(async () => {
     window.held = {}; window.hold = {}; window.fallbacks = []
     const gate = name => window.hold[name] ? new Promise(resolve => { (window.held[name] ??= []).push(resolve) }) : null
     window.release = name => { window.hold[name] = false; for (const resolve of window.held[name] ?? []) resolve(); window.held[name] = [] }
-    window.fetch = async input => {
+    window.finds = []
+    window.fetch = async (input, init) => {
       const url = new URL(String(input), location.href)
+      // Find over the whole Session, 200 messages a request, newest first.
+      if (url.pathname.endsWith('/history/find')) {
+        const query = url.searchParams.get('query'), before = Number(url.searchParams.get('beforeSeq')) || LAST + 1
+        const request = { query, view: url.searchParams.get('view'), before, aborted: false, at: performance.now() }
+        window.finds.push(request)
+        init.signal.addEventListener('abort', () => { request.aborted = true })
+        await gate('find')
+        if (window.failFinds) return new Response('{}', { status: 500 })
+        const from = Math.max(1, before - 200)
+        const matches = all.slice(from - 1, before - 1).filter(row => row.parts.some(part => part.text?.includes(query) || request.view === 'detailed' && JSON.stringify(part).includes(query))).map(row => row.__meta.seq).reverse()
+        return Response.json({ matches, examined: before - from, nextBeforeSeq: from > 1 ? from : null })
+      }
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
       if (url.pathname.endsWith('/history/continuous')) {
         const before = Number(url.searchParams.get('beforeSeq')), after = Number(url.searchParams.get('afterSeq'))
@@ -86,7 +100,7 @@ before(async () => {
       window.socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
       window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
     }
-    createRoot(document.getElementById('root')).render(<Chat historyMode="continuous" sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView="conversation" onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
+    createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView={view} onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'message-reveal-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -233,5 +247,157 @@ test('a dropped jump whose page fails leaves no failed state', async () => {
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Retry')), false, 'no failed load is shown')
   assert.equal(await page.$('button[aria-label="Scroll to bottom"]'), null, 'the reader follows the latest messages again')
   assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
+  await page.close()
+})
+
+// Find over the whole Session (D-webui-find-whole-session).
+const FIND = '[data-chat-search]', NOTE = '[data-chat-search-note]'
+const findState = page => page.evaluate((find, note) => ({ count: document.querySelector(find + ' [data-chat-search-count]')?.textContent, note: document.querySelector(note + ' [role="status"]')?.textContent ?? null }), FIND, NOTE)
+const findReads = (page, count, note) => page.waitForFunction((find, note, count, text) => document.querySelector(find + ' [data-chat-search-count]')?.textContent === count && (document.querySelector(note + ' [role="status"]')?.textContent ?? null) === text, { timeout: 10_000 }, FIND, NOTE, count, note)
+  .catch(async error => { throw new Error(`expected ${count} / ${note}, got ${JSON.stringify(await findState(page))}`, { cause: error }) })
+const noteAction = (page, label) => page.evaluate((note, label) => { const button = document.querySelector(note + ' button'); if (button?.textContent !== label) throw new Error('note action is ' + button?.textContent); button.click() }, NOTE, label)
+const previous = page => page.click(`${FIND} button[aria-label="Previous match"]`)
+const next = page => page.click(`${FIND} button[aria-label="Next match"]`)
+async function openFind(page, query) {
+  await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
+  await page.waitForSelector(FIND + ' input')
+  await page.type(FIND + ' input', query)
+}
+/** Message `seq`'s row is on screen below the Find bar, its text marked. */
+const findShows = (page, seq) => page.waitForFunction((selector, find, seq) => {
+  const scroller = document.querySelector(selector), row = scroller.querySelector(`[data-chat-message-anchor-key="seq-local-${seq}"]`)
+  const mark = [...CSS.highlights].find(([name]) => name.startsWith('foxwarm-chat-search-'))?.[1]
+  if (!row || !mark?.size || ![...mark].every(range => row.contains(range.startContainer))) return false
+  const rect = [...mark][0].getBoundingClientRect(), bar = document.querySelector(find).getBoundingClientRect()
+  return rect.top >= bar.bottom && rect.bottom < scroller.getBoundingClientRect().bottom
+}, { timeout: 10_000 }, SCROLLER, FIND, seq).catch(async error => {
+  throw new Error(`message ${seq} not shown: ${JSON.stringify({ top: await rowTop(page, seq), ...await findState(page) })}`, { cause: error })
+})
+
+for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+  test(`Find says it searched loaded messages only, then finds in the whole Session (${name})`, async () => {
+    const page = await openAtLatest('', viewport)
+    // Questions 5 and 50 to 59 are messages 21 and 201 to 237: none is loaded.
+    await openFind(page, 'Question 5')
+    await findReads(page, '0/0', 'Only searched loaded messages')
+    await page.evaluate(() => { window.hold.find = true })
+    await noteAction(page, 'Search the whole session')
+    await findReads(page, '0/0+', 'Searching the whole session…')
+    const held = count => page.waitForFunction(count => window.finds.length === count && window.held.find.length === 1, {}, count)
+    const answer = () => page.evaluate(() => window.held.find.shift()())
+    await held(1); await answer()
+    await held(2); await answer()
+    await held(3)
+    await findReads(page, '1/10+', 'Searching the whole session…')
+    await findShows(page, 237)
+    await previous(page)
+    await findShows(page, 233)
+    const top = await rowTop(page, 233)
+    // The rest arrives: the count is complete and the current match stays.
+    await answer()
+    await findReads(page, '2/11', '11 messages match in the whole session')
+    await frames(page, 20)
+    assert.equal(await rowTop(page, 233), top)
+    await page.evaluate(() => { window.hold.find = false })
+    await next(page); await findShows(page, 237)
+    // The ends join.
+    await next(page); await findReads(page, '11/11', '11 messages match in the whole session'); await findShows(page, 21)
+    assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
+    await page.close()
+  })
+
+  test(`quick steps end on the last one (${name})`, async () => {
+    const page = await openAtLatest('', viewport)
+    await openFind(page, 'Question 5')
+    await noteAction(page, 'Search the whole session')
+    await findShows(page, 237)
+    await page.evaluate(() => { window.hold.page = true })
+    // Message 201 and older are on other pages than the ones loaded around 237.
+    for (let step = 0; step < 10; step += 1) await previous(page)
+    await heldRead(page, 'page')
+    // Back to loaded messages while that page is still on its way.
+    for (let step = 0; step < 8; step += 1) await next(page)
+    await findReads(page, '3/11', '11 messages match in the whole session')
+    await findShows(page, 229)
+    await page.evaluate(() => window.release('page'))
+    await frames(page, 30)
+    await findShows(page, 229)
+    for (const pause of [0, 60, 200]) {
+      for (let step = 0; step < 8; step += 1) { await previous(page); await new Promise(done => setTimeout(done, pause)) }
+      await findReads(page, '11/11', '11 messages match in the whole session')
+      await findShows(page, 21)
+      for (let step = 0; step < 8; step += 1) { await next(page); await new Promise(done => setTimeout(done, pause)) }
+      await findShows(page, 229)
+      await frames(page, 30)
+      await findShows(page, 229)
+    }
+    await page.close()
+  })
+}
+
+test('the whole-Session scope stays while Find is open, and a new query drops the last request', async () => {
+  const page = await openAtLatest('', { width: 1440, height: 900 })
+  await openFind(page, 'Question 5')
+  await noteAction(page, 'Search the whole session')
+  await findReads(page, '1/11', '11 messages match in the whole session')
+  await page.evaluate(() => {
+    window.hold.find = true; window.finds = []
+    addEventListener('keydown', () => { window.typedAt = performance.now() }, true)
+  })
+  const wait = index => page.evaluate(index => window.finds[index].at - window.typedAt, index)
+  // Typing waits for a pause, then searches once.
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('6')
+  await heldRead(page, 'find')
+  assert.ok(await wait(0) >= 395, 'the request waits for a pause in typing')
+  assert.deepEqual(await page.evaluate(() => window.finds.map(find => find.query)), ['Question 6'])
+  // Enter doesn't wait.
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('12')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => window.finds.length === 2)
+  assert.ok(await wait(1) < 395, 'Enter searches at once')
+  assert.deepEqual(await page.evaluate(() => window.finds.map(find => find.aborted)), [true, false])
+  await page.evaluate(() => window.release('find'))
+  // 12 and 120 to 129.
+  await findReads(page, '1/11', '11 messages match in the whole session')
+  await findShows(page, 517)
+  // A failed search says so and runs again.
+  await page.evaluate(() => { window.failFinds = true })
+  await page.keyboard.type('1')
+  await findReads(page, '0/0', 'Couldn’t search the whole session')
+  await page.evaluate(() => { window.failFinds = false })
+  await noteAction(page, 'Retry')
+  await findReads(page, '1/1', '1 message matches in the whole session')
+  await noteAction(page, 'Only loaded messages')
+  await findReads(page, '1/1', 'Only searched loaded messages')
+  await noteAction(page, 'Search the whole session')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(find => !document.querySelector(find), {}, FIND)
+  await openFind(page, 'Question 5')
+  await findReads(page, '0/0', 'Only searched loaded messages')
+  await page.close()
+})
+
+test('a match the view cannot show leaves the timeline alone and offers Search', async () => {
+  const page = await openAtLatest('?view=grouped', { width: 1440, height: 900 })
+  await openFind(page, 'Question 12')
+  // Questions 125 to 129 are in the context; 12 and 120 to 124 are compacted.
+  await findReads(page, '1/5', 'Only searched loaded messages')
+  await noteAction(page, 'Search the whole session')
+  await findShows(page, 517)
+  assert.equal(await page.evaluate(() => window.finds[0].view), 'detailed')
+  for (let step = 0; step < 4; step += 1) await previous(page)
+  await findShows(page, 501)
+  const top = await rowTop(page, 501)
+  await previous(page)
+  await findReads(page, '6/11', 'This message isn’t shown in the current view')
+  assert.equal(await rowTop(page, 501), top)
+  assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
+  await noteAction(page, 'View in Search')
+  assert.deepEqual(await page.evaluate(() => window.fallbacks), ['msg#497'])
+  await next(page)
+  await findReads(page, '5/11', '11 messages match in the whole session')
+  await findShows(page, 501)
   await page.close()
 })

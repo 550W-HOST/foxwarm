@@ -15,7 +15,7 @@ One search box for the administrator workbench: a quick search palette that find
 
 **Decided scope.**
 - One box. Desktop opens a centered palette from the Session list's search field, the collapsed rail's Search button and Ctrl+K (Cmd+K on Apple platforms; not Ctrl/Cmd+P). Opening it never moves panes, tabs or the tree.
-- Sessions match as you type (ranked metadata search). Message content is searched only on request (Enter on the action row, or Ctrl/Cmd+Enter), never per keystroke: each search costs an embedding request and a full Vector search. No literal search across all messages in v1; Find in Chat covers the open Session.
+- Sessions match as you type (ranked metadata search). Message content is searched only on request (Enter on the action row, or Ctrl/Cmd+Enter), never per keystroke: each search costs an embedding request and a full Vector search. No literal search across all messages in v1; Find in Chat covers the open Session, [the whole of it](../modules/webui-timeline.md#d-webui-find-whole-session) on request.
 - Exact references resolve as you type: `msg#N` and `msg#N-M`, alone (the focused Chat's Session) or after a Session ID or alias, and the copied form `sessionId=<id> msg#N`.
 - Enter opens the highlighted row; with no Session match the first row is the message search action, so Enter searches.
 - A message hit or reference opens its Session at the message (the timeline scrolls there and highlights it); where the timeline can't show it, the Search tab shows the reference.

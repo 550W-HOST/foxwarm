@@ -51,7 +51,7 @@ An omitted, null or empty `access.identities` mapping represents no configured i
 | Minimum | Method and route | Additional boundary |
 | --- | --- | --- |
 | G | GET `/`, `/login.html`, `/preview-enter`, `/assets/**`, `HttpServer.IsBrandAsset` (icons, manifest); GET `auth/session`; POST `auth/signout` (account) | Shell and caller only. The preview entry page cannot issue a grant. Asset HEAD stays A. |
-| G | GET `sessions`, [`S/brief`](./session-brief.md#d-session-brief), `S/history`, `S/history/continuous`, `S/history/turns`, `S/messages/{seq}/redaction`; POST `session-sequence` | Filter canonical rows, lanes and edges; bind history and redaction to the route Session. |
+| G | GET `sessions`, [`S/brief`](./session-brief.md#d-session-brief), `S/history`, `S/history/continuous`, `S/history/find`, `S/history/turns`, `S/messages/{seq}/redaction`; POST `session-sequence` | Filter canonical rows, lanes and edges; bind history and redaction to the route Session. |
 | G | GET/CONNECT `webui/stream` (WS); GET `S/stream` (SSE) | Each subscription and delivery. Members can subscribe to the filtered catalog; overview and logs require A. |
 | G | POST `upload`, `S/message`, `S/questions/{questionId}/answer`; GET `S/questions` | Scoped staging and ordinary text only; first open answer wins. |
 | G | GET/POST `S/approvals/{approvalId}` | Only a named access identity or administrator can inspect full arguments or decide. |
