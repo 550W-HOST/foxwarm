@@ -28,7 +28,7 @@ The Secrets tab and `/api/setup/secrets` routes are owned by [secret store, refe
 
 `POST /api/setup/models/default-impact` takes `{ yaml }`, the draft about to be saved, and returns `{ changed: false }` or `{ changed: true, from, to, sessions, timers }`. `from` and `to` carry `key`, `label` and, when the model has price data, `pricing` in USD per million tokens. `SessionManager.DefaultModelImpactAsync` compares the concrete models the two defaults resolve to, so moving an alias counts and renaming the same model doesn't. An invalid draft is a 400 with the save's error body.
 
-A Session follows the default when it stored no model, or when the draft no longer has the one it stored. Archived Sessions count, because they follow it once used again; external runtimes don't. A timer follows through the Session it runs in or, for one that creates Sessions, through its own saved model. The counts are one grouped catalog query (`ModelSelectionCounts`) plus batched reads of timer owners, and open no Session. `SetupModelsRoutesTests` and the catalog contract tests cover both stores.
+A Session follows the default when it stored no model, or when the draft no longer has the one it stored. Archived Sessions count, because they follow it once used again; external runtimes don't. A timer follows through the Session it runs in or, for one that creates Sessions, through its own saved model. Script timers (`action: toolscript`) don't count: they run their script without a model turn. The counts are one grouped catalog query (`ModelSelectionCounts`) plus batched reads of timer owners, and open no Session. `SetupModelsRoutesTests` and the catalog contract tests cover both stores.
 
 ## Skill inspection
 

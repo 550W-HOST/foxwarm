@@ -73,6 +73,11 @@ public sealed class SetupModelsRoutesTests
                 timer["newSession"] = true;
             await sessions.ExecuteTimerForOwnerAsync(owner.Id, "create_timer", timer);
         }
+        // A script timer runs its script without a model turn, so the default doesn't affect it.
+        await sessions.ExecuteTimerForOwnerAsync(follows.Id, "create_timer", new JsonObject
+        {
+            ["cron"] = "0 9 * * *", ["action"] = "toolscript", ["script"] = new JsonObject { ["code"] = "return 1" },
+        });
 
         async Task<JsonObject> ImpactAsync(string yaml)
         {
