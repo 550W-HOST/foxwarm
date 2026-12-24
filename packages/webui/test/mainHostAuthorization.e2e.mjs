@@ -29,7 +29,13 @@ async function run(id, key, calls = []) {
   }, key + ' final')
   await idle(id)
 }
+// A hand edit is seen once the 10 s policy cache expires; an installation applies at once.
 async function replace(raw) { await writeFile(policy, raw); await sleep(10100) }
+async function install(yaml) {
+  const { revision } = (await fixture.api('GET', '/api/setup/authorization')).body
+  const result = await fixture.api('POST', '/api/setup/authorization', { yaml, revision })
+  assert.equal(result.status, 200, JSON.stringify(result.body))
+}
 async function peerCalls() { return (await readFile(join(peerRoot, 'calls.ndjson'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse).filter(value => value.kind === 'call') }
 let sequence = 0
 const provider = createServer(async (request, response) => {
@@ -97,13 +103,13 @@ try {
   const candidate = join(own, 'candidate.yaml'), original = await readFile(policy)
   await writeFile(candidate, '# exact captured policy\r\nversion: 1\r\nrules: []\r\n')
   await run(current, 'setter-read-denied', [tool('setter-read-denied', 'set_config', { target: 'tool-rules', filePath: 'candidate.yaml' })]); assert.equal((await paired(current, 'setter-read-denied')).code, 'tool_authorization_denied'); assert.deepEqual(await readFile(policy), original)
-  await replace('version: 1\n')
+  await install('version: 1\n')
   await run(current, 'setter', [tool('discover-setter', 'search_tools', { sources: ['builtin'], query: 'set_config', limit: 5 }), invoke('install-policy', 'builtin:set_config', { target: 'tool-rules', filePath: 'candidate.yaml' })]); assert(listsBuiltin((await paired(current, 'discover-setter')).output, 'set_config')); assert.deepEqual(await readFile(policy), await readFile(candidate))
   await writeFile(candidate, 'version: 1\nrules: null\n'); const installed = await readFile(policy)
   await run(current, 'invalid-candidate', [tool('invalid-candidate', 'set_config', { target: 'tool-rules', filePath: 'candidate.yaml' }), tool('after-invalid', 'write', { filePath: 'after-invalid', content: 'normal nonfatal' })]); assert((await paired(current, 'invalid-candidate')).error); assert.deepEqual(await readFile(policy), installed); assert.equal(await readFile(join(own, 'after-invalid'), 'utf8'), 'normal nonfatal')
 
   const compactPolicy = 'version: 1\nrules: [{id: compact-schema, action: deny, match: {tool: {source: builtin, name: submit_compact_plan}}}]\n'
-  await replace(compactPolicy); await run(current, 'compact-schema')
+  await install(compactPolicy); await run(current, 'compact-schema')
   for (let index = 0; index < 7; index++) await run(current, 'seed-' + index)
   const beforePlans = records.filter(row => row.planning).length
   assert.equal((await fixture.api('POST', route(current) + '/message', { text: '/compact' })).status, 200)
@@ -118,8 +124,8 @@ try {
   assert((await history(background)).session.busy); const release = held.get('held-background'); held.delete('held-background'); release(); await idle(background)
   await until(async () => (await history(background)).messages.some(row => row.__meta?.sessionNotice?.source === 'compaction'), 'failed planning operation reported at the real safe point')
   await until(async () => (await history(background)).messages.some(row => row.parts?.some(part => part.text === 'DONE-held-background')), 'unrelated foreground survives planner policy failure')
-  await writeFile(policy, 'version: 1\n')
-  await run(current, 'preflight-seed'); await replace('version: 1\nrules: null\n'); const beforePreflight = records.length
+  // The background case left the policy invalid: a new input is refused before any request.
+  const beforePreflight = records.length
   await send(current, 'preflight-unavailable'); await idle(current); await sleep(300); assert.equal(records.length, beforePreflight)
   await writeFile(policy, 'version: 1\n'); await run(current, 'preflight-repaired')
   assert.equal((await fixture.api('POST', '/api/agents', { agentId: 'other' })).status, 201)
