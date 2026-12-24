@@ -3,7 +3,14 @@
 // again, and the nearest row may be the next message.
 
 export interface ReadingLine {
-  text: Range
+  /** The held character. A position rather than a Range, which an update of its node's text resets. */
+  node: Text
+  index: number
+  /** The node's text through that character; an append keeps it, other text doesn't. */
+  through: string
+  /** The elements around it, innermost first, with its position in the text of each: a reply being
+   * streamed replaces its text nodes on every update. */
+  within: { element: Element; at: number }[]
   /** The line's distance from the scroller's top, in px. */
   offsetPx: number
 }
@@ -21,9 +28,43 @@ function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   return range ? { node: range.startContainer, offset: range.startOffset } : null
 }
 
-const offsetOf = (text: Range, scroller: HTMLElement) => {
-  const line = text.getClientRects()[0]
+function offsetOf(node: Text, index: number, scroller: HTMLElement): number | null {
+  const character = document.createRange()
+  character.setStart(node, index)
+  character.setEnd(node, index + 1)
+  const line = character.getClientRects()[0]
   return line ? line.top - scroller.getBoundingClientRect().top : null
+}
+
+const CONTEXT = 64
+
+function positionsWithin(node: Text, index: number, content: HTMLElement): ReadingLine['within'] {
+  const within: ReadingLine['within'] = []
+  let at = index
+  for (let child: Node = node; child !== content && child.parentElement; child = child.parentElement) {
+    for (let before = child.previousSibling; before; before = before.previousSibling) {
+      if (before.nodeType === Node.TEXT_NODE || before.nodeType === Node.ELEMENT_NODE) at += before.textContent!.length
+    }
+    within.push({ element: child.parentElement, at })
+  }
+  return within
+}
+
+/** Finds the held character again, in a new node if its own was replaced; false when its text changed. */
+function locate(scroller: HTMLElement, line: ReadingLine): boolean {
+  if (scroller.contains(line.node)) return line.node.data.startsWith(line.through)
+  const around = line.within.find(({ element }) => scroller.contains(element))
+  if (!around) return false
+  const walker = document.createTreeWalker(around.element, NodeFilter.SHOW_TEXT)
+  let index = around.at
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (index >= node.length) { index -= node.length; continue }
+    const through = node.data.slice(0, index + 1)
+    if (!through.endsWith(line.through.slice(-CONTEXT))) return false
+    Object.assign(line, { node, index, through })
+    return true
+  }
+  return false
 }
 
 /** The first line of `content` text that is fully in view. */
@@ -33,21 +74,30 @@ export function findReadingLine(scroller: HTMLElement, content: HTMLElement): Re
   for (let y = view.top + 4; y < view.bottom; y += 8) {
     const caret = caretAt(x, y)
     if (caret?.node.nodeType !== Node.TEXT_NODE || !content.contains(caret.node)) continue
-    const length = (caret.node as Text).length
-    if (!length) continue
-    const text = document.createRange()
-    const start = Math.min(caret.offset, length - 1)
-    text.setStart(caret.node, start)
-    text.setEnd(caret.node, start + 1)
-    const offsetPx = offsetOf(text, scroller)
-    if (offsetPx !== null && offsetPx >= 0 && offsetPx < view.height) return { text, offsetPx }
+    const node = caret.node as Text
+    if (!node.length) continue
+    const index = Math.min(caret.offset, node.length - 1)
+    const offsetPx = offsetOf(node, index, scroller)
+    if (offsetPx !== null && offsetPx >= 0 && offsetPx < view.height) {
+      return { node, index, through: node.data.slice(0, index + 1), within: positionsWithin(node, index, content), offsetPx }
+    }
   }
   return null
 }
 
+function currentOffset(scroller: HTMLElement, line: ReadingLine): number | null {
+  return locate(scroller, line) ? offsetOf(line.node, line.index, scroller) : null
+}
+
+/** Whether the line is still where it was held. */
+export function readingLineInPlace(scroller: HTMLElement, line: ReadingLine): boolean {
+  const current = currentOffset(scroller, line)
+  return current !== null && Math.abs(current - line.offsetPx) <= 1
+}
+
 /** Scrolls the line back to where it was; false when its text is no longer in the page. */
 export function restoreReadingLine(scroller: HTMLElement, line: ReadingLine): boolean {
-  const current = line.text.startContainer.isConnected ? offsetOf(line.text, scroller) : null
+  const current = currentOffset(scroller, line)
   if (current === null) return false
   if (Math.abs(current - line.offsetPx) >= 0.5) scroller.scrollTop += current - line.offsetPx
   return true

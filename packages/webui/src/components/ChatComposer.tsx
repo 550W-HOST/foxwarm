@@ -693,10 +693,12 @@ const ChatComposer = memo(function ChatComposer({
   // elsewhere at the caret. This one listener handles every drop on the Chat, so a drop adds
   // each file once.
   useEffect(() => {
-    const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-conversation')
+    const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
     if (!chat || unavailable) return
     let timer = 0
+    // The Session panel shows other Sessions too, so it takes no files for this one.
     const files = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
+      && !(event.target instanceof Element && event.target.closest('[data-session-panel-frame]'))
     const over = (event: DragEvent) => {
       if (!files(event) || recordingLockRef.current) return
       event.preventDefault()
@@ -999,7 +1001,7 @@ const ChatComposer = memo(function ChatComposer({
       className="foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
     >
       {isDragging && (
-        <div className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
+        <div data-composer-drop-hint className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
           <div className="inline-flex items-center gap-2 rounded-lg border border-fw-accent-border dark:border-fw-accent-border bg-fw-surface/90 dark:bg-fw-canvas/80 px-4 py-3 text-fw-accent dark:text-fw-accent text-base font-semibold shadow-sm">
             <Paperclip size={18} />
             <span>{t('composer.dropFiles')}</span>

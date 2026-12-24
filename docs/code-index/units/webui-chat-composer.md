@@ -36,7 +36,7 @@ A rich chat composer component for the web UI that handles ordered ordinary text
 | `defaultSlashSuggestionIndex` / `slashEnterRunsCommand` | chatShared.tsx | Highlight after a text change, and whether Enter runs the text |
 | `applySlashCommand(suggestion)` | ChatComposer | Replaces the draft and places the caret at its end synchronously, so a later selection or focus change survives the next frame |
 | `insertAttachments(files, point?)` | InlineComposerEditor.tsx | Inserts stable-ref attachment chips at the retained caret or explicit drop point |
-| Chat drop listener | ChatComposer.tsx | One listener on the Chat root takes every file drop on the Chat (composer at the drop point, elsewhere at the caret), once per drop, and shows the drag overlay |
+| Chat drop listener | ChatComposer.tsx | One listener on the Chat root takes every file drop on the Chat, header included and its [Session panel](./webui-session-panel.md) excepted (composer at the drop point, elsewhere at the caret), once per drop, and shows the drag overlay |
 | `handleRecordToggle()` | ChatComposer.tsx | Starts/stops microphone capture and coordinates the streamed transcript |
 | `beginTranscription()` / `updateTranscription(text)` / `endTranscription(focus?)` | InlineComposerEditor.tsx | Captures a caret position and updates one ordinary-text region with one undo step |
 

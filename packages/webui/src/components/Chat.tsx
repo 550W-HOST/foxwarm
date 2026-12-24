@@ -7,7 +7,7 @@ import { getClientMessageId } from '../chatHistoryState'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
-import { findReadingLine, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
+import { findReadingLine, readingLineInPlace, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
@@ -492,6 +492,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const currentViewportGeometryRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
   const userInteractionVersionRef = useRef(0)
   const capturedInteractionVersionRef = useRef(0)
+  const lastReadingLineRef = useRef<ReadingLine | null>(null)
   const pendingContentResizeRef = useRef<{ state: ChatViewportState | null; line: ReadingLine | null; interactionVersion: number } | null>(null)
   const resizeRestoreFrameRef = useRef<number | null>(null)
   const attachedRangeRef = useRef<{ scrollHeight: number; clientHeight: number } | null>(null)
@@ -773,7 +774,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const placed = state?.kind !== 'bottom' && !pendingViewportRestoreRef.current && !pendingTurnNavigationRef.current
     const container = messagesContainerRef.current
     const content = messagesContentRef.current
-    const line = placed && container && content ? findReadingLine(container, content) : null
+    // Until the reader moves, every resize holds the same character. Taking the line's first one
+    // anew each time would drift: once it wraps again, that is an earlier character.
+    const last = lastReadingLineRef.current
+    const line = !placed || !container || !content ? null
+      : last && readingLineInPlace(container, last) ? last : findReadingLine(container, content)
+    lastReadingLineRef.current = line
     if (state || line) pendingContentResizeRef.current = { state, line, interactionVersion }
   }, [captureCurrentViewportState])
   const isContentLayoutReady = useContentBeforeResize(holdViewportForResize)

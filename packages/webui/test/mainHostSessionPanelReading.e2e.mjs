@@ -11,12 +11,13 @@ import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 
 const paragraph = index => Array.from({ length: 14 }, (_, part) => `Paragraph ${part + 1} of answer ${index}: ${'the harbour ledger lists every tide, crossing and repair in the order it happened, '.repeat(3)}and the clerk signs it.`).join('\n\n')
 
-/** Replies at once, except to STREAM: that one sends a line every 40 ms until `finish()`. */
+/** Replies at once, except to STREAM (a paragraph every 40 ms until `finish()`) and STREAM ONE (one paragraph that keeps growing). */
 function mockProvider() {
   let sequence = 0, finished = false
   const server = createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk
     const streaming = raw.lastIndexOf('STREAM') > raw.lastIndexOf('TURN')
+    const one = raw.lastIndexOf('STREAM ONE') === raw.lastIndexOf('STREAM')
     const id = `reading-${++sequence}`
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     const event = value => response.write('data: ' + JSON.stringify(value) + '\n\n')
@@ -25,7 +26,8 @@ function mockProvider() {
       event({ type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: `m-${id}`, role: 'assistant', content: [] } })
       text = ''
       for (let line = 0; !finished && !response.destroyed; line++) {
-        const delta = `Line ${line}: another crossing is entered into the ledger while the reader looks elsewhere.\n\n`
+        const delta = one ? `(mark-${line}) another crossing is entered into the ledger while the reader looks elsewhere, `
+          : `Line ${line}: another crossing is entered into the ledger while the reader looks elsewhere.\n\n`
         text += delta
         event({ type: 'response.output_text.delta', output_index: 0, content_index: 0, item_id: `m-${id}`, delta })
         await sleep(40)
@@ -180,6 +182,82 @@ test('opening, closing and resizing the Session panel keeps the reading position
     assert.ok(await page.$eval('[data-chat-session-id="long"] .foxwarm-chat-messages', element => element.scrollHeight) > before, 'the reply kept growing')
     provider.finish()
     assert.deepEqual(errors, [])
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    await fixture.cleanup()
+    await provider.stop()
+  }
+})
+
+test('resizing the Session panel keeps the place inside a paragraph that is still streaming', { timeout: 90_000 }, async () => {
+  const provider = mockProvider(), baseUrl = await provider.start()
+  const fixture = await createHostFixture('session-panel-growing')
+  const api = async (method, path, body) => { const result = await fixture.api(method, path, body); assert.ok(result.status < 300, `${path}: ${JSON.stringify(result.body)}`); return result.body }
+  try {
+    await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: ${baseUrl}\n    apiKey: synthetic-reading-provider\n    models: [wire]\n`)
+    await fixture.start()
+    await api('POST', '/api/sessions', { agentId: 'main', sessionId: 'long' })
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.evaluate(() => window.foxwarmTest.switchToSession('long'))
+    await page.waitForSelector(toggle)
+    await api('POST', '/api/sessions/long/message', { text: 'STREAM ONE paragraph.' })
+    const messages = '[data-chat-session-id="long"] .foxwarm-chat-messages'
+    await page.waitForFunction(selector => { const element = document.querySelector(selector); return element.scrollHeight > element.clientHeight * 2.5 }, { timeout: 40_000 }, messages)
+    const box = await page.$eval(messages, element => { const rect = element.getBoundingClientRect(); return { x: rect.left + 200, y: rect.top + 200 } })
+    await page.mouse.move(box.x, box.y)
+    await page.mouse.wheel({ deltaY: -700 })
+    await sleep(settled)
+    // Follows one numbered mark by its text, whatever node holds it.
+    const mark = await page.$eval(messages, container => {
+      const place = window.__place = name => {
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+        for (let node; (node = walker.nextNode());) {
+          const at = node.data.indexOf(name)
+          if (at < 0) continue
+          const range = document.createRange()
+          range.setStart(node, at); range.setEnd(node, at + 1)
+          return { top: range.getClientRects()[0].top - container.getBoundingClientRect().top, before: at, length: node.length }
+        }
+        return null
+      }
+      const view = container.getBoundingClientRect()
+      for (let index = 0; ; index++) {
+        const found = place(`(mark-${index})`)
+        if (!found) return null
+        if (found.top >= 0 && found.top < view.height) return { name: `(mark-${index})`, ...found }
+      }
+    })
+    assert.ok(mark?.before > 1000, `mid-paragraph: ${JSON.stringify(mark)}`)
+    const follow = async act => {
+      await page.evaluate(name => {
+        window.__watch = { running: true, frames: [] }
+        const sample = () => { window.__watch.frames.push(window.__place(name)); if (window.__watch.running) requestAnimationFrame(sample) }
+        sample()
+      }, mark.name)
+      await act()
+      await sleep(settled)
+      return page.evaluate(() => { window.__watch.running = false; return window.__watch.frames })
+    }
+    // Slow steps let each resize settle before the next; quick ones don't, while the text grows.
+    const drag = async (dx, steps, pause) => {
+      const from = await page.$eval('[data-session-panel-resize]', element => { const box = element.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 300 } })
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      for (let step = 1; step <= steps; step++) { await page.mouse.move(from.x + dx * step / steps, from.y); await sleep(pause) }
+      await page.mouse.up()
+    }
+    for (const [name, act] of [['open', () => page.click(toggle)], ['widen slowly', () => drag(-120, 20, 50)], ['narrow slowly', () => drag(160, 20, 50)],
+      ['widen quickly', () => drag(-120, 120, 8)], ['narrow quickly', () => drag(160, 120, 8)], ['close', () => page.click(toggle)]]) {
+      const frames = await follow(act)
+      assert.ok(frames.at(-1).length > frames[0].length, `${name}: the same paragraph kept growing`)
+      const tops = frames.map(entry => entry.top)
+      // The mark is on the line held, at another character, so it can wrap to the next one.
+      assert.ok(spread(tops) <= 30, `${name}: the mark moved ${Math.round(spread(tops))} px (${tops.map(Math.round).join(' ')})`)
+    }
+    provider.finish()
   } catch (error) {
     await fixture.retainDiagnostics?.()
     throw error
