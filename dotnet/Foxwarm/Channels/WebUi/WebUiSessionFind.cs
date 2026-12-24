@@ -51,7 +51,7 @@ internal static partial class WebUiSessionFind
             examined++;
             cursor = seq;
             if (Matches(seq, read(), query, conversation))
-                matches.Add(seq);
+                matches.Add((JsonNode)seq);
         }
         return new JsonObject
         {
