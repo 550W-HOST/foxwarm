@@ -15,6 +15,7 @@ import puppeteer from 'puppeteer-core'
 import { validateDesktopPackage } from './validate-desktop-package.mjs'
 import { missingImports } from '../../scripts/release/windows-imports.mjs'
 import { killProcessTree, runCleanup } from './desktop-cleanup.mjs'
+import { shell, webUi } from './desktop-ui.mjs'
 import { describeProcesses, listProcesses, processTree, survivors } from './desktop-processes.mjs'
 import { waitForWebUiReady } from '../../packages/webui/test/webuiReadiness.mjs'
 
@@ -230,12 +231,12 @@ try {
   // A new installation opens on the first-run surface: the Models step alone, without the
   // workbench, the Setup rail or anything else that could start a Session first.
   await page.waitForSelector('[data-first-run-surface] [data-setup-first-run]')
-  assert.deepEqual(await page.evaluate(() => ({
+  assert.deepEqual(await page.evaluate(openSettings => ({
     title: document.querySelector('#setup-first-run-title')?.textContent,
     setupRail: !!document.querySelector('[data-management-center]'),
     tabStrip: !!document.querySelector('[data-tab-id]'),
-    openSetup: !!document.querySelector('[aria-label="Open settings"]'),
-  })), { title: 'Connect a model', setupRail: false, tabStrip: false, openSetup: false })
+    openSetup: !!document.querySelector(`[aria-label="${openSettings}"]`),
+  }), webUi.openSettings), { title: webUi.connectModel, setupRail: false, tabStrip: false, openSetup: false })
   for (const name of ['foxwarm-fs', 'foxwarm-scm', 'foxwarm-terminal', 'foxwarm-webui']) {
     const base = `/vscode-web/extensions/${name}/`
     assert.equal((await api('GET', base + 'package.json')).body.browser, './dist/extension.js')
@@ -247,13 +248,13 @@ try {
   const models = `default: fixture\nproviders:\n  fixture:\n    providerType: openai-responses\n    baseUrl: ${provider}\n    models: [wire]\n    asyncCompact: false\n`
   await page.waitForSelector('[data-setup-first-run] [data-models-view="yaml"]')
   await page.click('[data-setup-first-run] [data-models-view="yaml"]')
-  const editor = '[data-setup-first-run] [aria-label="Models YAML editor"] [role="textbox"]'
+  const editor = `[data-setup-first-run] [aria-label="${webUi.yamlEditor}"] [role="textbox"]`
   await page.waitForSelector(editor)
   await page.focus(editor)
   await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
   await page.keyboard.sendCharacter(models.replaceAll('\n', '\r\n'))
-  const save = await page.waitForFunction(() => [...document.querySelectorAll('[data-setup-first-run] button')]
-    .find(button => button.textContent === 'Save and continue' && !button.disabled))
+  const save = await page.waitForFunction(label => [...document.querySelectorAll('[data-setup-first-run] button')]
+    .find(button => button.textContent === label && !button.disabled), {}, webUi.saveAndContinue)
   await save.click()
   await until(async () => (await readFile(join(data, 'state/models.yaml'), 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === models,
     'first-run Models saved')
@@ -318,9 +319,9 @@ try {
   browser?.disconnect(); browser = undefined
   const children = await descendants(mainPid)
   const menu = await desktop('exit', mainPid)
-  assert.deepEqual(menu.items, ['Open', 'Switch instance…', 'Allow desktop control', null, 'Exit'])
+  assert.deepEqual(menu.items, [shell.trayOpen, shell.traySwitchInstance, shell.trayDesktopControl, null, shell.trayExit])
   // Desktop control is on by default (D-desktop-local-desktop-tools).
-  assert.deepEqual(menu.checked, ['Allow desktop control'])
+  assert.deepEqual(menu.checked, [shell.trayDesktopControl])
   await stopped('the notification icon Exit item')
   assert.match(await readFile(join(data, 'state/logs/foxwarm.log'), 'utf8'), /Main stopped\./)
   await childrenEnded(children, 'Desktop child processes ended')

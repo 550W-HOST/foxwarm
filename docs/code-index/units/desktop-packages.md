@@ -2,7 +2,7 @@
 
 Files: `scripts/release/foxwarm-desktop.iss`, `scripts/release/install-inno-setup.ps1`, `scripts/release/smoke-desktop-installer.ps1`, `dotnet/scripts/desktop-window.ps1`
 
-Secondary files: `dotnet/scripts/validate-desktop-package.mjs`, `dotnet/scripts/qualify-desktop-package.mjs`, `dotnet/scripts/qualify-desktop-mac-package.mjs`, `dotnet/scripts/desktop-cleanup.mjs`, `dotnet/scripts/desktop-processes.mjs`, `scripts/release/package.mjs`, `scripts/release/package.test.mjs`, `.github/workflows/release.yml`, `dotnet/Foxwarm.Desktop/Foxwarm.Desktop.csproj`, `dotnet/Foxwarm.Desktop/README.md`, `dotnet/Foxwarm.Desktop.Mac/Foxwarm.Desktop.Mac.csproj`
+Secondary files: `dotnet/scripts/validate-desktop-package.mjs`, `dotnet/scripts/qualify-desktop-package.mjs`, `dotnet/scripts/qualify-desktop-mac-package.mjs`, `dotnet/scripts/desktop-ui.mjs`, `scripts/test/desktop-ui.test.mjs`, `dotnet/scripts/desktop-cleanup.mjs`, `dotnet/scripts/desktop-processes.mjs`, `scripts/release/package.mjs`, `scripts/release/package.test.mjs`, `.github/workflows/release.yml`, `dotnet/Foxwarm.Desktop/Foxwarm.Desktop.csproj`, `dotnet/Foxwarm.Desktop/README.md`, `dotnet/Foxwarm.Desktop.Mac/Foxwarm.Desktop.Mac.csproj`
 
 The Desktop editions of the [release packages](./release-packages.md): their packaging decisions, the Windows installer, and the producers and acceptance lanes that qualify them. The hosts themselves are the [Windows Desktop boundary](./desktop-windows.md#desktop-boundary) and the [macOS Desktop host](./desktop-macos.md).
 
@@ -18,6 +18,8 @@ The Desktop editions of the [release packages](./release-packages.md): their pac
 The Apple SDK writes the bundle to `bin/Release/net10.0-macos/osx-arm64/` and leaves the publish directory empty. `package.mjs` removes the stale bundle before publishing and copies the new bundle whole. The arm64 `macos-desktop` job selects Xcode 26.3 through `DEVELOPER_DIR` without changing the image default, and pins workload manifest 26.2.10233 for its macOS 26.2 SDK. See [Desktop producer and qualification](#desktop-producer-and-qualification).
 
 ## Desktop producer and qualification
+
+Both extracted-app acceptances take the interface text they look for from `dotnet/scripts/desktop-ui.mjs`: WebUI labels come from the English catalogs by key, and native shell text is listed there. They run only on release runners (macOS not on pushes to `testing`), so `desktop-ui.test.mjs` in the ordinary script tests checks that the WebUI still uses those keys, the native sources still contain that text, and the scripts' `data-*`, `foxwarm-*` and `setup-*` selectors still occur in the WebUI source.
 
 ### Windows Desktop app
 
