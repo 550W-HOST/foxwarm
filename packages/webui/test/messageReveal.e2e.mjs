@@ -36,6 +36,18 @@ before(async () => {
       if (index % 4 === 2) return { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + turn, name: 'exec', response: { output: 'Result ' + turn } } }], __meta }
       return { role: 'model', parts: [{ text: 'Reply ' + turn + '. ' + 'Enough text to take a few lines. '.repeat(12) }], __meta }
     })
+    // Late turns whose message also has folded work: thought with its reply, commentary beside
+    // a call that no reply follows (the collapsed Activity previews it), and a thought with a call.
+    const work = new URLSearchParams(location.search).has('work')
+    if (work) {
+      const thought = { thinking: 'Considering the question first.' }
+      all[561].parts = [thought, { text: 'Body after thought. ' + 'Enough text to take a few lines. '.repeat(6) }]
+      all[560] = { role: 'user', parts: [{ text: 'Question before thought' }], __meta: all[560].__meta }
+      all[569].parts = [thought, { text: 'Commentary beside a call.', phase: 'commentary' }, all[569].parts[0].functionCall ? all[569].parts[0] : { functionCall: { id: 'call-142', name: 'exec', args: {} } }]
+      all[571] = { role: 'user', parts: [{ text: 'Next question' }], __meta: all[571].__meta }
+      all[577].parts = [thought, all[577].parts[0]]
+      all[596].parts = [{ text: '<quote msg="5">Question 1</quote><quote msg="562">Body</quote><quote msg="570">Commentary</quote><quote msg="578">Call</quote>What changed since?' }]
+    }
     // One long unloaded message with many matches of a common character.
     const commas = Number(new URLSearchParams(location.search).get('commas'))
     if (commas) all[299].parts = [{ text: 'x,'.repeat(commas) }]
@@ -103,7 +115,7 @@ before(async () => {
       window.socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
       window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
     }
-    createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView={view} onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
+    createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView={view} showCommentary={!work} onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'message-reveal-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -148,6 +160,57 @@ async function staysAt(page, seq, top) {
 }
 
 for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+  test(`a jump reaches the text a message shows, and its Activity only when it shows none (${name})`, async () => {
+    const page = await openAtLatest('?work', viewport)
+    // What flashes, and how far below the top of the timeline it lands.
+    const jump = async seq => {
+      await page.evaluate(() => document.querySelectorAll('.fw-exec-link-flash').forEach(element => element.classList.remove('fw-exec-link-flash')))
+      await openQuote(page, seq)
+      await page.waitForSelector('.fw-exec-link-flash')
+      await frames(page, 10)
+      return page.$eval('.fw-exec-link-flash', (element, selector) => ({
+        kind: ['data-conversation-body', 'data-conversation-preview', 'data-timeline-activity'].find(name => element.hasAttribute(name)) || (element.closest('[data-activity-details]') ? 'activity-step' : element.tagName),
+        source: element.getAttribute('data-quote-source'), text: element.innerText,
+        top: Math.round(element.getBoundingClientRect().top - document.querySelector(selector).getBoundingClientRect().top),
+      }), SCROLLER)
+    }
+    const nearTop = shown => assert.ok(shown.top >= 0 && shown.top < viewport.height / 3, JSON.stringify(shown))
+
+    const body = await jump(562)
+    assert.equal(body.kind, 'data-conversation-body')
+    assert.match(body.text, /Body after thought/)
+    nearTop(body)
+    // The reply row has no anchor of its own: later layout still leaves it where it landed.
+    const bodyTop = () => page.$eval('[data-conversation-body][data-quote-source="562"]', (element, selector) => Math.round(element.getBoundingClientRect().top - document.querySelector(selector).getBoundingClientRect().top), SCROLLER)
+    const { width, height, ...rest } = viewport
+    await page.setViewport({ width, height: height - 60, ...rest })
+    await frames(page, 10)
+    await page.setViewport(viewport)
+    await frames(page, 10)
+    assert.ok(Math.abs(await bodyTop() - body.top) <= 2, 'a resize keeps the text in place')
+
+    const preview = await jump(570)
+    assert.equal(preview.kind, 'data-conversation-preview')
+    assert.match(preview.text, /Commentary beside a call/)
+    nearTop(preview)
+
+    // Only a thought and a call: the collapsed Activity stands for the message.
+    const call = await jump(578)
+    assert.equal(call.kind, 'data-timeline-activity')
+    assert.equal(await page.$('[data-timeline-activity][data-activity-expanded="true"]'), null)
+    nearTop(call)
+
+    // Opened, the Activity shows the commentary among its steps, and the jump goes there.
+    await page.evaluate(() => document.querySelector('[data-conversation-preview]').closest('[data-timeline-activity]').querySelector('[data-activity-toggle="top"]').click())
+    await page.waitForSelector('[data-activity-details] [data-quote-source="570"]')
+    await frames(page, 30)
+    const step = await jump(570)
+    assert.equal(step.kind, 'activity-step')
+    assert.match(step.text, /Commentary beside a call/)
+    nearTop(step)
+    await page.close()
+  })
+
   test(`a jump keeps the message it reached through later layout (${name})`, async () => {
     const page = await openAtLatest('', viewport)
     // Message 203 is a tool result folded into its Activity: its call's row, 202, shows it.

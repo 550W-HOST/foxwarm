@@ -931,12 +931,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Scrolls the first mounted row of a turn to the top. A turn row folded into an
   // activity group resolves to the mounted row that contains it, also when no later row is there
   // to bound it but the timeline is known to reach it (`reached`). A tool result belongs to its
-  // call's row. `flash` highlights that row.
+  // call's row. `flash` highlights that row. Text that Conversation shows apart from, or inside,
+  // its message's Activity is its own destination.
   const scrollToTurn = useCallback((seq: number, flash = false, reached = false): boolean => {
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline) return false
-    let target = timeline.querySelector(`[data-quote-source="${seq}"]`)?.closest<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR) ?? null
+    const sources = Array.from(timeline.querySelectorAll<HTMLElement>(`[data-quote-source="${seq}"]`))
+    // The reply row, else the collapsed Activity's preview, else the text inside an open Activity.
+    let target = sources.find(element => element.hasAttribute('data-conversation-body'))
+      ?? sources.find(element => element.hasAttribute('data-conversation-preview'))
+      ?? sources.find(element => element.closest('[data-activity-details]') && element.querySelector('.foxwarm-assistant-message-card'))
+      ?? sources[0]?.closest<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR) ?? null
     let covered = !!target
     if (!target) for (const element of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
       const anchorSeq = Number(/^seq-.+-(\d+)$/.exec(element.getAttribute('data-chat-message-anchor-key') || '')?.[1])
