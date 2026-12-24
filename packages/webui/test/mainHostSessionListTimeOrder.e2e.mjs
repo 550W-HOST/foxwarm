@@ -155,7 +155,8 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     await page.waitForSelector(`${LIST} [data-session-id="${added.body.sessionId}"]`, { timeout: 5000 })
     assert.equal((await branchRows(page, 'lead')).length, 23)
     const requests = await page.evaluate(() => window.branchRequests)
-    assert.ok(requests.length > 0 && requests.length <= 4, JSON.stringify(requests))
+    // One round takes three requests; the creation's notices can arrive apart and cause a second.
+    assert.ok(requests.length > 0 && requests.length <= 6, JSON.stringify(requests))
     assert.ok(requests.every(([, parents]) => parents.length === 1 && !parents[0].cursor))
     await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent(added.body.sessionId))
 
