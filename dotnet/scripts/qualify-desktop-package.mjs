@@ -234,7 +234,7 @@ try {
     title: document.querySelector('#setup-first-run-title')?.textContent,
     setupRail: !!document.querySelector('[data-management-center]'),
     tabStrip: !!document.querySelector('[data-tab-id]'),
-    openSetup: !!document.querySelector('[aria-label="Open appearance settings"]'),
+    openSetup: !!document.querySelector('[aria-label="Open settings"]'),
   })), { title: 'Connect a model', setupRail: false, tabStrip: false, openSetup: false })
   for (const name of ['foxwarm-fs', 'foxwarm-scm', 'foxwarm-terminal', 'foxwarm-webui']) {
     const base = `/vscode-web/extensions/${name}/`
