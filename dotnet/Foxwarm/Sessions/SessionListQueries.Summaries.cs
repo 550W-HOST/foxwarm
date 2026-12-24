@@ -25,7 +25,7 @@ internal sealed partial class SessionListQueries
                 summary[key] = (SessionCatalog.Number(summary[key]) ?? 0) + difference;
             Add(
                 "busy",
-                (SessionCatalog.Flag(row["busy"]) ? 1 : 0)
+                (SessionRuntimeState.Running(row) ? 1 : 0)
                     - (SessionCatalog.Flag(old["busy"]) ? 1 : 0)
             );
             Add(
@@ -74,7 +74,7 @@ internal sealed partial class SessionListQueries
         if (visible is not null)
             return Task.FromResult(ids.Distinct().ToDictionary(id => id, id => new DescendantActivity(
                 Descendants(id).Count(row => row.Busy), Descendants(id).Count(row => row.Waiting))));
-        var busy = local.Where(row => SessionCatalog.Flag(row["busy"])).Select(Id).ToArray();
+        var busy = local.Where(SessionRuntimeState.Running).Select(Id).ToArray();
         // An open question or pending approval: the Session waits for the user.
         var waiting = local
             .Where(row => (SessionCatalog.Number(row["meta"]?["questions"]?["open"]) ?? 0) > 0)

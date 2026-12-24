@@ -28,7 +28,7 @@ test('progress cards show running, waiting for the user, done, failed and stoppe
   assert.equal(progressState({ id: 'a', runtimeState: { state: 'waiting', waiting: { waitingFor: 'any-session' } } }), 'running')
   // Anything the user must answer or approve is waiting, whatever else the Session does.
   assert.equal(progressState({ id: 'a', runtimeState: { state: 'waiting', waiting: { waitingFor: 'question' } } }), 'waiting')
-  assert.equal(progressState({ id: 'a', runtimeState: { state: 'running-tool', tool: { approval: { status: 'pending' } } } }), 'waiting')
+  assert.equal(progressState({ id: 'a', runtimeState: { state: 'running-tool', awaitingApproval: true, tool: { approval: { status: 'pending' } } } }), 'waiting')
   assert.equal(progressState({ id: 'a', ...idle, questions: { open: 1 } }), 'waiting')
   // Failures come first, including a final retry.
   assert.equal(progressState({ id: 'a', runtimeState: { state: 'llm-failed' }, questions: { open: 1 } }), 'failed')

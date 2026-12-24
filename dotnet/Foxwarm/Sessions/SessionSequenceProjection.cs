@@ -572,6 +572,13 @@ internal sealed partial class SessionSequenceProjection
                 item["error"] = errorType;
             if (projected.Count > 0)
                 item["subCalls"] = projected;
+            // The call's own time leaves out the wait for its approval, which came before it.
+            if (
+                Num(response["approvalStart"]) is { } asked
+                && Num(response["approvalEnd"]) is { } decided
+                && decided > asked
+            )
+                item["approval"] = new JsonObject { ["start"] = asked, ["end"] = decided };
             lane.Events.Add(item);
             foreach (
                 var delivery in (response["deliveries"] as JsonArray)?.OfType<JsonObject>() ?? []

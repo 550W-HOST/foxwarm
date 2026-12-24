@@ -11,7 +11,7 @@ import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
 import { getSessionRuntimeSummary, getSessionWaitReason } from '../sessionRuntimeState'
-import { statusBarWaiting, statusBarWaitingSummary } from '../statusBarWaiting'
+import { statusBarWaiting } from '../statusBarWaiting'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import WaitReasonText from './WaitReasonText'
 import { formatCompactCount } from '../i18n/format'
@@ -211,8 +211,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     if (open === 'terminal' && !terminalNotice) setOpen(null)
   }, [open, terminalNotice])
 
-  const { waiting, awaitingApproval } = statusBarWaiting(sessions)
-  const runningShown = Math.max(0, running - awaitingApproval.length)
+  const waiting = statusBarWaiting(sessions)
   const onlineNodes = nodes.filter(node => node.online === true).length
   const label = open === 'terminal' ? t('workbench.status.terminalPanel') : open === 'total-usage' ? t('workbench.status.totalUsage') : open === 'session-usage' ? t('workbench.status.sessionUsage') : open === 'waiting' ? t('workbench.status.waitingSessions') : open === 'tasks' ? t('workbench.status.tasks') : t('workbench.status.nodes')
   const openSection = (section: StatusSection, element: HTMLButtonElement) => {
@@ -233,8 +232,8 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         {onToggleTerminal && terminalNotice && <button {...itemProps('terminal', t('workbench.status.toggleTerminal'))} data-status-terminal-panel
           onClick={event => { const opening = open !== 'terminal'; openSection('terminal', event.currentTarget); if (opening) onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
         {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" title={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
-        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: runningShown })} aria-label={t('workbench.status.runningOverview', { count: runningShown })}
-          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{runningShown}</span></button>
+        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: running })} aria-label={t('workbench.status.runningOverview', { count: running })}
+          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{running}</span></button>
         <button {...itemProps('waiting', t('workbench.status.waitingTitle', { count: waiting.length }))}><Clock3 aria-hidden="true" /><span>{t('workbench.status.waiting')}</span><span>{waiting.length}</span></button>
         {tasks && <button {...itemProps('tasks', t('workbench.status.tasksTitle', { active: tasks.active, open: tasks.open }))}><ClipboardList aria-hidden="true" /><span>{t('workbench.status.tasks')}</span><span data-status-task-counts>{t('workbench.status.taskCounts', { active: tasks.active, open: tasks.open })}</span></button>}
       </div>
@@ -274,7 +273,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
           const reason = getSessionWaitReason(session)
           return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{sessionDisplayTitle(session)}</span>{reason
             ? <span className="flex min-w-0 max-w-[60%] text-fw-small text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
-            : <span className="min-w-0 truncate text-fw-small text-fw-text-muted" data-status-wait-summary="">{statusBarWaitingSummary(session)}</span>}</div>
+            : <span className="min-w-0 truncate text-fw-small text-fw-text-muted" data-status-wait-summary="">{getSessionRuntimeSummary(session)}</span>}</div>
         })}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
       </>}
       {open === 'tasks' && <>

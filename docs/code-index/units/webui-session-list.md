@@ -21,7 +21,7 @@ Renders a hierarchical, interactive session list for the Foxwarm web UI. `Sessio
 | Function | Lines (approx) | Description |
 |----------|----------------|-------------|
 | `getRuntimeStateSummary(runtimeState)` (sessionRuntimeState.ts) | helper | Formats runtime-state badges such as `thinking`, `compacting`, `tool: exec`, `waiting: sessions`, or `idle`. |
-| `isSessionRuntimeActive(session)` (sessionRuntimeState.ts) | helper | Treats `requesting-model` and `running-tool` as active, falling back to legacy `busy`. |
+| `isSessionRuntimeActive(session)` (sessionRuntimeState.ts) | helper | Treats `requesting-model` and `running-tool` as active, falling back to legacy `busy`, except a turn [held for an approval](../threads/session-runtime-presentation.md#d-runtime-approval-waiting), which is waiting. `isSessionTurnActive` includes it. |
 | `getStoredAuthToken()` | ~160 | Retrieves the current auth token from localStorage |
 | `formatPromoteApiError(response)` | ~70–105 | Formats structured/non-JSON promote API errors for user-facing alerts |
 | `formatPromoteNetworkError(err, session?)` | ~107–120 | Formats fetch/network failures, including a busy-is-not-blocker note when relevant |

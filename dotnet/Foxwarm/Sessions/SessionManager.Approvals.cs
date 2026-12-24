@@ -473,6 +473,9 @@ internal sealed partial class SessionManager
         foreach (var key in new[] { "decidedBy", "decidedAt", "note", "approvedBy", "approvedAt" })
             if (record[key] is { } value)
                 meta[key] = value.DeepClone();
+        // With the decision time, the time the call was held: the Timeline draws it apart.
+        if (record["createdAt"] is { } requested)
+            meta["requestedAt"] = requested.DeepClone();
         return meta;
     }
 

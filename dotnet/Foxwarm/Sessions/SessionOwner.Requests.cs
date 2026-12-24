@@ -601,6 +601,8 @@ internal sealed partial class SessionOwner
         {
             preparingRequest = null;
             foregroundRuntime = projection;
+            if (details?["approval"] is not null)
+                BeginApprovalWait(projection);
         }
         try
         {
@@ -622,6 +624,8 @@ internal sealed partial class SessionOwner
             SetToolCallActivity(projection, false);
         Interlocked.Decrement(ref activeTools);
         lock (runtimeGate)
+        {
+            EndApprovalWait(lease);
             if (ReferenceEquals(foregroundRuntime, lease))
                 // The invocation has ended. The turn still owns the batch through result
                 // assembly, the strict tool-row save and settlement of terminal controls.
@@ -632,6 +636,7 @@ internal sealed partial class SessionOwner
                         ["since"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     }
                     : null;
+        }
         PublishStateChanged();
     }
 }

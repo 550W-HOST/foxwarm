@@ -145,6 +145,10 @@ internal static class ArchiveSequenceProjection
                     ["id"] = Scalar(Path(response, "tool_use_id")),
                     ["name"] = Scalar(Path(response, "name")),
                     ["timing"] = Scalar(Path(response, "executionTiming")),
+                    ["approvalStart"] = Scalar(Path(response, "__meta", "approval", "requestedAt")),
+                    ["approvalEnd"] =
+                        Scalar(Path(response, "__meta", "approval", "approvedAt"))
+                        ?? Scalar(Path(response, "__meta", "approval", "decidedAt")),
                     ["error"] = failed
                         ? Scalar(Path(response, "response", "code"))
                             ?? Scalar(Path(response, "response", "error", "type"))

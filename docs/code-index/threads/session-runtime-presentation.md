@@ -53,6 +53,15 @@ Presentation shows the later of the two in every Chat timeline view and in the S
 - **Projection.** The persisted wait keeps `reason` as written. The runtime projection (`runtimeState.waiting.reason`, and so Session list, realtime and `SessionStatus.RuntimeFields` `waitReason`) carries it as one whitespace-collapsed line of at most 200 characters, like the live activity; the Overview row adds `waitReason` except for question waits.
 - **Plain text.** The reason is model text: every surface renders it as a text node, never Markdown or HTML.
 
+### D-runtime-approval-waiting
+
+[2026-12-24, user decision] A turn held for a tool approval is **waiting**, not running, everywhere: the browser title and Management badge counts, System › Sessions rows, counts and filters, Nodes, Overview counts, the status bar, the Session list with its descendant counts, Timeline columns and the waterfall.
+
+- **One source.** The owner projects `runtimeState.awaitingApproval` when the turn's foreground tool work is held: the running call (or the foreground script's call) names a pending approval, or a settling batch names no call while approvals are pending. A background script's approval beside a running call doesn't set it. Consumers read this flag, not `tool.approval`, `questions` or `busy`. `state` stays `running-tool` and `busy` stays true, because the turn still occupies the Session.
+- **Counts.** `SessionRuntimeState.Running(row)` decides the server's running counts (global, scoped, Agent and descendant). In the WebUI, `getSessionRuntimeStateName` returns `waiting` and `isSessionRuntimeActive` is false.
+- **Occupied is a separate question.** Stop, steering, queueing, idle notifications and refreshes that care whether a turn is open use `isSessionTurnActive`.
+- **Time.** `runtimeState.approvalWaits` lists when the current turn was held (`{start, end?}`; a pending wait has no end). A running Conversation Activity takes it out of "Worked for" and into "Waited", as a wait for the user's answer is. Recorded calls need no correction: `executionTiming` already leaves the wait out, and the result's `__meta.approval` keeps `requestedAt` beside the decision time.
+
 ### D-runtime-send-phase
 
 [2026-11-10] From a send until the runtime reports real work, ProcessingStatus shows the existing request-style `Sending…` rather than the prior inactive state (blank, Waiting, Interrupted/Continue) or the busy-but-unknown `Running…`; it continues through the canonical handoff while the runtime phase is still unknown. The pending row is identified per [D-streaming-optimistic-message-identity](./streaming-pipeline.md#d-streaming-optimistic-message-identity). A failed POST removes the pending row, keeps the draft and shows `Message not confirmed`, as before.

@@ -17,7 +17,7 @@ import { API_BASE_PATH } from '../config'
 import type { Message, MessagePart, SessionStreamEvent, ToolScriptSubCall } from './chatShared'
 import type { ChildPolicyChainEntry } from './childModelState'
 import { applyModelStreamEvent, applyModelStreamSnapshot, reconcileCommittedModelDraft, shouldClearDraftAfterHistory, type StreamingAssistantDraft } from '../streamingAssistantDraft'
-import { isSessionRuntimeActive, type SessionRuntimeState } from '../sessionRuntimeState'
+import { isSessionTurnActive, type SessionRuntimeState } from '../sessionRuntimeState'
 import { shouldAppendOptimisticMessage } from '../utils/chatOptimistic'
 import { buildReferencedAttachmentParts } from '../attachmentRefs'
 import { MessageSendError, createPreviewImages, isImageInput, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
@@ -464,9 +464,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     setLocalQueuedSends([])
     acceptedLocalQueueRef.current.clear()
     setSessionRecord(prepared?.session || null)
-    setSessionBusy(!!prepared?.session && isSessionRuntimeActive(prepared.session))
+    setSessionBusy(!!prepared?.session && isSessionTurnActive(prepared.session))
     setSessionQueueLength(prepared?.queueLength || 0)
-    sessionBusyRef.current = !!prepared?.session && isSessionRuntimeActive(prepared.session)
+    sessionBusyRef.current = !!prepared?.session && isSessionTurnActive(prepared.session)
     sessionQueueLengthRef.current = prepared?.queueLength || 0
     sessionMessageCountRef.current = prepared?.session?.messageCount || 0
     sessionHistoryVersionRef.current = prepared?.historyVersion || 0
@@ -530,7 +530,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
   const applySessionState = useCallback((session: ChatSessionRecord | null | undefined) => {
     if (!session || typeof session.id !== 'string') return
-    const nextBusy = isSessionRuntimeActive(session)
+    const nextBusy = isSessionTurnActive(session)
     const previousBusy = sessionBusyRef.current
     const nextQueueLength = typeof session.queueLength === 'number' ? session.queueLength : 0
     const nextMessageCount = typeof session.messageCount === 'number' ? session.messageCount : 0

@@ -1,10 +1,10 @@
 import { liveSequenceEvents, orderSequenceColumns, sequenceEventKey, type SequenceColumnState, type SequenceData, type SequenceEvent } from './sessionSequence'
 
-/** One bar: a model call, a tool call, or a ToolScript subcall of one. */
+/** One bar: a model call, a tool call, a ToolScript subcall of one, or a wait for a tool call's approval. */
 export interface WaterfallCall {
   key: string
   sessionId: string
-  kind: 'llm' | 'tool'
+  kind: 'llm' | 'tool' | 'approval'
   start: number
   end: number
   /** Message to open. */
@@ -25,6 +25,9 @@ export interface WaterfallCall {
   subs: WaterfallCall[]
 }
 
+/** Whether a call did work. A wait for approval has its own bar and is no part of any count, sum or running time. */
+export const isWork = (call: WaterfallCall) => call.kind !== 'approval'
+
 export interface WaterfallSession {
   id: string
   label: string
@@ -43,6 +46,12 @@ export interface WaterfallModel {
 }
 
 const failedStatus = (status?: string) => status === 'error' || status === 'failed'
+
+/** The wait for a call's approval, before the call's own time. */
+const toApproval = (event: SequenceEvent, start: number, end: number, live: boolean): WaterfallCall => ({
+  key: `approval|${event.sessionId}|${live ? 'live' : sequenceEventKey(event)}`, sessionId: event.sessionId, seq: event.callSeq ?? event.seq, kind: 'approval',
+  start, end, name: event.name, label: event.label || event.name, detail: event.preview, failed: false, canceled: false, live, subs: [],
+})
 
 function toCall(event: SequenceEvent): WaterfallCall {
   const key = event.live ? `live|${event.sessionId}|${event.kind}|${event.start}` : sequenceEventKey(event)
@@ -87,7 +96,10 @@ export function buildWaterfallModel(data: SequenceData, now: number, only?: Set<
   for (const event of [...data.events, ...liveSequenceEvents(data.sessions, now)]) {
     // The event that completes the request stands for all of it.
     if (event.partial) continue
-    sessions.get(event.sessionId)?.calls.push(toCall(event))
+    const calls = sessions.get(event.sessionId)?.calls
+    if (event.awaitingApproval) { calls?.push(toApproval(event, event.start, event.end, true)); continue }
+    if (event.approval) calls?.push(toApproval(event, event.approval.start, event.approval.end, false))
+    calls?.push(toCall(event))
   }
   const roots: string[] = []
   for (const session of sessions.values()) {
@@ -203,7 +215,7 @@ export type WaterfallItem =
 
 /**
  * A Session's calls as rows. Runs of calls too short to read at this scale become one row that
- * still draws each of them; failures, running calls and longer ones keep their own row. Depends
+ * still draws each of them; failures, running calls, approval waits and longer ones keep their own row. Depends
  * only on the scale, so scrolling never regroups.
  */
 export function waterfallItems(calls: WaterfallCall[], scale: TimeScale): WaterfallItem[] {
@@ -215,7 +227,7 @@ export function waterfallItems(calls: WaterfallCall[], scale: TimeScale): Waterf
     run = []
   }
   for (const call of calls) {
-    if (call.live || call.failed || (call.end - call.start) * scale.pxPerMs >= NARROW_PX) {
+    if (call.live || call.failed || !isWork(call) || (call.end - call.start) * scale.pxPerMs >= NARROW_PX) {
       flush()
       items.push({ type: 'call', key: call.key, call })
       continue
@@ -246,6 +258,7 @@ export interface WaterfallTotals {
 export function waterfallTotals(calls: Iterable<WaterfallCall>): WaterfallTotals {
   const totals: WaterfallTotals = { modelCalls: 0, toolCalls: 0, failed: 0, running: 0, tokens: 0, cachedTokens: 0, withTokens: 0, withoutTokens: 0, cost: 0, withCost: 0, withoutCost: 0 }
   for (const call of calls) {
+    if (!isWork(call)) continue
     if (call.failed) totals.failed++
     if (call.live) totals.running++
     if (call.kind === 'tool') { totals.toolCalls++; continue }
@@ -260,9 +273,9 @@ export function waterfallTotals(calls: Iterable<WaterfallCall>): WaterfallTotals
   return totals
 }
 
-/** Merged time during which at least one of the calls ran, between two times. */
+/** Merged time during which at least one of the calls worked, between two times. */
 export function busyIntervals(calls: Iterable<WaterfallCall>, from: number, to: number): Array<[number, number]> {
-  const spans = [...calls].filter(call => call.end >= from && call.start <= to).map(call => [Math.max(from, call.start), Math.min(to, call.end)] as [number, number]).sort((a, b) => a[0] - b[0])
+  const spans = [...calls].filter(call => isWork(call) && call.end >= from && call.start <= to).map(call => [Math.max(from, call.start), Math.min(to, call.end)] as [number, number]).sort((a, b) => a[0] - b[0])
   const merged: Array<[number, number]> = []
   for (const [start, end] of spans) {
     const last = merged.at(-1)

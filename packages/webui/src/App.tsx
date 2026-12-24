@@ -29,7 +29,7 @@ import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
 import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents } from './agentTransfers'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
-import { isSessionRuntimeActive } from './sessionRuntimeState'
+import { isSessionRuntimeActive, isSessionTurnActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
@@ -615,7 +615,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const detachedSections = useMemo(() => new Set(allTabs.flatMap(tab => tab.type === 'manage' ? [tab.section] : [])), [allTabs])
   // Which loaded Sessions are busy or hold queued input (a Task notification to a busy Session queues).
   const taskActivityKey = useMemo(() => sessions.flatMap(session => [
-    ...(isSessionRuntimeActive(session) ? [session.id] : []),
+    ...(isSessionTurnActive(session) ? [session.id] : []),
     ...((session.queueLength ?? 0) > 0 ? [`${session.id}\tqueued`] : []),
   ]).sort().join('\n'), [sessions])
   const counts = useTaskCounts(!setupOobe && (!isMobile || (showSessionList && homeTab === 'manage')), taskActivityKey)

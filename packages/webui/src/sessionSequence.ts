@@ -51,6 +51,10 @@ export interface SequenceEvent {
   /** Text committed while its request goes on; a later event of that request has its usage. */
   partial?: boolean
   subCalls?: SequenceSubCall[]
+  /** When a tool call was held for its approval, before its own time. */
+  approval?: { start: number; end: number }
+  /** Client-only: a live call that waits for approval and hasn't started. */
+  awaitingApproval?: boolean
   /** Client-only: work still running, ending at the current time. */
   live?: boolean
 }
@@ -185,8 +189,15 @@ export function liveSequenceEvents(sessions: SequenceSession[], now: number): Se
   for (const session of sessions) {
     const state = session.runtimeState
     if (!state?.busy && !session.busy) continue
-    if (state?.state === 'running-tool' && state.tool?.startedAt) {
-      result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool.name, start: state.tool.startedAt, end: Math.max(now, state.tool.startedAt), status: 'ok', live: true, preview: state.tool.argsPreview })
+    if (state?.awaitingApproval) {
+      const pending = (state.approvalWaits || []).filter(wait => wait.end === undefined).map(wait => wait.start)
+      const start = pending.length ? Math.min(...pending) : state.tool?.startedAt ?? state.since
+      if (start) result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool?.name, start, end: Math.max(now, start), live: true, preview: state.tool?.argsPreview, awaitingApproval: true })
+    } else if (state?.state === 'running-tool' && state.tool?.startedAt) {
+      // Like a recorded call, a script's own time leaves out the approvals it waited for.
+      const startedAt = state.tool.startedAt
+      const held = (state.approvalWaits || []).reduce((sum, wait) => sum + (wait.end !== undefined && wait.start >= startedAt ? wait.end - wait.start : 0), 0)
+      result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool.name, start: startedAt + held, end: Math.max(now, startedAt + held), status: 'ok', live: true, preview: state.tool.argsPreview })
     } else if (state?.state === 'requesting-model' && state.since) {
       result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'llm', start: state.since, end: Math.max(now, state.since), live: true, modelId: state.active?.modelKey })
     }
@@ -210,7 +221,7 @@ export interface SequenceColumn {
 
 export function sequenceColumnState(session: SequenceSession): SequenceColumnState {
   const state = session.runtimeState
-  if (state?.state === 'waiting') return 'waiting'
+  if (state?.state === 'waiting' || state?.awaitingApproval) return 'waiting'
   if (state?.state === 'requesting-model' || state?.state === 'running-tool' || (state?.busy ?? session.busy)) return 'running'
   return 'idle'
 }

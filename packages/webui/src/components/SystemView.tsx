@@ -23,7 +23,7 @@ import { useSessionSelection } from './SessionSelection'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
-import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
+import { getSessionRuntimeStateName, isSessionRuntimeActive, isSessionTurnActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { AGENTS_CHANGED_EVENT } from '../agentTransfers'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -285,7 +285,7 @@ export default function SystemView({
   }, [visible, selectedAgent, architectureSubscriptionIds.join('\0')])
 
   useEffect(() => {
-    const hasBusySession = sessions.some(session => isSessionRuntimeActive(session))
+    const hasBusySession = sessions.some(session => isSessionTurnActive(session))
     if (!visible || !hasBusySession) return
 
     const timer = window.setInterval(() => setNow(Date.now()), 1000)

@@ -18,6 +18,7 @@ export default {
   'waterfall.withoutTokens': { one: '{count} call without a full token count', other: '{count} calls without a full token count' },
   'waterfall.modelCall': 'Model call',
   'waterfall.modelCalls': 'model calls',
+  'waterfall.approval': 'Waiting for approval',
   'waterfall.shortCalls': { one: '{count} short call', other: '{count} short calls' },
   'waterfall.models': { one: '{count} model', other: '{count} models' },
   'waterfall.costOwn': '{cost} own',

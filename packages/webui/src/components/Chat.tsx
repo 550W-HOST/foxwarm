@@ -38,7 +38,7 @@ import { isEffortChangeMessage, isInternalTimelineMessage, type Message } from '
 import { buildStreamingAssistantMessage } from '../streamingAssistantDraft'
 import { useChatConversationSync } from './useChatConversationSync'
 import { WebUiImageSessionContext } from './ImageParts'
-import { isRuntimeStateInactiveName, isSessionRuntimeActive } from '../sessionRuntimeState'
+import { isRuntimeStateInactiveName, isSessionTurnActive } from '../sessionRuntimeState'
 import SessionDebugModal from './SessionDebugModal'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
@@ -2820,7 +2820,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sessionMissing={sessionMissing}
         loading={loading}
         stopPending={pendingControl === 'stop' || !!sessionRecord?.runtimeState?.stopping}
-        sessionRunning={isSessionRuntimeActive({runtimeState: sessionRecord?.runtimeState, busy: sessionBusy}) || !!sessionRecord?.runtimeState?.processing}
+        sessionRunning={isSessionTurnActive({runtimeState: sessionRecord?.runtimeState, busy: sessionBusy}) || !!sessionRecord?.runtimeState?.processing}
         onStop={webUiIdentityMode ? undefined : handleStop}
         asrAvailable={asrAvailable}
         modelOptions={modelOptions}

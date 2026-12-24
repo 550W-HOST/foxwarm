@@ -22,6 +22,7 @@ const zh: Translation<typeof en> = {
   'runtimeStatus.tool.selectNode': '正在选择节点',
   'runtimeStatus.tool.read': '正在读取 {target}',
   'runtimeStatus.tool.readFile': '正在读取文件',
+  'runtimeStatus.approval': '等待审批',
   'runtimeStatus.tool.approval': '等待审批 · {name}',
   'runtimeStatus.wait.generic': '等待中',
   'runtimeStatus.wait.sessions': '等待 {count} 个会话',

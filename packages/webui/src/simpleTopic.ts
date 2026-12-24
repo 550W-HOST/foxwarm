@@ -84,7 +84,7 @@ export function progressState(session: SubtreeSession): ProgressState {
   const runtime = session.runtimeState
   const state = getSessionRuntimeStateName(session)
   if (state === 'llm-failed' || runtime?.retry?.final) return 'failed'
-  if ((session.questions?.open ?? 0) > 0 || runtime?.tool?.approval?.status === 'pending' || (state === 'waiting' && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
+  if ((session.questions?.open ?? 0) > 0 || runtime?.awaitingApproval || (state === 'waiting' && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
   if (state !== 'idle' || session.busy || (runtime?.queueLength ?? session.queueLength ?? 0) > 0 || runtime?.processing || runtime?.compaction) return 'running'
   if (!session.task) return 'done'
   return session.task.status === 'completed' ? 'done' : 'stopped'

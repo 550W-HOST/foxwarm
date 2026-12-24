@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from './i18n'
-import { getSessionRuntimeStateName, isSessionRuntimeActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
+import { getSessionRuntimeStateName, isSessionTurnActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
 import { sessionDisplayTitle } from './sessionTitle'
 import { readSessionIdleUnread, SESSION_IDLE_SESSION_DELETED_EVENT, SESSION_IDLE_UNREAD_EVENT, SESSION_IDLE_UNREAD_STORAGE_KEY, shouldMarkSessionIdleUnread, updateStoredSessionIdleUnread, type SessionIdleUnread } from './sessionIdleAttention'
 
@@ -240,7 +240,7 @@ export class SessionIdleNotificationTracker {
   arm(session: SessionIdleNotificationSession): void {
     this.baselines.set(session.id, {
       state: getSessionRuntimeStateName(session),
-      sawBusy: isSessionRuntimeActive(session),
+      sawBusy: isSessionTurnActive(session),
     })
   }
 
@@ -263,7 +263,7 @@ export class SessionIdleNotificationTracker {
       if (!mode) continue
 
       const state = getSessionRuntimeStateName(session)
-      const isBusy = isSessionRuntimeActive(session)
+      const isBusy = isSessionTurnActive(session)
       const queueLength = session.runtimeState?.queueLength ?? session.queueLength ?? 0
       const previous = this.baselines.get(session.id)
 

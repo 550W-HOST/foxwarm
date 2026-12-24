@@ -13,6 +13,7 @@ Renders the Waterfall form of the Sessions Timeline defined by [D-session-waterf
 |---|---|
 | `SessionTimeline` | Columns / Waterfall switch, remembered in `foxwarm.timeline.view`; the lazy entry `SystemView` loads |
 | `buildWaterfallModel` | Sessions with their calls in time order, nested under the nearest shown ancestor; running work from runtime state; `partial` text left out |
+| `isWork` | False for an approval wait, which every count, sum, running time and "slowest" leaves out |
 | `buildTimeScale` | Time to pixel mapping: proportional segments and folded idle ones |
 | `timeTicks` | Clock-aligned ticks of the visible part |
 | `waterfallItems` | Calls or groups of short calls for one Session, by scale only |
@@ -38,4 +39,4 @@ Renders the Waterfall form of the Sessions Timeline defined by [D-session-waterf
 
 ## Tests
 
-`sessionWaterfall.e2e.mjs` runs the view over a fictional hour of work: rows entering and leaving with the row being read in place, figures never over a bar and a stub for every crossing bar at each step, the folded idle stretch, totals with a missing price, own and subtree cost, groups and virtualization, keyboard, live growth, a phone, the Connected filter, page trimming without repeated requests, incomplete token counts, moving from many rows to few, continuing to load on a phone, and a view opened without history. `FOXWARM_SCREENSHOT_DIR` saves screenshots.
+`approvalWaiting.test.mjs` covers approval waits in the model and the shared waiting state; `mainHostApprovalWaiting.e2e.mjs` follows a real held turn through the title, status bar, Session list, Management and the waterfall. `sessionWaterfall.e2e.mjs` runs the view over a fictional hour of work: rows entering and leaving with the row being read in place, figures never over a bar and a stub for every crossing bar at each step, the folded idle stretch, totals with a missing price, own and subtree cost, groups and virtualization, keyboard, live growth, a phone, the Connected filter, page trimming without repeated requests, incomplete token counts, moving from many rows to few, continuing to load on a phone, and a view opened without history. `FOXWARM_SCREENSHOT_DIR` saves screenshots.

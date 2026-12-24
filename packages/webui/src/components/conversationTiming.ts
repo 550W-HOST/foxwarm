@@ -34,6 +34,10 @@ const measureIntervals = (spans: readonly Span[], start: number, end: number, wa
   return { busy, waiting }
 }
 
+/** The parts of the spans outside the given waits. */
+const outside = (spans: readonly Span[], waits: readonly Span[]): Span[] => waits.reduce<Span[]>((rest, wait) => rest.flatMap(span =>
+  wait.end <= span.start || wait.start >= span.end ? [span] : [{ start: span.start, end: wait.start }, { start: wait.end, end: span.end }].filter(part => part.end > part.start)), [...spans])
+
 /** A trustworthy start for a boundary-free Activity, never a Session/maintenance creation timestamp. */
 export function getConversationActivityStart(messages: readonly Message[], history: readonly Message[] = messages, liveStart?: number): number | undefined {
   const requests = new Map<string, Span>()
@@ -186,7 +190,9 @@ export function applyConversationTiming(
       const row = result[timedRowIndex]
       // A displayed divider bounds waiting only; work and evidence retain the full visible range.
       const waitingStart = Math.max(start, row.timeMarker?.timestamp ?? start)
-      const { busy, waiting } = measureIntervals(spans, start, end, waitingStart)
+      // Recorded tool times already leave out approval waits; the running turn's own span doesn't.
+      const held = live ? (runtime?.approvalWaits || []).map(wait => ({ start: wait.start, end: wait.end ?? live.end })) : []
+      const { busy, waiting } = measureIntervals(outside(spans, held), start, end, waitingStart)
       const labels = complete
         ? [busy > 0 || dynamic && liveRequestStart !== undefined ? t('timeline.activity.worked', { duration: formatPhraseDuration(busy) }) : '', waiting > 0 ? t('timeline.activity.waited', { duration: formatPhraseDuration(waiting) }) : ''].filter(Boolean)
         : [t('timeline.activity.elapsed', { duration: formatPhraseDuration(end - start) })]

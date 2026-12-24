@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowRight, ChevronRight, CircleX, Layers, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowRight, ChevronRight, CircleX, ShieldAlert, Layers, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { openSessionAtSeq } from '../chatViewportState'
 import { connectedSequenceSessions, sessionLabel } from '../sessionSequence'
 import {
-  WATERFALL_FOLD_PX, buildTimeScale, buildWaterfallModel, busyIntervals, intervalsMs, timeTicks, waterfallItems, waterfallRows, waterfallTotals,
+  WATERFALL_FOLD_PX, buildTimeScale, buildWaterfallModel, busyIntervals, intervalsMs, isWork, timeTicks, waterfallItems, waterfallRows, waterfallTotals,
   type TimeScale, type WaterfallCall, type WaterfallRow, type WaterfallTotals,
 } from '../sessionWaterfall'
 import { formatUsdCostCompact } from '../usageCost'
@@ -68,6 +68,7 @@ const BAR_TONES = {
   llm: 'border-fw-special/50 bg-fw-special/20',
   tool: 'border-fw-info/50 bg-fw-info/20',
   failed: 'border-fw-danger/60 bg-fw-danger/25',
+  approval: 'border-dashed border-fw-warning/70 bg-fw-warning/10',
 }
 const barTone = (call: WaterfallCall) => call.failed ? BAR_TONES.failed : BAR_TONES[call.kind]
 
@@ -109,14 +110,14 @@ function Bars({ row, context }: { row: WaterfallRow; context: RowContext }) {
       if (last && scale.x(start) - scale.x(last[1]) < 3) last[1] = end
       else joined.push([start, end])
     }
-    const live = row.calls.some(call => call.live)
+    const live = row.calls.some(call => call.live && isWork(call))
     return <>
       {joined.length > 1 ? bar('track', joined[0][0], joined.at(-1)![1], 2, 'h-px bg-fw-border-strong') : null}
       {joined.map(([start, end], index) => bar(`busy${index}`, start, end, 3, 'h-4 rounded-[min(4px,var(--foxwarm-radius-small-px))] bg-fw-neutral/40', live && index === joined.length - 1))}
     </>
   }
   if (row.type === 'group') return <>{row.calls.map(call => bar(call.key, call.start, call.end, 2, `h-2.5 rounded-[2px] border ${barTone(call)}`))}</>
-  return bar('bar', row.call.start, row.call.end, 3, `h-4 rounded-[min(4px,var(--foxwarm-radius-small-px))] border ${barTone(row.call)} ${row.call.canceled ? 'border-dashed opacity-70' : ''}`, row.call.live)
+  return bar('bar', row.call.start, row.call.end, 3, `h-4 rounded-[min(4px,var(--foxwarm-radius-small-px))] border ${barTone(row.call)} ${row.call.canceled ? 'border-dashed opacity-70' : ''}`, row.call.live && isWork(row.call))
 }
 
 function groupSummary(calls: WaterfallCall[]): string {
@@ -132,6 +133,10 @@ function groupSummary(calls: WaterfallCall[]): string {
 function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; name: string; detail: string; figures: string; start: number; solidFrom?: number; end: number; live: boolean } {
   if (row.type === 'call') {
     const { call } = row
+    if (!isWork(call)) return {
+      icon: <ShieldAlert className="h-4 w-4 text-fw-warning" aria-hidden />, name: t('waterfall.approval'), detail: [call.label, call.detail].filter(Boolean).join(' · '),
+      figures: context.inView(call) ? formatSpanDuration(call.end - call.start) : '', start: call.start, solidFrom: call.start, end: call.end, live: false,
+    }
     const ToolIcon = getToolIcon(call.name || 'tool')
     return {
       icon: call.kind === 'llm' ? <ModelFamilyMark modelId={call.modelId} /> : call.failed ? <CircleX className="h-4 w-4 text-fw-danger" aria-hidden /> : <ToolIcon className="h-4 w-4 text-fw-text-muted" aria-hidden />,
@@ -164,7 +169,7 @@ function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; na
     icon: <ModelFamilyMark modelId={model} />,
     name: row.session.label,
     detail: models.length > 1 ? t('waterfall.models', { count: models.length }) : modelKeyDisplayName(model),
-    figures: [duration, labelledCost].filter(Boolean).join(' · '), start, solidFrom: intervals.at(-1)?.[0], end, live: row.calls.some(call => call.live),
+    figures: [duration, labelledCost].filter(Boolean).join(' · '), start, solidFrom: intervals.at(-1)?.[0], end, live: row.calls.some(call => call.live && isWork(call)),
   }
 }
 
@@ -294,7 +299,10 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   const inView = useCallback((call: WaterfallCall) => !!scale && scale.x(call.end) >= left && scale.x(call.start) <= left + laneWidth, [scale, left, laneWidth])
   const viewCalls = useMemo(() => model ? [...model.sessions.values()].flatMap(session => session.calls.filter(inView)) : [], [model, inView])
   const totals = useMemo(() => waterfallTotals(viewCalls), [viewCalls])
-  const slowest = useMemo(() => viewCalls.length < 3 ? undefined : viewCalls.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a).key, [viewCalls])
+  const slowest = useMemo(() => {
+    const work = viewCalls.filter(isWork)
+    return work.length < 3 ? undefined : work.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a).key
+  }, [viewCalls])
 
   const measure = useCallback(() => {
     const element = scrollRef.current

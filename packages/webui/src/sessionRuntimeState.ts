@@ -42,6 +42,10 @@ export interface SessionRuntimeState {
   compaction?: SessionRuntimeCompactionDetails
   queueLength: number
   busy: boolean
+  /** The turn's foreground tool work is held for an approval decision: the Session is waiting, not running. */
+  awaitingApproval?: true
+  /** When this turn was held for approvals; a pending one has no end. */
+  approvalWaits?: Array<{ start: number; end?: number }>
   /** The latest reasoning heading and tool summary since the latest input; the owner omits it when unknown. */
   activity?: SessionRuntimeActivity
   active?: {
@@ -98,18 +102,23 @@ export function isRuntimeStateInactiveName(state: string | undefined): boolean {
   return state === 'idle' || state === 'llm-failed'
 }
 
-export function isRuntimeStateActive(runtimeState?: SessionRuntimeState | null): boolean {
-  return runtimeState?.state === 'requesting-model' || runtimeState?.state === 'running-tool'
+/**
+ * Whether a turn occupies the Session: it can be stopped, and its end is a completion. A turn held
+ * for an approval still does; use `isSessionRuntimeActive` for what the user reads as running.
+ */
+export function isSessionTurnActive(session: RuntimeStateSessionLike): boolean {
+  const state = session.runtimeState?.state
+  return session.runtimeState ? state === 'requesting-model' || state === 'running-tool' : !!session.busy
 }
 
+/** Whether the Session counts and shows as running. One held for an approval is waiting instead. */
 export function isSessionRuntimeActive(session: RuntimeStateSessionLike): boolean {
-  if (session.runtimeState) {
-    return isRuntimeStateActive(session.runtimeState)
-  }
-  return !!session.busy
+  return isSessionTurnActive(session) && !session.runtimeState?.awaitingApproval
 }
 
+/** The state every surface shows and counts. A turn held for an approval is waiting. */
 export function getSessionRuntimeStateName(session: RuntimeStateSessionLike): SessionRuntimeStateName {
+  if (session.runtimeState?.awaitingApproval) return 'waiting'
   if (session.runtimeState?.state) {
     return session.runtimeState.state
   }

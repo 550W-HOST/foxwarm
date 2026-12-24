@@ -14,7 +14,8 @@ async function load(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { statusBarWaiting, statusBarWaitingSummary } = await load('../src/statusBarWaiting.ts')
+const { statusBarWaiting } = await load('../src/statusBarWaiting.ts')
+const { getSessionRuntimeSummary } = await load('../src/sessionRuntimeState.ts')
 const { getLegacyEditLineCounts } = await load('../src/components/legacyEditCounts.ts')
 const { inlineCodeFileHref } = await load('../src/inlineCodePaths.ts')
 const { renderAssistantMarkdownSegmentsWithSanitizer } = await load('../src/components/markdownRenderer.ts')
@@ -25,22 +26,21 @@ const runtime = (state, extra = {}) => ({ state, busy: state !== 'idle', queueLe
 test('a question wait says it waits for the answer, and every pending approval counts as waiting', () => {
   const question = { id: 'main/ask', runtimeState: runtime('waiting', { waiting: { waitId: 'w', waitingFor: 'question', waitQuestionIds: ['q-1'] } }) }
   const command = { id: 'main/cmd', runtimeState: runtime('waiting', { waiting: { waitId: 'w', waitingFor: 'exec', waitExecIds: ['e1'] } }) }
-  const held = { id: 'main/held', questions: { open: 1, approvals: 1 }, runtimeState: runtime('running-tool', { tool: { name: 'exec', approval: { id: 'a-1', status: 'pending' }, startedAt: 1 } }) }
+  const held = { id: 'main/held', questions: { open: 1, approvals: 1 }, runtimeState: runtime('running-tool', { awaitingApproval: true, tool: { name: 'exec', approval: { id: 'a-1', status: 'pending' }, startedAt: 1 } }) }
   // A batch whose last asking call was rejected: the settling runtime names no call, one remains.
-  const batch = { id: 'main/batch', questions: { open: 1, approvals: 1 }, runtimeState: runtime('running-tool') }
+  const batch = { id: 'main/batch', questions: { open: 1, approvals: 1 }, runtimeState: runtime('running-tool', { awaitingApproval: true }) }
   const running = { id: 'main/run', runtimeState: runtime('running-tool', { tool: { name: 'exec', startedAt: 1 } }) }
   // A background script's approval while the foreground runs a call that needs none.
   const background = { id: 'main/bg', questions: { open: 1, approvals: 1 }, runtimeState: runtime('running-tool', { tool: { id: 'ongoing', name: 'exec', total: 1, startedAt: 1 } }) }
   // A background script's approval while the turn waits on a question.
   const askedToo = { id: 'main/both', questions: { open: 2, approvals: 1, waiting: true }, runtimeState: runtime('waiting', { waiting: { waitId: 'w', waitingFor: 'question', waitQuestionIds: ['q-2'] } }) }
-  const { waiting, awaitingApproval } = statusBarWaiting([question, command, held, batch, running, background, askedToo])
-  assert.deepEqual(waiting.map(session => session.id), ['main/ask', 'main/cmd', 'main/both', 'main/held', 'main/batch'])
-  assert.deepEqual(awaitingApproval.map(session => session.id), ['main/held', 'main/batch'])
-  assert.equal(statusBarWaitingSummary(askedToo), 'Waiting for your answer')
-  assert.equal(statusBarWaitingSummary(question), 'Waiting for your answer')
-  assert.equal(statusBarWaitingSummary(command), 'Waiting for command')
-  assert.equal(statusBarWaitingSummary(held), 'Waiting for approval · exec')
-  assert.equal(statusBarWaitingSummary(batch), 'Tool call waiting for approval')
+  const waiting = statusBarWaiting([question, command, held, batch, running, background, askedToo])
+  assert.deepEqual(waiting.map(session => session.id), ['main/ask', 'main/cmd', 'main/held', 'main/batch', 'main/both'])
+  assert.equal(getSessionRuntimeSummary(askedToo), 'Waiting for your answer')
+  assert.equal(getSessionRuntimeSummary(question), 'Waiting for your answer')
+  assert.equal(getSessionRuntimeSummary(command), 'Waiting for command')
+  assert.equal(getSessionRuntimeSummary(held), 'Waiting for approval · exec')
+  assert.equal(getSessionRuntimeSummary(batch), 'Waiting for approval')
 })
 
 test('edit counts follow the line diff, not the sizes of the replaced blocks', () => {

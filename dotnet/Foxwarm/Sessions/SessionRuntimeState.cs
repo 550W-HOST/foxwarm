@@ -74,7 +74,8 @@ internal static class SessionRuntimeState
             compacting,
             foreground,
             compaction,
-            meta.LlmFailed
+            meta.LlmFailed,
+            (SessionCatalog.Number(meta.Questions?["approvals"]) ?? 0) > 0
         );
         if (
             ExternalRuntimeState.IsExternalKind(meta.Runtime)
@@ -85,6 +86,28 @@ internal static class SessionRuntimeState
                 ExternalName(meta) + " was interrupted. Continue or send a new message.";
         return result;
     }
+
+    /// <summary>
+    /// Whether the turn's foreground tool work is held for an approval decision. The running call
+    /// names its pending approval. While a batch settles its approvals the state names no call once
+    /// the last asking one was decided, and the Session's pending approvals are the batch's
+    /// remaining ones. A background script's approval never holds a named running call.
+    /// </summary>
+    private static bool HeldForApproval(JsonObject state, bool pendingApprovals) =>
+        SessionWait.Text(state["state"]) == "running-tool"
+        && (
+            state["tool"] is JsonObject tool
+                ? SessionWait.Text(tool["approval"]?["status"]) == "pending"
+                : pendingApprovals
+        );
+
+    /// <summary>
+    /// Whether a list row (a Main-local overlay or a presented Session) counts as running: busy,
+    /// and not held for an approval, which counts as waiting everywhere.
+    /// </summary>
+    internal static bool Running(JsonObject row) =>
+        SessionCatalog.Flag(row["busy"])
+        && !SessionCatalog.Flag((row["_runtimeState"] ?? row["runtimeState"])?["awaitingApproval"]);
 
     private static string ExternalName(SessionMetadata meta) =>
         ExternalRuntimeState.SelectionDisplayName(
@@ -101,7 +124,8 @@ internal static class SessionRuntimeState
         bool compacting,
         JsonObject? foreground = null,
         JsonObject? compaction = null,
-        bool llmFailed = false
+        bool llmFailed = false,
+        bool pendingApprovals = false
     )
     {
         var state = new JsonObject
@@ -127,6 +151,8 @@ internal static class SessionRuntimeState
             if (foreground is not null)
                 foreach (var (key, value) in foreground)
                     state[key] = value?.DeepClone();
+            if (HeldForApproval(state, pendingApprovals))
+                state["awaitingApproval"] = true;
             if (!state.ContainsKey("since") && busyStartedAt is long since)
                 state["since"] = since;
             if (foreground is null)
@@ -216,6 +242,8 @@ internal sealed partial class SessionOwner
                 foregroundRuntime,
                 compactRuntime
             );
+            if (meta.Busy && ApprovalWaits(meta.BusyStartedAt) is { Count: > 0 } waits)
+                runtime["approvalWaits"] = waits;
             runtime["perCallToolActivity"] = true;
             if (Processing)
                 runtime["processing"] = true;
@@ -315,10 +343,14 @@ internal sealed partial class SessionOwner
     // still the turn's running tool, names the pending approval, so the turn reads as waiting on
     // a decision rather than running. Nothing is marked once the script has left the foreground
     // (detached) or while another approval already marks it. Returns the marker to clear.
+    //
+    // Each marker, like an approval lease of BeginTool, also opens one of the turn's approval
+    // waits, so a running turn's work time can leave out the time it was held.
     internal JsonObject? MarkScriptApproval(string scriptCallId, string approvalId)
     {
         JsonObject? marker = null;
         lock (runtimeGate)
+        {
             if (
                 foregroundRuntime?["tool"] is JsonObject tool
                 && SessionWait.Text(tool["id"]) == scriptCallId
@@ -329,6 +361,9 @@ internal sealed partial class SessionOwner
                     ["id"] = approvalId,
                     ["status"] = "pending",
                 };
+            if (marker is not null)
+                BeginApprovalWait(marker);
+        }
         if (marker is not null)
             PublishStateChanged();
         return marker;
@@ -338,13 +373,52 @@ internal sealed partial class SessionOwner
     {
         var cleared = false;
         lock (runtimeGate)
+        {
+            EndApprovalWait(marker);
             if (
                 foregroundRuntime?["tool"] is JsonObject tool
                 && ReferenceEquals(tool["approval"], marker)
             )
                 cleared = tool.Remove("approval");
+        }
         if (cleared)
             PublishStateChanged();
+    }
+
+    private sealed class ApprovalWait(object key, long start)
+    {
+        internal object Key { get; } = key;
+        internal long Start { get; } = start;
+        internal long? End { get; set; }
+    }
+
+    // The current turn's foreground approval waits, under runtimeGate.
+    private readonly List<ApprovalWait> approvalWaits = [];
+
+    private void BeginApprovalWait(object key) =>
+        approvalWaits.Add(new(key, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+
+    private void EndApprovalWait(object key)
+    {
+        if (approvalWaits.Find(wait => ReferenceEquals(wait.Key, key)) is { } wait)
+            wait.End ??= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    }
+
+    // Waits of this busy period; those of earlier turns are dropped. A pending one has no end.
+    private JsonArray ApprovalWaits(long? busyStartedAt)
+    {
+        approvalWaits.RemoveAll(wait => wait.End is { } end && end <= busyStartedAt);
+        return new(
+            approvalWaits
+                .Select(wait =>
+                {
+                    var value = new JsonObject { ["start"] = wait.Start };
+                    if (wait.End is { } end)
+                        value["end"] = end;
+                    return (JsonNode?)value;
+                })
+                .ToArray()
+        );
     }
 
     internal void SetModelRetry(Foxwarm.Models.ModelRetryEvent value)

@@ -20,6 +20,7 @@ const zh: Translation<typeof en> = {
   'waterfall.withoutTokens': '{count} 次调用用量记录不全',
   'waterfall.modelCall': '模型调用',
   'waterfall.modelCalls': '模型调用',
+  'waterfall.approval': '等待审批',
   'waterfall.shortCalls': '{count} 次短调用',
   'waterfall.models': '{count} 个模型',
   'waterfall.costOwn': '自身 {cost}',

@@ -661,8 +661,8 @@ export function sessionGroups(store: OverviewStore, now: number, expanded: Reado
   let shown = 0
   for (const agent of [...byAgent.keys()].sort((a, b) => a.localeCompare(b))) {
     const views = byAgent.get(agent)!.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone] || a.row.id.localeCompare(b.row.id))
-    const active = views.filter(view => view.row.active && view.tone !== 'wait').length
-    const waiting = views.filter(view => view.tone === 'wait').length
+    const active = views.filter(view => view.row.active && view.tone !== 'wait' && view.tone !== 'ask').length
+    const waiting = views.filter(view => view.tone === 'wait' || view.tone === 'ask').length
     const open = expanded.has(agent)
     const room = open ? views.length : Math.max(0, Math.min(AGENT_ROW_LIMIT, TOTAL_ROW_LIMIT - shown))
     const rows = views.slice(0, room)

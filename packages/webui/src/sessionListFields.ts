@@ -201,7 +201,7 @@ export function resolveDetailedRowStatus(
 ): DetailedRowStatus | null {
   const runtimeStateName = getSessionRuntimeStateName(session)
   const questionAttention = getSessionQuestionAttention(session)
-  const pendingApproval = session.runtimeState?.tool?.approval?.status === 'pending'
+  const pendingApproval = !!session.runtimeState?.awaitingApproval
   const waitingQuestion =
     runtimeStateName === 'waiting' && session.runtimeState?.waiting?.waitingFor === 'question'
 
