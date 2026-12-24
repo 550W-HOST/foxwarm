@@ -290,6 +290,8 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     if (proposals) return json(proposals)
     if (path === '/setup/models/services') return json({ version: 1, asOf: '', services: [], models: [] })
     if (path === '/history/search') return json({ error: 'History search is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
+    // The visitor has seen every recorded result, so no Session is marked as new.
+    if (path === '/session-list/seen') return json({ since: Number.MAX_SAFE_INTEGER, seen: {} })
     // Recorded usage depends on the visitor's current day, so the demo leaves the status bar Total out.
     if (path === '/usage') return json({ error: 'Usage is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     // The App probes Code's roots at startup; without an answer it keeps the master target, as file mode has.
