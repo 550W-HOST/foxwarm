@@ -189,6 +189,6 @@ Protect unsaved model settings before discarding the document. `SetupView` compa
 
 ## Canonical ownership
 
-Saving app/channel configuration invokes the canonical full managed-channel restart behavior: [D-channel-managed-reload](./dotnet-external-channels.md#d-channel-managed-reload).
+Saving app/channel configuration reloads the managed channels it affects: [D-channel-reload-changed-only](./dotnet-external-channels.md#d-channel-reload-changed-only).
 
 Mobile-specific navigation, headers, and preferences follow the [mobile shell contract](../threads/webui-mobile-shell.md); desktop data and workbench owners remain unchanged.

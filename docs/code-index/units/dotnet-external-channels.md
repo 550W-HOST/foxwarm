@@ -63,7 +63,7 @@ Automatic text, generated images, typing and progress use normal persisted attac
 
 Retry presentation sends the initial/final Source channel snippets rather than cumulative stored notice text; a terminal retry attempt suppresses a second generic request-failure response. Generic terminal failures send the existing plain error form, not the stored notice markup.
 
-Progress is disabled without a valid configured interval from 30,000 to 1,800,000 milliseconds. It has fixed cadence, running heartbeats, per-target counters/baselines, bounded retained state and one-hour idle expiry. Normal automatic text consumes its own target's pending counts; direct tools are not decorated. Completion does not wait for an in-flight standalone progress send, and reload resets/fences future progress work.
+Progress is disabled without a valid configured interval from 30,000 to 1,800,000 milliseconds. It has fixed cadence, running heartbeats, per-target counters/baselines, bounded retained state and one-hour idle expiry. Normal automatic text consumes its own target's pending counts; direct tools are not decorated. Completion does not wait for an in-flight standalone progress send, and reload resets/fences future progress work of the instances it rebuilds.
 
 ## Telegram wire contract and deliberate media order
 
@@ -94,10 +94,6 @@ Keep adapter type, configured instance, conversation target, and actual sender a
 **Selected configuration design for independently addressable channel connections.** It serves [channel/instance/binding identity](../behaviors/channels-and-replies.md#which-identity-or-binding-should-i-change). Instance IDs and adapter factories implement that distinction; type names alone do not identify a connection or conversation.
 
 One adapter type may have multiple configured instances. Runtime constructs each from the canonical config object plus instance ID.
-
-### D-channel-managed-reload
-
-Configuration reload restarts the complete managed channel set; it is not a field-level unchanged-instance diff.
 
 ### D-channel-fire-and-forget-broadcast
 
