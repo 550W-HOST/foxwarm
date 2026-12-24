@@ -79,7 +79,9 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await toSearchTab(page)
     await inView(page, '[data-search-scope="agent"]')
 
-    // The Agent chip narrows Sessions and messages to one Agent.
+    // The Agent chip narrows Sessions and messages to one Agent, and runs the submitted search again.
+    // Its answer is held back until after the next change of scope.
+    await delay(page, { 'agentName=main': 1500 })
     await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-scope="agent"]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
     await page.waitForSelector('[role="menuitemradio"]')
     const agents = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.textContent))
@@ -88,8 +90,8 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     assert.ok(mainIndex > 0, JSON.stringify(agents))
     await page.evaluate(index => document.querySelectorAll('[role="menuitemradio"]')[index].click(), mainIndex)
     await page.waitForFunction(() => window.__sessionSearches.at(-1)?.includes('agent=main'))
-    await (await searchBox(page)).press('Enter')
-    await page.waitForFunction(() => window.__historySearches.at(-1)?.includes('agentName=main'))
+    // The results of the earlier scope are gone while the new search runs.
+    await page.waitForFunction(view => ![...document.querySelectorAll(`${view} [data-history-result]`)].some(result => result.checkVisibility({ visibilityProperty: true })), {}, VIEW)
 
     // The Session chip picks one Session and replaces the Agent scope; Sessions then hide.
     await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-scope="session"]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
@@ -100,11 +102,19 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await page.waitForSelector(`[data-search-scope="session"][data-scope-value="${fork}"]`)
     assert.equal(await page.$('[data-search-scope="agent"][data-scope-value]'), null)
     assert.equal(await page.$(`${VIEW} [data-search-section="sessions"]`), null)
-    await (await searchBox(page)).press('Enter')
-    await page.waitForFunction(fork => window.__historySearches.at(-1)?.includes(`sessionId=${encodeURIComponent(fork)}`) && !window.__historySearches.at(-1)?.includes('agentName'), {}, fork)
+    await page.waitForFunction(fork => window.__historySearches.some(url => url.includes(`sessionId=${encodeURIComponent(fork)}`) && !url.includes('agentName')), {}, fork)
+    await inView(page, '[data-history-result]')
+    // The late answer for the Agent changes nothing: only the last scope's results show.
+    await page.waitForFunction(() => window.__historySearches.some(url => url.includes('agentName=main')))
+    await new Promise(done => setTimeout(done, 500))
+    assert.match(await viewText(page), /1 result(?!s)/)
+    assert.deepEqual(await page.$$eval(`${VIEW} [data-history-result]`, results => results.map(result => result.dataset.sessionId)), [fork])
+    await shot(page, 'search-tab-scope-session')
+    await delay(page, {})
     await page.click(`[data-search-scope="session"][data-scope-value="${fork}"]`)
     await page.click('[data-search-scope-session-clear]')
     await page.waitForFunction(() => !document.querySelector('[data-search-scope="session"][data-scope-value]'))
+    await page.waitForFunction(view => /2 results/.test([...document.querySelectorAll(view)].find(element => element.checkVisibility({ visibilityProperty: true }))?.textContent || ''), {}, VIEW)
 
     // A CTX-BLOCK reference: a Go to row as you type, the block's card on Enter, and Open at
     // message at its first original message.

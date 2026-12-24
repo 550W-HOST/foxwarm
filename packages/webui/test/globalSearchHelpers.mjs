@@ -57,7 +57,8 @@ export function standIn() {
       if (url.includes('view=compact')) return json({ results: window.__historyResults, searchKind: 'semantic search' })
       if (!window.__fullResults) return original(input, init)
       const results = []
-      for (const hit of window.__fullResults) {
+      const only = new URL(url, location.href).searchParams.get('sessionId')
+      for (const hit of window.__fullResults.filter(hit => !only || hit.sessionId === only)) {
         const windowUrl = url.replace(/api\/history\/search.*$/, `api/history/window?${new URLSearchParams({ sessionId: hit.sessionId, target: `msg#${hit.anchorSeq}` })}`)
         const window_ = await (await original(windowUrl)).json()
         // A search hit's window, not a reference's: no selected range.
