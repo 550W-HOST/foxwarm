@@ -12,6 +12,8 @@
 }
 
 @layer base {
+  /* Native checkboxes and radio buttons take the theme's accent; the browser picks a mark that shows on it. */
+  :where(input[type="checkbox"], input[type="radio"]) { accent-color: var(--foxwarm-color-accent); }
   /*
    * The keyboard focus ring for controls that don't draw their own: drawn inside the control so
    * scrolling lists don't clip it. Zero specificity, so a component's own focus style wins.
