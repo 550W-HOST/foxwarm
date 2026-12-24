@@ -15,7 +15,7 @@ Finding archived Sessions again and taking them out of the archive. The Session 
 
 ## Bulk change
 
-`POST /api/session-list/archive { sessionIds, archived, includeDescendants }` changes 1 to 200 Sessions in one catalog transaction and returns `{ changedCount }`. An unknown Session fails the whole request, and nothing changes. `includeDescendants` applies to archiving only, as for a single Session. `POST /api/session-list/archive/preview { sessionIds }` returns `{ descendants }`: how many unarchived descendants of any level that option would add, each once and without the selected Sessions. Like the single archive route, both are outside member and guest access. Running and waiting Sessions can be archived; the single route has no such check either.
+`POST /api/session-list/archive { sessionIds, archived, includeDescendants }` changes 1 to 200 selected Sessions in one catalog transaction and returns `{ changedCount }`. The limit is on the selection: descendants that join through `includeDescendants` don't count towards it and have no limit of their own, as when archiving a single Session, so one change can archive more than 200. An unknown Session fails the whole request, and nothing changes. `includeDescendants` applies to archiving only, as for a single Session. `POST /api/session-list/archive/preview { sessionIds }` returns `{ descendants }`: how many unarchived descendants of any level that option would add, each once and without the selected Sessions. Like the single archive route, both are outside member and guest access. Running and waiting Sessions can be archived; the single route has no such check either.
 
 ## Behavior
 
@@ -35,7 +35,7 @@ Finding archived Sessions again and taking them out of the archive. The Session 
 
 - **Select** is in the toolbar; on a phone it is a button in the page header, and a long press on a row also starts with that row. While selecting, a row toggles instead of opening, Shift extends from the last picked row, and details that are open stay. Members don't get it.
 - Only shown rows can be selected. A row that the filters or search hide leaves the selection, and rows loaded later start unselected, so the number always matches what is on screen.
-- Each action carries the number of rows it applies to and is off without any, or above 200. Archiving asks only when unarchived descendants exist, with the option off at first. Unarchiving acts at once.
+- Each action carries the number of rows it applies to and is off without any, or above 200. Archiving asks only when unarchived descendants exist, with the option off at first. Unarchiving acts at once. While the server counts descendants, changing the selection or ending the mode drops that archive: nothing is archived and no question appears.
 - The result stays in the bar and the selection clears; a failure keeps the selection and shows its reason. Done, Escape, Timeline and leaving the page end the mode.
 
 ## Tests

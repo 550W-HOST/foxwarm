@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, Loader2 } from 'lucide-react'
 import { ConfirmDialog } from './ConfirmDialog'
 import { archiveSessions, previewArchive, SESSION_ARCHIVE_LIMIT } from '../sessionArchive'
@@ -66,6 +66,16 @@ export function useSessionSelection({ rows, enabled, onChanged }: { rows: readon
     return { archive: picked.filter(row => !row.archived).map(row => row.id), unarchive: picked.filter(row => row.archived).map(row => row.id) }
   }, [rows, selected])
 
+  // The archive whose descendants are being counted. It stands for the selection it was started on:
+  // when that changes or the mode ends, the answer is ignored.
+  const preparing = useRef<object | null>(null)
+  const archiveKey = targets.archive.join('\0')
+  useLayoutEffect(() => () => {
+    if (!preparing.current) return
+    preparing.current = null
+    setBusy(null)
+  }, [active, archiveKey])
+
   const commit = async (ids: string[], archived: boolean, includeDescendants: boolean) => {
     const { changedCount } = await archiveSessions(ids, archived, includeDescendants)
     setSelected(new Set()); anchor.current = null
@@ -75,10 +85,22 @@ export function useSessionSelection({ rows, enabled, onChanged }: { rows: readon
   const run = async (action: ArchiveAction) => {
     const ids = targets[action]
     setBusy(action); setStatus(''); setError('')
+    if (action === 'archive') {
+      const request = preparing.current = {}
+      let descendants = 0
+      let failure: unknown
+      try { descendants = await previewArchive(ids) } catch (cause) { failure = cause }
+      if (preparing.current !== request) return
+      preparing.current = null
+      if (failure || descendants > 0) {
+        if (failure) setError(failure instanceof Error ? failure.message : String(failure))
+        else setConfirm({ ids, descendants })
+        setBusy(null)
+        return
+      }
+    }
     try {
-      const descendants = action === 'archive' ? await previewArchive(ids) : 0
-      if (descendants > 0) setConfirm({ ids, descendants })
-      else await commit(ids, action === 'archive', false)
+      await commit(ids, action === 'archive', false)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {

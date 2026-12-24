@@ -108,6 +108,60 @@ test('selected Sessions archive together, with their descendants on request, and
   await page.waitForSelector('[data-session-selection-bar]', { hidden: true })
 })
 
+test('a changed or ended selection drops the archive that was still being prepared', async () => {
+  const state = await archived()
+  let held = []
+  let commits = 0
+  const hold = request => {
+    if (request.url().endsWith('/session-list/archive/preview')) { held.push(request); return }
+    if (request.url().endsWith('/session-list/archive')) commits++
+    void request.continue()
+  }
+  await page.setRequestInterception(true)
+  page.on('request', hold)
+  const start = async id => {
+    held = []
+    await click(row(id))
+    await click('[data-selection-action="archive"]')
+    await until(async () => held.length === 1, 'the preview is asked')
+  }
+  const answer = async descendants => {
+    await held[0].respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ descendants }) })
+    await new Promise(resolve => setTimeout(resolve, 400))
+    assert.equal(await page.$('[data-confirm-dialog]'), null)
+    assert.equal(commits, 0)
+    assert.equal(await archived(), state)
+  }
+  const search = '[data-system-section="sessions"] input[aria-label]'
+  for (const descendants of [0, 2]) {
+    // Done, and starting over with the same row: the earlier click doesn't act on it.
+    await click('[data-session-select]')
+    await start('one')
+    await click('[data-selection-done]')
+    await click('[data-session-select]')
+    await click(row('one'))
+    await answer(descendants)
+    assert.equal(await checked(), 'one')
+    assert.equal(await page.$eval('[data-selection-action="archive"]', button => button.disabled), false)
+    // The search hides the selected row.
+    await click(row('one'))
+    await start('one')
+    await page.type(search, 'three')
+    await until(async () => await page.$(row('one')) === null, 'the row is hidden')
+    await answer(descendants)
+    await page.$eval(search, input => input.select()); await page.keyboard.press('Backspace')
+    await page.waitForSelector(row('one'))
+    // Another row joins.
+    await start('one')
+    await click(row('three'))
+    await answer(descendants)
+    assert.equal(await checked(), 'one,three')
+    await click('[data-selection-done]')
+  }
+  page.off('request', hold)
+  await page.setRequestInterception(false)
+})
+
 test('a phone selects by long press and acts at the bottom', async () => {
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.goto(fixture.origin + '/', { waitUntil: 'domcontentloaded' })
