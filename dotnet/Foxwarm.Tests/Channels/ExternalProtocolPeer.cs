@@ -226,14 +226,21 @@ internal sealed class ExternalProtocolPeer : IAsyncDisposable
         {
             try
             {
-                return Results.Json(
-                    await Queue(key).Reader.ReadAsync(request.HttpContext.RequestAborted)
-                );
+                // A poll can expire while its response is in flight. Keep offering the batch
+                // until a subsequent request acknowledges its cursor.
+                var reader = Queue(key).Reader;
+                var cursor = call.Body["get_updates_buf"]?.GetValue<string>();
+                while (await reader.WaitToReadAsync(context.RequestAborted))
+                {
+                    if (!reader.TryPeek(out var batch))
+                        continue;
+                    if (cursor != batch["get_updates_buf"]?.GetValue<string>())
+                        return Results.Json(batch);
+                    reader.TryRead(out _);
+                }
             }
-            catch (OperationCanceledException)
-            {
-                return Results.Json(new { ret = 0, msgs = Array.Empty<object>() });
-            }
+            catch (OperationCanceledException) { }
+            return Results.Json(new { ret = 0, msgs = Array.Empty<object>() });
         }
         if (call.Path.EndsWith("/get_bot_qrcode", StringComparison.Ordinal))
             return Results.Json(
