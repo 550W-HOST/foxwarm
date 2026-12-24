@@ -231,16 +231,27 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     // Mobile hits answer the text they were searched for: editing drops them and stops their search.
     if (mobileHome && (compact.status !== 'idle' || loading)) invalidate()
   }
-  const chooseAgent = (agent: string) => {
-    setAgentName(agent)
-    // A Session belongs to one Agent: a new Agent scope replaces the Session scope.
-    setSessionId('')
-    draft({ agentName: agent, sessionId: '' })
+  // What the shown message results answer: the last text submitted here, not a later edit of the box.
+  const submittedQuery = useRef('')
+  // A search already submitted runs again in a new scope, so its results, their count and the
+  // Sessions always belong to the chips. The old results go at once, and each change drops the
+  // search before it, also while that one still waits for the search status.
+  const chooseScope = (scope: { agentName: string; sessionId: string }) => {
+    if (scope.agentName === agentName && scope.sessionId === sessionId) return
+    setAgentName(scope.agentName)
+    setSessionId(scope.sessionId)
+    draft(scope)
+    // A reference that names its Session shows the same messages in every scope.
+    const reference = asReference(submittedQuery.current)
+    if (!submittedQuery.current || reference && (reference.kind === 'task' || reference.sessionId)) return
+    invalidate()
+    setLoading(true)
+    void run({ query: submittedQuery.current, ...scope })
   }
+  // A Session belongs to one Agent: a new Agent scope replaces the Session scope.
+  const chooseAgent = (agent: string) => chooseScope({ agentName: agent, sessionId: '' })
   const chooseSession = (id: string | null) => {
-    setSessionId(id || '')
-    if (id) setAgentName('')
-    draft({ sessionId: id || '', ...(id ? { agentName: '' } : {}) })
+    chooseScope({ agentName: id ? '' : agentName, sessionId: id || '' })
     setSessionPickerOpen(false)
   }
   // The picker's callback stays the same across renders, as its effects expect.
@@ -318,6 +329,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       else if (!reference || reference.status === 'checking') pendingOpen.current = value
       return
     }
+    submittedQuery.current = value
     // Unless message search was ready, read its state again first: it may have come back. If it
     // is off or down, the mobile hint under the box already says so; the tab says it where results
     // go, instead of sending a request that can only fail. An unreadable state lets the server answer.
