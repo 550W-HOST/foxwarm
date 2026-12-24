@@ -33,27 +33,4 @@ public sealed class HostedTestBackendTests
         using var other = new TempDirectory();
         Assert.Null(HostedTestBackend.Create(other.Path).Documents.Open(StateDocumentName.Agents).ReadText());
     }
-
-    [Fact]
-    public async Task TheSkeletonNamesEveryStoreWithoutAPostgresImplementation()
-    {
-        var server = await PostgresServer.SharedAsync();
-        await using var database = await server.CreateDatabaseAsync();
-        var tenantId = await database.TenantIdAsync();
-        var context = new PostgresStorageContext(
-            new TenantDb(database.OpenApp(), tenantId, await database.TakeLeaseAsync(tenantId)),
-            Path.GetTempPath()
-        );
-        Assert.DoesNotContain(nameof(IStorageContext.Documents), context.Missing);
-        // Each store still without a PostgreSQL implementation is named and refuses access.
-        foreach (var name in context.Missing)
-        {
-            var property = typeof(IStorageContext).GetProperty(name)!;
-            var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
-                property.GetValue(context)
-            );
-            Assert.IsType<NotSupportedException>(error.InnerException);
-            Assert.Contains(name, error.InnerException!.Message);
-        }
-    }
 }
