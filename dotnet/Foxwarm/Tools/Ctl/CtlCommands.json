@@ -5016,7 +5016,7 @@
           "name": "effort",
           "type": "string",
           "kind": "flag",
-          "help": "Defaults to none."
+          "help": "Defaults to the lowest the model supports."
         },
         {
           "name": "tools",

@@ -312,6 +312,89 @@ public sealed class FastThreadTests
         Assert.Contains("nonempty prompt", image.ToJsonString());
     }
 
+    private static HostModels EffortCatalog(Uri uri, params string[] ordinaryEfforts)
+    {
+        JsonObject Provider(string model, params string[] efforts) => new()
+        {
+            ["providerType"] = "openai-responses",
+            ["baseUrl"] = uri.ToString(),
+            ["apiKey"] = "test-key",
+            ["models"] = new JsonArray(model),
+            ["effort"] = new JsonObject
+            {
+                ["allowed"] = new JsonArray(efforts.Select(e => (JsonNode?)JsonValue.Create(e)).ToArray()),
+                ["default"] = efforts[^1],
+            },
+        };
+        return HostModels.Parse(new JsonObject
+        {
+            ["providers"] = new JsonObject
+            {
+                ["a"] = Provider("ordinary", ordinaryEfforts),
+                ["b"] = Provider("quick", "medium", "high"),
+                ["c"] = Provider("spare", "none", "low"),
+                ["route"] = new JsonObject
+                {
+                    ["providerType"] = "failover",
+                    ["targets"] = new JsonArray("b/quick", "c/spare"),
+                    ["failureThreshold"] = 1,
+                },
+            },
+            ["retryIntervalsMs"] = new JsonArray(1),
+        }, new JsonObject());
+    }
+
+    [Theory]
+    [InlineData("low", "low", "medium", "high")]
+    [InlineData("none", "none", "low", "high")]
+    public async Task A_fast_start_without_effort_uses_the_lowest_the_model_supports(
+        string expected, params string[] allowed)
+    {
+        await using var run = await Run.Create(async (r, fast, step, stream) =>
+        {
+            if (!fast && step == 1)
+                await Answer(stream, Fast("start", "start --task check"));
+            else if (fast)
+                await Answer(stream, Fast("done", "stop"));
+            else
+            {
+                await r.Until(() => r.HasCall("done"));
+                await Answer(stream, Final());
+            }
+        }, uri => EffortCatalog(uri, allowed));
+        await run.Process();
+        Assert.Equal(expected, run.Quick[0]["reasoning"]!["effort"]!.ToString());
+    }
+
+    [Fact]
+    public async Task Each_route_target_uses_its_own_lowest_effort_and_an_explicit_one_is_checked()
+    {
+        await using var run = await Run.Create(async (r, fast, step, stream) =>
+        {
+            if (!fast && step == 1)
+                await Answer(stream, Fast("leaf", "start --task check --model b/quick --effort none"));
+            else if (!fast && step == 2)
+                await Answer(stream, Fast("union", "start --task check --model route --effort xhigh"));
+            else if (!fast && step == 3)
+                await Answer(stream, Fast("start", "start --task check --model route"));
+            else if (fast && step == 1)
+                await LoopbackResponsesServer.WriteResponseAsync(stream, 500, "application/json",
+                    Encoding.UTF8.GetBytes("{}"));
+            else if (fast)
+                await Answer(stream, Fast("done", "stop"));
+            else
+            {
+                await r.Until(() => r.HasCall("done"));
+                await Answer(stream, Final());
+            }
+        }, uri => EffortCatalog(uri, "low", "high"));
+        await run.Process();
+        Assert.Contains("Model b/quick does not support effort none. Supported: medium, high.", run.Slow[1].ToJsonString());
+        Assert.Contains("Model route does not support effort xhigh. Supported: none, low, medium, high.", run.Slow[2].ToJsonString());
+        Assert.Equal(["quick:medium", "spare:none"],
+            run.Quick.Select(body => $"{body["model"]}:{body["reasoning"]!["effort"]}"));
+    }
+
     [Theory]
     [InlineData("stop")]
     [InlineData("final")]

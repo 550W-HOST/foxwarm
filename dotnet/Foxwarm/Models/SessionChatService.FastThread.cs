@@ -19,7 +19,7 @@ internal interface IFastThreadExecutor
 
 internal sealed partial class SessionChatService
 {
-    internal IFastThreadExecutor FastThread(string? model, string effort)
+    internal IFastThreadExecutor FastThread(string? model, string? effort)
     {
         var ordinary = hosted.ToolModel
             ?? throw new InvalidOperationException("No ordinary model request is active.");
@@ -31,10 +31,16 @@ internal sealed partial class SessionChatService
         var route = catalog.Resolve(key);
         if (!route.IsVirtual)
             RequireResponses(route);
-        if (!route.AllowedEfforts.Contains(effort))
-            throw new ArgumentException($"Model {key} does not support effort {effort}.");
+        if (effort is not null && !route.AllowedEfforts.Contains(effort))
+            throw new ArgumentException(UnsupportedEffort(key, effort, route));
         return new FastRequests(this, key, effort);
     }
+
+    private static string UnsupportedEffort(string key, string effort, ConcreteHostModel model) =>
+        $"Model {key} does not support effort {effort}. Supported: {string.Join(", ", model.AllowedEfforts)}.";
+
+    private static string LowestEffort(ConcreteHostModel leaf) =>
+        HostModels.Efforts.First(leaf.AllowedEfforts.Contains);
 
     private static void RequireResponses(ConcreteHostModel leaf)
     {
@@ -44,7 +50,7 @@ internal sealed partial class SessionChatService
             throw new ArgumentException("Fast threads require the Session history as Responses input.");
     }
 
-    private sealed class FastRequests(SessionChatService chat, string model, string effort)
+    private sealed class FastRequests(SessionChatService chat, string model, string? effort)
         : IFastThreadExecutor
     {
         public SessionOwner.ToolModelSelection? ToolModel { get; private set; }
@@ -80,7 +86,7 @@ internal sealed partial class SessionChatService
         SessionSnapshot snapshot,
         HostModels catalog,
         string key,
-        string effort,
+        string? effort,
         int iteration,
         Action<ConcreteHostModel> selected,
         CancellationToken token
@@ -93,8 +99,8 @@ internal sealed partial class SessionChatService
         {
             selected(leaf);
             RequireResponses(leaf);
-            if (!leaf.AllowedEfforts.Contains(effort))
-                throw new ModelPreparationException($"Model {leaf.Key} does not support effort {effort}.");
+            if (effort is not null && !leaf.AllowedEfforts.Contains(effort))
+                throw new ModelPreparationException(UnsupportedEffort(leaf.Key, effort, leaf));
             // A different leaf may need different conditional memory. Never replace the
             // ordinary turn's snapshot, model selection, steering exchange or foreground draft.
             var text = memory.SnapshotCurrent(envelope, leaf)
@@ -126,7 +132,8 @@ internal sealed partial class SessionChatService
             definitions,
             journalPurpose: "fast-thread",
             journalIteration: iteration,
-            fastThreadEffort: effort
+            // Without an explicit effort, each concrete model takes its own lowest one.
+            fastThreadEffort: leaf => effort ?? LowestEffort(leaf)
         );
     }
 }

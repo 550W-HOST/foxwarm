@@ -70,7 +70,7 @@ internal sealed class FastThreadTurn(
         {
             if (current is not null && worker?.IsCompleted != true)
                 throw new InvalidOperationException("A fast thread is already running. Update or stop it first.");
-            executor = chat.FastThread(SessionWait.Text(args["model"]), SessionWait.Text(args["effort"]) ?? "none");
+            executor = chat.FastThread(SessionWait.Text(args["model"]), SessionWait.Text(args["effort"]));
             allowed = SessionWait.Text(args["tools"])
                 ?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .ToHashSet(StringComparer.Ordinal);

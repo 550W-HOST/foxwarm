@@ -177,7 +177,7 @@ internal static class MainLocalToolDefinitions
                         },
                         ["task"] = String("What to do, when to stop and what to report."),
                         ["model"] = String("A configured model key; defaults to yours."),
-                        ["effort"] = String("Defaults to none."),
+                        ["effort"] = String("Defaults to the lowest the model supports."),
                         ["tools"] = String(
                             "Tool names it may call; defaults to all ordinary tools. Session controls stay with you. Provider-hosted tools such as web search stay available."
                         ),

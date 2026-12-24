@@ -209,7 +209,7 @@ internal sealed class ModelRequestOwner(
         Func<bool>? steeringSettingsUnchanged = null,
         Func<ChatResult, bool>? steeringNeedsSafePoint = null,
         RetryBackoffWake? retryWake = null,
-        string? fastThreadEffort = null
+        Func<ConcreteHostModel, string>? fastThreadEffort = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -329,10 +329,11 @@ internal sealed class ModelRequestOwner(
                         ? threads.Begin(leaf, sessionId, cacheKey)
                         : null;
                 leaf.RequireSecrets();
+                var fastEffort = fastThreadEffort?.Invoke(leaf);
                 var effort =
                     rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
                         ? rawEffort
-                        : leaf.DefaultEffort!;
+                        : fastEffort ?? leaf.DefaultEffort!;
                 if (scope == ModelRequestScope.Canonical && adoptSelection is not null)
                 {
                     var updated = await adoptSelection(
@@ -414,7 +415,7 @@ internal sealed class ModelRequestOwner(
                     };
                 }
                 // Attribution of the finished response, like its model; never request input.
-                var responseEffort = fastThreadEffort ?? MessageEffort.Response(
+                var responseEffort = fastEffort ?? MessageEffort.Response(
                     options,
                     history.Messages,
                     leaf.ProviderType == "anthropic"
@@ -438,7 +439,7 @@ internal sealed class ModelRequestOwner(
                 }
                 options = options with
                 {
-                    FastThreadEffort = fastThreadEffort,
+                    FastThreadEffort = fastEffort,
                     MessageThread = thread,
                     Images = images,
                     TextRedactorSource = secrets is null ? null : secrets.TextRedactor,
