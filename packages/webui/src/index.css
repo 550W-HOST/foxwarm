@@ -403,6 +403,13 @@ html.dark {
   --foxwarm-chat-scrollbar-gutter: 0px;
 }
 
+/* The header queries the whole Chat's width; everything below it queries the conversation
+ * column, which a docked Session panel narrows. */
+.foxwarm-chat-conversation {
+  container-name: foxwarm-chat;
+  container-type: inline-size;
+}
+
 .foxwarm-content-column {
   width: 100%;
   max-width: var(--foxwarm-content-width);
@@ -3246,12 +3253,12 @@ html .foxwarm-composer-attachment-chip[data-composer-attachment-ref] > button { 
   .foxwarm-touch-link { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
-[data-mobile-chat-ui] > [data-chat-connection-status] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
+[data-mobile-chat-ui] > * > .foxwarm-chat-conversation > [data-chat-connection-status] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
 [data-mobile-chat-ui]:not([data-chat-connection-state="connected"]) .foxwarm-chat-messages { padding-top: 1rem; }
 /* The archived bar takes the place under the floating header; what follows it starts right below. */
-[data-mobile-chat-ui] > [data-chat-archived] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
-[data-mobile-chat-ui] > [data-chat-archived] ~ [data-chat-connection-status] { margin-top: 0; }
-[data-mobile-chat-ui] > [data-chat-archived] ~ .foxwarm-chat-message-region .foxwarm-chat-messages { padding-top: 1rem; }
+[data-mobile-chat-ui] > * > .foxwarm-chat-conversation > [data-chat-archived] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
+[data-mobile-chat-ui] > * > .foxwarm-chat-conversation > [data-chat-archived] ~ [data-chat-connection-status] { margin-top: 0; }
+[data-mobile-chat-ui] > * > .foxwarm-chat-conversation > [data-chat-archived] ~ .foxwarm-chat-message-region .foxwarm-chat-messages { padding-top: 1rem; }
 
 html .foxwarm-composer-attachment-chip[data-composer-attachment-ref][data-composer-block-selected] { background: var(--foxwarm-color-accent-surface-strong) !important; border-color: var(--foxwarm-color-accent-border) !important; box-shadow: inset 0 0 0 2px rgb(var(--foxwarm-color-focus-ring-rgb) / 0.72) !important; }
 
@@ -3613,20 +3620,6 @@ html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-workbench-tab
 
 /* Status row on the chrome below the cards. */
 html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-status-bar { height: var(--foxwarm-frame-status-height); padding: 0 2px; background: transparent; }
-
-/* Session panel (SessionPanel.tsx): 6 px from the panes and from the top of the workbench row
- * without a frame. Under a frame it is a card like the panes, its top level with theirs
- * (--foxwarm-session-panel-inset, also used by the floating panel) and an 8 px gutter; the
- * title-row segment above it is blank drag chrome reaching across the gutter to the pane's strip. */
-.foxwarm-session-panel-docked { margin-left: 6px; }
-.foxwarm-session-panel-title-row { display: none; }
-html[data-foxwarm-frame] { --foxwarm-session-panel-inset: calc(var(--foxwarm-frame-title-height) - 1px); }
-html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-session-panel-docked { margin-left: var(--foxwarm-frame-gutter); }
-html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-session-panel-title-row {
-  display: block; flex-shrink: 0;
-  height: var(--foxwarm-session-panel-inset);
-  margin-left: calc(-1 * var(--foxwarm-frame-gutter));
-}
 
 /* Popup windows (Move to new window, Tasks, Logs): the title row shows the popup's title on
  * the chrome, clear of the window controls, and the content is one card with even gutters.

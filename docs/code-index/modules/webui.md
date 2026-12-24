@@ -24,7 +24,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-simple-mode](../units/webui-simple-mode.md) — one-conversation mode: mode setting and first-run choice, topics, progress cards, the topic's subtree dock and the behaviour prompt section.
 - [webui-simple-sidebar](../units/webui-simple-sidebar.md) — simple mode's frame: the sidebar (topics by day, background work with Stop, reminders, account card and menu), the background-work view, Settings and the phone drawer.
 - [session-brief](../units/session-brief.md) — a read-only, current account of a Session beside its conversation.
-- [webui-session-panel](../units/webui-session-panel.md) — the workbench's optional right panel for the context Session: its subtree's requests and child Sessions.
+- [webui-session-panel](../units/webui-session-panel.md) — the optional panel beside a Session's conversation: its subtree's requests, brief, child Sessions, Tasks and files.
 - [webui-session-question-hint](../units/webui-session-question-hint.md) — floating hint that leads back to the scrolled-away `Needs your answer` section.
 - [webui-nodes](../units/webui-nodes.md) — System's Nodes section: Node directory, status, Session placement and onboarding.
 - [webui-node-previews](../units/webui-node-previews.md) — a Node's port list, opening private HTTP previews in a new window, and the `preview-enter` sign-in bounce.

@@ -10,10 +10,12 @@ const POLL_MS = 15_000
  * A Session's subtree: its descendants and the open requests of the whole subtree, for simple
  * mode's progress cards and dock and for the Session panel. It reads again when the realtime list
  * stream reports a change to the Session or any listed descendant, and every so often while the
- * page is visible, which also finds new children.
+ * page is visible, which also finds new children. With `memory` it starts from the subtree there,
+ * and keeps the latest one in it.
  */
-export function useSessionSubtree(sessionId: string | null): { subtree: TopicSubtree | null; reload: () => void } {
-  const [subtree, setSubtree] = useState<TopicSubtree | null>(null)
+export function useSessionSubtree(sessionId: string | null, memory?: { subtree?: TopicSubtree }): { subtree: TopicSubtree | null; reload: () => void } {
+  const [subtree, setSubtree] = useState<TopicSubtree | null>(memory?.subtree ?? null)
+  useEffect(() => { if (memory && subtree?.sessionId === sessionId) memory.subtree = subtree! }, [memory, sessionId, subtree])
   const [nonce, setNonce] = useState(0)
   const timerRef = useRef<number | null>(null)
   const reload = useCallback(() => {

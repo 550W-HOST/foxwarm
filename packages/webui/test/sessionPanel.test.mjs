@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { sessionPanelChildRows, sessionPanelMode, parseSessionPanelPreference } = await loadTypeScriptModule('../src/sessionPanel.ts')
+const { sessionPanelChildRows, sessionPanelDocks, parseSessionPanelPreference } = await loadTypeScriptModule('../src/sessionPanel.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
 const running = { runtimeState: { state: 'requesting-model' } }
@@ -33,9 +33,23 @@ test('child rows list a few active children as a tree and the finished ones flat
   assert.equal(sessionPanelChildRows('root', sessions, 1).active, 2)
 })
 
-test('the panel floats once the panes would keep less than 640 px', () => {
-  assert.equal(sessionPanelMode(1000, 340), 'docked')
-  assert.equal(sessionPanelMode(980, 340), 'overlay')
+test('the panel docks where the conversation keeps 640 px beside the narrowest panel', () => {
+  assert.equal(sessionPanelDocks(920), true)
+  assert.equal(sessionPanelDocks(919), false)
+})
+
+test('the page remembers a bounded number of panels and forgets deleted Sessions', async () => {
+  const { SESSION_PANEL_MEMORY_LIMIT, sessionPanelMemory, forgetSessionPanels } = await loadTypeScriptModule('../src/sessionPanelMemory.ts')
+  sessionPanelMemory('first').scrollTop = 120
+  sessionPanelMemory('second').scrollTop = 80
+  for (let index = 0; index < SESSION_PANEL_MEMORY_LIMIT - 2; index++) sessionPanelMemory(`other-${index}`)
+  // Opening one again keeps it past the ones opened less recently.
+  assert.equal(sessionPanelMemory('first').scrollTop, 120)
+  sessionPanelMemory('one more')
+  assert.equal(sessionPanelMemory('first').scrollTop, 120)
+  assert.equal(sessionPanelMemory('second').scrollTop, 0)
+  forgetSessionPanels(['first'])
+  assert.equal(sessionPanelMemory('first').scrollTop, 0)
 })
 
 test('the stored preference is read defensively and the width clamped', () => {

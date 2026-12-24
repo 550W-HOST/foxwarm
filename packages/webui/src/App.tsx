@@ -62,11 +62,8 @@ import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import { useDragAccessibility } from './components/dragAccessibility'
-import { useBriefUnread } from './sessionBrief'
 import { BriefReader } from './components/SessionBrief'
 import type { OpenCodeFileHandler } from './components/CodeFileLink'
-import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
-import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
 import { sessionDisplayTitle } from './sessionTitle'
 import { setAppHash } from './appNavigation'
@@ -556,12 +553,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     loadState: boundedSessions.loadState, onRetryLoad: boundedSessions.retryLoad,
   }
   const currentContextSessionRecord = sessions.find((session) => session.id === currentContextSessionId || session.aliases?.includes(currentContextSessionId))
-  // The Session panel follows the context Session: the focused Chat, else the last one visited.
-  const [sessionPanel, updateSessionPanel] = useSessionPanelPreference()
-  // State, not a ref: the panel measures the row after it attaches, which follows the panel's own effects.
-  const [sessionPanelRow, setSessionPanelRow] = useState<HTMLDivElement | null>(null)
-  const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
-  const briefUnread = useBriefUnread(sessionPanelSessionId, currentContextSessionRecord?.brief)
   // Set after closeWorkbenchTab: closes the focused pane's active tab through the ordinary path.
   const closeActiveTabRef = useRef<() => void>(() => {})
   // Global search (D-webui-global-search): the palette while open, and where focus returns.
@@ -593,13 +584,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
       const shortcut = workbenchShortcut(event, shortcutPlatform())
-      if (!shortcut || modalUiActive()) return
+      // The focused Chat handles its Session panel's shortcut; elsewhere the key does nothing.
+      if (!shortcut || shortcut === 'toggle-session-panel' || modalUiActive()) return
       // A focused terminal keeps Ctrl/Cmd+K (the open palette closes itself on the key).
       if (shortcut === 'open-search' && terminalFocused()) return
       event.preventDefault()
       if (event.repeat) return
-      if (shortcut === 'toggle-session-panel') toggleSessionPanel()
-      else if (shortcut === 'toggle-sidebar') setSidebarCollapsed(collapsed => !collapsed)
+      if (shortcut === 'toggle-sidebar') setSidebarCollapsed(collapsed => !collapsed)
       else if (shortcut === 'open-search') openGlobalSearch()
       else closeActiveTabRef.current()
     }
@@ -1967,8 +1958,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onOpenSession={openChatTab}
           onOpenHistoryReference={openHistoryReference}
           briefActions={canWork(sessionRecord?.agent) ? { ...briefActions, openPane: () => openBrief(sessionRecord?.id || tab.sessionId, sourcePaneId) } : undefined}
-          sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
-          onToggleSessionPanel={isMobile || isMember() ? undefined : toggleSessionPanel}
+          sessionPanel={isMobile || isMember() ? undefined : {
+            onOpenSession: openChatTab,
+            resolveSession: id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } },
+          }}
           resolveSessionName={id => { const parent = sessions.find(session => session.id === id || session.aliases?.includes(id)); return parent ? sessionDisplayTitle(parent) : undefined }}
           nodeLaunch={isMember() ? {
             resolveNode: () => undefined,
@@ -2309,9 +2302,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const mobilePaneId = focusedPaneId || paneIds[0]
   // State that places the content slots; the content hosts reposition when it changes.
-  const sessionPanelShown = !isMember() && !isMobile && sessionPanel.open && !!sessionPanelSessionId
-  const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width],
-    [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width])
+  const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe],
+    [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe])
   const communicationNames = useMemo(() => Object.fromEntries(sessions.flatMap(session => [session.id, ...(session.aliases || [])].map(id => [id, session.displayName || session.id]))),[sessions])
   const renderStableContent = () => <WorkbenchContentLayer>{allTabs.map(tab => {
     const pane = findPaneContainingTab(root, tab.id)
@@ -2570,26 +2562,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         />
       )}
       <div className="foxwarm-workbench-frame flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">
-        <div ref={setSessionPanelRow} className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-            <WorkbenchLayout
-              node={root}
-              renderPane={(paneId, collapseDirection) => renderPane(paneId, collapseDirection)}
-              onLayoutResize={updateSplitSizes}
-            />
-          </div>
-          {sessionPanelShown && sessionPanelSessionId && (
-            <SessionPanelFrame row={sessionPanelRow} width={sessionPanel.width} onWidthChange={width => updateSessionPanel({ width })} onClose={() => updateSessionPanel({ open: false })}>
-              <SessionPanel key={sessionPanelSessionId} sessionId={sessionPanelSessionId} title={sessionDisplayTitle(currentContextSessionRecord ?? { id: sessionPanelSessionId })}
-                currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
-                brief={currentContextSessionRecord?.brief} cwd={currentContextSessionRecord?.cwd} onOpenMessage={openSessionAtMessage}
-                sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
-                onOpenCodeFile={openPanelFile} onOpenCodeCommit={openCodeCommit}
-                onOpenBrief={() => openBrief(sessionPanelSessionId, findPaneContainingTab(root, getPersistentChatTabId(currentContextSessionId))?.id)}
-                resolveSession={id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } }}
-                onClose={() => updateSessionPanel({ open: false })} />
-            </SessionPanelFrame>
-          )}
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <WorkbenchLayout
+            node={root}
+            renderPane={(paneId, collapseDirection) => renderPane(paneId, collapseDirection)}
+            onLayoutResize={updateSplitSizes}
+          />
         </div>
         {!isMember() && (
           <WorkbenchStatusBar tasks={counts} onOpenTask={openTask} running={busyCount} sessions={sessions} nodes={nodeTargets}
@@ -2598,7 +2576,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             terminalNotice={!statusTerminalTab && noTerminalNode ? t('workbench.terminal.noNode') : undefined}
             currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
             currentSession={focusedActiveTab?.type === 'chat' ? currentContextSessionRecord : undefined}
-            onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open} briefUnread={briefUnread}
           />
         )}
       </div>

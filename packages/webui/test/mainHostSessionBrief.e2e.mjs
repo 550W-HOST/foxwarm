@@ -14,8 +14,8 @@ import { catalog } from './i18nCatalog.mjs'
 
 const shots = screenshotDir(import.meta.url)
 const panel = '[data-session-panel-section="brief"]'
-const toggle = '[data-status-session-panel]'
-const dot = '[data-status-brief-dot]'
+const toggle = '[data-chat-session-id="release"] [data-session-panel-toggle]'
+const dot = '[data-session-panel-brief-dot]'
 const mobile = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
 const desktop = { width: 1440, height: 900 }
 const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
@@ -171,7 +171,6 @@ test('a bound brief follows writes, has personal read marks and opens in the all
     assert.equal(await page.$('[data-brief-changed]'), null)
     await page.click('[data-brief-open-pane]')
     await page.waitForSelector('[data-brief-pane]')
-    await page.click(toggle)
     await page.reload()
     await waitForWebUiReady(page)
     const pane = '[data-brief-pane="release"]'
@@ -179,6 +178,7 @@ test('a bound brief follows writes, has personal read marks and opens in the all
     await shot(page, 'desktop-en-light-pane')
     await page.click(`${pane} [data-brief-ref="sessionId=release msg#1"]`)
     await revealed(page, 'release', 'Prepare a brief')
+    await page.click(toggle)
     await openMenu(page)
     await page.click('[data-session-action="brief"]')
     await page.waitForSelector(pane)

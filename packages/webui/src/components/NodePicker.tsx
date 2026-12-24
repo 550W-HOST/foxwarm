@@ -113,7 +113,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
     window.addEventListener('resize', positionPopup)
     window.addEventListener('scroll', positionPopup, true)
     const observer = new ResizeObserver(positionPopup)
-    const anchor = buttonRef.current?.closest('.foxwarm-chat-root') || buttonRef.current
+    const anchor = buttonRef.current?.closest('.foxwarm-chat-conversation') || buttonRef.current
     if (anchor) observer.observe(anchor)
     return () => {
       observer.disconnect()

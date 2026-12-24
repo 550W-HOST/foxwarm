@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom, PanelRight } from 'lucide-react'
-import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom } from 'lucide-react'
 import { makeApiUrl } from '../config'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
@@ -122,7 +121,7 @@ export function useTaskCounts(enabled: boolean, activityKey?: string) {
   return tasks
 }
 
-export default function WorkbenchStatusBar({ tasks, onOpenTask, running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice, onToggleSessionPanel, briefUnread, sessionPanelOpen = false }: {
+export default function WorkbenchStatusBar({ tasks, onOpenTask, running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice }: {
   tasks: TaskCounts | null; onOpenTask: (id: string) => void
   running: number; sessions: readonly Session[]; nodes: readonly WebUiNodeTarget[]
   currentSession?: Session; currentSessionId?: string
@@ -136,8 +135,6 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
   onToggleTerminal?: () => void; terminalVisible?: boolean
   /** Set when no Node can host a terminal: the terminal button explains how to get one instead. */
   terminalNotice?: string
-  /** The Session panel toggle at the right end, mirroring the Terminal panel toggle. */
-  onToggleSessionPanel?: () => void; sessionPanelOpen?: boolean; briefUnread?: boolean
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState<StatusSection | null>(null)
@@ -241,12 +238,6 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} title={totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
-        {onToggleSessionPanel && <button type="button" className="foxwarm-status-item relative" data-status-session-panel aria-pressed={sessionPanelOpen}
-          title={t(sessionPanelOpen ? 'sessionPanel.hideShortcut' : briefUnread ? 'sessionPanel.showShortcutBrief' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
-          aria-label={sessionPanelOpen ? t('sessionPanel.hide') : t(briefUnread ? 'sessionPanel.showBrief' : 'sessionPanel.show')} data-active={sessionPanelOpen || undefined}
-          onClick={() => { setOpen(null); onToggleSessionPanel() }}><PanelRight aria-hidden="true" />
-          {!sessionPanelOpen && briefUnread && <span data-status-brief-dot aria-hidden="true" className="pointer-events-none absolute right-[5px] top-[4px] h-[7px] w-[7px] rounded-full border border-fw-surface bg-fw-accent" />}
-        </button>}
       </div>
     </footer>
     {open && createPortal(<div ref={popupRef} role="dialog" aria-label={label} tabIndex={-1} data-workbench-status-popup className={`foxwarm-status-popup${open === 'nodes' ? ' foxwarm-status-popup-node-directory' : ''}`} style={{ left: position?.left ?? 8, bottom: position?.bottom ?? 32, visibility: position ? 'visible' : 'hidden' }}>

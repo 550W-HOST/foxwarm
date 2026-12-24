@@ -35,10 +35,11 @@ export class LaterPages<T> {
     private onChange: () => void = () => {},
   ) {}
 
-  /** The reader and first window size of the current render. */
-  update(readPage: (offset: number) => Promise<LaterPage<T>>, windowSize: number) {
+  /** The reader, first window size and listener of the current render. */
+  update(readPage: (offset: number) => Promise<LaterPage<T>>, windowSize: number, onChange = this.onChange) {
     this.readPage = readPage
     this.windowSize = windowSize
+    this.onChange = onChange
   }
 
   get busy() { return this.inflight > 0 }
@@ -99,17 +100,16 @@ export class LaterPages<T> {
 
 /**
  * `LaterPages` for a list whose first window has `windowSize` rows with membership `windowKey`;
- * the component re-renders when its state changes.
+ * the component re-renders when its state changes. The pages stay in `kept` under `id`; a list
+ * that comes back shows them and reads them again.
  */
-export function useLaterPages<T>(windowKey: string, windowSize: number, readPage: (offset: number) => Promise<LaterPage<T>>) {
+export function useLaterPages<T>(kept: Record<string, LaterPages<T>>, id: string, windowKey: string, windowSize: number, readPage: (offset: number) => Promise<LaterPage<T>>) {
   const [, setTick] = useState(0)
+  const notify = useRef(() => setTick(value => value + 1))
   const pages = useRef<LaterPages<T> | null>(null)
-  pages.current ??= new LaterPages<T>(readPage, windowSize, () => setTick(value => value + 1))
-  pages.current.update(readPage, windowSize)
-  const first = useRef(true)
-  useEffect(() => {
-    if (first.current) { first.current = false; return }
-    void pages.current!.windowChanged()
-  }, [windowKey])
+  pages.current ??= kept[id] ??= new LaterPages<T>(readPage, windowSize)
+  pages.current.update(readPage, windowSize, notify.current)
+  // Does nothing for a list that has read no later page yet.
+  useEffect(() => { void pages.current!.windowChanged() }, [windowKey])
   return pages.current
 }

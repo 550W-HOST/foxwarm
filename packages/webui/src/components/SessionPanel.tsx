@@ -1,19 +1,18 @@
-// The Session panel: an optional right side bar for the context Session. Its sections show the
-// requests waiting on the user across the Session's subtree, the Session's child Sessions, its
-// Tasks and the files it changed or sent.
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { BookText, ChevronDown, ChevronRight, FileText, Maximize2, MessageCircleQuestion, PanelRight, Send, Server, X } from 'lucide-react'
+// The Session panel: an optional column inside a Session's Chat tab, below the header and beside
+// the conversation. Its sections show the requests waiting on the user across the Session's
+// subtree, its brief, its child Sessions, its Tasks and the files it changed or sent.
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { BookText, ChevronDown, ChevronRight, FileText, Maximize2, MessageCircleQuestion, Send, Server } from 'lucide-react'
 import { QuestionDockView, type DockItem } from './QuestionCard'
 import { topicDockItems } from './SimpleTopicPanel'
 import { StateIcon, progressCardName } from './ProgressCards'
 import { useSessionSubtree } from '../useSessionSubtree'
 import { fetchTopicSubtree, loadCardMemory, progressState, storeCardMemory, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from '../simpleTopic'
 import { resolveDetailedRowStatus } from '../sessionListFields'
-import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, clampSessionPanelWidth, isActiveChild, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
+import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, isActiveChild, sessionPanelChildRows, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
+import { sessionPanelMemory, type SessionPanelMemory } from '../sessionPanelMemory'
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId } from '../nodeTargets'
-import { listenForFocusIntoFrame } from './menuPositioning'
 import { TaskStatusBadge } from './StatusBadge'
 import WaitReasonText from './WaitReasonText'
 import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
@@ -26,8 +25,11 @@ import { useI18n } from '../i18n/react'
 import { hasBrief, useBriefDocument, useBriefUnread, type BriefStamp } from '../sessionBrief'
 import { BriefAge, BriefBody, type BriefActions } from './SessionBrief'
 
-/** Closes a floating panel once it has opened a Chat, so the Chat isn't left underneath it. */
-const AfterNavigateContext = createContext<() => void>(() => {})
+/** How many items the list `id` shows, kept while the page is open. */
+function useShown(memory: SessionPanelMemory, id: string): [number, (shown: number) => void] {
+  const [shown, setShown] = useState(memory.shown[id] ?? SESSION_PANEL_SHOWN)
+  return [shown, value => { memory.shown[id] = value; setShown(value) }]
+}
 
 const sessionName = (session: SubtreeSession | undefined, fallback: string) => session ? progressCardName(session, fallback) : fallback
 
@@ -118,7 +120,9 @@ const fileKey = (file: PanelFile) => [file.nodeId, file.agent ?? '', file.locate
  * One Files group: the first few files, then "Show all" when the first read holds the rest or
  * "Show more" in steps, reading the group's later files from the server.
  */
-function FileGroup({ id, title, icon, files, total, render, loadPage }: {
+function FileGroup({ id, tree, memory, title, icon, files, total, render, loadPage }: {
+  tree: boolean
+  memory: SessionPanelMemory
   id: 'changed' | 'memory' | 'sent'
   title: string
   icon: ReactNode
@@ -128,9 +132,10 @@ function FileGroup({ id, title, icon, files, total, render, loadPage }: {
   /** The group's files after `offset`, and whether the server holds more after them. */
   loadPage: (offset: number) => Promise<LaterPage<PanelFile>>
 }) {
-  const [shown, setShown] = useState(SESSION_PANEL_SHOWN)
+  const list = `files-${id}${tree ? '-tree' : ''}`
+  const [shown, setShown] = useShown(memory, list)
   const windowKey = useMemo(() => files.map(fileKey).sort().join('\0'), [files])
-  const later = useLaterPages(windowKey, files.length, loadPage)
+  const later = useLaterPages<PanelFile>(memory.later, list, windowKey, files.length, loadPage)
   const loaded = useMemo(() => {
     const seen = new Set(files.map(fileKey))
     return [...files, ...later.rows.filter(file => !seen.has(fileKey(file)))]
@@ -157,8 +162,9 @@ function FileGroup({ id, title, icon, files, total, render, loadPage }: {
 
 const fileCount = (files: SessionFiles | null | undefined) => files ? files.changed.total + files.memory.total + files.sent.total : null
 
-function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile }: {
+function FileRows({ sessionId, memory, state, node, agent, tree, nameOf, onOpenCodeFile }: {
   sessionId: string
+  memory: SessionPanelMemory
   state: ReturnType<typeof useSessionFiles>
   node: string
   agent: string | null | undefined
@@ -201,13 +207,13 @@ function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile 
   return (
     <div className="pb-1">
       {empty && muted(t('sessionPanel.noFiles'))}
-      <FileGroup key={`changed\n${tree}`} id="changed" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.changed.items, more: offset + page.changed.items.length < page.changed.total }))} title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
+      <FileGroup key={`changed\n${tree}`} id="changed" tree={tree} memory={memory} loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.changed.items, more: offset + page.changed.items.length < page.changed.total }))} title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
         render={file => row(file, `${file.nodeId}\n${file.located ? '' : '\n'}${file.path}`, pathLabel(file.path, normalizeNodeId(file.nodeId) === normalizeNodeId(files.cwdNode)), t('sessionPanel.files.edits', { count: file.count }), file.located ? { nodeId: file.nodeId, resolvedPath: file.path } : null, otherNode(file.nodeId))} />
-      <FileGroup key={`memory\n${tree}`} id="memory" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.memory.items, more: offset + page.memory.items.length < page.memory.total }))} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
+      <FileGroup key={`memory\n${tree}`} id="memory" tree={tree} memory={memory} loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.memory.items, more: offset + page.memory.items.length < page.memory.total }))} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
         render={file => row(file, `${file.agent}\n${file.path}`, <span className={`min-w-0 truncate text-fw-text-strong ${file.deleted ? 'line-through' : ''}`} title={file.fullPath || file.path}>{file.path}</span>,
           file.deleted ? t('sessionPanel.files.deleted') : t('sessionPanel.files.edits', { count: file.count }),
           file.fullPath && !file.deleted ? { nodeId: file.nodeId, resolvedPath: file.fullPath } : null, file.agent && file.agent !== agent ? file.agent : null)} />
-      <FileGroup key={`sent\n${tree}`} id="sent" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.sent.items, more: offset + page.sent.items.length < page.sent.total }))} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
+      <FileGroup key={`sent\n${tree}`} id="sent" tree={tree} memory={memory} loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.sent.items, more: offset + page.sent.items.length < page.sent.total }))} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
         render={file => row(file, file.path, <span className="min-w-0 truncate text-fw-text-strong" title={file.path}>{file.name || file.path}</span>,
           t('sessionPanel.files.sends', { count: file.count }), { nodeId: file.nodeId, resolvedPath: file.path })} />
       {!files.complete && <div className="px-4 pt-1 text-xs text-fw-text-subtle">{t('sessionPanel.files.indexing')}</div>}
@@ -264,7 +270,7 @@ function ChildRow({ session, state, depth, rootNode, now, onOpen }: { session: S
  * tree; the finished ones (done or stopped) behind one control counting all of them, which lists
  * the newest few and pages through the server's later windows.
  */
-function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (session: SubtreeSession) => void }) {
+function ChildRows({ subtree, memory, onOpen }: { subtree: TopicSubtree; memory: SessionPanelMemory; onOpen: (session: SubtreeSession) => void }) {
   const { t } = useI18n()
   const [preference, update] = useSessionPanelPreference()
   const [now, setNow] = useState(() => Date.now())
@@ -272,17 +278,17 @@ function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (sessio
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
-  const [allActive, setAllActive] = useState(false)
-  const [finishedShown, setFinishedShown] = useState(SESSION_PANEL_SHOWN)
+  const [activeShown, setActiveShown] = useShown(memory, 'children-active')
+  const [finishedShown, setFinishedShown] = useShown(memory, 'children-finished')
   // Windows read after the first one, which the subtree read keeps current.
   const windowKey = useMemo(() => subtree.sessions.map(session => session.id).sort().join('\n'), [subtree.sessions])
-  const later = useLaterPages<SubtreeSession>(windowKey, subtree.sessions.length, offset =>
+  const later = useLaterPages<SubtreeSession>(memory.later, 'children', windowKey, subtree.sessions.length, offset =>
     fetchTopicSubtree(subtree.sessionId, undefined, offset).then(page => ({ rows: page.sessions, more: page.truncated })))
   const loaded = useMemo(() => {
     const seen = new Set(subtree.sessions.map(session => session.id))
     return [...subtree.sessions, ...later.rows.filter(session => !seen.has(session.id))]
   }, [subtree.sessions, later.rows])
-  const { rows, active, finished } = useMemo(() => sessionPanelChildRows(subtree.sessionId, loaded, allActive ? Infinity : SESSION_PANEL_SHOWN), [subtree.sessionId, loaded, allActive])
+  const { rows, active, finished } = useMemo(() => sessionPanelChildRows(subtree.sessionId, loaded, activeShown), [subtree.sessionId, loaded, activeShown])
   const rootNode = normalizeNodeId(subtree.root?.currentNode)
   // Every descendant is either active or finished; the active ones are recent, so in the first window.
   const finishedTotal = Math.max(finished.length, subtree.total - active)
@@ -302,7 +308,7 @@ function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (sessio
       <ul className="m-0 list-none p-0">
         {rows.map(row => <ChildRow key={row.session.id} {...row} rootNode={rootNode} now={now} onOpen={onOpen} />)}
       </ul>
-      {active > SESSION_PANEL_SHOWN && !allActive && <MoreButton id="children-active" all count={active} indent={38} onClick={() => setAllActive(true)} />}
+      {active > activeShown && <MoreButton id="children-active" all count={active} indent={38} onClick={() => setActiveShown(Infinity)} />}
       {finishedTotal > 0 && (
         <button type="button" data-session-panel-finished aria-expanded={preference.showFinished}
           onClick={() => update(current => ({ showFinished: !current.showFinished }))}
@@ -323,9 +329,9 @@ function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (sessio
   )
 }
 
-function BriefSection({ id, stamp, open, ...actions }: BriefActions & { id: string; stamp: BriefStamp; open: () => void }) {
+function BriefSection({ id, stamp, memory, open, ...actions }: BriefActions & { id: string; stamp: BriefStamp; memory: SessionPanelMemory; open: () => void }) {
   const { t } = useI18n()
-  const brief = useBriefDocument(id, stamp)
+  const brief = useBriefDocument(id, stamp, false, memory)
   const unread = useBriefUnread(id, brief)
   if (!brief || !hasBrief(brief)) return null
   return <Section id="brief" title={t('sessionPanel.brief')} count={null} unread={unread} action={<>
@@ -337,12 +343,12 @@ function BriefSection({ id, stamp, open, ...actions }: BriefActions & { id: stri
 }
 
 export interface SessionPanelProps {
-  brief?: BriefStamp
-  onOpenBrief: () => void
-  onOpenCodeCommit: NonNullable<BriefActions['onOpenCodeCommit']>
+  /** The Session's brief, null for none; undefined until its Chat knows. */
+  brief?: BriefStamp | null
+  /** The Chat's own ways to open a brief, Task, message or file. */
+  actions: BriefActions & { openPane: () => void }
   cwd?: string | null
-  onOpenMessage: NonNullable<BriefActions['onOpenMessage']>
-  /** The context Session the panel follows (its canonical ID). */
+  /** The Chat's Session (its canonical ID). */
   sessionId: string
   title: string
   /** The Session's Node and Agent, for marking files elsewhere. */
@@ -350,18 +356,31 @@ export interface SessionPanelProps {
   agent?: string | null
   sendKeyMode: SendKeyMode
   onOpenSession: (sessionId: string) => void
-  onOpenTask: (taskId: string) => void
-  onOpenCodeFile?: OpenCodeFileHandler
   /** A Session by ID or alias: its canonical ID and name, for Task owners. */
   resolveSession: (id: string) => { id: string; displayName?: string } | undefined
-  onClose: () => void
+  /** Something of this Chat's own conversation is being shown: a floating panel uncovers it. */
+  onRevealChat: () => void
 }
 
-export default function SessionPanel({ sessionId, title, currentNode, agent, brief, cwd, onOpenMessage, onOpenBrief, onOpenCodeCommit, sendKeyMode, onOpenSession, onOpenTask, onOpenCodeFile, resolveSession, onClose }: SessionPanelProps) {
+function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrief, cwd, actions, sendKeyMode, onOpenSession, resolveSession, onRevealChat }: SessionPanelProps) {
   const [preference, updatePreference] = useSessionPanelPreference()
   const { t } = useI18n()
-  const { subtree, reload } = useSessionSubtree(sessionId)
-  const afterNavigate = useContext(AfterNavigateContext)
+  // Lists, brief and scroll position as this page last showed them, while they are read again.
+  const [remembered] = useState(() => sessionPanelMemory(sessionId))
+  const { subtree, reload } = useSessionSubtree(sessionId, remembered)
+  const brief = currentBrief === undefined ? remembered.briefStamp : currentBrief
+  useEffect(() => { remembered.briefStamp = brief ?? undefined }, [remembered, brief])
+  const bodyRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const top = remembered.scrollTop
+    if (!top) return
+    const restore = () => { if (bodyRef.current) bodyRef.current.scrollTop = top }
+    restore()
+    // Sections that measure themselves (a clipped brief) have settled by the first frame.
+    const frame = window.requestAnimationFrame(restore)
+    return () => window.cancelAnimationFrame(frame)
+  }, [remembered])
+  const { onOpenTask, onOpenMessage, onOpenCodeFile, onOpenCodeCommit } = actions
   const [memory, setMemory] = useState<CardMemory>(() => loadCardMemory(sessionId))
   useEffect(() => setMemory(loadCardMemory(sessionId)), [sessionId])
   const sessions = subtree?.sessions
@@ -375,7 +394,6 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, bri
   const ownCount = (own?.questions.length ?? 0) + (own?.approvals.length ?? 0)
   const ownFirst = own?.approvals[0]?.id ?? own?.questions[0]?.id
 
-  // The latest message time in the Files scope: Files read again when it moves.
   // What moves when a Session in the Files scope appends rows or starts or ends a turn. Model
   // and tool rows leave the last message time alone, so it counts messages instead.
   const filesChange = [subtree?.root, ...(preference.filesTree ? sessions ?? [] : [])]
@@ -389,30 +407,20 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, bri
     if (wasBusy.current && !rootBusy) setTurnsEnded(count => count + 1)
     wasBusy.current = rootBusy
   }, [rootBusy])
-  // Each list shows a few items until its own control reveals more; the panel remounts per Session.
-  const { state: tasks, busy: tasksBusy, loadMore: moreTasks } = useSessionTasks(sessionId, turnsEnded, SESSION_PANEL_SHOWN)
-  const files = useSessionFiles(sessionId, preference.filesTree, filesChange)
-  const openFile = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((path, lines, target) => { onOpenCodeFile(path, lines, target); afterNavigate() }), [onOpenCodeFile, afterNavigate])
+  // Each list shows a few items until its own control reveals more, kept per Session.
+  const { state: tasks, busy: tasksBusy, loadMore: moreTasks } = useSessionTasks(sessionId, turnsEnded, SESSION_PANEL_SHOWN, remembered)
+  const files = useSessionFiles(sessionId, preference.filesTree, filesChange, remembered)
 
   const openChild = (session: SubtreeSession) => {
     const next = { ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? Date.now() } }
     setMemory(next)
     storeCardMemory(sessionId, next)
     onOpenSession(session.id)
-    afterNavigate()
   }
 
   return (
-    <aside data-session-panel={sessionId} aria-label={t('sessionPanel.label', { name: title })} className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[10px] border border-fw-border bg-fw-surface">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-fw-border pl-3.5 pr-2">
-        <PanelRight className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" aria-hidden="true" />
-        <span data-session-panel-title className="min-w-0 flex-1 truncate text-sm font-semibold text-fw-text-strong" title={sessionId}>{title}</span>
-        <button type="button" onClick={onClose} title={t('sessionPanel.hide')} aria-label={t('sessionPanel.hide')}
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto py-1" data-session-panel-body>
+    <aside data-session-panel={sessionId} aria-label={t('sessionPanel.label', { name: title })} tabIndex={-1} className="h-full min-h-0 w-full bg-fw-surface focus:outline-none">
+      <div ref={bodyRef} className="h-full overflow-y-auto overscroll-contain py-1" data-session-panel-body onScroll={event => { remembered.scrollTop = event.currentTarget.scrollTop }}>
         {(items.length > 0 || ownCount > 0) && (
           <Section id="requests" title={t('sessionPanel.requests')} count={items.length + ownCount}>
             <div className="px-2 pb-1">
@@ -420,7 +428,7 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, bri
                 <div data-session-panel-own-requests className="mb-1.5 flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-xs text-fw-text">
                   <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0 text-fw-warning" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{t('sessionPanel.ownRequests', { count: ownCount })}</span>
-                  <button type="button" onClick={() => { onOpenSession(sessionId); requestSessionDock(sessionId, ownFirst); afterNavigate() }}
+                  <button type="button" onClick={() => { requestSessionDock(sessionId, ownFirst); onRevealChat() }}
                     className="shrink-0 rounded-md px-2 py-0.5 font-medium text-fw-accent hover:bg-fw-hover">{t('sessionPanel.showInDock')}</button>
                 </div>
               )}
@@ -428,138 +436,24 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, bri
             </div>
           </Section>
         )}
-        {brief && <BriefSection id={sessionId} stamp={brief} open={() => { onOpenBrief(); afterNavigate() }} onOpenCodeCommit={async target => { await onOpenCodeCommit(target); afterNavigate() }} currentNode={currentNode} cwd={cwd} onOpenCodeFile={openFile}
-          onOpenTask={id => { onOpenTask(id); afterNavigate() }} onOpenMessage={(id, seq, ref) => { onOpenMessage(id, seq, ref); afterNavigate() }} />}
+        {brief && <BriefSection id={sessionId} stamp={brief} memory={remembered} open={actions.openPane} currentNode={currentNode} cwd={cwd} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} onOpenTask={onOpenTask}
+          onOpenMessage={onOpenMessage && ((id, seq, ref) => { onOpenMessage(id, seq, ref); if (id === sessionId) onRevealChat() })} />}
         <Section id="children" title={t('sessionPanel.children')} count={subtree ? subtree.total : 0}>
-          {subtree ? <ChildRows subtree={subtree} onOpen={openChild} /> : muted(t('common.loading'))}
+          {subtree ? <ChildRows subtree={subtree} memory={remembered} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>
         <Section id="tasks" title={t('sessionPanel.tasks')} count={tasks && !tasks.failed ? tasks.total : null}>
-          <TaskRows sessionId={sessionId} state={tasks} busy={tasksBusy} resolveSession={resolveSession} onOpen={task => { onOpenTask(task.id); afterNavigate() }} onMore={() => { void moreTasks(SESSION_PANEL_STEP) }} />
+          <TaskRows sessionId={sessionId} state={tasks} busy={tasksBusy} resolveSession={resolveSession} onOpen={task => onOpenTask?.(task.id)} onMore={() => { void moreTasks(SESSION_PANEL_STEP) }} />
         </Section>
         <Section id="files" title={t('sessionPanel.files')} count={fileCount(files?.files)}
           action={<label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-fw-text-muted hover:text-fw-text-strong">
             <input type="checkbox" data-session-panel-files-tree checked={preference.filesTree} onChange={event => updatePreference({ filesTree: event.target.checked })} className="h-3.5 w-3.5" />
             {t('sessionPanel.files.includeChildren')}
           </label>}>
-          <FileRows sessionId={sessionId} state={files} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={openFile} />
+          <FileRows sessionId={sessionId} memory={remembered} state={files} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={onOpenCodeFile} />
         </Section>
       </div>
     </aside>
   )
 }
 
-type RowBox = { top: number; right: number; width: number; height: number }
-
-/**
- * Places the panel at the right of the workbench row: docked beside the panes while they keep
- * enough width, otherwise floating over them (portaled above the workbench content layer). The
- * left edge resizes it; a floating panel closes on Escape or a press elsewhere in the app.
- */
-export function SessionPanelFrame({ row, width, onWidthChange, onClose, children }: {
-  row: HTMLElement | null
-  width: number
-  onWidthChange: (width: number) => void
-  onClose: () => void
-  children: ReactNode
-}) {
-  const { t } = useI18n()
-  const [box, setBox] = useState<RowBox | null>(null)
-  // While dragging, the width follows the pointer but the mode stays the one the drag started
-  // in: switching would unmount the separator that holds the pointer capture.
-  const [drag, setDrag] = useState<{ width: number; mode: 'docked' | 'overlay' } | null>(null)
-  const panelRef = useRef<HTMLDivElement | null>(null)
-  const current = drag?.width ?? width
-  useLayoutEffect(() => {
-    if (!row) return
-    const measure = () => {
-      const rect = row.getBoundingClientRect()
-      setBox(previous => previous && previous.top === rect.top && previous.right === rect.right && previous.width === rect.width && previous.height === rect.height
-        ? previous : { top: rect.top, right: rect.right, width: rect.width, height: rect.height })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(row)
-    window.addEventListener('resize', measure)
-    return () => { observer.disconnect(); window.removeEventListener('resize', measure) }
-  }, [row])
-  const mode = drag?.mode ?? (box ? sessionPanelMode(box.width, current) : 'docked')
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
-  useEffect(() => {
-    if (mode !== 'overlay') return
-    const inside = (target: EventTarget | null) => target instanceof Node && !!panelRef.current?.contains(target)
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target instanceof Element ? event.target : null
-      if (!target || inside(target) || target.closest('[data-status-session-panel]')) return
-      // Presses in the app and its content close it; menus and dialogs portaled elsewhere don't.
-      if (target.closest('#root, [data-workbench-content-layer]')) closeRef.current()
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && inside(document.activeElement)) closeRef.current()
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown)
-    // Presses inside an iframe (Code) never reach this document; its taking focus stands in.
-    const stopFrameFocus = listenForFocusIntoFrame(() => closeRef.current())
-    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', onPointerDown, true); document.removeEventListener('keydown', onKeyDown) }
-  }, [mode])
-  const afterNavigate = useCallback(() => { if (mode === 'overlay') closeRef.current() }, [mode])
-
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    const handle = event.currentTarget
-    const startX = event.clientX
-    const startWidth = current
-    const startMode = mode
-    let latest = startWidth
-    handle.setPointerCapture(event.pointerId)
-    setDrag({ width: startWidth, mode: startMode })
-    const move = (next: PointerEvent) => { latest = clampSessionPanelWidth(startWidth + startX - next.clientX); setDrag({ width: latest, mode: startMode }) }
-    let ended = false
-    const end = () => {
-      if (ended) return
-      ended = true
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', end)
-      handle.removeEventListener('pointercancel', end)
-      handle.removeEventListener('lostpointercapture', end)
-      setDrag(null)
-      onWidthChange(latest)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', end)
-    handle.addEventListener('pointercancel', end)
-    handle.addEventListener('lostpointercapture', end)
-  }
-  const resizeByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === 'ArrowLeft' ? 16 : event.key === 'ArrowRight' ? -16 : 0
-    if (!step) return
-    event.preventDefault()
-    onWidthChange(clampSessionPanelWidth(current + step))
-  }
-  const handle = (
-    <div role="separator" aria-orientation="vertical" aria-label={t('sessionPanel.resize')} tabIndex={0}
-      aria-valuenow={current} aria-valuemin={280} aria-valuemax={480}
-      data-session-panel-resize onPointerDown={startResize} onKeyDown={resizeByKey}
-      className="absolute inset-y-0 -left-1.5 z-10 w-1.5 cursor-col-resize rounded bg-transparent transition hover:bg-fw-accent/40 focus:outline-none focus-visible:bg-fw-accent/40" />
-  )
-  // Under a window frame the panel starts below the title row, level with the pane cards
-  // (--foxwarm-session-panel-inset, 0 without a frame). A floating panel is a floating layer for
-  // the frame: never a drag area, and it leaves the title row and the window controls uncovered.
-  if (mode === 'overlay' && box) return createPortal(
-    <div ref={panelRef} data-session-panel-frame="overlay" data-frame-no-drag className="fixed z-40 rounded-[10px] shadow-2xl"
-      style={{ top: `calc(${box.top}px + var(--foxwarm-session-panel-inset, 0px))`, left: box.right - current, width: current, height: `calc(${box.height}px - var(--foxwarm-session-panel-inset, 0px))` }}>
-      {handle}<AfterNavigateContext.Provider value={afterNavigate}>{children}</AfterNavigateContext.Provider>
-    </div>, document.body)
-  // Docked under a frame, its title-row segment is window chrome: a drag surface (bridging the
-  // gutter to the pane's strip) that holds the window controls when they fall above the panel.
-  return (
-    <div ref={panelRef} data-session-panel-frame="docked" className="foxwarm-session-panel-docked relative flex h-full shrink-0 flex-col" style={{ width: current }}>
-      <div data-session-panel-title-row data-frame-row="column" data-frame-drag aria-hidden="true" className="foxwarm-session-panel-title-row" />
-      <div className="relative min-h-0 flex-1">
-        {handle}<AfterNavigateContext.Provider value={afterNavigate}>{children}</AfterNavigateContext.Provider>
-      </div>
-    </div>
-  )
-}
+export default memo(SessionPanel)

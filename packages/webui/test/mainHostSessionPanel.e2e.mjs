@@ -1,8 +1,10 @@
-// The Session panel on a real Main with a scripted Responses provider: opening it from the status
-// bar, the shortcut and the Session menu, following the context Session, the subtree's requests
-// answered from the panel, active child Sessions as a tree with finished ones collapsed, resizing, and
-// floating over narrow panes; then a Session's Tasks and the files it changed or sent; the
-// first few items per list and finished children paged from the server; and the custom window frame.
+// The Session panel on a real Main with a scripted Responses provider: opening it from the Chat
+// header, the shortcut and the Session menu; the subtree's requests answered from the panel,
+// active child Sessions as a tree with finished ones collapsed; docked beside the conversation with
+// its width limited by the pane, one panel per split pane, and floating over a narrow one; then a
+// Session's Tasks and the files it changed or sent; the first few items per list and finished
+// children paged from the server; and the custom window frame. Reading positions are in
+// mainHostSessionPanelReading.e2e.mjs.
 // Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -90,9 +92,9 @@ async function shot(page, name) {
 const PANEL = '[data-session-panel]'
 const panelSession = page => page.evaluate(() => document.querySelector('[data-session-panel]')?.dataset.sessionPanel ?? null)
 const frameMode = page => page.evaluate(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame ?? null)
-const statusButton = '[data-status-session-panel]'
+const toggle = id => `[data-chat-session-id="${id}"] [data-session-panel-toggle]`
 
-test('the Session panel follows the context Session and shows its requests and child sessions', async () => {
+test('the Session panel sits in its Chat tab and shows its requests and child sessions', async () => {
   const provider = mockProvider(), baseUrl = await provider.start()
   const fixture = await createHostFixture('session-panel')
   const route = id => '/api/sessions/' + encodeURIComponent(id)
@@ -131,13 +133,14 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
     await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${coord}"]`)
 
-    // Closed by default; the status bar's right-end button opens it for the context Session.
+    // Closed by default; the Chat header's button opens it.
     assert.equal(await page.$(PANEL), null)
-    assert.equal(await page.$eval(statusButton, button => button.getAttribute('aria-pressed')), 'false')
-    await page.click(statusButton)
+    const state = () => page.$eval(toggle(coord), button => [button.getAttribute('aria-pressed'), button.getAttribute('aria-label'), button.title])
+    assert.deepEqual(await state(), ['false', 'Show session panel', 'Show session panel (Ctrl+Alt+B)'])
+    await page.click(toggle(coord))
     await page.waitForSelector(`[data-session-panel="${coord}"]`)
-    assert.equal(await page.$eval(statusButton, button => button.getAttribute('aria-pressed')), 'true')
-    assert.equal(await page.$eval('[data-session-panel-title]', element => element.textContent), 'Release coordinator')
+    assert.deepEqual(await state(), ['true', 'Hide session panel', 'Hide session panel (Ctrl+Alt+B)'])
+    assert.equal(await page.$eval(PANEL, element => element.getAttribute('aria-label')), 'Session panel: Release coordinator')
     assert.equal(await frameMode(page), 'docked')
 
     // Child sessions: attention first, the grandchild under its parent; finished work behind a toggle.
@@ -183,11 +186,10 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.waitForFunction(() => !document.querySelector('[data-session-panel] [data-question-dock]'), { timeout: 20_000 })
     await rowState(page, colour, 'done')
 
-    // A child row opens that Session, and the panel follows it.
+    // A child row opens that Session, whose Chat has its own panel.
     await page.click(`[data-session-panel-child="${research}"]`)
     await page.waitForSelector(`[data-session-panel="${research}"]`)
     await page.waitForSelector(`[data-session-panel-child="${sources}"]`)
-    assert.equal(await page.$eval('[data-session-panel-title]', element => element.textContent), 'Research prices')
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), other)
     await page.waitForSelector(`[data-session-panel="${other}"]`)
     assert.equal(await page.$eval('[data-session-panel-section="children"]', element => element.textContent.includes('No child sessions')), true)
@@ -204,8 +206,25 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.waitForSelector('[data-session-menu-panel][aria-checked="true"]')
     await page.click('[data-session-menu-panel]')
     await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
-    await page.click(statusButton)
+    await page.click(toggle(coord))
     await page.waitForSelector(PANEL)
+
+    // It leaves with its Chat: Management has the whole width, its polling stops, and the
+    // shortcut does nothing there. Back in the Chat it is open as before.
+    const reads = []
+    const onRead = request => { if (/\/(subtree|files|tasks)(\?|$)/.test(request.url())) reads.push(request.url()) }
+    await page.evaluate(() => { location.hash = '#tab/manage:overview' })
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await sleep(500)
+    page.on('request', onRead)
+    await shortcut()
+    await sleep(11_000)
+    page.off('request', onRead)
+    assert.deepEqual(reads.filter(url => url.includes(coord)), [], 'a hidden panel reads nothing')
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_session_panel_v1')).open), true)
+    await shot(page, 'manage-light')
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
 
     // Ctrl+B collapses and expands the sidebar, also from the composer.
     const sidebarShortcut = async () => { await page.keyboard.down('Control'); await page.keyboard.press('KeyB'); await page.keyboard.up('Control') }
@@ -268,47 +287,57 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
     await page.waitForSelector(`[data-session-panel="${coord}"]`)
     assert.equal(await width(), 372)
-    // The docked panel takes room from the panes, and the Chat ends at its left edge.
-    const edges = await page.evaluate(id => ({
-      chat: document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(id)}"]`).getBoundingClientRect().right,
-      panel: document.querySelector('[data-session-panel-frame]').getBoundingClientRect().left,
-    }), coord)
-    assert.ok(edges.chat <= edges.panel, JSON.stringify(edges))
+    // Below the header, beside the conversation: the header spans both, the composer only the conversation.
+    const boxes = () => page.evaluate(id => {
+      const root = document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(id)}"]`)
+      const box = selector => { const { left, right, top, bottom, width } = (selector ? root.querySelector(selector) : root).getBoundingClientRect(); return { left, right, top, bottom, width: Math.round(width) } }
+      return { root: box(), header: box('[data-content-header-title]'), toggle: box('[data-session-panel-toggle]'), conversation: box('[data-chat-conversation]'), composer: box('.foxwarm-chat-composer'), panel: box('[data-session-panel-frame]') }
+    }, coord)
+    const layout = await boxes()
+    assert.ok(layout.toggle.right > layout.panel.left && layout.toggle.bottom <= layout.panel.top, JSON.stringify(layout))
+    assert.equal(layout.conversation.right, layout.panel.left)
+    assert.equal(layout.composer.right, layout.conversation.right)
+    assert.equal(layout.panel.right, layout.root.right)
+    assert.equal(layout.panel.bottom, layout.root.bottom)
 
-    // A drag that crosses the docking threshold keeps its mode until release, in both directions.
-    const rowWidth = () => page.$eval('[data-session-panel-frame="docked"]', frame => frame.parentElement.getBoundingClientRect().width)
-    const chrome = 1440 - await rowWidth()
-    await page.focus('[data-session-panel-resize]')
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('ArrowRight')
-    await page.waitForFunction(() => Math.round(document.querySelector('[data-session-panel-frame]').getBoundingClientRect().width) === 340)
-    await page.setViewport({ width: Math.round(1015 + chrome), height: 900 })
-    await page.waitForFunction(() => Math.abs(document.querySelector('[data-session-panel-frame="docked"]')?.parentElement.getBoundingClientRect().width - 1015) <= 2, { timeout: 5000 })
+    // In a pane that can't give both their widths the panel narrows first, down to 280 px at 920;
+    // the width the user set stays.
     const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_session_panel_v1')).width)
-    const frameState = () => page.$eval('[data-session-panel-frame]', frame => ({ mode: frame.dataset.sessionPanelFrame, width: Math.round(frame.getBoundingClientRect().width) }))
+    const chrome = 1440 - layout.root.width
+    const paneWidth = async size => {
+      await page.setViewport({ width: size + chrome, height: 900 })
+      await page.waitForFunction((id, size) => Math.round(document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(id)}"]`).getBoundingClientRect().width) === size, { timeout: 5000 }, coord, size)
+      await sleep(100)
+    }
+    await paneWidth(960)
+    let narrow = await boxes()
+    assert.deepEqual([await frameMode(page), narrow.panel.width, narrow.conversation.width, await stored()], ['docked', 320, 640, 372])
+    // A drag can't take the conversation's room, so it never changes the mode.
     async function drag(dx) {
       const handle = await page.$eval('[data-session-panel-resize]', element => { const rect = element.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })
       await page.mouse.move(handle.x, handle.y)
       await page.mouse.down()
       for (let step = 1; step <= 10; step++) await page.mouse.move(handle.x + dx * step / 10, handle.y)
-      const during = await frameState()
       await page.mouse.up()
-      return during
+      await sleep(100)
     }
-    assert.deepEqual(await drag(-100), { mode: 'docked', width: 440 }, 'docked until release')
-    await page.waitForFunction(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame === 'overlay')
-    assert.deepEqual([await frameState(), await stored()], [{ mode: 'overlay', width: 440 }, 440])
-    assert.deepEqual(await drag(100), { mode: 'overlay', width: 340 }, 'floating until release')
-    await page.waitForFunction(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame === 'docked')
-    assert.deepEqual([await frameState(), await stored()], [{ mode: 'docked', width: 340 }, 340])
-    // Screen and storage stay in step for the next keyboard resize.
-    await page.focus('[data-session-panel-resize]')
-    await page.keyboard.press('ArrowLeft')
-    await page.waitForFunction(() => Math.round(document.querySelector('[data-session-panel-frame]').getBoundingClientRect().width) === 356)
-    assert.equal(await stored(), 356)
+    await drag(0)
+    assert.equal(await stored(), 372, 'a press without a move keeps the width')
+    await drag(-100)
+    assert.deepEqual([await frameMode(page), await width()], ['docked', 320])
+    await drag(20)
+    assert.deepEqual([await width(), await stored()], [300, 300])
+    await paneWidth(920)
+    narrow = await boxes()
+    assert.deepEqual([await frameMode(page), narrow.panel.width, narrow.conversation.width], ['docked', 280, 640])
+    // One pixel less and it closes, leaving the preference; wide again, it is back.
+    await paneWidth(919)
+    assert.equal(await page.$(PANEL), null)
+    await paneWidth(920)
+    await page.waitForSelector('[data-session-panel-frame="docked"]')
     await page.setViewport({ width: 1440, height: 900 })
 
-    // Split panes: the panel follows the Chat the user works in.
+    // Split panes: each Chat has its own panel. Too narrow to dock, both start closed.
     await page.evaluate((left, right) => {
       const key = 'foxwarm_workbench_state_v4'
       const stored = JSON.parse(localStorage.getItem(key))
@@ -324,14 +353,45 @@ test('the Session panel follows the context Session and shows its requests and c
       localStorage.setItem(key, JSON.stringify(stored))
     }, coord, research)
     await page.reload({ waitUntil: 'networkidle0' })
-    await page.waitForSelector(`[data-session-panel="${coord}"]`)
     const messagesOf = id => `[data-workbench-content-tab="chat:${id}"] .foxwarm-chat-messages`
     await page.waitForSelector(messagesOf(research))
-    await page.click(messagesOf(research))
-    await page.waitForSelector(`[data-session-panel="${research}"]`)
-    await shot(page, 'split-light')
-    await page.click(messagesOf(coord))
+    await page.waitForSelector(toggle(research))
+    assert.equal(await page.$(PANEL), null)
+    const panels = () => page.$$eval('[data-session-panel]', elements => elements.map(element => element.dataset.sessionPanel).sort())
+    await page.click(toggle(coord))
     await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    await page.click(toggle(research))
+    await page.waitForSelector(`[data-session-panel="${research}"]`)
+    // Working in the other pane leaves this pane's floating panel open.
+    assert.deepEqual(await panels(), [coord, research].sort())
+    assert.deepEqual(await page.$$eval('[data-session-panel-frame]', frames => frames.map(frame => frame.dataset.sessionPanelFrame)), ['floating', 'floating'])
+    await page.waitForSelector(`[data-session-panel="${coord}"] [data-session-panel-child]`)
+    await page.waitForSelector(`[data-session-panel="${research}"] [data-session-panel-child="${sources}"]`)
+    await shot(page, 'split-light')
+    // The shortcut acts on the focused Chat's panel only.
+    await shortcut()
+    await page.waitForFunction(id => !document.querySelector(`[data-session-panel="${CSS.escape(id)}"]`), {}, research)
+    assert.deepEqual(await panels(), [coord])
+    // A request in each: answering from one panel answers that child, and "Show" opens this Chat's own dock.
+    await send(sources, 'SP-TASK:ask Pick again')
+    await page.click(toggle(research))
+    // One request shows without tabs, under its Session's name.
+    const askIn = id => `[data-session-panel="${id}"] [data-dock-item-owner][title="Collect sources"]`
+    await page.waitForSelector(askIn(coord), { timeout: 20_000 })
+    await page.waitForSelector(askIn(research), { timeout: 20_000 })
+    const answer = `[data-session-panel="${research}"] [data-question-dock]`
+    await page.click(`${answer} [data-question-option="Blue"]`)
+    await page.evaluate(selector => [...document.querySelectorAll(`${selector} button`)].find(button => button.textContent === 'Submit').click(), answer)
+    await said(sources, 'DONE-ask Blue')
+    await page.waitForFunction((one, two) => !document.querySelector(one) && !document.querySelector(two), { timeout: 20_000 }, askIn(coord), askIn(research))
+    assert.equal(await page.$eval(`[data-session-panel="${coord}"] [data-session-panel-own-requests] span`, element => element.textContent), '1 request in this session', 'this Session still waits for its own answer')
+    // Wide enough, both dock.
+    await page.setViewport({ width: 2560, height: 900 })
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-frame="docked"]').length === 2)
+    await shot(page, 'split-wide-light')
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await page.click(messagesOf(coord))
     // The mouse's back and forward buttons over the other pane step through history without
     // activating that pane first, which would add its route and drop the forward entries.
     const hash = () => page.evaluate(() => decodeURIComponent(location.hash))
@@ -342,6 +402,17 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.waitForFunction(id => decodeURIComponent(location.hash) === `#tab/chat:${id}`, {}, research)
     await sideButton('forward')
     await page.waitForFunction(id => decodeURIComponent(location.hash) === `#tab/chat:${id}`, {}, coord)
+    // One pane again.
+    await page.evaluate(left => {
+      const key = 'foxwarm_workbench_state_v4'
+      const stored = JSON.parse(localStorage.getItem(key))
+      stored.state.root = { id: 'panel-left', kind: 'pane', tabIds: [`chat:${left}`], activeTabId: `chat:${left}` }
+      stored.state.tabsById = { [`chat:${left}`]: stored.state.tabsById[`chat:${left}`] }
+      stored.state.focusedPaneId = 'panel-left'
+      stored.state.recentPaneIds = ['panel-left']
+      localStorage.setItem(key, JSON.stringify(stored))
+    }, coord)
+    await page.reload({ waitUntil: 'networkidle0' })
     await page.waitForSelector(`[data-session-panel="${coord}"]`)
     if (shots) {
       await page.evaluate(() => localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'dark' })))
@@ -362,61 +433,47 @@ test('the Session panel follows the context Session and shows its requests and c
       await page.waitForSelector(`[data-session-panel="${coord}"]`)
     }
 
-    // Narrow panes: the panel floats over them and closes on Escape or a press outside it.
+    // A narrow pane: the panel starts closed, floats over the conversation below the header, and
+    // closes on its button, Escape, or a press on the conversation.
     await page.setViewport({ width: 960, height: 760 })
-    await page.waitForFunction(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame === 'overlay')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await page.click(toggle(coord))
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame === 'floating')
     await page.waitForSelector(`[data-session-panel-child="${summary}"]`)
-    await shot(page, 'narrow-overlay-light')
-    // The status bar keeps its right end, and the toggle in it, in view.
-    for (const width of [960, 820]) {
-      await page.setViewport({ width, height: 760 })
-      await page.waitForFunction(selector => {
-        const button = document.querySelector(selector), rect = button.getBoundingClientRect()
-        return rect.right <= window.innerWidth && button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
-      }, {}, statusButton)
-    }
-    await page.setViewport({ width: 960, height: 760 })
+    await shot(page, 'narrow-floating-light')
+    const floating = await boxes()
+    assert.equal(floating.conversation.width, floating.root.width, 'the conversation keeps its width')
+    assert.ok(floating.toggle.bottom <= floating.panel.top && floating.panel.left - floating.root.left >= 48, JSON.stringify(floating))
     const topmost = await page.$eval('[data-session-panel-frame]', element => {
       const rect = element.getBoundingClientRect()
-      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + 80))
+      return [80, rect.height - 60].every(y => element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + y)))
     })
-    assert.equal(topmost, true, 'the floating panel paints above the workbench content')
+    assert.equal(topmost, true, 'the floating panel paints above the conversation and its composer')
+    await page.click(toggle(coord))
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await page.click(toggle(coord))
+    await page.waitForSelector(PANEL)
     await page.focus('[data-session-panel-resize]')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
-    await page.click(statusButton)
+    assert.equal(await page.$eval(toggle(coord), button => button === document.activeElement), true)
+    await page.click(toggle(coord))
     await page.waitForSelector(PANEL)
-    await page.click(`.foxwarm-chat-root[data-chat-session-id="${coord}"] .foxwarm-chat-messages`)
+    await page.click(`.foxwarm-chat-root[data-chat-session-id="${coord}"] .foxwarm-chat-messages`, { offset: { x: 30, y: 200 } })
     await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
-    assert.equal(await page.$eval(statusButton, button => button.getAttribute('aria-pressed')), 'false')
+    assert.equal(await page.$eval(toggle(coord), button => button.getAttribute('aria-pressed')), 'false')
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_session_panel_v1')).open), true, 'floating leaves the preference alone')
 
-    // Focus moving into an iframe (as a press inside Code does) closes it too.
-    await page.evaluate(() => {
-      const frame = document.createElement('iframe')
-      frame.id = 'panel-frame-probe'
-      frame.srcdoc = '<button id="inside">Inside</button>'
-      frame.style.cssText = 'position:fixed;left:300px;top:300px;width:160px;height:60px;z-index:20'
-      document.querySelector('#root').append(frame)
-    })
-    const probe = await (await page.waitForSelector('#panel-frame-probe')).contentFrame()
-    await probe.waitForSelector('#inside')
-    await page.click(statusButton)
-    await page.waitForSelector(PANEL)
-    await probe.click('#inside')
-    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
-    await page.evaluate(() => document.getElementById('panel-frame-probe').remove())
-
-    // Opening a Chat from the floating panel closes it, so the Chat isn't left underneath:
-    // Show on this Session's own request, then a child row.
+    // "Show" on this Session's own request uncovers its dock; a child row opens that Session.
     const ownDock = `.foxwarm-chat-root[data-chat-session-id="${coord}"] [data-question-dock]`
     await page.evaluate(selector => { const dock = document.querySelector(selector); if (dock.dataset.questionDockExpanded === 'true') dock.querySelector('button[aria-expanded]').click() }, ownDock)
     await page.waitForFunction(selector => document.querySelector(selector)?.dataset.questionDockExpanded === 'false', {}, ownDock)
-    await page.click(statusButton)
+    await page.click(toggle(coord))
     await page.waitForSelector('[data-session-panel-own-requests] button')
     await page.click('[data-session-panel-own-requests] button')
     await page.waitForFunction(selector => !document.querySelector('[data-session-panel]') && document.querySelector(selector)?.dataset.questionDockExpanded === 'true', {}, ownDock)
     assert.ok(await page.$eval(ownDock, dock => { const rect = dock.getBoundingClientRect(); return dock.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + 12)) }), 'the dock is in view')
-    await page.click(statusButton)
+    await page.click(toggle(coord))
     await page.waitForSelector(`[data-session-panel-child="${research}"]`)
     await page.click(`[data-session-panel-child="${research}"]`)
     await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
@@ -463,7 +520,7 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
     await page.setViewport({ width: 1440, height: 900 })
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), work)
     await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${work}"]`)
-    await page.click(statusButton)
+    await page.click(toggle(work))
     await page.waitForSelector(`[data-session-panel="${work}"]`)
     await page.waitForFunction(() => document.querySelector('[data-session-panel-section="files"]')?.textContent.includes('No files changed or sent'), { timeout: 20_000 })
     await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 1, { timeout: 20_000 })
@@ -568,7 +625,7 @@ test('the Session panel shows a few items per list and pages finished child sess
     await page.setViewport({ width: 1440, height: 1600 })
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
     await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${coord}"]`)
-    await page.click(statusButton)
+    await page.click(toggle(coord))
     await page.waitForSelector(`[data-session-panel="${coord}"]`)
     const count = (selector, expected) => page.waitForFunction((selector, expected) => document.querySelectorAll(selector).length === expected, { timeout: 20_000 }, selector, expected)
     const text = selector => page.$eval(selector, element => element.textContent.trim())
@@ -747,7 +804,6 @@ function framedPanel(page) {
     const inset = name => parseFloat(style.getPropertyValue(name)) || 0
     const frame = document.querySelector('[data-session-panel-frame]')
     const panel = document.querySelector('[data-session-panel]')
-    const segment = frame.querySelector('[data-session-panel-title-row]')
     const interactive = []
     for (const element of document.querySelectorAll('button, a[href], input, select, textarea, [role="tab"], [role="button"], [role="separator"], [data-tab-id], [tabindex]:not([tabindex="-1"])')) {
       const r = element.getBoundingClientRect()
@@ -762,11 +818,7 @@ function framedPanel(page) {
       width: root.clientWidth,
       zones: { left: inset('--foxwarm-frame-left'), right: inset('--foxwarm-frame-right'), top: inset('--foxwarm-frame-top') },
       mode: frame.dataset.sessionPanelFrame,
-      frameBox: box(frame),
-      frameMargin: getComputedStyle(frame).marginLeft,
-      segment: segment ? { display: getComputedStyle(segment).display, box: box(segment) } : null,
       panel: box(panel),
-      panelStyle: { radius: getComputedStyle(panel).borderTopRightRadius, border: getComputedStyle(panel).borderTopWidth },
       cards: [...document.querySelectorAll('.foxwarm-workbench-pane-body')].map(box),
       strips: [...document.querySelectorAll('[data-frame-row="inline"]')].map(row => ({ box: box(row), inBand: row.hasAttribute('data-frame-in-band'), padRight: parseFloat(row.style.getPropertyValue('--foxwarm-frame-pad-right')) || 0 })),
       status: box(document.querySelector('[data-workbench-status-bar]')),
@@ -847,7 +899,7 @@ const covers = ([x, y, w, h], r) => Math.min(x + w, r.right) - Math.max(x, r.lef
 const inRegion = (regions, x, y) => regions.some(([rx, ry, w, h]) => x >= rx && x < rx + w && y >= ry && y < ry + h)
 const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) <= 1, `${label}: ${actual} against ${expected}`)
 
-test('the Session panel fits the custom window frame, docked and floating, on Windows, macOS and the PWA overlay', async () => {
+test('the Session panel stays inside its pane under the custom window frame on Windows, macOS and the PWA overlay', async () => {
   const fixture = await createHostFixture('session-panel-frame')
   try {
     // No turn runs; a configured model keeps the app out of first-run setup.
@@ -868,10 +920,12 @@ test('the Session panel fits the custom window frame, docked and floating, on Wi
     const results = []
     for (const [name, provider] of Object.entries(FRAME_PROVIDERS)) {
       await page.evaluate((key, value) => value ? localStorage.setItem(key, JSON.stringify(value)) : localStorage.removeItem(key), FRAME_PROVIDER_KEY, provider)
-      for (const [size, viewport, expected] of [['wide', { width: 1440, height: 900 }, 'docked'], ['narrow', { width: 1000, height: 760 }, 'overlay']]) {
+      for (const [size, viewport, expected] of [['wide', { width: 1440, height: 900 }, 'docked'], ['narrow', { width: 1000, height: 760 }, 'floating']]) {
         await page.setViewport(viewport)
         await page.reload({ waitUntil: 'networkidle0' })
         await page.evaluate(id => window.foxwarmTest.switchToSession(id), work)
+        await page.waitForSelector(toggle(work))
+        if (expected === 'floating') await page.click(toggle(work))
         await page.waitForSelector(`[data-session-panel="${work}"]`)
         await page.waitForFunction(() => !/Loading/.test(document.querySelector('[data-session-panel-body]')?.textContent ?? 'Loading'))
         if (provider?.host) await page.waitForFunction(() => window.__frameMessages.some(message => message.type === 'frame-regions'))
@@ -884,29 +938,12 @@ test('the Session panel fits the custom window frame, docked and floating, on Wi
 
     for (const { label, provider, expected, info, region } of results) {
       assert.equal(info.mode, expected, `${label}: panel mode`)
-      if (!provider) {
-        // Without a provider the layout is the plain one: no title-row segment, the 6 px gap, the
-        // panel from the top of the workbench row.
-        assert.equal(info.frame, null)
-        assert.ok(!info.segment || info.segment.display === 'none', `${label}: no title-row segment`)
-        if (expected === 'docked') assert.equal(info.frameMargin, '6px')
-        near(info.panel.top, info.frameBox.top, `${label}: panel top`)
-        continue
-      }
-      assert.equal(info.frame, provider.host?.platform ?? 'overlay', label)
       const card = info.cards.reduce((right, box) => box.right > right.right ? box : right)
+      near(info.panel.right, card.right, `${label}: the panel ends at its pane's right edge`)
+      near(info.panel.bottom, card.bottom, `${label}: the panel ends at its pane's bottom`)
+      if (!provider) { assert.equal(info.frame, null); continue }
+      assert.equal(info.frame, provider.host?.platform ?? 'overlay', label)
       const strip = info.strips.reduce((right, row) => row.box.right > right.box.right ? row : right)
-      // A card like the panes, from their top edge down to the status row.
-      near(info.panel.top, card.top, `${label}: panel top against the pane cards`)
-      near(info.panel.bottom, card.bottom, `${label}: panel bottom against the pane cards`)
-      assert.ok(info.panel.bottom <= info.status.top + 1, `${label}: the panel ends at the status row`)
-      assert.equal(info.panelStyle.radius, '10px')
-      if (expected === 'docked') {
-        near(info.panel.left - card.right, 8, `${label}: gutter between the panes and the panel`)
-        near(info.width - info.panel.right, 8, `${label}: gutter at the right edge`)
-      } else {
-        near(info.panel.right, card.right, `${label}: floating panel against the pane card's right edge`)
-      }
       // Never under the window controls.
       const zones = [
         { left: 0, top: 0, right: info.zones.left, bottom: info.zones.top },
@@ -927,16 +964,8 @@ test('the Session panel fits the custom window frame, docked and floating, on Wi
         for (const control of info.interactive) assert.ok(!covers(part, control), `${label}: drag rectangle ${part} covers "${control.name}"`)
       }
       assert.ok(info.interactive.some(control => control.inPanel), `${label}: the panel's controls are visible`)
-      const titleBottom = Math.round(card.top)
-      if (expected === 'docked') {
-        // The title row above the panel is chrome: it drags, gap included, and holds controls at the right.
-        for (const x of [card.right + 4, info.panel.left + 12, info.panel.right - 4]) {
-          for (const y of [2, titleBottom - 3]) assert.ok(inRegion(drag, x, y), `${label}: the title row above the panel drags at ${x},${y}`)
-        }
-        assert.ok(inRegion(drag, info.width - 2, 10) || info.zones.right > 0, `${label}: the title row reaches the right window edge`)
-        if (info.zones.right) assert.equal(strip.padRight, 0, `${label}: a strip clear of the controls reserves nothing`)
-      } else if (info.zones.right) {
-        // The floating panel leaves the title row alone: the strip still clears the controls.
+      if (info.zones.right) {
+        // Docked or floating, the panel leaves the title row alone: the strip clears the controls.
         assert.ok(strip.inBand && strip.padRight > info.zones.right, `${label}: the strip reserves the controls (${strip.padRight})`)
         assert.ok(inRegion(drag, info.width - info.zones.right - 20, 4), `${label}: the gap beside the controls drags`)
       }

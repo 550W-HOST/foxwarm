@@ -7,9 +7,10 @@ import { getClientMessageId } from '../chatHistoryState'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
+import { findReadingLine, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, SquareTerminal, X } from 'lucide-react'
+import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer, { type InsertQuote } from './ChatComposer'
 import { MessageQuoteContext, type MessageQuoteController } from './MessageQuote'
@@ -56,6 +57,10 @@ import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, ref
 import { hasBrief, useBriefDocument, useBriefUnread } from '../sessionBrief'
 import { BriefReader, type BriefActions } from './SessionBrief'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
+import SessionPanel, { type SessionPanelProps } from './SessionPanel'
+import SessionPanelLayout from './SessionPanelLayout'
+import { updateSessionPanelPreference, useSessionPanelOpen } from '../sessionPanel'
+import { modalUiActive, shortcutPlatform, workbenchShortcut, workbenchShortcutLabel } from '../workbenchShortcuts'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
 import { requestNodeDirectoryRefresh } from '../useNodeDirectory'
@@ -66,6 +71,7 @@ import { QuestionCardRevealContext, QuestionDock } from './QuestionCard'
 import type { QuestionRecord } from '../sessionQuestions'
 import {
   CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX,
+  CHAT_MESSAGE_ANCHOR_ATTRIBUTE,
   CHAT_MESSAGE_ANCHOR_SELECTOR,
   CONTEXT_SCROLLBAR_ANCHOR_SELECTOR,
   chooseChatViewportState,
@@ -239,9 +245,8 @@ interface ChatProps {
   /** Code and terminal launch from the header's Node label. */
   nodeLaunch?: ChatHeaderNodeLaunch
   briefActions?: BriefActions & { openPane: () => void }
-  /** The Session panel's state and toggle for the Session menu (desktop App only). */
-  sessionPanelOpen?: boolean
-  onToggleSessionPanel?: () => void
+  /** Gives this Chat a Session panel (desktop App only). */
+  sessionPanel?: Pick<SessionPanelProps, 'onOpenSession' | 'resolveSession'>
   sendKeyMode?: 'modEnter' | 'enter'
   historyMode?: HistoryMode
   timelineView?: TimelineView
@@ -265,7 +270,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, sessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -358,10 +363,37 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const layoutRef = useRef(layout)
   const { isMobile, compactModelSelector, compactNodePicker, compactComposer } = layout
   const mobileUi = useMobileChatViewport()
+  // The Session panel: docked while this Chat is wide enough and the browser-wide preference is
+  // open; in a narrower Chat it floats, only after this Chat's own toggle.
+  const panelEnabled = !!sessionPanel && !!briefActions && workbench && !mobileUi
+  const [panelDocks, setPanelDocks] = useState<boolean | null>(null)
+  const [panelFloating, setPanelFloating] = useState(false)
+  const panelOpen = useSessionPanelOpen()
+  const panelMode = !panelEnabled || panelDocks === null ? null : panelDocks ? panelOpen ? 'docked' : null : panelFloating ? 'floating' : null
+  const panelToggleRef = useRef<HTMLButtonElement>(null)
+  const changePanelDocks = useCallback((docks: boolean) => {
+    setPanelDocks(docks)
+    if (docks) setPanelFloating(false)
+  }, [])
+  const closeFloatingPanel = useCallback(() => setPanelFloating(false), [])
+  const togglePanel = useCallback(() => {
+    if (panelDocks) updateSessionPanelPreference(current => ({ open: !current.open }))
+    else if (panelDocks === false) setPanelFloating(floating => !floating)
+  }, [panelDocks])
+  useEffect(() => {
+    if (!panelEnabled || !searchShortcutActive) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (workbenchShortcut(event, shortcutPlatform()) !== 'toggle-session-panel' || modalUiActive()) return
+      event.preventDefault()
+      if (!event.repeat) togglePanel()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [panelEnabled, searchShortcutActive, togglePanel])
   const [briefOpen, setBriefOpen] = useState(false)
   const briefId = sessionRecord?.id || sessionId
   const briefUnread = useBriefUnread(briefId, sessionRecord?.brief)
-  useBriefDocument(!readOnly && searchShortcutActive && sessionRecord?.brief && !sessionPanelOpen && !briefOpen ? briefId : null, undefined, true)
+  useBriefDocument(!readOnly && searchShortcutActive && sessionRecord?.brief && !panelMode && !briefOpen ? briefId : null, undefined, true)
   const showBrief = hasBrief(sessionRecord?.brief)
     ? mobileUi || webUiIdentityMode || !briefActions ? () => setBriefOpen(true) : briefActions.openPane
     : undefined
@@ -436,6 +468,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [])
 
   const chatRootRef = useRef<HTMLDivElement>(null)
+  const conversationRef = useRef<HTMLDivElement>(null)
   const pendingUserLeaveBottomRef = useRef(false)
   const touchScrollStartYRef = useRef<number | null>(null)
   const pointerScrollInteractionRef = useRef(false)
@@ -459,7 +492,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const currentViewportGeometryRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
   const userInteractionVersionRef = useRef(0)
   const capturedInteractionVersionRef = useRef(0)
-  const pendingContentResizeRef = useRef<{ state: ChatViewportState; interactionVersion: number } | null>(null)
+  const pendingContentResizeRef = useRef<{ state: ChatViewportState | null; line: ReadingLine | null; interactionVersion: number } | null>(null)
   const resizeRestoreFrameRef = useRef<number | null>(null)
   const attachedRangeRef = useRef<{ scrollHeight: number; clientHeight: number } | null>(null)
   const cardHeightChangesRef = useRef(new Set<object>())
@@ -544,24 +577,26 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
   }, [fetchModels, webUiIdentityMode])
 
-  useLayoutEffect(() => {
-    const root = chatRootRef.current
-    if (!root) return
-    const measure = () => {
-      const { width, height } = root.getBoundingClientRect()
-      // Hidden panes keep their last layout until they have a measurable size.
-      if (width <= 0 || height <= 0) return
-      // Below 420 px the composer toolbar has no room for master's name beside the model.
-      const next = { isMobile: width < 768, compactModelSelector: width <= 640, compactNodePicker: width < 420, compactComposer: height < 600 }
-      if (next.isMobile === layoutRef.current.isMobile && next.compactModelSelector === layoutRef.current.compactModelSelector && next.compactNodePicker === layoutRef.current.compactNodePicker && next.compactComposer === layoutRef.current.compactComposer) return
-      layoutRef.current = next
-      setLayout(next)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(root)
-    return () => observer.disconnect()
+  // Width bands follow the conversation column, which the Session panel narrows; the height is the whole Chat's.
+  const measureLayout = useCallback(() => {
+    const width = conversationRef.current?.getBoundingClientRect().width ?? 0
+    const height = chatRootRef.current?.getBoundingClientRect().height ?? 0
+    // Hidden panes keep their last layout until they have a measurable size.
+    if (width <= 0 || height <= 0) return
+    // Below 420 px the composer toolbar has no room for master's name beside the model.
+    const next = { isMobile: width < 768, compactModelSelector: width <= 640, compactNodePicker: width < 420, compactComposer: height < 600 }
+    if (next.isMobile === layoutRef.current.isMobile && next.compactModelSelector === layoutRef.current.compactModelSelector && next.compactNodePicker === layoutRef.current.compactNodePicker && next.compactComposer === layoutRef.current.compactComposer) return
+    layoutRef.current = next
+    setLayout(next)
   }, [])
+  useLayoutEffect(() => {
+    if (!chatRootRef.current || !conversationRef.current) return
+    measureLayout()
+    const observer = new ResizeObserver(measureLayout)
+    observer.observe(chatRootRef.current)
+    observer.observe(conversationRef.current)
+    return () => observer.disconnect()
+  }, [measureLayout])
 
   useLayoutEffect(() => {
     const root = chatRootRef.current
@@ -727,12 +762,21 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return state
   }, [readCurrentViewportState, updateBottomFollowState, viewportSessionId, historyMode])
 
-  const isContentLayoutReady = useContentBeforeResize(useCallback(() => {
+  const holdViewportForResize = useCallback(() => {
+    const interactionVersion = userInteractionVersionRef.current
+    // Steps of one drag keep what the first of them held.
+    if (pendingContentResizeRef.current?.interactionVersion === interactionVersion) return
     // Do not acknowledge detached user input before its native scroll captures position.
-    if (!shouldAutoScrollRef.current && capturedInteractionVersionRef.current !== userInteractionVersionRef.current) return
-    const state = captureCurrentViewportState()
-    if (state) pendingContentResizeRef.current = { state, interactionVersion: userInteractionVersionRef.current }
-  }, [captureCurrentViewportState]))
+    const acknowledged = shouldAutoScrollRef.current || capturedInteractionVersionRef.current === interactionVersion
+    const state = acknowledged ? captureCurrentViewportState() : null
+    // A restore or jump still under way owns the position, not the text on screen meanwhile.
+    const placed = state?.kind !== 'bottom' && !pendingViewportRestoreRef.current && !pendingTurnNavigationRef.current
+    const container = messagesContainerRef.current
+    const content = messagesContentRef.current
+    const line = placed && container && content ? findReadingLine(container, content) : null
+    if (state || line) pendingContentResizeRef.current = { state, line, interactionVersion }
+  }, [captureCurrentViewportState])
+  const isContentLayoutReady = useContentBeforeResize(holdViewportForResize)
 
   // An attached reader stays on the latest row before the browser paints any growth,
   // whether React rendered it or a Composer, image or font resize did. Changed rows or a
@@ -784,6 +828,32 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     storeChatViewportState(viewportSessionId, state, historyMode)
     return true
   }, [isContentLayoutReady, setBottomFollow, viewportSessionId, historyMode])
+
+  // Puts the held position back in the commit that changed the conversation's width, and again in
+  // the one that moves it to another width band, so no frame shows the text elsewhere. The resize
+  // observer below releases the hold once the layout has settled.
+  const restoreHeldViewport = useCallback(() => {
+    const held = pendingContentResizeRef.current
+    const container = messagesContainerRef.current
+    if (!held || !container || held.interactionVersion !== userInteractionVersionRef.current) return
+    if (!held.line || !isContentLayoutReady() || !restoreReadingLine(container, held.line)) {
+      if (held.state) applyViewportState(held.state)
+      return
+    }
+    currentViewportGeometryRef.current = null
+    // Later reflow restores by row, so the row's offset follows the text.
+    const { state } = held
+    const row = state?.kind === 'anchor' && committedTimelineRef.current?.querySelector(`[${CHAT_MESSAGE_ANCHOR_ATTRIBUTE}="${CSS.escape(state.messageKey)}"]`)
+    if (!row) return
+    held.state = { ...state, offsetPx: row.getBoundingClientRect().top - container.getBoundingClientRect().top }
+    currentViewportStateRef.current = held.state
+    storeChatViewportState(viewportSessionId, held.state, historyMode)
+  }, [applyViewportState, historyMode, isContentLayoutReady, viewportSessionId])
+  const settlePanelResize = useCallback(() => {
+    measureLayout()
+    restoreHeldViewport()
+  }, [measureLayout, restoreHeldViewport])
+  useLayoutEffect(() => { restoreHeldViewport() }, [layout, restoreHeldViewport])
 
   const extendTimelineForAnchor = useCallback((state: Extract<ChatViewportState, { kind: 'anchor' }>): boolean => {
     const container = messagesContainerRef.current
@@ -1008,7 +1078,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const timeline = committedTimelineRef.current
     if (!container || !timeline || !timeline.querySelector('[data-search-row], [data-chat-message-anchor-key]')) return
     const resizing = pendingContentResizeRef.current
-    const resizeAnchor = resizing?.interactionVersion === userInteractionVersionRef.current && resizing.state.kind === 'anchor' ? resizing.state : null
+    const resizeAnchor = resizing?.interactionVersion === userInteractionVersionRef.current && resizing.state?.kind === 'anchor' ? resizing.state : null
     pendingContentResizeRef.current = null
     const viewport = container.getBoundingClientRect()
     const anchors = Array.from(timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)).map((element, index) => {
@@ -2148,6 +2218,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     syncScrollbarGutter()
     const observer = new ResizeObserver(() => {
       syncScrollbarGutter()
+      restoreHeldViewport()
       keepAttachedBottom()
       checkTimelineBuffer()
       if (resizeRestoreFrameRef.current !== null) {
@@ -2157,14 +2228,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         resizeRestoreFrameRef.current = null
         const contentResize = pendingContentResizeRef.current
         if (contentResize) {
-          if (contentResize.interactionVersion === userInteractionVersionRef.current) applyViewportState(contentResize.state)
+          restoreHeldViewport()
           // A width-band React commit can resize the Timeline again after this
           // delivery. Keep the pre-resize anchor until a frame has settled;
           // another observer delivery cancels this release and restores again.
           resizeRestoreFrameRef.current = window.requestAnimationFrame(() => {
             resizeRestoreFrameRef.current = null
             if (pendingContentResizeRef.current === contentResize) {
-              if (contentResize.interactionVersion === userInteractionVersionRef.current) applyViewportState(contentResize.state)
+              restoreHeldViewport()
               pendingContentResizeRef.current = null
             }
           })
@@ -2204,7 +2275,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         resizeRestoreFrameRef.current = null
       }
     }
-  }, [applyViewportAnchorCandidates, applyViewportState, checkTimelineBuffer, keepAttachedBottom])
+  }, [applyViewportAnchorCandidates, applyViewportState, checkTimelineBuffer, keepAttachedBottom, restoreHeldViewport])
 
   useLayoutEffect(() => () => {
     // A mode switch has already changed the rendered source by cleanup time.
@@ -2597,10 +2668,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               showUserMessageMetadata={showUserMessageMetadata}
               onShowUserMessageMetadataChange={onShowUserMessageMetadataChange}
               onOpenDebugInfo={isMember() ? undefined : handleOpenDebugInfo}
-              sessionPanelOpen={sessionPanelOpen}
-              onToggleSessionPanel={onToggleSessionPanel}
+              sessionPanelOpen={!!panelMode}
+              onToggleSessionPanel={panelEnabled ? togglePanel : undefined}
               onOpenBrief={showBrief} briefUnread={briefUnread}
             />
+            {panelEnabled && <button type="button" ref={panelToggleRef} data-session-panel-toggle aria-pressed={!!panelMode} onClick={togglePanel}
+              title={t(panelMode ? 'sessionPanel.hideShortcut' : briefUnread ? 'sessionPanel.showShortcutBrief' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
+              aria-label={t(panelMode ? 'sessionPanel.hide' : briefUnread ? 'sessionPanel.showBrief' : 'sessionPanel.show')}
+              className={`relative rounded-lg p-2 transition-colors duration-fw ${panelMode ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}>
+              <PanelRight size={20} aria-hidden="true" />
+              {!panelMode && briefUnread && <span data-session-panel-brief-dot aria-hidden="true" className="pointer-events-none absolute right-1.5 top-1.5 h-2 w-2 rounded-full border border-fw-surface bg-fw-accent" />}
+            </button>}
           </>
         )}
       />}
@@ -2611,6 +2689,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onOpenTask={briefActions?.onOpenTask && (id => { setBriefOpen(false); briefActions.onOpenTask!(id) })}
         onOpenCodeFile={briefActions?.onOpenCodeFile && ((...args) => { setBriefOpen(false); briefActions.onOpenCodeFile!(...args) })}
         onOpenCodeCommit={onOpenCodeCommit && (async target => { await onOpenCodeCommit(target); setBriefOpen(false) })} />}
+      <SessionPanelLayout enabled={panelEnabled} mode={panelMode} toggleRef={panelToggleRef} conversationRef={conversationRef}
+        onDocksChange={changePanelDocks} onCloseFloating={closeFloatingPanel} beforeResize={holdViewportForResize} afterResize={settlePanelResize}
+        panel={panelMode && sessionPanel && briefActions && <SessionPanel key={viewportSessionId} sessionId={viewportSessionId}
+          title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })} currentNode={sessionRecord?.currentNode} agent={sessionRecord?.agent}
+          brief={sessionRecord && (sessionRecord.brief ?? null)} cwd={sessionRecord?.cwd} actions={briefActions} sendKeyMode={sendKeyMode}
+          onOpenSession={sessionPanel.onOpenSession} resolveSession={sessionPanel.resolveSession} onRevealChat={closeFloatingPanel} />}>
       {!webUiIdentityMode && !isMember() && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} agent={ownerAgent} />}
 
       {!webUiIdentityMode && workbench && sessionRecord?.archived && <ArchivedSessionBar key={`archived:${sessionRecord.id}`} sessionId={sessionRecord.id} />}
@@ -2868,6 +2952,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
       />}
+      </SessionPanelLayout>
 
       {!webUiIdentityMode && showDebugInfo && (
         <SessionDebugModal

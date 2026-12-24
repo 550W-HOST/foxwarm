@@ -693,7 +693,7 @@ const ChatComposer = memo(function ChatComposer({
   // elsewhere at the caret. This one listener handles every drop on the Chat, so a drop adds
   // each file once.
   useEffect(() => {
-    const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
+    const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-conversation')
     if (!chat || unavailable) return
     let timer = 0
     const files = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')

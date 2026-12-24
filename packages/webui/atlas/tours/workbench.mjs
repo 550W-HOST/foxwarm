@@ -35,8 +35,8 @@ export default async function workbench(t) {
   await step('session-panel', async () => {
     const fresh = await t.open({ locale: 'en' })
     await openSession(fresh, 'gallery/delegation', 2000)
-    await fresh.click('[data-status-session-panel]')
+    await fresh.click('[data-session-panel-toggle]')
     await settle(fresh, 1500)
-    await shot(fresh, { journey: 'J16', step: 'session-panel', caption: 'The Session panel: state, child Sessions, Tasks and files beside the conversation' })
+    await shot(fresh, { journey: 'J16', step: 'session-panel', caption: 'The Session panel in its Chat tab: child Sessions, Tasks and files beside the conversation' })
   })
 }

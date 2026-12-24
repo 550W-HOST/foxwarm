@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { makeApiUrl } from './config'
 import { TASK_COUNTS_EVENT } from './components/WorkbenchStatusBar'
+import type { SessionPanelMemory } from './sessionPanelMemory'
 
 export interface PanelTask {
   id: string
@@ -11,6 +12,9 @@ export interface PanelTask {
   createdBySessionId?: string | null
   updatedAt?: number
 }
+
+/** A Session's Tasks as last read. */
+export interface SessionTasks { tasks: PanelTask[]; total: number; failed: boolean }
 
 const TASK_POLL_MS = 60_000
 // Files re-read on the Session's activity, at most this often while it keeps changing.
@@ -91,11 +95,13 @@ export async function fetchSessionTasks(sessionId: string, count: number, signal
  * A Session's first `count` Tasks (starting at `initial`), read again when `refreshKey` changes
  * (the panel passes a count of the Session's finished turns), when Tasks change on this page, when
  * the page becomes visible and every minute while it is. Tasks have no realtime events of their
- * own. `loadMore(step)` reads `step` more and grows `count` only when that read succeeds.
+ * own. `loadMore(step)` reads `step` more and grows `count` only when that read succeeds. It
+ * starts from the Tasks and count in `memory`, and keeps them there.
  */
-export function useSessionTasks(sessionId: string, refreshKey: unknown, initial: number) {
-  const [state, setState] = useState<{ sessionId: string; tasks: PanelTask[]; total: number; failed: boolean } | null>(null)
-  const [count, setCount] = useState(initial)
+export function useSessionTasks(sessionId: string, refreshKey: unknown, initial: number, memory: SessionPanelMemory) {
+  const [state, setState] = useState<SessionTasks & { sessionId: string } | null>(() => memory.tasks ? { sessionId, ...memory.tasks } : null)
+  const [count, setCount] = useState(memory.shown.tasks ?? initial)
+  useEffect(() => { if (state?.sessionId === sessionId) memory.tasks = { tasks: state.tasks, total: state.total, failed: state.failed } }, [memory, sessionId, state])
   const [nonce, setNonce] = useState(0)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -123,6 +129,7 @@ export function useSessionTasks(sessionId: string, refreshKey: unknown, initial:
       const result = await fetchSessionTasks(sessionId, next, new AbortController().signal)
       setState({ sessionId, ...result, failed: false })
       setCount(next)
+      memory.shown.tasks = next
     } catch { /* the control stays to try again */ } finally { setBusy(false) }
   }
   return { state: state?.sessionId === sessionId ? state : null, busy, loadMore }
@@ -192,10 +199,12 @@ export function parseSessionFiles(value: unknown): SessionFiles {
  * The files a Session (or with `tree` its subtree) changed or sent. It reads again when `change`
  * changes (the panel passes the message counts and busy states in scope, which move with every
  * row a turn appends), at most every few seconds and always once after the last change, and
- * now and then while the index is still covering older activity.
+ * now and then while the index is still covering older activity. It starts from the files in
+ * `memory`, and keeps them there.
  */
-export function useSessionFiles(sessionId: string, tree: boolean, change: string) {
-  const [state, setState] = useState<{ key: string; files: SessionFiles | null; failed: boolean } | null>(null)
+export function useSessionFiles(sessionId: string, tree: boolean, change: string, memory: SessionPanelMemory) {
+  const [state, setState] = useState<{ key: string; files: SessionFiles | null; failed: boolean } | null>(() => memory.files ? { ...memory.files, failed: false } : null)
+  useEffect(() => { if (state?.files) memory.files = { key: state.key, files: state.files } }, [memory, state])
   const lastRead = useRef(0)
   const [due, setDue] = useState(0)
   const key = `${sessionId}\n${tree ? 1 : 0}`
