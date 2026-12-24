@@ -48,6 +48,8 @@ public sealed class WeixinLifecycleTests
         await f.Manager.ManagedChannels!.ReloadAsync();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
         config["weixin"]!["longPollTimeoutMs"] = 80;
+        // Both entries change, so the reload stops alpha before it waits for the held Weixin fetch.
+        config["alpha"]!["allowedUsers"] = new JsonArray("11", "12");
         var reload = f.Configuration.SaveAppAsync(
             new JsonObject { ["channels"] = config.DeepClone() }.ToJsonString()
         );

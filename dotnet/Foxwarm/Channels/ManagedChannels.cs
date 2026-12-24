@@ -58,6 +58,9 @@ internal sealed class ManagedChannels(
     // Only initial-start intent: reload and successful explicit stop take over this policy.
     private readonly HashSet<string> initialStarts = new(StringComparer.Ordinal);
 
+    // The configuration each running channel started with, as a digest (see Current).
+    private readonly Dictionary<string, string> fingerprints = new(StringComparer.Ordinal);
+
     // Start/stop/reload failures: kept until the channel next starts successfully.
     private readonly Dictionary<string, (string Text, IReadOnlyList<string>? Missing)> errors = new(StringComparer.Ordinal);
 
@@ -258,15 +261,19 @@ internal sealed class ManagedChannels(
     {
         if (closed)
             throw new InvalidOperationException("Channel runtime is shutting down.");
-        sessions.ChannelProgress.Reset();
         string[] previous;
         lock (gate)
         {
             initialStarts.Clear();
             previous = running.Keys.Order(StringComparer.Ordinal).ToArray();
         }
+        // A running channel keeps running when its effective configuration is the one it
+        // started with and it reports no failure; every other one is rebuilt.
+        var channels = configuration.CurrentChannels();
+        var rebuilt = previous.Where(id => !Current(id, channels[id] as JsonObject)).ToArray();
+        sessions.ChannelProgress.Reset(rebuilt);
         var stopped = new JsonArray();
-        foreach (var id in previous)
+        foreach (var id in rebuilt)
             try
             {
                 if (await StopCoreAsync(id))
@@ -308,6 +315,50 @@ internal sealed class ManagedChannels(
             ["available"] = true,
         };
     }
+
+    // True when the channel runs normally on exactly this configuration: the same entry with
+    // the same resolved secret values, still eligible, and no lifecycle or runtime failure.
+    private bool Current(string id, JsonObject? config)
+    {
+        if (config is null || !Eligible(id, config))
+            return false;
+        string? started;
+        lock (gate)
+        {
+            if (errors.ContainsKey(id) || runtimeErrors.GetValueOrDefault(id) is { Count: > 0 })
+                return false;
+            started = fingerprints.GetValueOrDefault(id);
+        }
+        try
+        {
+            return started is not null && Fingerprint(ResolveSecrets(id, config)) == started;
+        }
+        catch (Exception)
+        {
+            // A value that can't be resolved now: the rebuild reports why.
+            return false;
+        }
+    }
+
+    // A digest of the resolved configuration, so the plaintext secret values aren't retained.
+    private static string Fingerprint(JsonObject resolved) =>
+        Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(Canonical(resolved)!.ToJsonString())
+            )
+        );
+
+    private static JsonNode? Canonical(JsonNode? node) =>
+        node switch
+        {
+            JsonObject value => new JsonObject(
+                value
+                    .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => KeyValuePair.Create(pair.Key, Canonical(pair.Value)))
+            ),
+            JsonArray value => new JsonArray(value.Select(Canonical).ToArray()),
+            _ => node?.DeepClone(),
+        };
 
     internal async Task ChangeAsync(string action, string id)
     {
@@ -437,6 +488,7 @@ internal sealed class ManagedChannels(
                     return false;
                 sessions.ChannelRegistry.Register(id, channel.Transport);
                 running.Add(id, channel);
+                fingerprints[id] = Fingerprint(config);
                 if (
                     SessionWait.Text(
                         config[Type(id, config) == "matrix" ? "botUserId" : "mainAttachUser"]
@@ -488,6 +540,7 @@ internal sealed class ManagedChannels(
         lock (gate)
         {
             running.Remove(id);
+            fingerprints.Remove(id);
             runtimeErrors.Remove(id);
         }
         return true;

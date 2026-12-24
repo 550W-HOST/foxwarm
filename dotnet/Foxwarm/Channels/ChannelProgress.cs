@@ -222,6 +222,20 @@ internal sealed class ChannelProgress(TimeProvider? clock = null)
         }
     }
 
+    // Drops the targets of these channel instances only; their old transports are going away.
+    internal void Reset(IReadOnlyCollection<string> instances)
+    {
+        if (instances.Count == 0)
+            return;
+        lock (gate)
+            foreach (
+                var key in states
+                    .Keys.Where(key => instances.Contains(ChannelRegistry.Parse(key.Target).Instance))
+                    .ToArray()
+            )
+                Remove(key);
+    }
+
     private void Remove((string Turn, string Target) key)
     {
         if (!states.Remove(key, out var state))
