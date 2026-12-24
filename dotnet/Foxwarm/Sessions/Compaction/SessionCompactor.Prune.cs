@@ -402,6 +402,7 @@ internal sealed partial class SessionCompactor
             return result;
         }
         IdleCompactionCommitted();
+        _ = PrewarmAsync();
         hosted.PublishStateChanged();
         return result with
         {

@@ -15,6 +15,7 @@
     <CreatePackage>false</CreatePackage>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Foxwarm.MacShell/*.cs" LinkBase="MacShell" />
     <BundleResource Include="Foxwarm.icns" />
     <BundleResource
       Include="../../packages/webui/public/favicon.LICENSE.txt"

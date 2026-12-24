@@ -6,6 +6,8 @@ Secondary/integration references: `dotnet/Foxwarm/Nodes/NodeRoutes.cs`, `dotnet/
 
 ## Purpose and current boundary
 
+When no `acp-workspace` Provider is configured, its prefix belongs to [temporary editor workspaces](./acp-agent.md#temporary-execution-authority), including references to disconnected projects. A configured Provider of that name keeps its namespace and disables editor enrollment at runtime.
+
 Main owns startup executable-provider configuration, qualified identities, discovery, lifecycle dispatch and canonical file capabilities. Fixed Main/native resident adapters keep their existing path, credential, protocol, completion and service owners. The external executable implements the existing public primitive protocol in `docs/executable-node-provider-protocol.md`, not model tools or a new resident Node protocol.
 
 Native credential IDs contain no slash; executable IDs are qualified by their validated configured provider name. These owner namespaces are disjoint. Executable discovery validates duplicates within that provider; slash-qualified and native identities remain disjoint. Main records trusted parent metadata and referenced offline provider identities in the existing native registry owner; see the [authorization forest contract](../behaviors/nodes-workspaces-and-permissions.md#node-authorization-forests).
@@ -66,6 +68,8 @@ Full-file consumers retain their actual authorization owners. Shared `AuthorizeT
 
 ## Ancestry admission and lifecycle
 
+`ExecutableNodeProvider` validates the optional boolean `createTimeZone` in `describe`. The registry supplies [hosted creation context](./hosted-provider-tenancy.md) only to opted-in per-tenant drivers. File deployments retain the original lifecycle envelope.
+
 Initial list discovery obtains all configured providers' identities before publishing any new ancestry. The existing registry validates the complete candidate forest, including parent existence/cycles and newly added identities' admission limits, then commits its provider metadata once. The first exact provider resolution or lifecycle inventory uses that complete snapshot when its configured provider parent is not registered, avoiding a preparatory list requirement without changing ordinary admitted exact-owner lookup. Missing parents, cycles and invalid candidate admission do not partially register the discovered components.
 
 Provider descriptors never supply `parentNode`. The registry adds parent presentation from trusted metadata. Create inventories existing provider identities before effects, including generated-ID calls; returning an existing identity from create is an error after that one external effect, without retry or rollback. Explicit-ID ensure resolves discovery facts before the outer policy check, then authorizes the known identity or a fresh configured-parent child again under the lifecycle mutation owner. Its first permitted invocation does not depend on an earlier unrelated inventory. Concurrent read-only discovery can skip metadata admission, but only admitted identities enter the executable projection; file primitives and new exec admission separately require valid trusted ancestry. Read-only inspect still returns the provider metadata without executable tools for an unadmitted identity. The reviewed top-level omitted-ID compatibility path cannot establish a subtree target before effects; delegated callers must give an ID. Discovery absence prunes only unreferenced provider metadata; retained referenced identities are presented offline. Removing or detaching their final reference prunes the absent ancestor chain in the same registry mutation. Startup configuration can reparent existing provider records, subject to forest validity and changed-edge admission limits.
@@ -83,6 +87,18 @@ Primitive transfer requests contain at most 1 MiB of bytes. The initial write us
 The existing [persistent exec owner](./tools-local-io.md#provider-exec) persists exact provider ID, qualified Node ID, private reference, original log path, start/known cwd and target PID in its single active registry. Recovered jobs query that exact configured backend, including its recorded hosted namespace, even when discovery is unavailable or the Session now selects another Node. Missing provider configuration and transient query errors retain tracking; explicit lost status has unknown exit and estimated duration. No native fallback, Source-registry migration, target cleanup or command replay is introduced.
 
 A Provider Node may declare `port-tunnel` among its fixed services; Main offers previews and the port tools for it only when the descriptor and the connected generation both declare it. Stream commands are sent without caller cancellation, because an interrupted write ends the generation. See [Node HTTP previews](./node-previews.md#data-path).
+
+## Published ports
+
+Files: `dotnet/Foxwarm/Nodes/NodeProviderRegistry.Ports.cs`, `dotnet/Foxwarm.Tests/Hosted/ProviderTenancyTests.Ports.cs`
+
+**Decision (2026-12-21).** A hosted Provider can publish a Node's TCP or UDP service to the public internet. Use a Provider-assigned random port on its configured public hostname. The Provider keeps the address until revocation or resource deletion and excludes the Node from idle shutdown. The operator enables this per tenant through the [Provider grant](./hosted-provider-tenancy.md). This is a public service address; [HTTP previews](./node-previews.md) retain their own private browser authentication and loopback tunnel.
+
+**Decision (2026-12-22).** TCP and UDP of one Node port share one public port number, because game servers and similar services need one number for both. A public number is therefore unique per tenant, Provider, Node and internal port, not per mapping; Core and the WebUI key mappings by protocol and internal port. Contract: `docs/executable-node-provider-protocol.md`, Optional port publishing.
+
+`ExecutableNodeProvider.DescribeAsync` validates the optional `portPublishing` flag at hosted qualification. `PublishedPortTools` advertises the Node tools `port_publish`, `port_unpublish` and `port_list_published` only on supporting Providers. `ctl node port-publish <port>`, `port-unpublish <port>` and `port-list` accept `--node` (default current Node); the first two accept `--udp` (default TCP). They share the target Node's tool authorization and admitted ancestry with its other tools. The administrator's [Node details](./webui-nodes.md) use `GET /api/nodes/{nodeId}/published-ports` and `DELETE /api/nodes/{nodeId}/published-ports/{protocol}/{port}`. The directory exposes `portPublishing: true` independently of preview support.
+
+`NodeProviderRegistry.PortsAsync` uses the qualified executable's port operations (`docs/executable-node-provider-protocol.md`, Optional port publishing). The Provider's list is the authority after replacement, a lost receipt or a move; Core stores no second inventory. With a grant, Core checks the tenant-wide count before dispatch and passes the ceiling to the Provider to enforce atomically with allocation. A repeated publish of an existing mapping at capacity is idempotent. Neither list nor revoke requires a positive quota. `ProviderTenancyTests.Ports` covers policy, quota, scoped envelopes, replacement after a lost receipt and the administrator HTTP routes.
 
 ## Tests
 

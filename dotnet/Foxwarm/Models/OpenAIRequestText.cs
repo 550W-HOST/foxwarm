@@ -279,6 +279,10 @@ internal static class OpenAIRequestText
     internal static string? PreviousRequest(JsonObject response)
     {
         var attrs = new Dictionary<string, string?> { ["kind"] = "tool-response" };
+        if (Foxwarm.Sessions.SessionWait.Text(response["thread"]) is "fast" or "ordinary")
+            attrs["thread"] = response["thread"]!.ToString();
+        if (response["automaticObservation"]?.GetValue<bool>() == true)
+            attrs["observation"] = "automatic";
         if (
             Foxwarm.Sessions.CompactCandidateBuilder.Number(response["contextSeq"])
             is > 0

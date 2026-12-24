@@ -1,18 +1,37 @@
+import { isMember } from '../memberAccess'
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
+import { Code2, Menu, MoreVertical, NotebookText, Search, Share2, SquareTerminal } from 'lucide-react'
+import { useAccountSpace } from '../cloudSpace'
+import MemberAccessDialog, { type Notice, type SharedSession } from './MemberAccessDialog'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
+import BottomSheet from './BottomSheet'
+import SegmentedControl from './SegmentedControl'
+import TimelineViewSwitch from './TimelineViewSwitch'
+import { listenForUserNavigation } from '../appNavigation'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
 
 type SendKeyMode = 'modEnter' | 'enter'
+type PrewarmMode = 'off' | 'busy' | 'always'
+
+interface PrewarmSetting {
+  value: PrewarmMode | null
+  effective: PrewarmMode
+  background: boolean
+  change: (value: PrewarmMode | null) => Promise<void>
+}
 
 interface SessionUiSettingsMenuProps {
   mobile?: boolean
-  onFind?: () => void
+  session?: SharedSession
+  prewarm?: PrewarmSetting
+  /** Opens Search in this Chat; gets the menu's button, where focus returns when Search closes. */
+  onFind: (trigger: HTMLElement | null) => void
   onOpenCode?: () => void
   onOpenTerminal?: () => void
   sendKeyMode: SendKeyMode
@@ -32,6 +51,40 @@ interface SessionUiSettingsMenuProps {
   onOpenDebugInfo?: () => void
   sessionPanelOpen?: boolean
   onToggleSessionPanel?: () => void
+  onOpenBrief?: () => void
+  briefUnread?: boolean
+}
+
+function PrewarmControl({ setting }: { setting: PrewarmSetting }) {
+  const { t } = useI18n()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const names = {
+    default: t('sessionMenu.prewarm.default'), off: t('setup.models.sheet.off'),
+    busy: t('setup.models.sheet.prewarmBusy'), always: t('setup.models.sheet.prewarmAlways'),
+  }
+  const change = async (mode: PrewarmMode | 'default') => {
+    const value = mode === 'default' ? null : mode
+    if (value === setting.value || saving) return
+    setError(null)
+    setSaving(true)
+    try { await setting.change(value) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : t('sessionMenu.prewarm.error')) }
+    finally { setSaving(false) }
+  }
+  return (
+    <fieldset disabled={saving} data-session-prewarm className="min-w-0 pb-2">
+      <legend className="px-2 py-1.5 text-fw-control text-fw-text">
+        {t('sessionMenu.prewarm')}
+        {setting.value === null && <span className="text-fw-text-muted"> · {names[setting.effective]}</span>}
+      </legend>
+      <SegmentedControl label={t('sessionMenu.prewarm')} value={setting.value ?? 'default'} onChange={change}
+        attribute="data-compact-prewarm" fill className="[&>button]:flex-auto [&>button]:px-1"
+        options={(['default', 'off', 'busy', 'always'] as const).map(value => ({ value, label: names[value] }))} />
+      {!setting.background && setting.effective !== 'off' && <p role="status" data-prewarm-warning className="mt-1 px-2 text-fw-small text-fw-warning">{t('sessionMenu.prewarm.warning')}</p>}
+      {error && <p role="alert" className="mt-1 px-2 text-fw-small text-fw-danger">{error}</p>}
+    </fieldset>
+  )
 }
 
 const TIMELINE_VIEW_LABELS = {
@@ -40,6 +93,8 @@ const TIMELINE_VIEW_LABELS = {
 
 export default function SessionUiSettingsMenu({
   mobile = false,
+  session,
+  prewarm,
   onFind,
   onOpenCode,
   onOpenTerminal,
@@ -60,19 +115,31 @@ export default function SessionUiSettingsMenu({
   onOpenDebugInfo,
   sessionPanelOpen = false,
   onToggleSessionPanel,
+  onOpenBrief,
+  briefUnread,
 }: SessionUiSettingsMenuProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const canShare = useAccountSpace() && !isMember() && !!session
+  const [sharing, setSharing] = useState(false)
+  const [shared, setShared] = useState<Notice | null>(null)
+  useEffect(() => {
+    if (!shared) return
+    const timer = window.setTimeout(() => setShared(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [shared])
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
   const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const toolCardTitles = useToolCardTitleMode()
+  const touch = usePrimaryPointerCoarse()
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const modifierLabel = modifierKeyLabel()
-  const toggleRowClass = 'flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover'
+  const toggleRowClass = 'fw-panel-row flex w-full items-center justify-between px-2 py-1.5 text-left text-xs text-fw-text'
 
   useEffect(() => {
     const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setShowTurnRail(readShowTurnRail()); setTurnRailRange(readTurnRailRange()) }
@@ -88,30 +155,36 @@ export default function SessionUiSettingsMenu({
 
   useEffect(() => {
     if (!open) return
+    // The phone sheet is portaled out of the root and closes from its own backdrop.
     const handlePointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+      if (!rootRef.current?.contains(event.target as Node) && !menuRef.current?.contains(event.target as Node)) setOpen(false)
     }
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
     }
+    const close = () => setOpen(false)
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleEscape)
-    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
+    // Back, Forward or a typed hash shows another page.
+    const stopNavigation = listenForUserNavigation(close)
+    const stopFrameFocus = listenForFocusIntoFrame(close)
     return () => {
       stopFrameFocus()
+      stopNavigation()
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleEscape)
     }
   }, [open])
 
   useLayoutEffect(() => {
-    if (!open) {
+    if (!open || mobile) {
       setMenuOffset(0)
       setMenuPositioned(false)
       return
     }
     let animationFrame = 0
     let lastGeometry = ''
+    let lastRoom = ''
     const updatePosition = () => {
       const anchor = rootRef.current
       const menu = menuRef.current
@@ -125,6 +198,14 @@ export default function SessionUiSettingsMenu({
       menu.style.maxWidth = `${Math.max(0, safeBounds.right - safeBounds.left - MENU_VIEWPORT_GUTTER * 2)}px`
       const anchorRect = anchor.getBoundingClientRect()
       const menuRect = menu.getBoundingClientRect()
+      // The Chat clips its contents, so with a terminal or another pane below it the panel must end
+      // above the Chat's bottom edge and scroll the rest instead of hiding it.
+      const room = chatRect ? `${Math.max(0, Math.floor(chatRect.bottom - menuRect.top - MENU_VIEWPORT_GUTTER))}px` : ''
+      if (room !== lastRoom) {
+        lastRoom = room
+        if (room) menu.style.setProperty('--foxwarm-session-menu-room', room)
+        else menu.style.removeProperty('--foxwarm-session-menu-room')
+      }
       const geometry = [anchorRect.left, anchorRect.right, menuRect.width, safeBounds.left, safeBounds.right].join(':')
       if (geometry !== lastGeometry) {
         lastGeometry = geometry
@@ -145,7 +226,7 @@ export default function SessionUiSettingsMenu({
     }
     watchGeometry()
     return () => window.cancelAnimationFrame(animationFrame)
-  }, [open])
+  }, [open, mobile])
 
   const toggle = (enabled: boolean) => (
     <span className={`ml-3 inline-flex h-4 w-7 items-center rounded-full transition ${enabled ? 'bg-fw-accent' : 'bg-fw-border-strong dark:bg-fw-text'}`}>
@@ -159,63 +240,46 @@ export default function SessionUiSettingsMenu({
     </button>
   )
 
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen(current => !current)}
-        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
-        title={t('sessionMenu.title')}
-        aria-label={t('sessionMenu.open')}
-        aria-expanded={open}
-      >
-        {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
-      </button>
-      {open && (
-        <div
-          ref={menuRef}
-          data-session-ui-settings-menu
-          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem))] w-72 overflow-y-auto rounded-lg border border-fw-border bg-fw-surface text-fw-text-strong shadow-lg dark:border-fw-border dark:bg-fw-surface dark:text-fw-text-strong"
-          style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
-        >
-          {mobile && <div className="border-b border-fw-border p-2">
+  // One panel body for both placements: a popover under the button, a bottom sheet on a phone.
+  const body = (
+    <>
+          <div className="border-b border-fw-border p-2">
             {[
-              {key: 'find', label: t('chat.header.find'), icon: Search, action: onFind},
-              {key: 'code', label: 'Code', icon: Code2, action: onOpenCode},
-              {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: onOpenTerminal},
-            ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} type="button" onClick={() => {setOpen(false); action?.()}}
-              className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}</button>)}
-          </div>}
+              {key: 'brief', label: t('sessionPanel.brief'), icon: NotebookText, action: onOpenBrief},
+              {key: 'find', label: t('chat.header.find'), icon: Search, action: () => onFind(triggerRef.current)},
+              {key: 'share', label: t('members.share.action'), icon: Share2, action: canShare ? () => setSharing(true) : undefined},
+              {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
+              {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
+            ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
+              className="fw-panel-row flex min-h-fw-menu-item w-full items-center gap-3 px-3 text-left text-fw-control text-fw-text"><Icon size={16} />{label}
+                {key === 'brief' && briefUnread && <span className="ml-auto h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
+                {key === 'find' && !touch && <kbd className="ml-auto shrink-0 font-sans text-fw-caption text-fw-text-muted">{workbenchShortcutLabel('find-in-chat')}</kbd>}
+              </button>)}
+          </div>
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
             <div className="space-y-1">
               {onToggleSessionPanel && <button type="button" role="switch" aria-checked={sessionPanelOpen} data-session-menu-panel onClick={() => { setOpen(false); onToggleSessionPanel() }} className={toggleRowClass}>
                 <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{workbenchShortcutLabel('toggle-session-panel')}</span></span>{toggle(sessionPanelOpen)}
               </button>}
-              <fieldset className="pb-2">
+              {/* The phone header has no room for the view switch: the sheet names the views in a row of their own.
+                  A narrow desktop pane hides the header switch, and the panel shows the same icons in one row,
+                  like the settings menu's color mode; the container band that shows one hides the other. */}
+              {mobile ? <fieldset data-session-ui-timeline-view className="min-w-0 pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>
-                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.timelineView')}>
-                  {(['detailed', 'grouped', 'conversation'] as const).map(mode => (
-                    <button key={mode} type="button" role="radio" aria-checked={timelineView === mode}
-                      onClick={() => onTimelineViewChange(mode)}
-                      className={`flex-1 rounded px-2 py-1 text-xs ${timelineView === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}>
-                      {t(TIMELINE_VIEW_LABELS[mode])}
-                    </button>
-                  ))}
+                <SegmentedControl label={t('sessionMenu.timelineView')} value={timelineView} onChange={onTimelineViewChange} attribute="data-timeline-view" fill
+                  options={(['conversation', 'grouped', 'detailed'] as const).map(mode => ({ value: mode, label: t(TIMELINE_VIEW_LABELS[mode]) }))} />
+              </fieldset> : <div data-session-ui-timeline-view className="foxwarm-chat-below-sm">
+                <div className="flex items-center justify-between gap-2 py-0.5 pl-2">
+                  <span className="text-xs text-fw-text">{t('sessionMenu.timelineView')}</span>
+                  <TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} size="compact" attribute="data-timeline-view" />
                 </div>
-              </fieldset>
+              </div>}
               {/* Detailed and Grouped only: Conversation headers keep their own purpose line. */}
-              {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="pb-2">
+              {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="min-w-0 pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.toolTitles')}</legend>
-                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.toolTitles')}>
-                  {(['summary', 'command'] as const).map(mode => (
-                    <button key={mode} type="button" role="radio" aria-checked={toolCardTitles === mode} data-tool-titles={mode}
-                      onClick={() => writeToolCardTitleMode(mode)}
-                      className={`flex-1 rounded px-2 py-1 text-xs ${toolCardTitles === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}>
-                      {t(mode === 'summary' ? 'sessionMenu.toolTitles.summary' : 'sessionMenu.toolTitles.command')}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl label={t('sessionMenu.toolTitles')} value={toolCardTitles} onChange={writeToolCardTitleMode} attribute="data-tool-titles" fill
+                  options={(['summary', 'command'] as const).map(mode => ({ value: mode, label: t(mode === 'summary' ? 'sessionMenu.toolTitles.summary' : 'sessionMenu.toolTitles.command') }))} />
               </fieldset>}
               {timelineView === 'conversation' && <>
                 <button type="button" role="switch" aria-checked={showInterAgentMessages} onClick={() => onShowInterAgentMessagesChange(!showInterAgentMessages)} className={toggleRowClass}>
@@ -265,29 +329,17 @@ export default function SessionUiSettingsMenu({
             <summary className="cursor-pointer select-none text-xs font-medium text-fw-text-muted hover:text-fw-text">{t('sessionMenu.advanced')}</summary>
             <div className="mt-2 space-y-1">
               {mobile && usageSwitch}
+              {prewarm && <PrewarmControl key={session?.id} setting={prewarm} />}
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>
-              <fieldset data-session-ui-send-key className="pb-1">
+              <fieldset data-session-ui-send-key className="min-w-0 pb-1">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.input')}</legend>
-                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.input')}>
-                  {([
+                <SegmentedControl label={t('sessionMenu.input')} value={sendKeyMode} onChange={onSendKeyModeChange} attribute="data-send-key" fill
+                  options={([
                     { value: 'modEnter' as const, label: `${modifierLabel}+Enter` },
                     { value: 'enter' as const, label: 'Enter' },
-                  ]).map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={sendKeyMode === option.value}
-                      onClick={() => onSendKeyModeChange(option.value)}
-                      className={`flex-1 rounded px-2 py-1 text-xs ${sendKeyMode === option.value ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}
-                      title={t('sessionMenu.sendKey', { key: option.label })}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
+                  ]).map(option => ({ ...option, title: t('sessionMenu.sendKey', { key: option.label }) }))} />
               </fieldset>
               {onOpenDebugInfo && <button
                 type="button"
@@ -295,14 +347,48 @@ export default function SessionUiSettingsMenu({
                   setOpen(false)
                   onOpenDebugInfo()
                 }}
-                className="w-full rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover"
+                className="fw-panel-row w-full px-2 py-1.5 text-left text-xs text-fw-text"
               >
                 {t('sessionMenu.debugInfo')}
               </button>}
             </div>
           </details>
+    </>
+  )
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        ref={triggerRef}
+        onClick={() => setOpen(current => !current)}
+        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
+        title={t('sessionMenu.title')}
+        aria-label={t(mobile && briefUnread ? 'sessionPanel.brief.menuUnread' : 'sessionMenu.open')}
+        aria-expanded={open}
+      >
+        {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
+        {mobile && briefUnread && <span data-session-menu-brief-dot aria-hidden="true" className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full border border-fw-surface bg-fw-accent" />}
+      </button>
+      {sharing && session && <MemberAccessDialog key={session.id} session={session} onClose={() => setSharing(false)} onSaved={done => { setSharing(false); setShared(done) }} />}
+      {shared && !open && <p role="status" className="fw-popover absolute right-0 z-50 mt-2 w-64 break-words p-3 text-fw-control text-fw-text">
+        {shared.kind === 'sent' ? t('members.invite.sent', { name: shared.name }) : t('members.share.done', { name: shared.name })}
+      </p>}
+      {open && (mobile ? (
+        <BottomSheet panelRef={menuRef} onClose={() => setOpen(false)} data-session-ui-settings-menu="" aria-label={t('sessionMenu.title')}>
+          {body}
+        </BottomSheet>
+      ) : (
+        <div
+          ref={menuRef}
+          data-session-ui-settings-menu
+          className="absolute right-0 z-50 mt-2 max-h-[min(36rem,calc(var(--foxwarm-app-height,100vh)-5rem),var(--foxwarm-session-menu-room,100vh))] w-72 overflow-y-auto fw-popover"
+          style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
+        >
+          {body}
         </div>
-      )}
+      ))}
     </div>
   )
 }
+

@@ -32,6 +32,7 @@ public sealed partial class LocalSessionTurnHost
                 ["runtime"] = ExternalRuntimeState.Kind(entry.Snapshot().AuthorityEnvelope),
             },
         };
+        RuntimeTools.Hosted.ResetFinishedToolCalls();
         var assistant = await AppendHistoryMessageStrictAsync(model).ConfigureAwait(false);
         RuntimeTools.BeginBatch(assistant[^1]);
         try

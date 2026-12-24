@@ -217,7 +217,7 @@ public sealed partial class SessionSaveLane
                 item = ShapeDelivery(state, meta, item, deliveredNow);
                 // Question answers resolve in the same staged meta as the wait they release.
                 item = SessionQuestions.ApplyAdmission(meta, item);
-                var items = SessionWait.Apply(meta, item);
+                var items = SessionWait.Apply(meta, item, state.Clock.Zone);
                 if (items.Count == 0 && JsonNode.DeepEquals(meta, snapshot.Meta))
                     return (Snapshot: (SessionSnapshot?)null, Items: items);
                 return (
@@ -248,6 +248,8 @@ public sealed partial class SessionSaveLane
             void Publish(SessionState state)
             {
                 PublishMeta(state.Meta, prepared.Snapshot.Meta);
+                if (prepared.Items.Any(FastThreadRun.ImmediateInput))
+                    state.HumanInputVersion++;
                 // A turn that went idle while this strict save ran released only the input it saw.
                 state.Queue.AddRange(
                     prepared.Items.Select(item =>
@@ -397,12 +399,14 @@ public sealed partial class SessionSaveLane
                 meta["wait"] = wait;
                 // Fast replies/events were admitted while tools ran; apply exactly the same transition now.
                 var existing = queue.ToArray();
+                var zone = entry.State.Clock.Zone;
                 queue.Clear();
                 foreach (var item in existing)
                     queue.AddRange(
                         SessionWait.Apply(
                             meta,
-                            SessionQuestions.ApplyAdmission(meta, item, structured: false)
+                            SessionQuestions.ApplyAdmission(meta, item, structured: false),
+                            zone
                         )
                     );
                 return SessionWait.Text(wait["id"]);
@@ -475,7 +479,8 @@ public sealed partial class SessionSaveLane
     /// </summary>
     internal async Task<QueuedInputChange> ChangeQueuedInputAsync(
         string clientMessageId,
-        QueueDelivery? delivery
+        QueueDelivery? delivery,
+        Func<System.Text.Json.Nodes.JsonObject, bool>? owns = null
     )
     {
         using var admission = entry.AdmitMutation();
@@ -486,6 +491,7 @@ public sealed partial class SessionSaveLane
                 {
                     var index = queue.FindIndex(item =>
                         item.Type == QueueItemType.User && item.ClientMessageId == clientMessageId
+                        && (owns is null || item.OpenFields?[InputSender.Field] is JsonObject sender && owns(sender))
                     );
                     if (index < 0)
                         return nameof(QueuedInputChange.Missing);
@@ -514,7 +520,7 @@ public sealed partial class SessionSaveLane
                     {
                         item = SessionQuestions.ApplyAdmission(meta, item);
                         items = SessionWait
-                            .Apply(meta, item)
+                            .Apply(meta, item, state.Clock.Zone)
                             .Select(entry => entry with { UserReplacement = true })
                             .ToArray();
                     }
@@ -529,6 +535,8 @@ public sealed partial class SessionSaveLane
                 {
                     if (original is not null)
                         original.Withdrawn = true;
+                    if (replacement is not null && FastThreadRun.ImmediateInput(replacement))
+                        state.HumanInputVersion++;
                     // A turn that went idle while the save ran released only what it saw.
                     if (replacement is { Held: true } && IdleForHeldInput(state, state.Meta))
                     {
@@ -545,6 +553,41 @@ public sealed partial class SessionSaveLane
             )
             .ConfigureAwait(false);
         return Enum.Parse<QueuedInputChange>(result ?? nameof(QueuedInputChange.Missing));
+    }
+
+    // The same lane orders withdrawals with steering sends and canonical input commits.
+    // A drain may already have selected an item, so mark it withdrawn only on publication.
+    internal async Task WithdrawForegroundAsync(
+        HashSet<ForegroundInput> inputs,
+        Action<SessionState, bool>? settled = null
+    )
+    {
+        using var admission = entry.AdmitMutation();
+        var removed = new List<QueueItem>();
+        await MutateQueueAsync(
+            (state, _, queue) =>
+            {
+                queue.RemoveAll(item =>
+                {
+                    if (item.SentToModel || item.ForegroundInput is not { } input || !inputs.Contains(input))
+                        return false;
+                    removed.Add(item);
+                    return true;
+                });
+                if (removed.Count == 0)
+                {
+                    settled?.Invoke(state, false);
+                    return null;
+                }
+                return "withdrawn";
+            },
+            state =>
+            {
+                foreach (var item in removed)
+                    item.Withdrawn = true;
+                settled?.Invoke(state, true);
+            }
+        ).ConfigureAwait(false);
     }
 
     // Question records share the strict wait/queue lane so ask, answer and close stay ordered.

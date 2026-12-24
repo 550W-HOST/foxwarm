@@ -1,6 +1,6 @@
 # Unit: Hosted configuration, deployment split and tenant keys
 
-Files: `dotnet/Foxwarm/Hosted/Config/DeploymentConfiguration.cs`, `dotnet/Foxwarm/Hosted/Config/OperatorCeilingDocuments.cs`, `dotnet/Foxwarm/Hosted/Postgres/Config/PgConfigDocuments.cs`, `dotnet/Foxwarm/Hosted/Postgres/Keys/HostedKeyRing.cs`, `dotnet/Foxwarm/Hosted/Postgres/Keys/PgInstanceCredentials.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Config.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0600_config_documents.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0601_tenant_keys.sql`, `dotnet/Foxwarm/Models/AppConfigurationSplit.cs`, `dotnet/Foxwarm.Tests/Storage/ConfigDocumentsContractTests.cs`, `dotnet/Foxwarm.Tests/Hosted/DeploymentConfigurationTests.cs`, `dotnet/Foxwarm.Tests/Hosted/TenantKeysTests.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedStartupTests.Configuration.cs`
+Files: `dotnet/Foxwarm/RuntimeTimeZone.cs`, `dotnet/Foxwarm/Hosted/Config/DeploymentConfiguration.cs`, `dotnet/Foxwarm/Hosted/Config/OperatorCeilingDocuments.cs`, `dotnet/Foxwarm/Hosted/Postgres/Config/PgConfigDocuments.cs`, `dotnet/Foxwarm/Hosted/Postgres/Keys/HostedKeyRing.cs`, `dotnet/Foxwarm/Hosted/Postgres/Keys/PgInstanceCredentials.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Config.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0600_config_documents.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0601_tenant_keys.sql`, `dotnet/Foxwarm/Models/AppConfigurationSplit.cs`, `dotnet/Foxwarm.Tests/Storage/ConfigDocumentsContractTests.cs`, `dotnet/Foxwarm.Tests/Hosted/DeploymentConfigurationTests.cs`, `dotnet/Foxwarm.Tests/Hosted/TenantKeysTests.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedStartupTests.Configuration.cs`
 Secondary files: `dotnet/Foxwarm/Storage/ConfigDocuments.cs`, `dotnet/Foxwarm/Models/ModelConfiguration.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationAuthority.cs`, `dotnet/Foxwarm/Secrets/InstanceKeys.cs`, `dotnet/Foxwarm/HttpServerSettings.cs`, `dotnet/Foxwarm/Hosted/HostedBootstrap.cs`, `dotnet/Foxwarm/Hosted/HostedEntry.cs`, `dotnet/Foxwarm/Hosted/HostedCli.cs`, `dotnet/Foxwarm.Tests/Hosted/Fixtures/HostedTestBackend.cs`
 
 ## Purpose
@@ -28,7 +28,7 @@ A hosted tenant's configuration and secrets live in the database, beside an oper
 
 The runtimes host owns the deployment `mesh.port` and reads `FOXWARM_ADVERTISE_ADDRESS` and `FOXWARM_MESH_SECRET_FILE` for its [replica mesh](./hosted-forwarding.md#d-hosted-mesh-authentication). The single-tenant host keeps its public forwarding address until cutover.
 
-`accounts` is deployment-only. The replicas and operator read [the HTTPS apex](./hosted-accounts.md#process-and-configuration) and remove the block before tenant configuration is merged. Only the accounts service opens the OAuth secret files.
+`accounts` is deployment-only. The replicas and operator read [the HTTPS apex](./hosted-accounts.md#process-and-configuration) and remove the block before tenant configuration is merged. Only the accounts service opens the sign-in OAuth secret files. Only hosted tenant runtimes open the separate [Cloudflare connection client secret](./hosted-connections.md).
 
 `previewDomain` is a deployment path: the DNS suffix of [Node HTTP previews](./node-previews.md#identity-persistence-and-hostnames), unset by default (feature off). It may not contain the tenant WebUI's URL host.
 
@@ -53,6 +53,14 @@ The [administrator preview](./dotnet-webui-agents-setup.md) uses the same condit
   | Byte limit while reading | the same limit on read (a larger stored value fails closed) and on write (the store and the policy parser refuse it) |
   | `policy-read` rule protecting `PolicyPath` | `PolicyPath` is null: no policy file exists. The `ctl` and Setup operations keep their operation rules |
   | 10 s fresh-read interval | none: `DirectEdits` is false and the cached policy holds until an installation invalidates it |
+
+## D-hosted-time-zone
+
+[2026-12-19, user decision] Each hosted tenant has its own time zone setting. Initial setup defaults to the browser's local zone. A sandbox takes the tenant's zone once at creation. Other deployments use system local time.
+
+[2026-12-19, coordinator decision] Both hosted profiles store an IANA name under `timeZone` in the tenant's `webui` document. Administrators can change it in Appearance. Missing or invalid stored values use UTC; opening an existing space never adopts a visitor's zone. Provisioning only records the pending mode choice. Its answer writes `initialTimeZone` as `timeZone` in the same document replacement as `mode`, before the welcome, only for an unanswered choice without an explicit setting or existing Sessions. An unrecognized hint falls back to UTC. An explicit invalid edit fails. Hosts need IANA data including backward links for browser aliases (`tzdata` and `tzdata-legacy` in the hosted image).
+
+`HostedEntry` loads the zone before building the runtime. `SessionManager.Clock` is shared by that runtime's Session states and scheduling and Provider owners. A successful settings write publishes a new `TimeZoneInfo` for future civil-time conversions. Each operation captures a single zone; instants remain UTC. System logs, local execution hosts, ToolScript's UTC clock and the authorization script's clock restrictions retain their own contracts. Roll out support to every eligible owner before editing the setting: older owners can drop it on a settings save.
 
 ## D-hosted-operator-ceiling
 
@@ -87,6 +95,6 @@ The [administrator preview](./dotnet-webui-agents-setup.md) uses the same condit
 
 - `ConfigDocumentsContractTests` (abstract) runs as `FileConfigDocumentsContractTests` and `PostgresConfigDocumentsContractTests` (`Backend=postgres`, hosted mode): verbatim bytes, create-if-absent, bounded reads, app installation with live settings and restart reporting, the first run and its seed, MCP round trip, and the policy guarantees (compatibility when absent, installation applies at once, byte limit, unparseable policy denies). The file subclass adds the hand-edit fresh-read interval; the PostgreSQL one adds refused keys (deployment, unavailable, unknown, and the operator profile's `claudeCode`), a stored unknown key ignored at load, the effective configuration, a refused stored document, the install-only cache, read failure and oversize read failing closed, non-UTF-8 refusal and fenced writes.
 - `DeploymentConfigurationTests`: listener and health port rules, the allowlist and refusals naming the key, disjoint sets and the merge, and the tenant paths of each profile with refusals naming the key.
-- `OperatorCeilingDocumentsTests` (`Backend=postgres`): profile documents, a tenant's override, another tenant's override not read, and the `foxwarm_operator` signal. `HostedStartupTests.TheRuntimeEvaluatesItsProfilesCeilingAndRereadsItOnTheOperatorSignal` runs the wiring in a hosted runtime.
+- `OperatorCeilingDocumentsTests` (`Backend=postgres`): profile documents, a tenant's override, another tenant's override not read, and the `foxwarm_operator` signal. `HostedStartupTests.TheRuntimeEvaluatesItsProfilesCeilingAndRereadsItOnTheOperatorSignal` checks the updated ceiling through the real replica listener and runtime cache.
 - `TenantKeysTests` (`Backend=postgres`): create once, wrong and missing KEK, encrypted data without a DEK, rewrap from the previous KEK, `db status`, bootstrap variables, import adoption with equal derived keys, credentials create-once and ciphertext, and fenced key and credential writes.
 - `HostedStartupTests.Configuration`: a first hosted start runs Setup over tenant documents on the deployment listener with the credential token, and a locked tenant exits 78 without generating a key.

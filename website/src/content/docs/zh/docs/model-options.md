@@ -3,7 +3,7 @@ title: 模型选项与路由
 description: 配置多个服务商，按会话切换模型，设置推理强度和上下文上限，用别名和故障切换路由，以及开启托管搜索和图像生成。
 ---
 
-所有模型配置都在 `state/models.yaml` 里，可以在**管理 › 模型**中编辑（简洁模式下是菜单里的**模型设置**），它的 **YAML** 标签页显示文件本身。编辑器会校验 YAML，并在输入时提示字段名。保存后从下一次请求开始生效，不需要重启；正在进行的请求会用它开始时的设置完成。
+所有模型配置都在 `state/models.yaml` 里，可以在**管理 › 模型**中编辑（简洁模式下是侧栏左下角 **Foxwarm** 菜单里的**模型**），它的 **YAML** 标签页显示文件本身。编辑器会校验 YAML，并在输入时提示字段名。保存后从下一次请求开始生效，不需要重启；正在进行的请求会用它开始时的设置完成。
 
 先按[配置第一个模型](/zh/docs/model-setup/)接通一个服务商，这一页介绍之后还能加什么。示例里的模型名都是占位符，请换成你的端点提供的 ID。
 
@@ -100,6 +100,8 @@ effort:
 
 输入框旁的推理强度菜单会显示当前模型允许的档位。如果路由选中的模型不接受所选档位，Foxwarm 会改用该模型的默认档位。
 
+要为整个实例设置默认值，在**管理 › 模型**里选择默认推理强度和默认子会话模型，或在 `models.yaml` 里添加 `defaultEffort` 和 `defaultChildModel`。会话里单独选择的设置优先。
+
 推理强度是每个请求的一部分，所以修改它通常会让服务商重新处理整个对话，而不是从提示缓存读取。如果模型支持在对话中调整推理强度，可以在服务商或模型上设置 `perMessageEffort: true` 来保留提示缓存。Foxwarm 会把每次调整记录在对话中，请求顶层的推理强度保持不变。[OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) 从下一次回复起使用新档位，即使模型还在连续调用工具。[Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) 则要等到有新的用户输入，因此当前的工具调用循环可能会按原档位完成。切换模型、切换到 `none` 或从 `none` 切回时，可能需要重新开始缓存。对于 Anthropic，如果在 `extraFields` 中把 `thinking.type` 设为 `between_tools` 或 `disabled`，按消息调整强度不会生效。
 
 ## 单模型设置
@@ -114,8 +116,13 @@ effort:
 | `pricing` | `{ cached, input, output }`，单位为每百万 token 的美元价格。设置后，Foxwarm 会在每条回复的 token 用量旁保存估算费用（仅限模型对象）。可选字段用于缓存写入（`cacheWrite`、`cacheWrite12h`）、按次计费的托管搜索（`webSearchPerCall`）、图像生成（`imageGeneration`）以及长提示词的更高价格档位（`longContext`）。不认识的价格字段会被忽略并给出警告；0.12 之前的版本会拒绝这些可选字段。 |
 | `extraFields`、`extraHeaders` | 端点需要的额外请求体字段或 HTTP 头。 |
 | `providerImageOutputFormat` | Foxwarm 发送前优化图片时使用的格式：`webp`（默认）或 `jpeg`。 |
+| `maxRequestImageBytes` | 单次请求的图片预算，按 base64 编码后的字节数计算。请给文本、音频和工具定义留出空间。 |
+| `maxRequestImages` | 单次请求中输入图片的张数上限，按去重后的数量计算。 |
 | `imageInput` | 纯文本模型设为 `false`。图片仍保存在会话中，但发给该模型的请求只带一句“未发送图片”的简短说明；切回支持图片的模型后会重新发送。默认 `true`。 |
 | `audioInput` | 支持音频输入的模型设为 `true`（仅 OpenAI Responses 提供方）。此后音频片段（wav、mp3、m4a、webm、ogg；单段最长 20 分钟，每次请求合计最长 20 分钟）会以音频发送；其他模型只收到一句“未发送音频”的简短说明。默认 `false`。 |
+| `compactPrewarm` | 用一次额外计费的请求预热压缩后的提示词缓存，减少下次请求的等待时间。`off`（默认）关闭；`busy` 只在后台压缩计划完成时仍有回合进行的情况下预热；`always` 也在空闲压缩提交后预热，包括仅裁剪工具结果的情况。 |
+
+`compactPrewarm` 只能写在具体服务商或模型对象上，不能写在 `defaults` 或虚拟路由上；虚拟模型使用下一轮实际应答的具体模型上的值。
 
 要统一修改所有模型，使用根级的 `defaults`。注意不要和 `default` 混淆，后者选择默认模型。例如，下面设置了上下文窗口、输出上限和图片格式：
 
@@ -128,6 +135,8 @@ defaults:
 ```
 
 每一项取第一个设置了它的地方：模型自己、所属服务商、`defaults`、`state/config.yaml` 里旧的 `llm` 设置、Foxwarm 对常见模型的内置信息，最后是通用默认值（上下文 200,000 token、输出 32,768 token、`webp`）。上下文和输出上限必须是正整数；上下文上限请按端点实际接受的长度设置。服务商的 `extraFields` 仍可能覆盖请求的输出 token 数。`providerImageOutputFormat` 只影响 Foxwarm 发送前优化的图片，不改变原始图片和图像生成设置；使用 `jpeg` 时，带透明通道的图片仍以 PNG 发送。
+
+会话通过 Responses（含 WebSocket）或 Chat Completions 发请求时，可以分别设置这两个图片上限。每项都用正整数，按模型、服务商、`defaults` 的顺序取值。默认值取决于实际端点：OpenAI 为 128 MiB、1,500 张，Google 为 12 MiB、3,600 张，其他端点为 24 MiB、600 张。超过任一上限时，Foxwarm 会把请求中一批较旧的图片换成标签，原图仍保存在会话里。编辑生成的图片时会优先回传原图，这部分可能超出字节预算。
 
 压缩相关设置仍在 `state/config.yaml` 的 `llm` 下，见[长对话与历史检索](/zh/docs/history-search/#压缩)。
 
@@ -190,6 +199,8 @@ imageGeneration:
 ```
 
 其他图像选项有 `action`、`model`、`size`、`quality` 和 `outputCompression`（0–100，用于 JPEG 或 WebP）。具体支持哪些值由端点决定。
+
+如果会话模型不支持网页搜索，内置的 `web-search` 技能可以请另一个模型代搜，返回带来源链接的回答。在 `models.yaml` 的 `providers` 下添加别名，例如 `web-search: gateway/fast-model`，并确保目标模型支持网页搜索且已开启 `webSearch: true`。
 
 搜索结果和引用来源会显示在时间线里。生成的图片重新加载会话后仍然保留；要继续编辑同一张图，请保持同一个模型，因为换了模型就拿不到原来的生成结果。压缩时不会使用托管工具。模型级设置会覆盖服务商设置，设为 `false` 即关闭。
 

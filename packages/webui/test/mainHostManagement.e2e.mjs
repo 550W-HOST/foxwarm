@@ -3,10 +3,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chooseManagementSection, createHostFixture, NEW_SESSION_DIALOG_TRIGGER, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_MANAGEMENT_SHOTS
+const shots = screenshotDir(import.meta.url)
 const models = `default: local/model-a
 providers:
   local:
@@ -84,26 +85,31 @@ test('Management: moving back into an unmounted center keeps drafts, and hidden 
     await page.goBack(); await visible(search)
     assert.equal(await page.$('[data-add-provider-dialog]'), null)
     await page.keyboard.press('Escape')
-    await page.goForward(); await visible(provider)
+    // Returning refreshes the effective preview. During the debounce a previously
+    // enabled Add models button can still become disabled between press and release.
+    const returnToModels = () => Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/setup/models/effective')),
+      page.goForward(),
+    ])
+    await returnToModels(); await visible(provider)
     assert.equal(await page.$eval(provider, node => node.value), 'provider-draft')
     await page.keyboard.press('Escape'); await hidden(provider)
-    // Returning also refreshes the effective preview. The existing-provider form keeps its edits.
+    // The existing-provider form keeps its edits across the same refresh.
     await click('[data-provider-add-models="local"]:enabled')
     await visible('[data-add-model-filter]')
     await page.type('[data-add-model-filter]', 'draft-model')
     await page.goBack(); await visible(search)
-    const preview = page.waitForResponse(response => response.url().endsWith('/api/setup/models/effective'))
-    await page.goForward(); await preview
+    await returnToModels()
     await visible('[data-provider-add-models="local"]:enabled')
     assert.equal(await page.$eval('[data-add-model-filter]', node => node.value), 'draft-model')
     await page.keyboard.press('Escape'); await hidden('[data-add-provider-dialog]')
     await page.focus('[data-overview-default-model]')
-    await page.keyboard.press('ArrowDown'); await visible('[data-select-list]')
+    await page.keyboard.press('Enter'); await visible('[data-model-selector-popup]')
     await page.goBack(); await visible(search)
-    await hidden('[data-select-list]')
+    await hidden('[data-model-selector-popup]')
     await page.goForward(); await visible(center)
     await choose('agents')
-    await click(`[data-management-section-content="agents"] ${NEW_SESSION_DIALOG_TRIGGER}`)
+    await click('[data-management-actions] button[aria-label="New agent"]')
     await visible('#creation-dialog-title')
     await page.goBack(); await visible(search)
     assert.equal(await page.$('#creation-dialog-title'), null)
@@ -169,14 +175,24 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     assert.ok(await page.$('[data-tasks-view] [data-task-details]:not([role="dialog"])'))
     await shot(page, 'tasks')
     await click('[data-task-details-close]')
-    await click('[aria-label="Open appearance settings"]')
+    await click('[aria-label="Open settings"]')
+    await click('[data-open-appearance]')
     await visible('[data-setup-section="appearance"]')
     assert.equal(await page.$('[data-management-nav="general"]'), null)
     await visible('#webui-instance-name')
+    // The interface mode is in Appearance, and search finds it by either mode's name.
+    assert.equal(await page.$eval('[data-interface-mode="full"]', node => node.getAttribute('aria-pressed')), 'true')
+    for (const query of ['simple', '简洁']) {
+      await page.type('[data-management-search]', query)
+      await visible('[data-management-nav-anchor="appearance"]')
+      await page.keyboard.press('Enter')
+      await page.waitForFunction(() => document.activeElement?.matches('[data-interface-mode="full"]'))
+    }
     await page.type('[data-management-search]', 'weixin')
     await visible('[data-management-nav-anchor="channels"]')
     await page.keyboard.press('Enter')
     await visible('[data-channel-add]')
+    assert.equal(await page.$eval('[data-channels-destination]', node => node.textContent), 'Each chat becomes a new Session.')
     assert.equal(await page.$('[data-setup-weixin]'), null)
     const channelLabel = await page.$eval('[data-setup-channel="webui"]', node => node.innerText)
     assert.equal(channelLabel.match(/webui/gi)?.length, 1)
@@ -288,7 +304,7 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     const ownerSessionId = created.body.sessionId
     assert.ok((await fixture.api('POST', `/api/tasks/${task.id}/assign`, { ownerSessionId, notifySession: true })).status < 300)
     await hash(`tab/chat:${ownerSessionId}`)
-    await click(`[data-task-link="${task.id}"]`)
+    await page.locator(`[data-task-link="${task.id}"]`).click()
     await visible('[data-task-details][role="dialog"] .tasks-detail-title')
     assert.equal(await page.$eval('#mobile-tab-manage', node => node.ariaSelected), 'true')
     await click('[data-task-details-close]')
@@ -317,13 +333,22 @@ test('Management: desktop, narrow picker, split and restored sections, direct li
     await visible('[data-models-view]')
     assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
     await open('')
-    await click('[data-simple-menu-trigger]')
-    await click('[data-simple-menu-models]')
+    await click('[data-simple-account-card]')
+    await click('[data-simple-menu-model]')
     await visible('[data-simple-setup] [data-models-view]')
+    // Simple mode's Settings: its whitelist only, under simple names, without the instance identity.
+    assert.deepEqual(await page.$$eval('[data-simple-setup] [data-management-nav]', nodes => nodes.map(node => [node.dataset.managementNav, node.textContent])),
+      [['models', 'Model'], ['channels', 'Chat apps'], ['appearance', 'Appearance'], ['notifications', 'Notifications']])
     await choose('appearance')
-    await visible('[data-simple-setup] #webui-tab-icon')
-    assert.equal(await page.$('[data-management-nav="overview"]'), null)
-    await click('[data-simple-setup-close]')
+    await visible('[data-simple-setup] [data-interface-mode="simple"][aria-pressed="true"]')
+    assert.equal(await page.$('[data-simple-setup] #webui-tab-icon, [data-simple-setup] #webui-instance-name'), null)
+    await page.type('[data-simple-setup] [data-management-search]', 'tab icon')
+    assert.equal(await page.$('[data-simple-setup] [data-management-nav-anchor]'), null)
+    await page.keyboard.press('Escape')
+    // The interface mode row switches this page to full mode.
+    await click('[data-simple-setup] [data-interface-mode="full"]')
+    await page.waitForFunction(() => !document.querySelector('[data-simple-app]') && !!document.querySelector('[data-sidebar-nav="management"]'), { timeout: 15_000 })
+    assert.equal((await fixture.api('GET', '/api/webui/settings')).body.settings.mode, 'full')
     assert.deepEqual(errors, [])
   } catch (error) {
     if (page) await shot(page, 'failure')

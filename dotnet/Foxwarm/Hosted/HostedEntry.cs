@@ -248,8 +248,11 @@ internal static class HostedEntry
             tenant.AgentStoreLimits = () => limits.AgentStore;
             var (current, previous) = bootstrap.RequireKeks();
             var keys = new HostedKeyRing(tenant.Database, current, previous);
-            keys.OpenOrCreate();
+            var opened = keys.OpenOrCreate();
             tenant.KeyRing = keys;
+            if (profile == TenantProfile.Hosted && deployment.Cloudflare is { } cloudflare && server?.AccountsOrigin is not null
+                && Accounts.CloudflareClient.Open(cloudflare, Net.EgressPolicy.Hosted(deployment.Egress), Console.Error.WriteLine) is { } client)
+                tenant.Connections = new Accounts.TenantConnections(tenant.Database, opened, client);
             if (profile == TenantProfile.Hosted)
                 await new Transfer.PgTransferStore(tenant).ActivateAsync(token).ConfigureAwait(false);
             // A general runtime reads the Agent store. The operator opens its physical Agent
@@ -287,6 +290,9 @@ internal static class HostedEntry
                     PlatformBudget = tenant.PlatformBudget,
                 }
             );
+            // Disabling new grants must not unmask output from a previous owner.
+            if (tenant.Connections is null)
+                new Accounts.ConnectionRedaction(tenant.Database, opened).Attach(configuration.Secrets);
             if (deployment.Platform is not null) await configuration.SeedAppAsync(token);
         }
         catch (Exception error)
@@ -327,7 +333,11 @@ internal static class HostedEntry
                 // Both profiles take the tenant's limits from its row.
                 capabilities: RuntimeCapabilities.For(profile, deployment.Egress) with
                 {
+                    InitialTimeZone = RuntimeTimeZone.Read(
+                        await configuration.Documents.ReadAsync(ConfigDocumentName.WebUi, token)
+                    ),
                     Limits = limits,
+                    Connections = tenant.Connections,
                     AgentTransferAdmissions = deployment.AgentTransferAdmissions,
                     OperatorPrompt = deployment.OperatorPrompt,
                 },

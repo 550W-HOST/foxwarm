@@ -189,6 +189,10 @@ try {
   assert.deepEqual(value(await call(alpha, 'foxwarm_node', { action: 'list', query: 'missing-external-feature' })).nodes, [])
   assert((await call(alpha, 'foxwarm_node', { action: 'status', query: 'official' })).isError)
   value(await concrete(alpha, 'node:official-external/write', { filePath: 'owned.txt', content: 'one' }))
+  // This CLI supports unified edits but cannot apply an anchored span natively.
+  const span = await concrete(alpha, 'node:official-external/edit', { filePath: 'owned.txt', oldText: 'o', oldTextEnd: 'e', newText: '' })
+  assert(span.isError); assert.match(rawText(span), /Upgrade.*oldTextEnd/)
+  assert.equal(await readFile(join(remote, 'owned.txt'), 'utf8'), 'one')
   value(await concrete(alpha, 'node:official-external/edit', { filePath: 'owned.txt', oldText: 'one', newText: 'two' }))
   value(await concrete(alpha, 'node:official-external/edit', { apply_patch: '*** Begin Patch\n*** Update File: owned.txt\n@@\n-two\n+three\n*** End Patch' }))
   assert.match(JSON.stringify(await concrete(alpha, 'node:official-external/read', { filePath: 'owned.txt' })), /three/)

@@ -14,20 +14,37 @@ internal static class PlatformModelCatalog
             throw new InvalidDataException("platformModels forbids inline apiKey; use apiKeyFile on providers or models.");
         var budget = TenantLimits.ReadUsd(root["defaultWeeklyBudgetUsd"], "platformModels.defaultWeeklyBudgetUsd");
         var document = root.DeepClone().AsObject();
+        var maxima = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var (name, raw) in document["providers"]!.AsObject())
         {
+            if (raw is JsonValue alias && alias.TryGetValue<string>(out _))
+                continue; // HostModels.Parse resolves and validates string aliases.
             if (raw is not JsonObject provider)
-                throw new InvalidDataException($"Platform provider {name} must be an object.");
+                throw new InvalidDataException($"Platform provider {name} must be an object or alias string.");
             LoadKey(provider, $"Platform provider {name}");
             // Deployment prices are mandatory even for known models. Never fill a missing
             // tariff from the built-in table or apply a tenant's list-price policy.
             provider["listPrices"] = false;
-            foreach (var model in HostModels.Members(provider).OfType<JsonObject>())
-                LoadKey(model, $"Platform model {name}/{HostModels.Text(model, "id")}");
+            var providerMax = Maximum(provider, name);
+            var members = HostModels.Members(provider);
+            if (members.Length == 0 && providerMax is { } max)
+                maxima[name] = max;
+            foreach (var item in members)
+            {
+                var model = item as JsonObject;
+                var id = model is null ? item?.ToString() : HostModels.Text(model, "id")?.Trim();
+                var key = name + "/" + id;
+                if (model is not null)
+                    LoadKey(model, $"Platform model {key}");
+                if ((Maximum(model, key) ?? providerMax) is { } limit)
+                    maxima[key] = limit;
+            }
         }
         var parsed = HostModels.Parse(document, new());
-        foreach (var leaf in parsed.Options)
+        foreach (var leaf in parsed.NonAliasOptions)
         {
+            if (maxima.TryGetValue(leaf.Key, out var max) && max < leaf.ContextLimit)
+                throw new InvalidDataException($"Platform model {leaf.Key} contextLimit exceeds maxContextLimit ({max}).");
             // Every configured rate must be understood before charging a tenant's budget.
             if (leaf.Resolution?.IgnoredPricingFields is { Count: > 0 } fields)
                 throw new InvalidDataException(
@@ -58,14 +75,19 @@ internal static class PlatformModelCatalog
         var requested = HostModels.Text(root, "default");
         if (requested is null || !parsed.Contains(requested))
         {
-            var matches = parsed.Options.Where(m => m.ModelId == requested).ToArray();
+            var matches = parsed.NonAliasOptions.Where(m => m.ModelId == requested).ToArray();
             if (matches.Length != 1)
                 throw new InvalidDataException("platformModels.default must name one platform model.");
             document["default"] = matches[0].Key;
             parsed = HostModels.Parse(document, new());
         }
-        return new(parsed, budget);
+        return new(parsed, budget, maxima);
     }
+
+    private static double? Maximum(JsonObject? scope, string key) =>
+        scope?.ContainsKey("maxContextLimit") == true
+            ? HostModels.PositiveSetting(scope["maxContextLimit"], $"Platform {key}.maxContextLimit")
+            : null;
 
     private static void LoadKey(JsonObject scope, string label)
     {

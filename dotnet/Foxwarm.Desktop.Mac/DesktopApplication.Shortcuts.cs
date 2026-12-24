@@ -58,6 +58,12 @@ internal sealed partial class DesktopApplication
         app.AddItem(Item("About Foxwarm", "orderFrontStandardAboutPanel:"));
         app.AddItem(NSMenuItem.SeparatorItem);
         app.AddItem(new NSMenuItem("Open Foxwarm", (_, _) => main?.Show()));
+        app.AddItem(new NSMenuItem("Allow desktop control", (sender, _) =>
+        {
+            desktop.Enabled = !desktop.Enabled;
+            Instances.SetDesktopControl(desktop.Enabled);
+            ((NSMenuItem)sender!).State = desktop.Enabled ? NSCellStateValue.On : NSCellStateValue.Off;
+        }) { State = desktop.Enabled ? NSCellStateValue.On : NSCellStateValue.Off });
         app.AddItem(NSMenuItem.SeparatorItem);
         app.AddItem(Item("Hide Foxwarm", "hide:", "h"));
         app.AddItem(Item("Hide Others", "hideOtherApplications:", "h", Command | NSEventModifierMask.AlternateKeyMask));

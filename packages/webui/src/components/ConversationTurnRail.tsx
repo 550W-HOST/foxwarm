@@ -10,8 +10,9 @@ import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 /**
  * Conversation's turn scrollbar: a track whose unit is turns. By default it covers a window
  * of nearby turns sized so ticks keep a readable pitch; caps at its ends count the turns
- * beyond and open a temporary view of every turn. The `all` range spreads every turn of the
- * Session over the track. The thumb covers the turns in view, including the fractional parts
+ * beyond and open a temporary view of every turn. The `all` range draws every turn of the
+ * Session on the track; without a window the ticks keep their pitch and are centred when they
+ * fit, otherwise they divide the track evenly. The thumb covers the turns in view, including the fractional parts
  * of partly visible ones. The accented current turn is the one at the top of the viewport; a
  * turn just jumped to stays current while its first row is in view (the last turns cannot
  * reach the top), and the latest turn is current while following or at the end. Pointer,
@@ -124,19 +125,27 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns: liveTur
   const targetRef = useRef<{ index: number; reached: boolean; since: number } | null>(null)
 
   const coarse = isCoarsePointer()
-  const capacity = Math.max(MIN_WINDOW, Math.floor((trackHeight - TRACK_PADDING_PX * 2 - CAP_PX * 2) / (coarse ? TOUCH_TICK_PITCH_PX : TICK_PITCH_PX)))
+  const pitch = coarse ? TOUCH_TICK_PITCH_PX : TICK_PITCH_PX
+  const capacity = Math.max(MIN_WINDOW, Math.floor((trackHeight - TRACK_PADDING_PX * 2 - CAP_PX * 2) / pitch))
   const windowed = range === 'nearby' && (count > capacity || hasEarlier)
   const [windowStart, setWindowStart] = useState(() => Math.max(0, count - capacity))
   const nearby = windowed && !overview
   const windowSize = Math.min(capacity, count)
   const nearbyStart = clamp(windowStart, 0, Math.max(0, count - windowSize))
   const view = useMemo<View>(() => {
-    if (!nearby) return { start: 0, size: Math.max(1, count), top: TRACK_PADDING_PX, bottom: TRACK_PADDING_PX, earlier: 0, later: 0, more: false }
+    if (!nearby) {
+      // Without a window or caps the ticks keep their pitch: a short list is centred with equal
+      // space above and below, and only a list that does not fit divides the track evenly.
+      const available = trackHeight - TRACK_PADDING_PX * 2
+      const drawn = Math.max(1, count) * pitch
+      const margin = TRACK_PADDING_PX + (drawn < available ? (available - drawn) / 2 : 0)
+      return { start: 0, size: Math.max(1, count), top: margin, bottom: margin, earlier: 0, later: 0, more: false }
+    }
     const start = nearbyStart
     const earlier = start
     const later = count - start - windowSize
     return { start, size: Math.max(1, windowSize), top: TRACK_PADDING_PX + (earlier > 0 || hasEarlier ? CAP_PX : 0), bottom: TRACK_PADDING_PX + (later > 0 ? CAP_PX : 0), earlier, later, more: hasEarlier }
-  }, [count, hasEarlier, nearby, nearbyStart, windowSize])
+  }, [count, hasEarlier, nearby, nearbyStart, pitch, trackHeight, windowSize])
   const complete = !hasEarlier
 
   // Earlier pages prepend turns: index state moves with them before anything reads it. The

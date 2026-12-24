@@ -1,7 +1,7 @@
 // System › Agents inspector: the layers an Agent's system prompt is built from and the rule
 // layers every one of its tool calls must pass.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { BookOpen, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen, Pencil, Save, ShieldCheck } from 'lucide-react'
+import { BookOpen, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen, Pencil, ShieldCheck } from 'lucide-react'
 import YAML from 'yaml'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import FileViewerDialog from './FileViewerDialog'
@@ -27,7 +27,8 @@ export function installationLocation(path: string, agentFiles: boolean): { works
 /** Names in running text: "a", "a and b", "a, b and c" (in English). */
 export const joinNames = (names: string[]) => names.length > 1 ? translate('systemAgents.names.last', { names: names.slice(0, -1).join(translate('systemAgents.names.separator')), last: names.at(-1)! }) : names[0] || ''
 
-export const systemHeading = 'text-[11px] font-semibold uppercase tracking-[0.12em] text-fw-text-muted'
+/** An inspector sub-section title; the same as `SYSTEM_INSPECTOR_HEADING_CLASS`. */
+export const systemHeading = 'text-fw-control font-semibold text-fw-text-strong'
 const linkButton = 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium text-fw-accent hover:bg-fw-accent-surface disabled:opacity-50'
 
 type Tone = 'neutral' | 'accent' | 'info' | 'warning' | 'danger' | 'success' | 'muted'
@@ -214,7 +215,7 @@ const flow = (value: unknown): string => {
 
 const actionTone = (action: unknown): Tone => action === 'deny' ? 'danger' : action === 'ask' ? 'warning' : 'success'
 
-export function RuleList({ rules, emptyText }: { rules: unknown[]; emptyText: string }) {
+export function RuleList({ rules, emptyText, selfOnlyRules }: { rules: unknown[]; emptyText: string; selfOnlyRules?: number[] }) {
   const { t } = useI18n()
   if (!rules.length) return <div className="rounded-lg border border-dashed border-fw-border px-3 py-2 text-xs text-fw-text-muted">{emptyText}</div>
   return (
@@ -229,6 +230,7 @@ export function RuleList({ rules, emptyText }: { rules: unknown[]; emptyText: st
               {pill(String(rule.action ?? 'allow'), actionTone(rule.action))}
               <span className="min-w-0 truncate font-mono text-[11px] text-fw-text-strong">{rule.id === undefined ? t('systemAgents.rules.numbered', { number: index + 1 }) : id}</span>
               {rule.enabled === false ? pill(t('systemAgents.rules.disabled'), 'muted') : null}
+              {selfOnlyRules?.includes(index) && pill(t('toolAuthorization.selfOnly'), 'warning')}
             </div>
             <div className="mt-1 font-mono text-[11px] leading-5 text-fw-text-muted">
               {selectors.length ? selectors.map(([key, value]) => <div key={key} className="break-words"><span className="text-fw-text">{key}</span> {flow(value)}</div>) : <div>{t('systemAgents.rules.everyCall')}</div>}
@@ -267,7 +269,7 @@ function whoMayChange(agents: Map<string, AgentRegistryEntry>, id: string) {
   return ancestors.length ? translate('systemAgents.rules.changedByAncestors', { names: joinNames(ancestors) }) : translate('systemAgents.rules.changedByAdmins')
 }
 
-type InstallationPolicy = { rules: unknown[]; defaultAction: string; scripted?: boolean; error?: string } | { loadError: string }
+type InstallationPolicy = { rules: unknown[]; selfOnlyRules?: number[]; defaultAction: string; scripted?: boolean; error?: string } | { loadError: string }
 
 /** The global policy's rules, read-only, from Setup › Authorization's route. */
 function useInstallationPolicy() {
@@ -281,6 +283,7 @@ function useInstallationPolicy() {
       if (Array.isArray(payload.expandedRules)) {
         return {
           rules: payload.expandedRules,
+          selfOnlyRules: payload.selfOnlyRules,
           defaultAction: String(payload.defaultAction || 'allow'),
           scripted: payload.scripted === true,
         }
@@ -389,7 +392,7 @@ function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: 
           <RuleList rules={expanded} emptyText={scripted ? t('systemAgents.rules.emptyGenerated') : t('systemAgents.rules.emptyOwn')} />
         </>
       )}
-      <div className="mt-2 flex justify-end"><button type="button" data-rule-edit onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"><Pencil className="h-3.5 w-3.5" />{t('systemAgents.rules.edit')}</button></div>
+      <div className="mt-2 flex justify-end"><button type="button" data-rule-edit onClick={() => setEditing(true)} className="fw-button fw-button-compact"><Pencil className="h-3.5 w-3.5" />{t('systemAgents.rules.edit')}</button></div>
     </>
   )
   return (
@@ -398,12 +401,12 @@ function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: 
       {error ? <div className="mt-2 rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger" role="alert" data-rule-error>{error}</div> : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         {editorHasScript ? (
-          <button type="button" data-rule-preview disabled={previewing} onClick={() => { void runPreview() }} className="rounded-lg border border-fw-border px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-40">
+          <button type="button" data-rule-preview disabled={previewing} onClick={() => { void runPreview() }} className="fw-button fw-button-compact mr-auto">
             {previewing ? t('systemAgents.rules.previewing') : t('systemAgents.rules.preview')}
           </button>
         ) : null}
-        <button type="button" data-rule-cancel onClick={() => { setText(original); setEditing(false); setError(''); setPreview(null) }} className="rounded-lg px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover">{t('common.cancel')}</button>
-        <button type="button" data-rule-save disabled={saving || text === original} onClick={() => { void save() }} className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-40"><Save className="h-3.5 w-3.5" />{saving ? t('systemAgents.saving') : t('systemAgents.rules.save')}</button>
+        <button type="button" data-rule-cancel onClick={() => { setText(original); setEditing(false); setError(''); setPreview(null) }} className="fw-button fw-button-compact">{t('common.cancel')}</button>
+        <button type="button" data-rule-save disabled={saving || text === original} onClick={() => { void save() }} className="fw-button fw-button-primary fw-button-compact">{saving ? t('common.saving') : t('systemAgents.rules.save')}</button>
       </div>
       {preview ? (
         <div className="mt-3 rounded-lg border border-fw-border bg-fw-surface-sunken/60 p-2.5" data-rule-expanded-preview>
@@ -452,7 +455,7 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
             : 'loadError' in installation ? <div role="alert" className="text-xs text-fw-danger">{installation.loadError}</div>
             : installation.error ? <div role="alert" className="text-xs text-fw-danger">{installation.error}</div>
             : <>
-              <RuleList rules={installation.rules} emptyText={t('systemAgents.rules.none')} />
+              <RuleList rules={installation.rules} selfOnlyRules={installation.selfOnlyRules} emptyText={t('systemAgents.rules.none')} />
               {installation.defaultAction !== 'allow' ? <div className="mt-1.5 text-xs text-fw-text-muted" data-rule-default-action>{t('systemAgents.rules.defaultAction', { action: installation.defaultAction })}</div> : null}
             </>}
         </ReadOnlyLayer>

@@ -3,18 +3,19 @@ using System.Text.Json.Nodes;
 namespace Foxwarm.DesktopControl;
 
 // Definitions of the desktop_* tools: names and parameter schemas are the contract; the
-// descriptions are model-facing copy owned by the coordinator (approved 2026-12-12).
+// descriptions are model-facing copy owned by the coordinator (approved 2026-12-21).
 internal static class DesktopToolCopy
 {
     internal const string Status = "desktop_status";
     internal const string Screenshot = "desktop_screenshot";
     internal const string Action = "desktop_action";
+    internal const string Annotate = "desktop_annotate";
 
     internal const string StatusDescription =
-        "Report whether this computer's desktop can be observed and controlled now, and list its displays. Returns platform, enabled (Allow desktop control is on in the Foxwarm menu on this computer), ready, and when not ready a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop. Each display has an id (d1 is the primary display), its position and its size in screen pixels.";
+        "Report whether this computer's desktop can be observed and controlled now, and list its displays. Returns platform, enabled (Allow desktop control is on in the Foxwarm menu on this computer), ready, and when not ready a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop, or on macOS screen_recording_required, accessibility_required or screen_recording_and_accessibility_required, which the person grants in System Settings › Privacy & Security. With only accessibility missing, screenshots and marks still work but input does not. Each display has an id (d1 is the primary display), its position and its size in screen coordinates (points on macOS).";
 
     internal const string ScreenshotDescription =
-        "Capture one display of this computer's desktop as an image. Returns the image with frame (pass it to desktop_action), display, the image's width and height, and cursor (the pointer's position in image pixels, when it is on this display). Large displays are scaled down to at most 1600 pixels on the long edge; desktop_action coordinates are pixels of this image. In run_script, return the result, or a dict containing it, to see the image.";
+        "Capture one display of this computer's desktop as an image. Returns the image with frame (pass it to desktop_action or desktop_annotate), display, the image's width and height, and cursor (the pointer's position in image pixels, when it is on this display). Large displays are scaled down to at most 1600 pixels on the long edge; desktop_action and desktop_annotate coordinates are pixels of this image. In run_script, return the result, or a dict containing it, to see the image.";
 
     internal const string ScreenshotDisplay =
         "Display ID from desktop_status. Defaults to the primary display, d1.";
@@ -37,17 +38,31 @@ internal static class DesktopToolCopy
     internal const string ActionToX = "drag: horizontal end position in screenshot pixels.";
     internal const string ActionToY = "drag: vertical end position in screenshot pixels.";
     internal const string ActionButton = "Mouse button for click, double_click and drag. Defaults to left.";
-    internal const string ActionModifiers = "Keys held during a click, double_click, drag or scroll.";
+    internal const string ActionModifiers = "Keys held during a click, double_click, drag or scroll. On macOS, win is Command (also cmd) and alt is Option (also option).";
     internal const string ActionDirection = "scroll: the direction to scroll the content under (x, y).";
     internal const string ActionAmount = "scroll: wheel notches, 1 to 20. Defaults to 3.";
 
     internal const string ActionKeys =
-        "keypress: one key or a chord, modifiers first, such as [\"enter\"] or [\"ctrl\", \"shift\", \"t\"]. Keys are pressed in order and released in reverse. Names: ctrl, alt, shift, win, enter, escape, tab, space, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right, f1 to f24, capslock, menu, printscreen, or a single letter, digit or punctuation character.";
+        "keypress: one key or a chord, modifiers first, such as [\"enter\"] or [\"ctrl\", \"shift\", \"t\"]. Keys are pressed in order and released in reverse. Names: ctrl, alt, shift, win, enter, escape, tab, space, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right, f1 to f24, capslock, menu, printscreen, or a single letter, digit or punctuation character. On macOS, win is Command (also cmd) and alt is Option (also option); backspace is the key labelled delete; insert, menu, printscreen and keys above f20 are not available.";
 
     internal const string ActionText =
         "type: literal text, any Unicode including CJK and emoji. No line breaks or tabs: press enter or tab with keypress.";
 
     internal const string ActionWait = "wait: milliseconds to pause, 1 to 2000; at most 5000 per group.";
+
+    internal const string AnnotateDescription =
+        "Draw marks over this computer's desktop to point something out to the person at it, such as the button to click. Marks are click-through and never take focus or input. Each call replaces the marks shown on this desktop; they disappear after 60 seconds, and an empty marks list removes them at once. Coordinates are pixels of the screenshot named by frame. Returns shown, the number of marks drawn.";
+
+    internal const string AnnotateFrame =
+        "The frame of the desktop_screenshot whose pixels the coordinates refer to. Required unless marks is empty. A frame stops working when the display layout changes; take a new screenshot.";
+
+    internal const string Marks =
+        "Marks to show, up to 8, each with a type: circle {x, y} rings a point; box {x, y, toX, toY} outlines the rectangle between two corners; arrow {x, y, toX, toY} points from (x, y) to (toX, toY); text {x, y, text} writes a short label with its top left at (x, y). An empty list removes the marks.";
+
+    internal const string MarkType = "The kind of mark.";
+    internal const string MarkToX = "box and arrow: horizontal end position in screenshot pixels.";
+    internal const string MarkToY = "box and arrow: vertical end position in screenshot pixels.";
+    internal const string MarkText = "text: one line of at most 48 characters.";
 
     internal static JsonArray Definitions() =>
         [
@@ -105,12 +120,50 @@ internal static class DesktopToolCopy
                     ["required"] = new JsonArray("frame", "actions"),
                 },
             },
+            new JsonObject
+            {
+                ["name"] = Annotate,
+                ["description"] = AnnotateDescription,
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["frame"] = new JsonObject { ["type"] = "string", ["description"] = AnnotateFrame },
+                        ["marks"] = new JsonObject
+                        {
+                            ["type"] = "array",
+                            ["maxItems"] = DesktopAnnotations.MaxMarks,
+                            ["description"] = Marks,
+                            ["items"] = MarkSchema(),
+                        },
+                    },
+                    ["required"] = new JsonArray("marks"),
+                },
+            },
         ];
+
+    private static JsonObject Number(string description) => new() { ["type"] = "number", ["description"] = description };
+    private static JsonArray Names(IEnumerable<string> names) => new(names.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());
+
+    private static JsonObject MarkSchema() =>
+        new()
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["type"] = new JsonObject { ["type"] = "string", ["enum"] = Names(DesktopAnnotations.Types), ["description"] = MarkType },
+                ["x"] = Number(ActionX),
+                ["y"] = Number(ActionY),
+                ["toX"] = Number(MarkToX),
+                ["toY"] = Number(MarkToY),
+                ["text"] = new JsonObject { ["type"] = "string", ["maxLength"] = DesktopAnnotations.MaxText, ["description"] = MarkText },
+            },
+            ["required"] = new JsonArray("type", "x", "y"),
+        };
 
     private static JsonObject ActionSchema()
     {
-        static JsonObject Number(string description) => new() { ["type"] = "number", ["description"] = description };
-        static JsonArray Names(IEnumerable<string> names) => new(names.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());
         return new JsonObject
         {
             ["type"] = "object",
@@ -135,7 +188,7 @@ internal static class DesktopToolCopy
                 ["modifiers"] = new JsonObject
                 {
                     ["type"] = "array",
-                    ["items"] = new JsonObject { ["type"] = "string", ["enum"] = Names(DesktopKeys.Modifiers) },
+                    ["items"] = new JsonObject { ["type"] = "string", ["enum"] = Names(DesktopKeys.ModifierNames) },
                     ["description"] = ActionModifiers,
                 },
                 ["direction"] = new JsonObject

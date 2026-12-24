@@ -2,6 +2,7 @@ import type en from '../en/systemUsage'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'systemUsage.purpose.live': '实时通话（费用估算）',
   'systemUsage.period': '用量时间段',
   'systemUsage.period.today': '今天',
   'systemUsage.period.week': '本周',
@@ -48,7 +49,7 @@ const zh: Translation<typeof en> = {
   'systemUsage.tokensOnly': '仅 token',
   'systemUsage.unpricedOf': '{count} 个请求中有 {unpriced} 个没有价格',
   'systemUsage.column.requests': '请求',
-  'systemUsage.column.tokens': 'Token',
+  'systemUsage.column.tokens': 'token',
   'systemUsage.column.costShort': '费用',
   'systemUsage.column.share': '占比',
   'systemUsage.showTrees': '显示 {agent} 中的会话树',
@@ -64,6 +65,7 @@ const zh: Translation<typeof en> = {
   'systemUsage.purpose.normalTurn': '对话轮次',
   'systemUsage.purpose.normal': '较早的对话轮次',
   'systemUsage.purpose.compactPlan': '上下文压缩',
+  'systemUsage.purpose.compactPrewarm': '压缩预热',
   'systemUsage.purpose.btw': '旁支提问',
   'systemUsage.purpose.toolscript': 'ToolScript 模型调用',
   'systemUsage.purpose.toolscriptRequest': 'ToolScript 对话请求',

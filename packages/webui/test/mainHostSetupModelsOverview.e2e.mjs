@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { chooseSelectOption, chooseModelOption } from './selectDriver.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import YAML from 'yaml'
 
@@ -295,11 +295,13 @@ models:
     await page.waitForSelector('[data-model-row="relay/added"]')
     await page.click('[data-model-row="relay/remove-me"] button[aria-label="Remove model"]')
     await page.waitForSelector('[data-model-row="relay/remove-me"]', { hidden: true })
-    const options = await readSelectOptions(page, '[data-overview-advisor-model]')
-    const matches = options.filter((o) => o.value.endsWith('/shared-id'))
-    assert.equal(matches.length, 2)
-    assert.notEqual(matches[0].label, matches[1].label)
-    await chooseSelectOption(page, '[data-overview-advisor-model]', 'relay/added')
+    await page.click('[data-overview-advisor-model]')
+    const popup = '[data-model-selector-popup]'
+    await page.waitForSelector(`${popup} [data-model-option-key="relay/added"]`)
+    assert.deepEqual(await page.$$eval(`${popup} [data-model-option-key$="/shared-id"]`, rows =>
+      rows.map(row => row.closest('[data-model-option-group]').dataset.modelOptionGroup)), ['relay', 'other'])
+    assert.equal(await page.$(`${popup} [data-model-option-key="primary"], ${popup} [data-model-effort-footer]`), null)
+    await chooseModelOption(page, '[data-overview-advisor-model]', 'relay/added')
     await page.click('[data-models-view="yaml"]')
     await page.waitForFunction(() => document.querySelector('[aria-label="Models YAML editor"]')?.textContent.includes('contextLimit: 350000'))
     await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save models').click())
@@ -561,7 +563,7 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
 
     // Add models lists the service but ticks nothing the user left out of the provider.
-    await until(() => page.$eval('[data-provider-add-models="custom"]', (b) => !b.disabled), 'Add models enabled')
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
     await page.click('[data-provider-add-models="custom"]')
     await page.waitForSelector('[data-add-model-row="gpt-6.2-sol"]')
     assert.deepEqual(await ticked(), [])
@@ -583,7 +585,7 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
     await until(() => page.$eval('[data-provider-test="custom"]', (b) => !b.disabled), 'Test enabled')
     await page.click('[data-provider-test="custom"]')
     const notListed = await page.waitForSelector('[data-provider-not-listed="custom"]')
-    assert.equal(await notListed.evaluate((n) => n.textContent), setup.text('setup.models.notListedDetail', { count: 1, listed: listed.length, models: 'gpt-6-luna-typo' }))
+    assert.equal(await notListed.evaluate((n) => n.textContent), setup.text('setup.models.notListedDetail', { count: 1, listed: setup.text('setup.models.modelsCount', { count: listed.length }), models: 'gpt-6-luna-typo' }))
 
     // The result follows the provider's current models: removing the typo clears the warning.
     await page.click(`[data-model-row="custom/gpt-6-luna-typo"] button[aria-label="${setup.text('setup.models.removeModel')}"]`)
@@ -617,7 +619,7 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
     await page.evaluate(() => { location.hash = 'setup' })
     await chooseManagementSection(page, 'models')
     const ticked = () => page.$$eval('[data-add-provider-dialog] [data-add-model-row] input:checked:not(:disabled)', (inputs) => inputs.map((input) => input.closest('[data-add-model-row]').dataset.addModelRow).sort())
-    await until(() => page.$eval('[data-provider-add-models="custom"]', (b) => !b.disabled), 'Add models enabled')
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
     await page.click('[data-provider-add-models="custom"]')
     await page.waitForSelector('[data-add-provider-dialog] [data-add-model-filter]')
 
@@ -636,6 +638,9 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
     await page.click('[data-add-refresh-models]')
     await until(() => page.$eval('[data-add-refresh-models]', (b) => !b.disabled), 'refresh finished')
     assert(await page.$('[data-add-model-row="gpt-6.3-astra"]'), 'the listed model stays after a failed refresh')
+    // The error shows, but the kept rows came from the service, so they aren't called built-in models.
+    await page.waitForSelector('[data-add-list-error]')
+    assert.equal(await page.$('[data-add-list-fallback]'), null)
     assert.deepEqual(await ticked(), ['gpt-6.3-astra', 'manual'])
     await page.click('[data-add-confirm]')
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
@@ -653,7 +658,86 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
   }
 })
 
-test('First run masks pasted key, preserves draft across YAML round trip and ignores Ctrl+S in wizard', async () => {
+test('A failed listing on a service without built-in models keeps a typed ID without calling it built in', async () => {
+  const fixture = await createHostFixture('setup-models-add-failed-typed')
+  const loopback = await startLoopbackListServer(async (req, res) => {
+    res.writeHead(503, { 'Content-Type': 'application/json' }); res.end('{"error":"unavailable"}')
+  })
+  try {
+    await writeFile(fixture.modelPath, `default: custom/base\nproviders:\n  custom:\n    providerType: openai-responses\n    baseUrl: ${loopback.baseUrl}\n    apiKey: synthetic-key\n    models: [base]\n`)
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-provider-add-models="custom"]:enabled', { visible: true })
+    await page.click('[data-provider-add-models="custom"]')
+    await page.waitForSelector('[data-add-list-error]')
+    await page.type('[data-add-model-filter]', 'manual')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-add-model-row="manual"]')
+    assert(await page.$('[data-add-list-error]'), 'the listing error stays')
+    assert.equal(await page.$('[data-add-list-fallback]'), null, 'a typed ID is not a built-in model')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await loopback.close()
+    await fixture.cleanup()
+  }
+})
+
+test('First run saves a typed model when the service has no matching row', async () => {
+  const fixture = await createHostFixture('setup-typed-model')
+  try {
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.waitForSelector('[data-service-tile="custom"]')
+    await page.click('[data-service-tile="custom"]')
+    await page.type('[data-add-base-url]', 'http://127.0.0.1:8080/v1')
+    await page.type('[data-add-model-filter]', ' my-chat ')
+    const preview = await page.$eval('[data-add-yaml-preview]', node => node.innerText)
+    assert.match(preview, /default: custom\/my-chat/)
+    await page.click('[data-add-confirm]')
+    await page.waitForSelector('[data-mode-choice]')
+    const saved = YAML.parse(await readFile(fixture.modelPath, 'utf8'))
+    assert.deepEqual(saved.providers.custom.models, ['my-chat'])
+    assert.equal(saved.default, 'custom/my-chat')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('Overview shows the effective default and lets the user clear Advisor after removing the last provider', async () => {
+  const fixture = await createHostFixture('setup-missing-default')
+  const setup = await catalog('setup')
+  try {
+    await writeFile(fixture.modelPath, 'default: old/chat\nproviders:\n  local: { models: [chat] }\n  advisor: local/chat\n')
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const picker = '[data-overview-default-model]'
+    await page.waitForSelector(`${picker}[value="local/chat"]`)
+    const warning = await page.$eval('[data-model-keys] [role="status"]', node => node.innerText)
+    assert.ok(warning.includes('old/chat') && warning.includes('local/chat'))
+    await chooseModelOption(page, picker, 'local/chat')
+    await page.waitForSelector('[data-model-keys] [role="status"]', { hidden: true })
+    await page.click('[data-provider-settings="local"]')
+    await page.waitForSelector('[data-provider-settings-dialog]')
+    await page.$eval('[data-provider-settings-dialog]', (dialog, label) =>
+      [...dialog.querySelectorAll('button')].find(button => button.innerText.trim() === label).click(), setup.text('setup.models.providerDialog.removeProvider'))
+    await page.waitForSelector('[data-effective-error]')
+    assert.ok((await page.$eval('[data-effective-error]', node => node.innerText)).includes(setup.text('setup.error.advisorModel')))
+    await chooseModelOption(page, '[data-overview-advisor-model]', '__default__')
+    await page.waitForSelector('[data-effective-error]', { hidden: true })
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('First run preserves a pasted key across YAML, ignores Ctrl+S and saves a typed ID alongside recommendations', async () => {
   const fixture = await createHostFixture('setup-models-first-run-flow')
   try {
     await fixture.start()
@@ -711,13 +795,24 @@ test('First run masks pasted key, preserves draft across YAML round trip and ign
     )
 
     await page.click('[data-paste-continue]')
-    await page.waitForSelector('[data-add-confirm]')
+    await page.waitForSelector('[data-add-confirm]:enabled')
+    const readPreview = () => page.$eval('[data-add-yaml-preview]', node => node.innerText).then(text => YAML.parse(text))
+    const before = await readPreview()
+    const ids = doc => Object.values(doc.providers)[0].models.map(model => model.id || model)
+    assert.ok(ids(before).length > 0)
+    await page.type('[data-add-model-filter]', 'private-chat-2026')
+    const preview = await readPreview()
+    assert.deepEqual(ids(preview), [...ids(before), 'private-chat-2026'])
+    assert.equal(preview.default, before.default)
     await page.click('[data-add-confirm]')
 
     // First-run save transitions to mode choice.
     await page.waitForSelector('[data-mode-choice]', { timeout: 15000 })
     const savedYaml = await readFile(fixture.modelPath, 'utf8')
     assert(savedYaml.includes(`service: ${prefixService.id}`), 'first-run wrote minimal service shorthand')
+    const saved = YAML.parse(savedYaml)
+    assert.deepEqual(ids(saved), ids(preview))
+    assert.equal(saved.default, before.default)
     assert(savedYaml.includes('${secret:'), 'first-run stored pasted key as secret')
     assert(!savedYaml.includes(fakeKey), 'first-run did not write raw key into models.yaml')
   } catch (error) {
@@ -922,6 +1017,71 @@ providers: *t
     throw error
   } finally {
     if (loopback) await loopback.close()
+    await fixture.cleanup()
+  }
+})
+
+test('Model Sheet edits compact prewarm and Reset returns to the provider default', async () => {
+  const fixture = await createHostFixture('setup-models-compact-prewarm')
+  try {
+    const initialYaml = `default: p/m
+providers:
+  p:
+    providerType: openai-responses
+    baseUrl: https://relay.example/v1
+    compactPrewarm: busy
+    models:
+      - m
+`
+    await writeFile(fixture.modelPath, initialYaml)
+    await fixture.start()
+    assert.equal((await fixture.api('POST', '/api/setup/models', { yaml: initialYaml })).status, 200)
+
+    const page = await fixture.openApp()
+    await waitForWebUiReady(page)
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-model-row="p/m"]', { visible: true })
+    await page.click('[data-model-row="p/m"]')
+    const row = '[data-sheet-row="compactPrewarm"]'
+    const rowText = () => page.$eval(row, (el) => el.textContent || '')
+    await page.waitForSelector(row, { visible: true })
+    await until(async () => (await rowText()).includes('While busy'), 'provider prewarm shown')
+
+    const applyOverride = async () => {
+      await page.click(`${row} [data-sheet-edit="compactPrewarm"]`)
+      await chooseSelectOption(page, `${row} [role="combobox"]`, 'always')
+      await page.$eval(row, (el) => [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Apply').click())
+      await page.waitForSelector(`${row} [data-sheet-reset="compactPrewarm"]:enabled`, { visible: true })
+      await until(async () => (await rowText()).includes('Always'), 'model prewarm override applied')
+    }
+    await applyOverride()
+    await page.click(`${row} [data-sheet-reset="compactPrewarm"]`)
+    await until(async () => (await rowText()).includes('While busy') && !(await page.$(`${row} [data-sheet-reset="compactPrewarm"]`)), 'reset restores provider prewarm')
+
+    await applyOverride()
+    await page.evaluate(() => {
+      const button = [...document.querySelectorAll('[data-model-sheet] button')].find((b) => b.textContent?.trim() === 'Done')
+      button?.click()
+    })
+    await until(async () => !(await page.$('[data-model-sheet]')), 'model sheet closed')
+    await page.evaluate(() => {
+      const button = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models')
+      button?.click()
+    })
+    await until(async () => {
+      const feedback = await page.$('[data-save-feedback="models"]')
+      return feedback && (await feedback.evaluate((node) => node.textContent || '')).includes('Models saved')
+    }, 'models saved')
+
+    const saved = await readFile(fixture.modelPath, 'utf8')
+    assert.match(saved, /compactPrewarm: busy/)
+    assert.match(saved, /models:\n      - id: m\n        compactPrewarm: always/)
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
     await fixture.cleanup()
   }
 })

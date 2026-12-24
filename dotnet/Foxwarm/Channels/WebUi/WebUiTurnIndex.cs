@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Channels.WebUi;
@@ -14,7 +15,7 @@ namespace Foxwarm.Channels.WebUi;
 /// turns. Classification reuses <see cref="TurnInitiator"/>, the reading the activity index
 /// records for every tool call.
 /// </summary>
-internal static class WebUiTurnIndex
+internal static partial class WebUiTurnIndex
 {
     internal const int PreviewLength = 160;
 
@@ -130,8 +131,8 @@ internal static class WebUiTurnIndex
 
     private static bool Framing(JsonObject part) =>
         SessionWait.Text(part["system"]) is { } system
-        && SessionSequenceProjection.ParseWrapper(system) is
-            { Tag: "foxwarm-system", Body.Length: 0 } wrapper
+        && SessionSequenceProjection.ParseWrapper(system)
+            is { Tag: "foxwarm-system", Body.Length: 0 } wrapper
         && wrapper.Attributes.GetValueOrDefault("kind") is "time" or "session" or "channel-mode";
 
     private static string? WrapperType(JsonObject message)
@@ -139,13 +140,69 @@ internal static class WebUiTurnIndex
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
             if (
                 SessionWait.Text(part["system"]) is { } system
-                && SessionSequenceProjection.ParseWrapper(system) is { Tag: "foxwarm-message" } wrapper
+                && SessionSequenceProjection.ParseWrapper(system)
+                    is { Tag: "foxwarm-message" } wrapper
             )
                 return wrapper.Attributes.GetValueOrDefault("type");
         return null;
     }
 
-    /// <summary>The input's own words: wrapper bodies and text, without framing tags.</summary>
+    // A turn shows what its sender wrote, not the messages quoted in it; a message of only
+    // quotes shows their text. The browser's withoutQuotes does the same.
+    private static string WithoutQuotes(string text)
+    {
+        if (!text.Contains("<quote ", StringComparison.Ordinal))
+            return text;
+        var own = Quote().Replace(text, match => Reference(match) is null ? match.Value : " ");
+        return string.IsNullOrWhiteSpace(own)
+            ? Quote()
+                .Replace(
+                    text,
+                    match =>
+                        match.Groups["text"].Value is { Length: > 0 } quoted
+                            ? Unescape(quoted) + " "
+                            : Reference(match) + " "
+                )
+            : own;
+    }
+
+    // The quote's reference; null for a pasted block or a range that doesn't ascend, which stay.
+    private static string? Reference(Match match)
+    {
+        if (match.Groups["block"] is { Success: true } block)
+            return block.Value;
+        if (match.Groups["start"] is not { Success: true } start)
+            return null;
+        if (match.Groups["end"] is not { Success: true } end)
+            return $"msg#{start.Value}";
+        return Parse(end) > Parse(start) ? $"msg#{start.Value}-{end.Value}" : null;
+
+        static long Parse(Group group) => long.Parse(group.Value, CultureInfo.InvariantCulture);
+    }
+
+    private static string Unescape(string text) =>
+        EscapedAmpersand().Replace(EscapedTag().Replace(text, "<"), "&");
+
+    // The wire form of packages/webui/src/messageQuote.ts. A pasted block matches first, so a tag
+    // inside it stays its content.
+    [GeneratedRegex(
+        """
+            <pasted-text>(?:(?!<pasted-text>).)*?</pasted-text>
+            |<quote[ ](?:msg="(?<start>[1-9][0-9]{0,15})(?:-(?<end>[1-9][0-9]{0,15}))?"|block="(?<block>B\#[1-9][0-9]{0,15})")>(?<text>(?:(?!</?quote\b).)*)</quote>
+            """,
+        RegexOptions.Singleline
+            | RegexOptions.IgnorePatternWhitespace
+            | RegexOptions.CultureInvariant
+    )]
+    private static partial Regex Quote();
+
+    [GeneratedRegex(@"&lt;(?=/?quote\b)")]
+    private static partial Regex EscapedTag();
+
+    [GeneratedRegex(@"&amp;(?=(?:amp;)*lt;/?quote\b)")]
+    private static partial Regex EscapedAmpersand();
+
+    /// <summary>The input's own words: wrapper bodies and text, without framing tags and quotes.</summary>
     internal static string Preview(JsonObject message)
     {
         var text = new StringBuilder();
@@ -153,14 +210,13 @@ internal static class WebUiTurnIndex
         {
             var value = SessionWait.Text(part["text"]);
             if (SessionWait.Text(part["system"]) is { } system)
-                value = SessionSequenceProjection.ParseWrapper(system) is { } wrapper
-                    ? wrapper.Body
-                    : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal)
-                        ? null
-                        : system;
+                value =
+                    SessionSequenceProjection.ParseWrapper(system) is { } wrapper ? wrapper.Body
+                    : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal) ? null
+                    : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
-            text.Append(' ').Append(value);
+            text.Append(' ').Append(WithoutQuotes(value));
             if (text.Length > PreviewLength * 4)
                 break;
         }

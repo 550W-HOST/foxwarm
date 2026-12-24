@@ -131,9 +131,9 @@ export function activityInitiatorLabel(item: Pick<ActivityItem, 'initiator'>): s
   if (!initiator) return t('systemActivity.notRecorded')
   const id = initiator.id || ''
   switch (initiator.kind) {
-    case 'administrator': return t('systemActivity.initiator.administrator')
+    case 'administrator': return initiator.from || t('systemActivity.initiator.administrator')
     case 'identity': return id || t('systemActivity.initiator.scopedUser')
-    case 'user': return id === 'webui' ? t('systemActivity.initiator.webuiUser') : t('systemActivity.initiator.user')
+    case 'user': return initiator.from || (id === 'webui' ? t('systemActivity.initiator.webuiUser') : t('systemActivity.initiator.user'))
     case 'channel': return initiator.from ? (id ? t('systemActivity.initiator.channelFrom', { from: initiator.from, channel: id }) : t('systemActivity.initiator.channelFromUnnamed', { from: initiator.from })) : id ? t('systemActivity.initiator.channelNamed', { channel: id }) : t('systemActivity.initiator.channel')
     case 'session': return id ? t('systemActivity.initiator.sessionNamed', { session: id }) : t('systemActivity.initiator.session')
     case 'task': return id ? (initiator.from ? t('systemActivity.initiator.taskFrom', { task: id, from: initiator.from }) : t('systemActivity.initiator.taskNamed', { task: id })) : t('systemActivity.initiator.task')

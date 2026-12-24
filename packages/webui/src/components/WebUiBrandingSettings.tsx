@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Globe2, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
+import { SavedStatus, useSavedStatus } from './SaveBar'
 import { buildSvgFaviconDataUrl, saveWebUiBranding, webUiTitle, type WebUiBranding } from '../webUiBranding'
 
 interface WebUiBrandingSettingsProps {
@@ -13,6 +14,7 @@ export default function WebUiBrandingSettings({ value, onSaved }: WebUiBrandingS
   const [draft, setDraft] = useState<WebUiBranding | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const status = useSavedStatus()
   const current = draft ?? value
   const changed = current.instanceName !== value.instanceName || current.tabIcon !== value.tabIcon
   const title = webUiTitle(current.instanceName.replace(/\s+/g, ' '))
@@ -20,6 +22,7 @@ export default function WebUiBrandingSettings({ value, onSaved }: WebUiBrandingS
   const update = (next: WebUiBranding | null) => {
     setDraft(next)
     setError('')
+    status.clear()
   }
   const save = async () => {
     if (!changed || saving) return
@@ -28,6 +31,7 @@ export default function WebUiBrandingSettings({ value, onSaved }: WebUiBrandingS
     try {
       onSaved(await saveWebUiBranding(current))
       setDraft(null)
+      status.markSaved()
     } catch (error) {
       setError(error instanceof Error && error.message ? error.message : t('appearance.saveFailed'))
     } finally {
@@ -38,7 +42,7 @@ export default function WebUiBrandingSettings({ value, onSaved }: WebUiBrandingS
   const inputClass = 'mt-1.5 block h-9 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-2.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring disabled:opacity-70'
   return <section data-webui-branding-settings>
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-      <h2 className="text-base font-semibold text-fw-text-strong">{t('appearance.identity')}</h2>
+      <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('appearance.identity')}</h2>
       <span className="inline-flex items-center gap-1.5 text-xs text-fw-text-muted"><Globe2 className="h-3.5 w-3.5" aria-hidden="true" />{t('appearance.visibleToAll')}</span>
     </div>
     <form onSubmit={event => { event.preventDefault(); void save() }} className="rounded-xl border border-fw-border bg-fw-surface p-4">
@@ -66,9 +70,10 @@ export default function WebUiBrandingSettings({ value, onSaved }: WebUiBrandingS
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <p className="text-xs text-fw-text-muted">{t('appearance.defaults')}</p>
-        <div className="ml-auto flex gap-2 text-[13px] font-medium">
-          <button type="button" disabled={!changed || saving} onClick={() => update(null)} className="rounded-lg border border-fw-border px-3 py-1.5 text-fw-text hover:bg-fw-hover disabled:opacity-50">{t('common.cancel')}</button>
-          <button type="submit" disabled={!changed || saving} className="rounded-lg bg-fw-accent px-4 py-1.5 text-fw-accent-text hover:bg-fw-accent-muted disabled:opacity-50">{saving ? t('appearance.saving') : t('common.save')}</button>
+        <div className="ml-auto flex items-center gap-2">
+          <SavedStatus show={status.saved} />
+          <button type="button" disabled={!changed || saving} onClick={() => update(null)} className="fw-button">{t('common.cancel')}</button>
+          <button type="submit" disabled={!changed || saving} className="fw-button fw-button-primary">{saving ? t('appearance.saving') : t('common.save')}</button>
         </div>
       </div>
       {error && <p role="alert" className="mt-2 text-xs text-fw-danger [overflow-wrap:anywhere]">{error}</p>}

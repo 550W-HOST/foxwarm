@@ -66,7 +66,7 @@ public sealed partial class WakeupLifecycleTests
             var owner = await sessions.CreateNamedAsync("main", "owner", null, null);
             var timers = sessions.Timers;
             var row = new JsonObject { ["sessionId"] = owner.Id, ["message"] = "scheduled delivery" };
-            if (cron) row["cron"] = $"21 {(DateTime.Now.Hour + 6) % 24} * * *";
+            if (cron) row["cron"] = $"21 {(DateTime.UtcNow.Hour + 6) % 24} * * *";
             else row["at"] = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds();
             await timers.CreateAsync(row, default);
             Assert.Equal(IdleReleaseOutcome.Released, await coordinator.TryReleaseIdleAsync(first.Id, TimeSpan.Zero));

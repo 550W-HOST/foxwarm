@@ -132,7 +132,7 @@ internal sealed class McpInboundNodes(
         {
             "read" => ["filePath", "startLine", "endLine"],
             "write" => ["filePath", "content", "overwrite", "createDirs"],
-            "edit" => ["filePath", "oldText", "newText", "replaceAll", "edits", "apply_patch"],
+            "edit" => ["filePath", "oldText", "oldTextEnd", "newText", "replaceAll", "edits", "apply_patch"],
             "exec" => ["command", "cwd", "timeout"],
             _ => [],
         };

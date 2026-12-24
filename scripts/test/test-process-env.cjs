@@ -48,7 +48,6 @@ function isolatedApplicationEnv(dataRoot, inherited = process.env) {
     FOXWARM_DATA_DIR: dataRoot,
     FOXWARM_CONFIG_PATH: '', CONFIG_PATH: '', MCP_CONFIG_PATH: '',
     FOXWARM_AGENT_DIR: '', FOXWARM_AGENTS_DIR: path.join(dataRoot, 'agents'),
-    WEB_SEARCH_MODELS_CONFIG_PATH: '',
     OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', GOOGLE_API_KEY: '', GEMINI_API_KEY: '',
     HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', ALL_PROXY: 'http://127.0.0.1:9',
     NO_PROXY: 'localhost,127.0.0.1,::1',

@@ -18,7 +18,7 @@ permissions:
 
 env:
   # The release before this one, for the upgrade checks. Move it forward with each release.
-  PREVIOUS_RELEASE: v0.11.0
+  PREVIOUS_RELEASE: v0.12.0
   # Only final package files, never the wrapped build inputs, diagnostics or checksum outputs.
   PACKAGE_ARTIFACTS: '{foxwarm-linux-x64{,-native}.tar.gz,foxwarm-osx-arm64{,-native}.tar.gz,foxwarm-win-x64{,-native}.zip,foxwarm-desktop-{win-x64,osx-arm64}.zip,foxwarm-desktop-win-x64-setup.exe,foxwarm-android-node.apk,foxwarm-code-*.fwassets,native-cli-node{,-osx-arm64}-latest-v3.tar.gz,native-cli-node-win-x64-latest-v3.zip,foxwarm-node-win-x64-setup.exe,foxwarm-node-osx-arm64.zip}'
 
@@ -55,6 +55,43 @@ jobs:
     uses: ./.github/workflows/hosted-containers.yml
     with:
       revision: ${{ github.sha }}
+
+  # Every push to testing publishes the hosted image for that commit and the moving testing tag.
+  hosted-image:
+    name: Publish the hosted image for testing
+    needs: code-resources
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/testing' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the matching Code workbench package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: code-resources
+          path: ${{ runner.temp }}/code
+      - name: Build the hosted image
+        run: |
+          docker build --progress=plain --target hosted --build-context "code=$RUNNER_TEMP/code" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            -t foxwarm-hosted:ci .
+      - name: Push to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner="${GITHUB_REPOSITORY%/*}"
+          image="ghcr.io/${owner,,}/foxwarm-hosted"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in "$GITHUB_SHA" testing; do
+            docker tag foxwarm-hosted:ci "$image:$tag"
+            docker push "$image:$tag"
+          done
 
   native-cli:
     name: Build and qualify standalone Native AOT CLI packages
@@ -840,7 +877,8 @@ jobs:
 
   image:
     name: Container image
-    needs: packages
+    needs: [packages, hosted-containers]
+    if: ${{ !cancelled() && needs.packages.result == 'success' && (!startsWith(github.ref, 'refs/tags/') || needs.hosted-containers.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -890,6 +928,26 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for tag in "$version" "${version%.*}" latest; do
             docker tag foxwarm:ci "$image:$tag"
+            docker push "$image:$tag"
+          done
+      - name: Download the qualified hosted image
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: hosted-image
+          path: ${{ runner.temp }}/hosted-image
+      - name: Push the hosted image to GitHub Container Registry
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          owner="${GITHUB_REPOSITORY%/*}"
+          image="ghcr.io/${owner,,}/foxwarm-hosted"
+          docker load -i "$RUNNER_TEMP/hosted-image/hosted-image.tar.gz"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in "$version" "${version%.*}" latest; do
+            docker tag foxwarm-hosted:ci "$image:$tag"
             docker push "$image:$tag"
           done
 

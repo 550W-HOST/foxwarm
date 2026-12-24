@@ -14,7 +14,7 @@ internal sealed partial class MessageRouter
             ?? throw new UserCommandException("❌ Session `" + id + "` not found.");
         command.Attach(target);
         await command.Reply(
-            "✅ Attached to session `"
+            (command.Opens ? "✅ Session `" : "✅ Attached to session `")
                 + target.Id
                 + "`"
                 + (target.Metadata().DisplayName is { } display ? " (" + display + ")" : "")

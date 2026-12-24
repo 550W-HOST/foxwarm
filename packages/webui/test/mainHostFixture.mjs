@@ -36,17 +36,62 @@ export const appDocument = page => page.evaluate(async () => {
 export const NEW_SESSION_DIALOG_TRIGGER = 'button[aria-haspopup="dialog"]:is([aria-label="New session"], [aria-label="New session options"])'
 /** Choose a section through the Management column, narrow picker or phone index. */
 export async function chooseManagementSection(page, section) {
+  // A viewport change updates the layout asynchronously, and it can replace the center
+  // while the choice is under way. Act on whichever visible center is current until
+  // the section is shown: open the picker, leave phone details or click the section.
   const root = '[data-management-center]:not([data-management-center="detached"])'
-  await page.waitForSelector(root, { visible: true })
-  const picker = `${root} [data-management-switcher]`
-  if (await page.$(picker)) await page.click(picker)
-  else if (await page.$(`${root}[data-management-center="phone"][data-management-section]`)) {
-    await page.click(`${root} .mobile-management-section .mobile-header-circle`)
+  const content = `[data-management-section-content="${section}"]`
+  const deadline = Date.now() + 20000
+  let failure
+  while (Date.now() < deadline) {
+    try {
+      const state = await page.evaluate(({ root, section }) => {
+        const visible = element => !!element?.getClientRects().length
+        const centers = [...document.querySelectorAll(root)].filter(element => element.getClientRects().length)
+        const center = centers.find(element => element.getAttribute('data-management-center') === 'phone') ?? centers[0]
+        if (!center) return 'waiting'
+        // A detached section may already be visible in another pane. Choose it here to focus it.
+        if ([...center.querySelectorAll(`[data-management-section-content="${section}"]`)].some(visible)) return 'done'
+        if ([...center.querySelectorAll(`[data-management-nav="${section}"]`)].some(visible)) return 'nav'
+        if (center.getAttribute('data-management-center') === 'phone')
+          return visible(center.querySelector('.mobile-management-section .mobile-header-circle')) ? 'back' : 'waiting'
+        const picker = center.querySelector('[data-management-switcher]')
+        if (!visible(picker)) return 'waiting'
+        return picker.getAttribute('aria-expanded') === 'true' ? 'open' : 'picker'
+      }, { root, section })
+      if (state === 'done') return
+      if (state === 'nav') {
+        const clicked = await page.evaluate(({ root, section }) => {
+          const visible = element => !!element?.getClientRects().length
+          const centers = [...document.querySelectorAll(root)].filter(element => element.getClientRects().length)
+          const center = centers.find(element => element.getAttribute('data-management-center') === 'phone') ?? centers[0]
+          const nav = [...center.querySelectorAll(`[data-management-nav="${section}"]`)].find(visible)
+          nav?.click()
+          return !!nav
+        }, { root, section })
+        if (clicked) {
+          const remaining = Math.max(500, deadline - Date.now())
+          const shown = await page.waitForSelector(content, { visible: true, timeout: Math.min(9000, remaining) })
+            .then(() => true, error => { failure = error; return false })
+          if (shown) return
+        }
+      } else if (state === 'back' || state === 'picker') {
+        await page.evaluate(({ root, action }) => {
+          const visible = element => !!element?.getClientRects().length
+          const centers = [...document.querySelectorAll(root)].filter(element => element.getClientRects().length)
+          const center = centers.find(element => element.getAttribute('data-management-center') === 'phone') ?? centers[0]
+          const target = action === 'back'
+            ? center.querySelector('.mobile-management-section .mobile-header-circle')
+            : center.querySelector('[data-management-switcher]')
+          if (visible(target)) target.click()
+        }, { root, action: state })
+      }
+    } catch (error) {
+      failure = error
+    }
+    await sleep(25)
   }
-  const selector = `${root} [data-management-nav="${section}"]`
-  await page.waitForSelector(selector, { visible: true })
-  await page.click(selector)
-  await page.waitForSelector(`[data-management-section-content="${section}"]`, { visible: true })
+  throw failure ?? new Error(`Timed out choosing Management section: ${section}`)
 }
 
 // Setup opens Models in the form view when the form can represent the file; fixtures that write exact YAML switch to the editor.
@@ -180,5 +225,5 @@ export async function createHostFixture(name, options = {}) {
     // On Windows a command the test started can still hold its working directory for a moment.
     if (process.env.FOXWARM_KEEP_E2E_ROOT !== '1') await rm(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 }); else console.log('Retained owned root: ' + root)
   }
-  return { root, data, work, modelPath, origin, token, port, api, start, openApp, save, stop, signalStop, waitForExit, sql, retainDiagnostics, cleanup, hostPids, get output() { return host?.output } }
+  return { root, data, work, modelPath, origin, token, port, api, start, openApp, save, stop, signalStop, waitForExit, crash, sql, retainDiagnostics, cleanup, hostPids, get output() { return host?.output } }
 }

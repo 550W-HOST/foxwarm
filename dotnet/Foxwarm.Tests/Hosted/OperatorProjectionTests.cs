@@ -64,6 +64,7 @@ public sealed partial class OperatorProjectionTests
         var sample = (await api.Call("GET", "/tenants/sample")).Json!;
         Assert.Equal(.75m, (decimal)sample["platform"]!["budgetUsd"]!);
         Assert.Equal(4, (int)(await store.ReadGrantsAsync("sample", default))["pool"]!["execs"]!);
+        Assert.Equal(0, (int)(await store.ReadGrantsAsync("sample", default))["pool"]!["ports"]!);
         Assert.Equal(200, (await api.Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":0}}""")).Status);
         Assert.Equal(0m, (decimal)(await store.ReadAsync("sample", default))["platform"]!["budgetUsd"]!);
         Assert.Equal(400, (await api.Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":-0.5}}""")).Status);
@@ -90,10 +91,18 @@ public sealed partial class OperatorProjectionTests
         var quota = (await store.ReadGrantsAsync(PostgresServer.Tenant, default))[
             "pool"
         ]!.AsObject();
-        Assert.Equal(3, quota.Count);
+        Assert.Equal(4, quota.Count);
         Assert.Equal(10, (int)quota["nodes"]!);
         Assert.Equal(0, (int)quota["execs"]!);
         Assert.Equal(60, (int)quota["lifecycleActionsPerHour"]!);
+        Assert.Equal(0, (int)quota["ports"]!);
+        await db.ExecuteOwnerAsync(
+            "UPDATE provider_grants SET quotas='{\"execs\":0,\"ports\":4}'"
+        );
+        var nonzero = (await store.ReadGrantsAsync(PostgresServer.Tenant, default))[
+            "pool"
+        ]!.AsObject();
+        Assert.Equal(4, (int)nonzero["ports"]!);
         await db.ExecuteOwnerAsync(
             "UPDATE provider_grants SET quotas='{\"nodes\":\"fixture-invalid\"}'"
         );
@@ -102,6 +111,11 @@ public sealed partial class OperatorProjectionTests
         );
         Assert.Equal(409, problem.Status);
         Assert.DoesNotContain("fixture-invalid", problem.Message);
+        await db.ExecuteOwnerAsync("UPDATE provider_grants SET quotas='{\"ports\":-1}'");
+        var portProblem = await Assert.ThrowsAsync<OperatorProblem>(() =>
+            store.ReadGrantsAsync(PostgresServer.Tenant, default)
+        );
+        Assert.Equal(409, portProblem.Status);
     }
 
     [Fact]

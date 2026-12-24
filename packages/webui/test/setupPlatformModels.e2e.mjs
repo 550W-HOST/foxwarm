@@ -1,5 +1,5 @@
 // Management › Models with and without hosted platform models, against a mock API: the platform /
-// own models switch and its remembered choice, the read-only model list with family marks, this
+// own models switch and its remembered choice, the model list with context settings and family marks, this
 // week's budget and reset time, the Models tab state for a tenant with only platform models,
 // the own view's empty state, reserved-name diagnostics, the Chinese catalog and file mode (404).
 // Management › Usage shows the same budget, and its This week is the budget week.
@@ -12,7 +12,8 @@ import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
-import { chooseSelectOption } from './selectDriver.mjs'
+import { chooseModelOption } from './selectDriver.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -21,7 +22,7 @@ const usageEntry = fileURLToPath(new URL('../src/components/SystemUsage.tsx', im
 const i18nEntry = fileURLToPath(new URL('../src/i18n/index.ts', import.meta.url))
 const themeEntry = fileURLToPath(new URL('../src/theme/index.ts', import.meta.url))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
-const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 // Expected text comes from the catalog, so copy edits don't break these behavior and language checks.
 const en = await catalog('platformModels'),
   zh = await catalog('platformModels', 'zh-CN'),
@@ -33,9 +34,9 @@ const usage = {
   periodStart: '2026-12-07T04:00:00Z',
   periodEnd: '2026-12-14T04:00:00Z',
   models: [
-    { key: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', contextLimit: 272000, pricing: { cached: 0.1, input: 2, output: 10, cacheWrite: 2.5, cacheWrite12h: 4, futureRate: 1, longContext: { aboveInputTokens: 272000, cached: 0.2, input: 4, output: 15, cacheWrite: 5 } } },
-    { key: 'openai/gpt-6-luna', label: 'GPT-6 Luna', contextLimit: 128000, pricing: { cached: 0.0125, input: 0.125, output: 1 } },
-    { key: 'cloud/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', contextLimit: 1000000, pricing: { cached: 0.006, input: 0.3, output: 1.2 } },
+    { key: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', contextLimit: 272000, defaultContextLimit: 272000, maxContextLimit: 272000, pricing: { cached: 0.1, input: 2, output: 10, cacheWrite: 2.5, cacheWrite12h: 4, futureRate: 1, longContext: { aboveInputTokens: 272000, cached: 0.2, input: 4, output: 15, cacheWrite: 5 } } },
+    { key: 'openai/gpt-6-luna', label: 'GPT-6 Luna', contextLimit: 128000, defaultContextLimit: 128000, maxContextLimit: 128000, webSearch: true, pricing: { cached: 0.0125, input: 0.125, output: 1 } },
+    { key: 'cloud/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', contextLimit: 300000, defaultContextLimit: 300000, maxContextLimit: 1000000, pricing: { cached: 0.006, input: 0.3, output: 1.2 } },
     { key: 'cloud/house-model', label: 'cloud/house-model', contextLimit: null, pricing: { cached: null, input: 1, output: 2 } },
   ],
 }
@@ -50,13 +51,14 @@ function status() {
       rawYaml: scenario.rawYaml ?? (exists ? 'default: mine/model\nproviders:\n  mine:\n    providerType: openai-responses\n    baseUrl: https://models.example/v1\n    apiKey: key\n    models:\n      - model\n' : ''),
       hasPlaceholderSecrets: false, placeholderProviders: [],
       ...(scenario.collisions ? { platformNameCollisions: scenario.collisions } : {}),
+      ignoredPlatformContextLimits: scenario.ignoredLimits,
     },
     config: { appConfigPath: 'config.yaml', rawYaml: '', channelsYaml: '', channelCount: 0 },
     channels: [],
   }
 }
 
-/** Models alone (settings), Usage alone, or Management with system navigation opening on Usage. */
+/** Models, a Chat refusal linking to Models, Usage, or Management opening on Usage. */
 async function fixtureBundle(kind = 'models') {
   const usageView = kind === 'usage'
   const view = usageView
@@ -64,19 +66,32 @@ async function fixtureBundle(kind = 'models') {
     : kind === 'system'
       ? `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'usage', onSelectSession() {} }))`
       : `React.createElement('div', { style: { height: '100vh' } }, React.createElement(View, { initialSection: 'models' }))`
+  const mount = kind === 'refusal' ? `
+    import ChatTimeline from './src/components/ChatTimeline'
+    import { OpenModelSettingsContext } from './src/components/SystemEventCard'
+    void initializeLocale().then(() => {
+      const root = createRoot(document.getElementById('root'))
+      window.setLocalePreference = setLocalePreference
+      const retry = { kind: 'platform-budget', code: 'platform_budget_exhausted', resetAt: '2026-12-21T17:05:00.0000000Z', final: true }
+      if (new URLSearchParams(location.search).has('own')) retry.hasOwnModels = true
+      const messages = [{ role: 'model', modelVisible: false, parts: [{ text: 'Original failure details' }], __meta: { seq: 1, noticeType: 'llm-retry', retry } }]
+      root.render(<OpenModelSettingsContext.Provider value={() => root.render(${view})}>
+        <div className="p-3"><ChatTimeline sessionId="fixture/budget" timelineView="conversation" messages={messages} historyMessages={messages} isMobile={false} showUsageBadge={false} /></div>
+      </OpenModelSettingsContext.Provider>)
+    })` : `void initializeLocale().then(() => createRoot(document.getElementById('root')).render(${view}))`
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
     import View from ${JSON.stringify(usageView ? usageEntry : setupEntry)}
-    import { initializeLocale } from ${JSON.stringify(i18nEntry)}
+    import { initializeLocale, setLocalePreference } from ${JSON.stringify(i18nEntry)}
     import { initializeThemeRuntime } from ${JSON.stringify(themeEntry)}
     initializeThemeRuntime()
-    void initializeLocale().then(() => createRoot(document.getElementById('root')).render(${view}))
+    ${mount}
   `
   const result = await build({
     absWorkingDir: packageRoot,
     stdin: { contents: source, loader: 'tsx', resolveDir: packageRoot, sourcefile: 'setup-platform-fixture.tsx' },
-    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, loader: { '.css': 'empty' },
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false,
     alias: webuiReactAliases, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent',
   })
   return result.outputFiles[0].text
@@ -89,7 +104,7 @@ before(async () => {
   assert.ok(cssAsset, 'build packages/webui before running the Setup platform models test')
   const css = await readFile(new URL(cssAsset, assetsDirectory), 'utf8')
   const bundle = await fixtureBundle()
-  const bundles = { usage: await fixtureBundle('usage'), system: await fixtureBundle('system') }
+  const bundles = { usage: await fixtureBundle('usage'), system: await fixtureBundle('system'), refusal: await fixtureBundle('refusal') }
   server = createServer((request, response) => {
     const url = new URL(request.url, 'http://fixture')
     const path = url.pathname
@@ -116,7 +131,12 @@ before(async () => {
     // route would raise a second, unrelated alert after the editor's debounce.
     if (path === '/api/setup/models/services') return json(response, 200, { services: [], models: [] })
     if (path === '/api/setup/models/effective') return json(response, 200, {
-      defaultKey: status().models.defaultModel, providers: {}, models: [], redundant: [], defaultsShadowing: [],
+      defaultKey: status().models.defaultModel ?? usage.models[0].key, providers: {}, models: [], redundant: [], defaultsShadowing: [],
+      options: scenario.platform ? usage.models.map(({ key }) => ({
+        key, label: key, providerKey: key.split('/')[0], modelId: key.split('/')[1],
+        allowedEfforts: ['none', 'low', 'medium', 'high'], defaultEffort: 'medium',
+      })) : [],
+      ignoredPlatformContextLimits: scenario.ignoredLimits,
     })
     if (path === '/api/platform-usage') {
       scenario.platformReads = (scenario.platformReads ?? 0) + 1
@@ -175,7 +195,35 @@ async function shoot(page, name) {
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
 }
 
-test('a tenant with only platform models starts on the platform view, read-only with this week’s budget, and nothing to configure', async () => {
+for (const locale of ['en', 'zh-CN']) test(`platform model picker and child effort on desktop and phone (${locale})`, async () => {
+  const page = await open({ platform: usage, ownModels: false, rawYaml: `default: openai/gpt-6.2-sol
+defaultEffort: high
+defaultChildModel: cloud/deepseek-v4.1-flash
+defaultChildEffort: low
+providers:
+  advisor: openai/gpt-6-luna
+` }, locale)
+  const trigger = '[data-overview-child-model]'
+  const popup = '[data-model-selector-popup]'
+  for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]]) {
+    await page.setViewport({ width, height, hasTouch: name === 'phone' })
+    await page.waitForSelector(trigger, { visible: true })
+    await page.$eval('[data-model-keys]', card => card.scrollIntoView({ block: 'end' }))
+    await page.click(trigger)
+    await page.waitForSelector(`${popup} input[type="range"]:enabled`)
+    assert.equal(await page.$eval(`${popup} [data-model-option-selected="true"]`, el => el.dataset.modelOptionKey), 'cloud/deepseek-v4.1-flash')
+    assert.equal(await page.$eval(`${popup} input[type="range"]`, el => el.value), '1')
+    assert.ok(await page.$eval(popup, el => {
+      const box = el.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+    }))
+    await shoot(page, `defaults-${name}-${locale}`)
+    await page.keyboard.press('Escape')
+  }
+  await page.close()
+})
+
+test('a tenant with only platform models starts on the platform view with this week’s budget and default context sizes', async () => {
   const page = await open({ platform: usage, ownModels: false })
   await page.waitForSelector('[data-platform-models]')
   assert.deepEqual(await page.$$eval('[data-models-source]', (buttons) => buttons.map((button) => [button.textContent, button.getAttribute('aria-pressed')])),
@@ -190,12 +238,14 @@ test('a tenant with only platform models starts on the platform view, read-only 
   assert.deepEqual(
     await page.$$eval('[data-platform-model]', (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent))),
     [
-      ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), '272K', '$2.00', '$0.10', '$10.00'],
-      ['GPT-6 Lunaopenai/gpt-6-luna', '128K', '$0.125', '$0.0125', '$1.00'],
-      ['DeepSeek V4.1 Flashcloud/deepseek-v4.1-flash', '1M', '$0.30', '$0.006', '$1.20'],
+      ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), en.text('platformModels.contextMax', { max: '272,000' }), '$2.00', '$0.10', '$10.00'],
+      ['GPT-6 Luna' + enSetup.text('setup.models.badge.webSearch') + 'openai/gpt-6-luna', en.text('platformModels.contextMax', { max: '128,000' }), '$0.125', '$0.0125', '$1.00'],
+      ['DeepSeek V4.1 Flashcloud/deepseek-v4.1-flash', en.text('platformModels.contextRange', { standard: '300,000', max: '1,000,000' }), '$0.30', '$0.006', '$1.20'],
       ['cloud/house-model', '—', '$1.00', '—', '$2.00'],
     ],
   )
+  // The model that searches the web says so, as the server reports it.
+  assert.deepEqual(await page.$$eval('[data-platform-model]', (rows) => rows.filter((row) => row.querySelector('[data-model-web-search]')).map((row) => row.dataset.platformModel)), ['openai/gpt-6-luna'])
   // Each model shows its family mark by ID; platform connections have no service mark.
   assert.deepEqual(await page.$$eval('[data-platform-model] [data-model-mark]', (marks) => marks.map((mark) => mark.dataset.modelMark)), ['openai', 'openai', 'deepseek', 'generic'])
   assert.equal(await page.$('[data-platform-models] [data-service-mark]'), null)
@@ -206,7 +256,7 @@ test('a tenant with only platform models starts on the platform view, read-only 
   // Own models, their Overview/YAML switch and Save belong to the other view.
   for (const selector of ['[data-models-view]', '[data-add-provider-btn]', '[data-models-save-bar]', '[data-provider-row]']) assert.equal(await page.$(selector), null, selector)
   // The default model is reachable here and can be left to the platform.
-  assert.equal(await page.$eval('[data-model-keys] [data-overview-default-model]', (select) => select.textContent), en.text('platformModels.defaultModel'))
+  assert.equal(await page.$eval('[data-model-keys] [data-overview-default-model] [data-model-trigger-name]', (select) => select.textContent), en.text('platformModels.defaultModel'))
   // No first-run pressure: the Models tab is complete and the own-models form is optional.
   assert.equal(await hasAttention(page), false)
   assert.equal(await page.$('[data-setup-first-run]'), null)
@@ -235,7 +285,7 @@ test('a tenant with only platform models starts on the platform view, read-only 
   await page.waitForSelector('[data-editor-ready="true"]', { visible: true })
   assert.ok(await page.evaluate(() => {
     const scroller = document.querySelector('[data-models-scroll]')
-    const action = document.querySelector('[data-models-save-bar] button')
+    const action = document.querySelector('[data-models-save-bar] [data-save-bar-save]')
     const editor = document.querySelector('[data-editor-ready="true"]')
     const top = action.getBoundingClientRect().top
     scroller.scrollTop = scroller.scrollHeight
@@ -253,17 +303,103 @@ test('a tenant with only platform models starts on the platform view, read-only 
   await page.close()
 })
 
+const contextRow = '[data-platform-model="cloud/deepseek-v4.1-flash"]'
+const contextInput = `${contextRow} input`
+
+for (const [locale, strings] of [['en', en], ['zh-CN', zh]]) test(`platform context edits, shared draft and reset (${locale})`, async () => {
+  const page = await open({ platform: usage, ownModels: false }, locale)
+  await page.waitForSelector(contextInput)
+  assert.equal(await page.$eval(contextInput, field => field.placeholder), '300000')
+  await page.type(contextInput, '180000')
+  await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]')
+  await choose(page, 'own')
+  await page.click('[data-models-view="yaml"]')
+  await page.waitForSelector('[data-editor-model-uri$="/foxwarm-hosted-models.yaml"][data-editor-ready="true"]')
+  await choose(page, 'platform')
+  assert.equal(await page.$eval(contextInput, field => field.value), '180000')
+  await shoot(page, `models-platform-context-${locale}`)
+  await page.click('[data-models-save-bar] [data-save-bar-save]')
+  await page.waitForSelector('[data-models-save-bar] [role="status"]')
+  assert.equal(scenario.saved, 'providers: {}\nplatformContextLimits:\n  cloud/deepseek-v4.1-flash: 180000\n')
+  await page.type(contextInput, '0')
+  assert.equal(await text(page, `${contextRow} [role="alert"]`), strings.text('platformModels.contextInvalid', { max: '1,000,000', current: '300,000' }))
+  await page.click(`${contextRow} [data-context-reset]`)
+  assert.equal(await page.$eval(contextInput, field => field.value), '')
+  await page.click('[data-models-save-bar] [data-save-bar-save]')
+  await page.waitForSelector('[data-models-save-bar] [role="status"]')
+  assert.equal(scenario.saved, 'providers: {}\n')
+  await page.close()
+})
+
+test('a retired model shows a warning in Models and YAML without preventing other changes', async () => {
+  const rawYaml = 'providers: {}\nplatformContextLimits:\n  old/retired: 80000\n'
+  const page = await open({ platform: usage, ownModels: true, rawYaml, ignoredLimits: ['old/retired'] })
+  const warning = '[data-ignored-context-limits]'
+  await page.waitForSelector(warning)
+  assert.equal(await text(page, warning), en.text('platformModels.ignoredContext', { names: 'old/retired' }))
+  await page.type(contextInput, '90000')
+  await choose(page, 'own')
+  await page.click('[data-models-view="yaml"]')
+  await page.waitForSelector('[data-editor-ready="true"]')
+  assert.match(await text(page, warning), /old\/retired/)
+  await page.click('[data-models-save-bar] [data-save-bar-save]')
+  await page.waitForSelector('[data-models-save-bar] [role="status"]')
+  assert.ok(scenario.saved.startsWith(rawYaml))
+  assert.match(scenario.saved, /90000/)
+  await page.close()
+})
+
+test('a saved size above the new maximum shows the effective size and keeps the original draft for correction', async () => {
+  const platform = { ...usage, models: [{ ...usage.models[2], contextLimit: 1000000 }] }
+  const page = await open({ platform, ownModels: true, rawYaml: 'providers: {}\nplatformContextLimits: {cloud/deepseek-v4.1-flash: 1200000}\n' })
+  await page.waitForSelector(contextInput)
+  assert.equal(await page.$eval(contextInput, field => field.value), '1200000')
+  assert.equal(await text(page, `${contextRow} [role="alert"]`), en.text('platformModels.contextInvalid', { max: '1,000,000', current: '1,000,000' }))
+  assert.equal(await page.$('[data-models-save-bar]'), null)
+  await page.close()
+})
+
 test('platform edits to the default model keep Save visible and carry over to the own view', async () => {
   const page = await open({ platform: usage, ownModels: true })
   await page.waitForSelector('[data-platform-models]')
   assert.equal(await page.$('[data-models-save-bar]'), null)
-  await chooseSelectOption(page, '[data-model-keys] [data-overview-default-model]', 'openai/gpt-6-luna')
+  await chooseModelOption(page, '[data-model-keys] [data-overview-default-model]', 'openai/gpt-6-luna')
   await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]', { visible: true })
   await choose(page, 'own')
   assert.equal(await page.$eval('[data-overview-default-model]', (select) => select.value), 'openai/gpt-6-luna')
   await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]', { visible: true })
   await choose(page, 'platform')
   await page.waitForSelector('[data-models-save-bar] [data-models-unsaved]', { visible: true })
+  await page.close()
+})
+
+for (const ownModels of [true, false]) test(`a budget refusal ${ownModels ? 'with' : 'without'} own models follows the browser time zone and live language, and opens Models`, async () => {
+  scenario = { platform: { ...usage, spentUsd: 20 }, ownModels }
+  const page = await (await browser.createBrowserContext()).newPage()
+  await page.emulateTimezone('Asia/Shanghai')
+  await page.setViewport({ width: 640, height: 310 })
+  await page.goto(`${origin}/?view=refusal${ownModels ? '&own' : ''}`)
+  const heading = '[data-event-source="model-request"] h3'
+  await page.waitForSelector(heading)
+  // The ISO instant is Monday in UTC and Tuesday in the browser.
+  for (const [locale, strings, params] of [
+    ['en', en, { weekday: 'Tue', date: 'Dec 22', time: '1:05 AM' }],
+    ['zh-CN', zh, { weekday: '周二', date: '12月22日', time: '1:05' }],
+  ]) {
+    await page.evaluate(lang => window.setLocalePreference(lang), locale)
+    await page.waitForFunction((selector, expected) => document.querySelector(selector).textContent.includes(expected), {}, heading, strings.text('platformModels.historyKept'))
+    const summary = await text(page, heading)
+    assert.ok(summary.includes(strings.text('platformModels.allowanceExhausted', params)), summary)
+    assert.equal(summary.includes(strings.text('platformModels.ownUnaffected')), ownModels, summary)
+    assert.equal(summary.includes(strings.text('platformModels.addOwn')), !ownModels, summary)
+    assert.equal(await text(page, '[data-event-details] pre'), 'Original failure details')
+    await shoot(page, `platform-refusal-${ownModels ? 'own' : 'platform-only'}-${locale}`)
+  }
+  assert.equal(scenario.platformReads ?? 0, 0)
+  await page.click('[data-event-action="open-model-settings"]')
+  await page.waitForSelector('[data-platform-models]')
+  await choose(page, 'own')
+  assert.ok(await page.$('[data-add-provider-btn]'))
   await page.close()
 })
 
@@ -333,7 +469,7 @@ test('removing the last alias of a platform-only file saves an empty mapping and
   await page.click('[data-alias-row="only"] > button:last-child')
   await page.waitForSelector('[data-alias-row="only"]', { hidden: true })
   assert.ok(await page.$('[data-add-alias-btn]'), 'Add alias stays available')
-  await page.click('[data-models-save-bar] button')
+  await page.click('[data-models-save-bar] [data-save-bar-save]')
   await page.waitForSelector('[data-models-save-bar] [role="status"]')
   assert.equal(scenario.saved, 'providers: {}\n')
   await page.close()

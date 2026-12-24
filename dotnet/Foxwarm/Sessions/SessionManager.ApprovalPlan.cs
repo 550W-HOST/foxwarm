@@ -74,6 +74,7 @@ internal sealed partial class SessionManager
         WorkspaceTools? files,
         string currentNode,
         CancellationToken token,
+        string? connectionCwd,
         Action<AuthorizationAssessment>? observe = null
     )
     {
@@ -85,6 +86,8 @@ internal sealed partial class SessionManager
         // unavailable policy and its deny come before anything staging adds, so a denied call
         // never asks for its inputs.
         var primary = await AssessToolAsync(owner, resolved, files, token);
+        if (primary.Request.Connection is { } connection)
+            connection["cwd"] = connectionCwd;
         if (primary.Denied is not null)
         {
             observe?.Invoke(primary);
@@ -122,6 +125,8 @@ internal sealed partial class SessionManager
             var fingerprint = await ApprovalFingerprintAsync(owner, resolved, primary.Request);
             if (scope?.Covers(owner, fingerprint) != true)
                 checks.Add(new("primary", resolved, primary, fingerprint, true));
+            else if (primary.Request.Connection is not null)
+                scope.Connection = primary.Request.Connection;
         }
         if (deniedInput is not null && (checks.Count > 0 || scope?.Grant is not null))
             throw Denial(owner, deniedInput.Check.Request, deniedInput.Assessment);
@@ -314,6 +319,13 @@ internal sealed partial class SessionManager
                 continue;
             }
             checks.Add(new(obligation.Id, request, ObligationFiles(owner, request, files), obligation.Optional));
+        }
+        if (resolved is { Source: "builtin", Name: "set_session_brief" }
+            && facts.SessionTarget is { } target
+            && SessionWait.Text(resolved.Args["path"]) is { } path)
+        {
+            var read = PromptFileRead(owner.Agent, target.Agent, AgentFolderPaths.StorePath(path));
+            checks.Add(new("brief-read", read.Read, read.Files));
         }
         checks.AddRange(PromptFileChecks(owner, resolved));
         checks.AddRange(ConfigReadChecks(owner, resolved));

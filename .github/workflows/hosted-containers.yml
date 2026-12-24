@@ -63,9 +63,24 @@ jobs:
       - name: Build the hosted image
         id: image
         run: |
-          docker build --progress=plain --target hosted --build-context "code=$RUNNER_TEMP/code" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t "$FOXWARM_HOSTED_IMAGE" .
+          docker build --progress=plain --target hosted --build-context "code=$RUNNER_TEMP/code" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -t "$FOXWARM_HOSTED_IMAGE" .
           docker image inspect -f '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$FOXWARM_HOSTED_IMAGE" | tee "$RUNNER_TEMP/hosted-image.txt"
           docker image ls "$FOXWARM_HOSTED_IMAGE" --format 'size {{.Size}}'
+      - name: Save the hosted image for the release workflow
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -eu
+          docker save "$FOXWARM_HOSTED_IMAGE" | gzip -1 > "$RUNNER_TEMP/hosted-image.tar.gz"
+          ls -l "$RUNNER_TEMP/hosted-image.tar.gz"
+      - name: Upload the hosted image for the release workflow
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hosted-image
+          path: ${{ runner.temp }}/hosted-image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Qualify hosted decoder confinement and recovery from worker faults
         timeout-minutes: 2
         run: |

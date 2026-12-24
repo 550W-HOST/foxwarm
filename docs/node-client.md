@@ -61,7 +61,7 @@ It reserves `my-node` and returns its per-node auth token **once**. Save it priv
 
 ```bash
 curl -fsSL 'https://foxwarm.example.invalid/foxwarm/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --host='https://foxwarm.example.invalid/foxwarm' \
   --node-id=my-node \
   --auth-token=YOUR_PER_NODE_AUTH_TOKEN
@@ -117,7 +117,7 @@ Windows CLI onboarding also downloads its `run.ps1` bootstrap into a ScriptBlock
 
 ```bash
 curl -fsSL 'http://YOUR_MASTER:3002/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node
 ```
@@ -176,7 +176,7 @@ If you want background mode instead:
 
 ```bash
 curl -fsSL 'http://YOUR_MASTER:3002/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node \
   -d
@@ -190,7 +190,7 @@ For boot startup and systemd restart supervision:
 
 ```bash
 curl -fsSL 'http://YOUR_MASTER:3002/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node \
   --install
@@ -206,7 +206,7 @@ If the script was fetched through the wrong address, override the host explicitl
 
 ```bash
 curl -fsSL "http://127.0.0.1:3002/node/run.sh" | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --host="http://192.168.1.50:3002" \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node
@@ -216,7 +216,7 @@ If you only want preparation without starting, use:
 
 ```bash
 curl -fsSL 'http://YOUR_MASTER:3002/node/run.sh' | bash -s -- \
-  --dir=/opt/foxwarm-node \
+  --dir='~/foxwarm-node' \
   --pairing=YOUR_PAIRING_TOKEN \
   --node-id=my-node \
   --prepare-only

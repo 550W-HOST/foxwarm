@@ -88,7 +88,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
     public async Task RunAsync(
         WebSocket socket,
         CancellationToken stopped,
-        WebUiRequest? scoped = null
+        WebUiRequest? scoped = null,
+        BrowserPrincipal? principal = null
     )
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stopped);
@@ -147,7 +148,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             if (!listActive)
                 return false;
             if (SessionCatalog.Text(data["type"]) != "session-list-delta")
-                return true;
+                return scoped is null || SessionCatalog.Text(data["type"]) == "session-list-invalidated";
             return (data["sessions"] as JsonArray)?.Any(row =>
                     SessionCatalog.Text(row?["id"]) is { } rowId && listIds.Contains(rowId)
                 ) == true
@@ -243,6 +244,9 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         // Proposals and review status reread through their routes: a proposal, run or review
         // setting changed. Reviews write nothing to their Session, so this is their only signal.
         void ProposalsChanged() => Deliver(new JsonObject { ["type"] = "proposals-changed" });
+        // The Node directory rereads when a Node connects, disconnects or its trust changes, so a
+        // Session's Node shows Offline at once instead of at the next poll.
+        void NodesChanged() => Deliver(new JsonObject { ["type"] = "nodes-changed" });
         runtime.Changed += Changed;
         runtime.TopologyChanged += Invalidated;
         runtime.Manager.Timers.Changed += TimersChanged;
@@ -250,6 +254,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         runtime.Manager.Usage.Changed += UsageChanged;
         runtime.Manager.Activity.Changed += ActivityChanged;
         runtime.Manager.Proposals.Changed += ProposalsChanged;
+        runtime.Manager.Nodes.Changed += NodesChanged;
         async Task Pump()
         {
             await foreach (var item in output.Reader.ReadAllAsync(lifetime.Token))
@@ -367,7 +372,19 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         var initializationTasks = new HashSet<Task>();
         try
         {
-            await Send(new JsonObject { ["type"] = "connected" });
+            var connected = new JsonObject { ["type"] = "connected" };
+            if (principal is { Kind: "account" or "identity" })
+            {
+                connected["role"] = principal is { Kind: "identity", Role: "guest" } ? "webui" : principal.Role;
+                if (principal.Role == "member")
+                {
+                    connected["agents"] = JsonData.WebNode(principal.Agents);
+                    connected["sessions"] = JsonData.WebNode(principal.Sessions);
+                }
+                else if (scoped is not null)
+                    connected["sessionIds"] = await runtime.Catalog.QueryAsync(scoped.SessionIds);
+            }
+            await Send(connected);
             while (
                 socket.State is WebSocketState.Open or WebSocketState.CloseSent
                 && !stopped.IsCancellationRequested
@@ -445,8 +462,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 if (
                     scoped is not null
                     && (
-                        active
-                        || requestedList.Length > 0
+                        (active || requestedList.Length > 0) && scoped.Principal.Role != "member"
                         || input["logs"] is not null
                         || input["overview"] is not null
                         || requestedSessions.Any(id => !scoped.Allows(id))
@@ -466,7 +482,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 var resolvedList = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
                 foreach (var chunk in requestedList.Chunk(200))
                 foreach (var pair in await runtime.Catalog.QueryAsync(() => runtime.Catalog.ResolveMany(chunk)))
-                    resolvedList[pair.Key] = pair.Value;
+                    if (scoped is null || SessionCatalog.Text(pair.Value["sessionId"]) is { } canonical && scoped.Allows(canonical))
+                        resolvedList[pair.Key] = pair.Value;
                 var listCanonical = resolvedList
                     .Values.Select(row => SessionCatalog.Text(row["sessionId"]))
                     .OfType<string>()
@@ -557,6 +574,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             runtime.Manager.Usage.Changed -= UsageChanged;
             runtime.Manager.Activity.Changed -= ActivityChanged;
             runtime.Manager.Proposals.Changed -= ProposalsChanged;
+            runtime.Manager.Nodes.Changed -= NodesChanged;
             lifetime.Cancel();
             lock (gate)
             {
@@ -860,7 +878,19 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     data["session"] = scoped.Session(session);
             }
             if (scoped is not null)
-                data = InputSender.Without(data)!;
+            {
+                if (data["type"]?.GetValue<string>() == "session-list-delta" && data["sessions"] is JsonArray rows)
+                    foreach (var row in rows.OfType<JsonObject>())
+                    {
+                        scoped.Require(SessionCatalog.Text(row["id"])!);
+                        var parent = SessionCatalog.Text(row["parentSessionId"]);
+                        SessionListQueries.ListRow(row, parent is not null && scoped.Allows(parent) ? parent : null, 0,
+                            SessionCatalog.Number(row["lastMessageTime"]) ?? 0);
+                        row.Remove("childTotal");
+                        row.Remove("subtreeActivityTime");
+                    }
+                data = scoped.ForViewer(data);
+            }
             var bytes = JsonData.SerializeToUtf8Bytes(
                 Foxwarm.Images.ImageTransport.Project(data),
                 SendJson

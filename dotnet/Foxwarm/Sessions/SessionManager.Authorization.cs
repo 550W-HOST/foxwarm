@@ -444,6 +444,14 @@ internal sealed partial class SessionManager
             {
                 NodeForest = await NodeProviders.PrepareAuthorizationForestAsync(endpoints, token),
             };
+        if (resolved.Project is { } project)
+        {
+            project.Require(owner, resolved);
+            request = request with { NodeForest = Nodes.Registry.Forest().WithRoot(project.Binding.NodeId) };
+        }
+        else if (resolved is { Source: "builtin", Name: "node" }
+            && request.NodeTargets is [var target] && NodeProviders.IsWorkspace(target))
+            request = request with { NodeForest = Nodes.Registry.Forest().WithRoot(target) };
         var policy = global ?? await authorization.LoadAsync(token);
         // A Self call is not authorizable: every valid layer passes it. Structural failures (an
         // unavailable policy, an invalid creator chain, an unreadable layer) still reject it.
@@ -501,7 +509,7 @@ internal sealed partial class SessionManager
             request = request with { Operations = operations };
         else if (hasOperationRules)
             request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy) };
-        return new(
+        var assessment = new AuthorizationAssessment(
             request,
             layers
                 .Select(layer => new AuthorizationLayerDecision(
@@ -514,6 +522,18 @@ internal sealed partial class SessionManager
         {
             SecretsUnknown = secretsUnknown,
         };
+        if (assessment.Denied is null && resolved is { Source: "node", Name: "exec" }
+            && resolved.Args.ContainsKey("connection"))
+        {
+            if (Capabilities.Connections is not { } connections || Secrets is null
+                || !NodeProviders.ConnectionTarget(resolved.ExecutionNode)
+                || ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
+                throw new ToolAuthorizationDeniedException("Connections require a sandbox Node in this space.");
+            await NodeProviders.AdmitExecAsync(resolved.ExecutionNode, token, environment: true);
+            var facts = ConnectionTools.Approval(connections, resolved.Args, owner.Agent);
+            assessment = assessment with { Request = request with { Connection = facts } };
+        }
+        return assessment;
     }
 
     // Those of the named secrets that the Agent owns. An unreadable store grants nothing.
@@ -616,6 +636,39 @@ internal sealed partial class SessionManager
                 agents.NamedRuleLayers(agent).Select(layer => ((string?)layer.Agent, layer.Policy))
             )
             .ToArray();
+
+    internal async Task<bool> AllowsFreeExecAsync(string id, string agent, string node, CancellationToken token)
+    {
+        var forest = await NodeProviders.PrepareAuthorizationForestAsync([node], token);
+        var global = await authorization.LoadAsync(token);
+        var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
+            agent, id, node, toolWorkspace, agents.AuthorizationAgentRoot(agent), agents.AuthorizationMemoryRoot(agent),
+            NodeTargets: [node], CurrentNode: node, NodeForest: forest);
+        return EffectivePolicies(agent, global).All(policy => ToolAuthorizationEvaluation.AllowsFreeExec(policy, request));
+    }
+
+    // Sharing warnings follow the same effective policy layers as ordinary tool calls.
+    internal async Task<JsonArray> SharingAgentsAsync()
+    {
+        var global = await authorization.LoadAsync();
+        var result = new JsonArray();
+        foreach (var agent in agents.List())
+        {
+            var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
+                agent, SessionIdentity.Build(agent, "main"), "master", toolWorkspace, agents.AuthorizationAgentRoot(agent),
+                agents.AuthorizationMemoryRoot(agent), CurrentNode: agents.EffectiveDefaultNode(agent) ?? "master");
+            var policies = EffectivePolicies(agent, global);
+            var unrestricted = Capabilities.MasterNode && policies.All(policy =>
+                ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(policy, request).Effect == ToolAuthorizationEffect.Allow);
+            result.Add(new JsonObject
+            {
+                ["id"] = agent, ["displayName"] = agents.DisplayName(agent),
+                ["inheritable"] = agents.Inheritable(agent), ["unrestrictedMasterExec"] = unrestricted,
+                ["unrestrictedSessionAccess"] = ToolAuthorizationEvaluation.UnrestrictedSessionAccess(policies, request),
+            });
+        }
+        return result;
+    }
 
     private ToolAuthorizationPolicy[] EffectivePolicies(
         string agent,

@@ -1,4 +1,4 @@
-// Setup › Models for a hosted tenant with platform models: the read-only list, this week's budget
+// Setup › Models for a hosted tenant with platform models: context sizes, this week's budget
 // (also shown by Management › Usage), the tenant's own models and reserved-name diagnostics.
 export default {
   'platformModels.title': 'Platform models',
@@ -14,8 +14,19 @@ export default {
   'platformModels.budgetScope': 'Only platform models count toward this budget.',
   'platformModels.exhausted': 'This week’s budget is used up.',
   'platformModels.off': 'Platform models aren’t available.',
+  'platformModels.allowanceExhausted': 'You’ve used your weekly allowance. It resets {weekday}, {date} at {time}.',
+  'platformModels.historyKept': 'Your conversations and memory are saved.',
+  'platformModels.ownUnaffected': 'Models you’ve added yourself are unaffected.',
+  'platformModels.addOwn': 'To keep going now, add a model of your own.',
+  'platformModels.spendWriteFailed': 'We couldn’t save your platform model usage. Try again shortly.',
   'platformModels.model': 'Model',
-  'platformModels.context': 'Context',
+  'platformModels.context': 'Context (tokens)',
+  'platformModels.contextHint': 'A smaller context compacts conversations sooner and usually costs less.',
+  'platformModels.contextLabel': 'Context size for {model} (tokens)',
+  'platformModels.contextMax': 'Max {max}',
+  'platformModels.contextRange': 'Default {standard} · Max {max}',
+  'platformModels.contextInvalid': 'Enter a whole number from 1 to {max}. Currently using {current}.',
+  'platformModels.resetContext': 'Restore the default context size for {model}',
   'platformModels.input': 'Input',
   'platformModels.cached': 'Cached input',
   'platformModels.output': 'Output',
@@ -25,5 +36,6 @@ export default {
   'platformModels.ownTitle': 'Your own models',
   'platformModels.ownEmpty': 'Platform models are ready to use. Adding your own service is optional.',
   'platformModels.ownSubtitle': 'Add a service with your own API key. These models don’t count toward the weekly budget.',
+  'platformModels.ignoredContext': 'These models aren’t in the platform catalog, so their context settings are ignored: {names}',
   'platformModels.collisions': 'Platform models use these names, so your entries with the same names are ignored: {names}',
 } as const

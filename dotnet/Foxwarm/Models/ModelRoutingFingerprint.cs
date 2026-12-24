@@ -46,6 +46,7 @@ internal static class ModelRoutingFingerprint
                     config["streamContentInactivityTimeoutMs"]?.DeepClone()
                     ?? JsonValue.Create(60000),
                 ["asyncCompact"] = !False(config["asyncCompact"]),
+                ["compactPrewarm"] = leaf.CompactPrewarm,
                 ["disallowEmptyResponse"] = True(config["disallowEmptyResponse"]),
                 ["keepReasoningOnError"] = True(config["keepReasoningOnError"]),
                 ["messageThreads"] = True(config["messageThreads"]),
@@ -66,6 +67,11 @@ internal static class ModelRoutingFingerprint
                 ["textRedactionHash"] = Hash(config["textRedaction"] ?? new JsonObject()),
                 ["imageGenerationHash"] = Hash(ImageGenerationRouting(config["imageGeneration"])),
             };
+            if (leaf.ProviderType != "anthropic")
+            {
+                entry["maxRequestImageBytes"] = leaf.MaxRequestImageBytes;
+                entry["maxRequestImages"] = leaf.MaxRequestImages;
+            }
             if (leaf.ProviderType == "openai-ws")
             {
                 if (leaf.WsSettings.Steering)

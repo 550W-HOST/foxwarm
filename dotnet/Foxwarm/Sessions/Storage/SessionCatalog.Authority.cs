@@ -30,6 +30,7 @@ internal sealed partial class SessionCatalog
         "nextBlockId",
         "goalState",
         "compactThresholdTokens",
+        "compactPrewarm",
         "lastAppliedMailboxId",
     ];
 

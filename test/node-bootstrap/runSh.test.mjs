@@ -8,6 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -26,7 +27,7 @@ function buildNodeBootstrapCommands({ baseUrl, pairingToken, authToken, nodeId, 
   const args = ` --host=${shellQuote(baseUrl)}`
     + (authToken ? ` --auth-token=${shellQuote(authToken)}` : ` --pairing=${shellQuote(pairingToken)}`)
     + ` --node-id=${shellQuote(nodeId)}`;
-  const linuxDir = installDir ?? '/opt/foxwarm-node';
+  const linuxDir = installDir ?? '~/foxwarm-node';
   return {
     bareMetal: `${download('run.sh')} --dir=${shellQuote(linuxDir)}${args}`,
     bareMetalInstall: `${download('run.sh')} --dir=${shellQuote(linuxDir)}${args} --install`,
@@ -311,6 +312,76 @@ fi
         assert.equal(launcher.includes('client.bundle.js'), status === '404');
         assert.match(launcher, /--auth-token 'direct token'/);
       }
+    } finally {
+      await fs.remove(fixture.root);
+    }
+  });
+}
+
+for (const [label, uname, url, dir] of [
+  ['Linux x64', 'Linux/x86_64', '__FOXWARM_NATIVE_CLI_URL__', 'native-cli-node-linux-x64'],
+  ['Apple Silicon', 'Darwin/arm64', '__FOXWARM_NATIVE_CLI_OSX_URL__', 'native-cli-node-osx-arm64'],
+]) {
+  test(`${label} rerun reuses the native client only when the sidecar names the archive it came from`, async () => {
+    const fixture = await makeFixture();
+    const sidecar = path.join(fixture.root, 'sidecar');
+    const archive = path.join(fixture.root, 'archive');
+    const downloads = path.join(fixture.root, 'downloads');
+    try {
+      await fs.ensureDir(fixture.env.HOME);
+      const [system, machine] = uname.split('/');
+      await writeExecutable(path.join(fixture.bin, 'uname'), `#!/bin/sh\ncase "$1" in -s) echo ${system};; -m) echo ${machine};; esac\n`);
+      // The template is unrendered, so the channel URL is its placeholder.
+      await writeExecutable(path.join(fixture.bin, 'curl'), `#!/bin/sh
+out=; url=
+while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -w) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
+case "$url" in
+  ${url}.sha256) [ -f ${shellQuote(sidecar)} ] && cat ${shellQuote(sidecar)} || exit 22 ;;
+  ${url}) echo "$url" >> ${shellQuote(downloads)}; cat ${shellQuote(archive)} > "$out"; printf 200 ;;
+  *) exit 22 ;;
+esac
+`);
+      await writeExecutable(path.join(fixture.bin, 'tar'), `#!/bin/sh
+while [ "$#" -gt 0 ]; do if [ "$1" = "-C" ]; then shift; target="$1"; fi; shift; done
+mkdir -p "$target/${dir}"
+printf '#!/bin/sh\\nexit 0\\n' > "$target/${dir}/Foxwarm.CliNode"
+chmod +x "$target/${dir}/Foxwarm.CliNode"
+`);
+      const args = ['--dir=~/foxwarm-node', '--host=http://master/base', '--auth-token=direct', '--node-id=rerun', '--prepare-only'];
+      const run = async () => {
+        await fs.remove(downloads);
+        const { stdout } = await runScript(args, fixture.env);
+        const launcher = await fs.readFile(path.join(fixture.env.HOME, 'foxwarm-node/run-node-client.sh'), 'utf8');
+        assert.ok(launcher.includes(`${dir}/Foxwarm.CliNode`), launcher);
+        return { downloaded: await fs.pathExists(downloads), stdout };
+      };
+      const publish = async (content, named = content) => {
+        await fs.writeFile(archive, content);
+        await fs.writeFile(sidecar, createHash('sha256').update(named).digest('hex') + '  native-cli-node-latest-v3.tar.gz\n');
+      };
+      await publish('release one');
+      assert.equal((await run()).downloaded, true, 'first setup downloads');
+      const reused = await run();
+      assert.equal(reused.downloaded, false, 'the same archive is reused');
+      assert.match(reused.stdout, /node client is up to date/);
+      // The sidecar already names a new archive while the old one is still served: the recorded
+      // digest is the old archive's, so the next run downloads the new one rather than skipping.
+      await publish('release one', 'release two');
+      assert.equal((await run()).downloaded, true);
+      await publish('release two');
+      assert.equal((await run()).downloaded, true, 'the archive the sidecar names is downloaded');
+      assert.equal((await run()).downloaded, false);
+      // An unreadable or malformed sidecar, or a failing SHA-256 tool, means a download every time.
+      await fs.writeFile(sidecar, 'abc123  native-cli-node-latest-v3.tar.gz\n');
+      assert.equal((await run()).downloaded, true);
+      assert.equal((await run()).downloaded, true);
+      await fs.remove(sidecar);
+      assert.equal((await run()).downloaded, true);
+      // A download whose digest can't be computed records none, so later runs download too.
+      await writeExecutable(path.join(fixture.bin, 'sha256sum'), '#!/bin/sh\nexit 1\n');
+      await publish('release three');
+      assert.equal((await run()).downloaded, true);
+      assert.equal((await run()).downloaded, true);
     } finally {
       await fs.remove(fixture.root);
     }

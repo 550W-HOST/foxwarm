@@ -47,6 +47,7 @@ internal sealed partial class AgentMemory
         string sessionId,
         string modelId,
         string runtime,
+        bool webSearch,
         IReadOnlyList<string> selection,
         CancellationToken token
     )
@@ -56,7 +57,7 @@ internal sealed partial class AgentMemory
             token.ThrowIfCancellationRequested();
             if (!agents.PhysicalFolders)
             {
-                await AppendStoredSelectionAsync(blocks, agentName, sessionId, modelId, runtime, reference, token);
+                await AppendStoredSelectionAsync(blocks, agentName, sessionId, modelId, runtime, webSearch, reference, token);
                 continue;
             }
             var path = ResolveSelectedPath(agentName, reference);
@@ -73,20 +74,19 @@ internal sealed partial class AgentMemory
                     blocks,
                     agentName,
                     "self",
-                    path,
-                    FilterSource(body, modelId, runtime)
+                    SelectedModelPath(agentName, path),
+                    FilterSource(body, modelId, runtime, webSearch)
                 );
         }
     }
 
-    // A selected file in the Agent store: a reference inside the Agent's folder, read and shown
-    // by its folder-relative path, with the folder's checks.
     private async Task AppendStoredSelectionAsync(
         StringBuilder blocks,
         string agentName,
         string sessionId,
         string modelId,
         string runtime,
+        bool webSearch,
         string reference,
         CancellationToken token
     )
@@ -102,9 +102,37 @@ internal sealed partial class AgentMemory
                 blocks,
                 agentName,
                 "self",
-                path,
-                FilterSource(body, modelId, runtime)
+                StoredSelectedModelPath(path),
+                FilterSource(body, modelId, runtime, webSearch)
             );
+    }
+
+    // A memory file under memory/ keeps its memory-relative path; another selected file has no
+    // hosted path.
+    private static string? StoredSelectedModelPath(string path) =>
+        path.StartsWith("memory/", StringComparison.Ordinal)
+            ? MemoryPromptPath(path["memory/".Length..])
+            : null;
+
+    // A selected file in the Agent's folder: a memory file shows its path relative to the memory
+    // directory; a non-memory file shows $fw_agentdir/<folder-relative> in file mode and no path
+    // in hosted. A link or a file outside the folder gets no path.
+    private string? SelectedModelPath(string agentName, string path)
+    {
+        var full = Path.GetFullPath(path);
+        if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+            return null;
+        var memory = Path.GetFullPath(agents.MemoryDirectory(agentName));
+        if (Inside(memory, full, out var memoryRelative))
+            return MemoryPromptPath(memoryRelative);
+        if (!masterNode)
+            return null;
+        var directory = Path.GetFullPath(agents.AgentDirectory(agentName));
+        return Inside(directory, full, out var agentRelative)
+            ? Foxwarm.Tools.AgentFolderPaths.Variable
+                + "/"
+                + agentRelative.Replace(Path.DirectorySeparatorChar, '/')
+            : null;
     }
 
     /// <summary>

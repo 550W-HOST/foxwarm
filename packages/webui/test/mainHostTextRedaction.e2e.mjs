@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const PERSON = 'Alice Zhang'
 const EMAIL = ['ming.zhang', 'example.test'].join('@')
@@ -65,7 +66,7 @@ const writeModels = (threshold, knownLabels) => writeFile(fixture.modelPath, JSO
 await writeModels(0.5, 'all')
 await mkdir(join(fixture.work, 'memory'), { recursive: true })
 await writeFile(join(fixture.work, 'memory/ONBOOT.md'), ' \n')
-const shots = process.env.FOXWARM_SYSTEM_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const shot = async (target, name) => { if (shots) await target.screenshot({ path: join(shots, name) }) }
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const history = async id => (await fixture.api('GET', route(id) + '/history')).body.messages
@@ -126,7 +127,12 @@ try {
   assert.match(details, /Detection[\d.]+m?s · \d+% cached/)
   assert.match(details, /Modelguarded\/wire \(high\)/)
   const usageBox = await (await page.$('[data-conversation-usage-details]')).boundingBox()
-  if (shots) await page.screenshot({ path: join(shots, 'turn-usage-popover.png'), clip: { x: Math.max(0, usageBox.x - 520), y: Math.max(0, usageBox.y - 90), width: usageBox.width + 540, height: usageBox.height + 110 } })
+  if (shots) {
+    // Inside the viewport: capturing beyond it resizes the page, which closes the popover.
+    const x = Math.max(0, usageBox.x - 520), y = Math.max(0, usageBox.y - 90)
+    const clip = { x, y, width: Math.min(usageBox.width + 540, 1280 - x), height: Math.min(usageBox.height + 110, 900 - y) }
+    await page.screenshot({ path: join(shots, 'turn-usage-popover.png'), clip, captureBeyondViewport: false })
+  }
   // The first turn's details differ: a turn shows only its own requests.
   await toggle(-1)
   await page.waitForFunction(() => !document.querySelector('[data-conversation-usage-details]'))
@@ -146,6 +152,13 @@ try {
   assert.deepEqual(marks, [[PERSON, 'literal', 'person · known value'], [EMAIL, 'detected', 'email · detected']])
   assert.match(await page.$eval('[data-sent-version-summary]', item => item.textContent), /2 ranges were replaced before sending/)
   await shot(await page.$('[data-sent-version-dialog]'), 'sent-version.png')
+  // Tab and Shift+Tab stay inside the dialog.
+  for (const shift of [true, false, false, true, true]) {
+    if (shift) await page.keyboard.down('Shift')
+    await page.keyboard.press('Tab')
+    if (shift) await page.keyboard.up('Shift')
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('[data-sent-version-dialog]')), 'focus left the Sent version dialog')
+  }
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[data-sent-version-dialog]'))
   // The reply was sent back unchanged in the next request.

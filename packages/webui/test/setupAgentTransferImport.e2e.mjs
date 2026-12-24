@@ -4,7 +4,7 @@
 // name, the review and paging, refusals at confirmation, a confirmation that comes back to review,
 // preparing and applying through the restart, the receipt, and stale cards that act only on what
 // they show. The main flow runs in English on a desktop and in Chinese on a phone;
-// AGENT_TRANSFERS_SCREENSHOT_DIR runs every combination and collects screenshots of every state.
+// FOXWARM_SCREENSHOT_DIR runs every combination and collects screenshots of every state.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -19,12 +19,14 @@ import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { createTransferBackend } from './agentTransferFixture.mjs'
 import { withImport } from './agentTransferImportFixture.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const entry = (path) => JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
-const screenshotDir = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 /** The shared transfer copy and the import area, as one catalog per language. */
 async function messagesFor(locale) {
   const shared = await catalog('agentTransfers', locale), imported = await catalog('agentTransferImport', locale)
@@ -66,7 +68,7 @@ async function fixtureBundle() {
   const result = await build({
     absWorkingDir: packageRoot,
     stdin: { contents: source, loader: 'tsx', resolveDir: packageRoot, sourcefile: 'setup-agent-transfers-fixture.tsx' },
-    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, loader: { '.css': 'empty' },
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false,
     alias: webuiReactAliases, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent',
   })
   return result.outputFiles[0].text
@@ -147,7 +149,6 @@ async function shot(page, name) {
   await page.screenshot({ path: `${screenshotDir}/${name}.png`, captureBeyondViewport: false })
   if (extra > 0) await page.setViewport(viewport)
 }
-const confirmNext = (page, accept) => new Promise(resolve => page.once('dialog', dialog => { resolve(dialog.message()); void (accept ? dialog.accept() : dialog.dismiss()) }))
 const noHorizontalScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
 /** A file of `size` bytes with content that differs per seed. */
@@ -403,16 +404,12 @@ test('a failed import holds the slot until its upload is discarded; a stale Disc
       await shot(page, `transfers-import-failed-holds-desktop-${locale}`)
 
       // Retried elsewhere while the question is open: the old Discard sends nothing and shows attempt 2.
-      const retried = new Promise((resolve, reject) => page.once('dialog', async dialog => {
-        try {
-          const response = await fetch(`${origin}/api/agent-transfers/${failed.id}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attempt: 1 }) })
-          assert.equal(response.status, 202)
-          resolve(dialog.message())
-          await dialog.accept()
-        } catch (error) { reject(error) }
-      }))
+      const retried = answerConfirm(page, true, async () => {
+        const response = await fetch(`${origin}/api/agent-transfers/${failed.id}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attempt: 1 }) })
+        assert.equal(response.status, 202)
+      })
       await page.click('[data-transfer-discard]')
-      assert.equal(await retried, messages.text('agentTransferImport.job.discardUploadConfirm'))
+      assert.equal(await retried, messages.text('agentTransferImport.job.discardUploadTitle'))
       await page.waitForSelector('[data-transfer-preview]', { timeout: 15000 })
       assert.ok((await text(page, '[data-transfer-job] header p')).includes(messages.text('agentTransfers.job.attempt', { attempt: 2 })))
       assert.equal(deletes(), 0)
@@ -421,7 +418,7 @@ test('a failed import holds the slot until its upload is discarded; a stale Disc
       backend.set(failed.id, { state: 'failed', retryable: true, cancellable: true, planRevision: null, report: null, error: { code: 'digest_mismatch', error: 'damaged' } })
       await page.reload()
       await page.waitForSelector('[data-transfer-discard]', { timeout: 15000 })
-      const question = confirmNext(page, true)
+      const question = answerConfirm(page, true)
       await page.click('[data-transfer-discard]')
       await question
       await page.waitForFunction(() => !document.querySelector('[data-transfer-job]'), { timeout: 15000 })
@@ -453,28 +450,20 @@ test('stale import cards: Dismiss on an expired import stays on this page, and a
   try {
     await page.waitForSelector('[data-transfer-preview] [data-transfer-cancel]')
     // While the question is open, another page plans the import again under another name.
-    const replanned = new Promise((resolve, reject) => page.once('dialog', async dialog => {
-      try {
-        backend.set(job.id, { importAs: 'elsewhere', planRevision: 'rev-b', report: backend.importReport('elsewhere', backend.state.agents).report })
-        resolve(dialog.message())
-        await dialog.accept()
-      } catch (error) { reject(error) }
-    }))
+    const replanned = answerConfirm(page, true, async () => {
+      backend.set(job.id, { importAs: 'elsewhere', planRevision: 'rev-b', report: backend.importReport('elsewhere', backend.state.agents).report })
+    })
     await page.click('[data-transfer-preview] [data-transfer-cancel]')
-    assert.equal(await replanned, en.text('agentTransferImport.job.cancelConfirm'))
+    assert.equal(await replanned, en.text('agentTransferImport.job.cancelTitle'))
     // The card shows the new plan instead of cancelling it.
     await page.waitForFunction(() => document.querySelector('[data-transfer-import-as]')?.value === 'elsewhere', { timeout: 15000 })
     assert.equal(deletes(), 0)
     assert.equal(backend.state.jobs.find(entry => entry.id === job.id).state, 'preview')
 
     // Another page confirms it while the question is open: no longer cancellable, so it shows as it is.
-    const confirmed = new Promise((resolve, reject) => page.once('dialog', async dialog => {
-      try {
-        backend.set(job.id, { state: 'confirmed', cancellable: false, progress: { phase: 'preparing', bytes: 0, records: 0 } })
-        resolve()
-        await dialog.accept()
-      } catch (error) { reject(error) }
-    }))
+    const confirmed = answerConfirm(page, true, async () => {
+      backend.set(job.id, { state: 'confirmed', cancellable: false, progress: { phase: 'preparing', bytes: 0, records: 0 } })
+    })
     await page.click('[data-transfer-preview] [data-transfer-cancel]')
     await confirmed
     await page.waitForSelector('[data-transfer-progress="preparing"]', { timeout: 15000 })
@@ -484,7 +473,7 @@ test('stale import cards: Dismiss on an expired import stays on this page, and a
     backend.set(job.id, { state: 'preview', cancellable: true, progress: { phase: 'preview', bytes: PART, totalBytes: PART, records: 0 } })
     await page.reload()
     await page.waitForSelector('[data-transfer-preview] [data-transfer-cancel]', { timeout: 15000 })
-    const question = confirmNext(page, true)
+    const question = answerConfirm(page, true)
     await page.click('[data-transfer-preview] [data-transfer-cancel]')
     await question
     await waitState(page, 'cancelled')

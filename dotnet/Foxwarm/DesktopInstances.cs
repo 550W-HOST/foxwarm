@@ -178,11 +178,9 @@ internal sealed class DesktopInstances
 
     /// <summary>
     /// The desktop tools local Main's master offers over the host's desktop driver, on as Allow
-    /// desktop control says ([D-desktop-local-desktop-tools]). None without a driver: macOS has
-    /// none yet.
+    /// desktop control says ([D-desktop-local-desktop-tools]).
     /// </summary>
-    internal DesktopTools? CreateDesktopTools(IDesktopDriver? driver) =>
-        driver is null ? null : new DesktopTools(driver) { Enabled = DesktopControl };
+    internal DesktopTools CreateDesktopTools(IDesktopDriver driver) => new(driver) { Enabled = DesktopControl };
 
     /// <summary>Turns Allow desktop control on or off and saves it.</summary>
     internal void SetDesktopControl(bool allowed)

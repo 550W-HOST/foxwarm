@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 let browser, server, origin, html
 let status = 200, held = null, disconnect = false
@@ -34,6 +35,14 @@ before(async () => {
     // A hosted tenant without account sign-in: token sign-in only, still hosted.
     if (req.url === '/token-only/api/auth/methods') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ hosted: true })); return }
     if (req.url === '/token-only/login.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return }
+    // A hosted answer whose body stops after the headers: it stalls past the timeout or the connection drops.
+    if (req.url === '/stalled/api/auth/methods' || req.url === '/dropped/api/auth/methods') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.write('{"hosted":tr')
+      if (req.url.startsWith('/dropped/')) setTimeout(() => res.destroy(), 100)
+      else setTimeout(() => res.destroy(), 5000)
+      return
+    }
+    if (req.url === '/stalled/login.html' || req.url === '/dropped/login.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return }
     if (req.url.startsWith('/hosted/')) {
       if (req.url === '/hosted/api/auth/methods') { if (hosted.methodsHeld) await hosted.methodsHeld; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hosted.methods)); return }
       if (req.url === '/hosted/api/auth' && req.method === 'POST') {
@@ -81,9 +90,9 @@ async function pageFor({ width = 1200, height = 800, mode = 'light', reduced = f
   return { context, page }
 }
 async function screenshot(page, name) {
-  if (!process.env.FOXWARM_LOGIN_PREVIEW_DIR) return
-  await mkdir(process.env.FOXWARM_LOGIN_PREVIEW_DIR, { recursive: true })
-  await page.screenshot({ path: `${process.env.FOXWARM_LOGIN_PREVIEW_DIR}/${name}.png` })
+  if (!screenshotDir(import.meta.url)) return
+  await mkdir(screenshotDir(import.meta.url), { recursive: true })
+  await page.screenshot({ path: `${screenshotDir(import.meta.url)}/${name}.png` })
 }
 
 test('standalone login has real fox artwork, inherited light/dark themes and usable desktop/mobile/short layouts', async () => {
@@ -319,6 +328,12 @@ test('Chinese sign-in follows the browser-local choice through the hosted token 
     await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
     await page.goto(`${origin}/nested/login.html`)
     assert.equal(await page.title(), '登录 · Foxwarm')
+    // An empty submit shows the page's own message, not the browser's validation bubble.
+    await page.click('#submit')
+    const zh = await catalog('login', 'zh-CN')
+    await page.waitForFunction(text => document.getElementById('error')?.textContent === text, {}, zh.text('login.enterToken'))
+    assert.equal(await page.$eval('#loginForm', form => form.noValidate), true)
+    assert.equal(await page.$eval('#token', input => input.getAttribute('aria-invalid')), 'true')
     assert.equal(await page.$eval('#tokenHint code', el => el.textContent), 'foxwarmctl link')
     await page.click('#reveal')
     assert.equal(await page.$eval('#reveal', button => button.getAttribute('aria-label')), '隐藏令牌')
@@ -375,6 +390,84 @@ test('a hosted tenant without account sign-in shows the token form without the s
       assert.deepEqual(await page.$eval('#tokenHint', el => [el.hidden, el.textContent]), [true, ''])
     } finally { await context.close() }
   }
+})
+
+test('a Cloud space signs in with the Cloud brand theme, from the first paint once known, whatever theme the browser stored', async () => {
+  const accent = page => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim())
+  for (const locale of ['en', 'zh-CN']) {
+    const { context, page } = await pageFor()
+    let release
+    try {
+      await page.evaluateOnNewDocument(value => {
+        localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'light' }))
+        localStorage.setItem('foxwarm_locale_v1', value)
+      }, locale)
+      // First visit: the browser's theme until the space answers that it is hosted.
+      await page.goto(`${origin}/hosted/login.html`)
+      await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
+      assert.equal(await accent(page), '#a94b1e')
+      assert.equal(await page.$eval('meta[name="theme-color"]', meta => meta.content), '#f6f3ef')
+      assert.equal(await page.$eval('h1', heading => heading.textContent), (await catalog('login', locale)).text('login.signInSpace'))
+      assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), '1')
+      // Later visits wear it before the answer arrives.
+      hosted.methodsHeld = new Promise(resolve => { release = resolve })
+      await page.goto(`${origin}/hosted/login.html`)
+      assert.equal(await page.evaluate(() => document.body.dataset.methods), 'pending')
+      assert.equal(await accent(page), '#a94b1e')
+      release(); hosted.methodsHeld = null
+      await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
+      await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
+      await screenshot(page, `login-cloud-${locale}`)
+    } finally { release?.(); hosted.methodsHeld = null; await context.close() }
+  }
+  // An arriving grant comes from the account origin, so it is a Cloud space from the start.
+  let { context, page } = await pageFor()
+  let release
+  try {
+    await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'light' })))
+    hosted.held = new Promise(resolve => { release = resolve })
+    await page.goto(`${origin}/hosted/login.html#grant=synthetic-grant`)
+    await page.waitForFunction(() => !document.querySelector('#grantStatus').hidden)
+    assert.equal(await accent(page), '#a94b1e')
+    assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), '1')
+  } finally { release?.(); hosted.held = null; await context.close() }
+  // A hosted space without account sign-in is a Cloud space too.
+  ;({ context, page } = await pageFor())
+  try {
+    await page.goto(`${origin}/token-only/login.html`)
+    await page.waitForFunction(() => document.body.dataset.methods === 'token')
+    assert.equal(await accent(page), '#a94b1e')
+    assert.equal(await page.$eval('h1', heading => heading.textContent), 'Sign in to your space')
+  } finally { await context.close() }
+  // A body cut off after the headers is no answer: the remembered Cloud look stays.
+  for (const path of ['stalled', 'dropped']) {
+    ;({ context, page } = await pageFor())
+    try {
+      await page.evaluateOnNewDocument(() => {
+        localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'light' }))
+        localStorage.setItem('foxwarm_cloud_space_v1', '1')
+      })
+      await page.goto(`${origin}/${path}/login.html`)
+      await page.waitForFunction(() => document.body.dataset.methods === 'token', { timeout: 10000 })
+      assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), '1', path)
+      assert.equal(await accent(page), '#a94b1e', path)
+      assert.equal(await page.$eval('h1', heading => heading.textContent), 'Sign in to your space', path)
+      assert.deepEqual(await page.$eval('#tokenHint', el => [el.hidden, el.textContent]), [true, ''], path)
+    } finally { await context.close() }
+  }
+  // A file-mode answer drops the remembered look and the browser's theme returns.
+  ;({ context, page } = await pageFor())
+  try {
+    await page.evaluateOnNewDocument(() => {
+      localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'light' }))
+      if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('foxwarm_cloud_space_v1', '1') }
+    })
+    await page.goto(`${origin}/nested/login.html`)
+    await page.waitForFunction(() => document.body.dataset.methods === 'token')
+    assert.equal(await accent(page), '#3b82f6')
+    assert.equal(await page.$eval('h1', heading => heading.textContent), 'Sign in')
+    assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_cloud_space_v1')), null)
+  } finally { await context.close() }
 })
 
 test('a preview entry asks the account origin to return to the preview', async () => {

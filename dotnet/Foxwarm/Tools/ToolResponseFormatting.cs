@@ -106,9 +106,93 @@ internal static class ToolResponseFormatting
                 response["result"] is JsonValue result
                 && result.GetValueKind() == JsonValueKind.String
                     ? result.GetValue<string>()
-                    : ToolResponseYaml.Dump(response["result"], -1)
+                    : ToolResponseYaml.Dump(WithoutRepeatedContent(response["result"]), -1)
             );
         return sections.Append("---\n").Append(ToolResponseYaml.Dump(metadata, -1)).ToString();
+    }
+
+    // Returned tool results such as exec and read carry both a readable `output` and its untruncated
+    // `content`; when `output` starts with the complete `content`, or shortens it around `[foxwarm: …]`
+    // placeholders, the text shows only `output`.
+    private static JsonNode? WithoutRepeatedContent(JsonNode? value)
+    {
+        if (!HasRepeatedContent(value))
+            return value;
+        var copy = value!.DeepClone();
+        Omit(copy);
+        return copy;
+
+        static void Omit(JsonNode? node)
+        {
+            if (node is JsonArray array)
+                foreach (var item in array)
+                    Omit(item);
+            else if (node is JsonObject obj)
+            {
+                if (RepeatsContent(obj))
+                    obj.Remove("content");
+                foreach (var (_, item) in obj)
+                    Omit(item);
+            }
+        }
+    }
+
+    private static bool HasRepeatedContent(JsonNode? node) =>
+        node switch
+        {
+            JsonArray array => array.Any(HasRepeatedContent),
+            JsonObject obj => RepeatsContent(obj) || obj.Any(entry => HasRepeatedContent(entry.Value)),
+            _ => false,
+        };
+
+    private static bool RepeatsContent(JsonObject obj) =>
+        !Flag(obj["truncated"])
+        && obj["output"] is JsonValue output
+        && output.GetValueKind() == JsonValueKind.String
+        && obj["content"] is JsonValue content
+        && content.GetValueKind() == JsonValueKind.String
+        && RepeatsContent(output.GetValue<string>(), content.GetValue<string>());
+
+    private static bool RepeatsContent(string output, string content)
+    {
+        // ExecDisplay can rejoin lines with LF even when the entire log fits the excerpt.
+        output = output.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        content = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        return output.StartsWith(content, StringComparison.Ordinal) || ShortensContent(output, content);
+    }
+
+    private const string Placeholder = "[foxwarm: ";
+
+    // `output` shows a head and a tail of `content` around display placeholders: the text before the
+    // first placeholder starts `content`, and the text after the last one, up to the footer, ends it.
+    private static bool ShortensContent(string output, string content)
+    {
+        var first = output.IndexOf(Placeholder, StringComparison.Ordinal);
+        if (first < 0)
+            return false;
+        var head = output[..first];
+        if (head.EndsWith("...", StringComparison.Ordinal))
+            head = head[..^3];
+        else if (head.EndsWith("--- ", StringComparison.Ordinal))
+            head = head[..^4];
+        var last = output.LastIndexOf(Placeholder, StringComparison.Ordinal);
+        var close = output.IndexOf(']', last);
+        if (close < 0)
+            return false;
+        var footer = output.LastIndexOf("\n---\n", StringComparison.Ordinal);
+        if (footer <= close)
+            footer = output.Length;
+        var tail = output[(close + 1)..footer];
+        if (tail.StartsWith("...", StringComparison.Ordinal))
+            tail = tail[3..];
+        else if (tail.StartsWith(" ---", StringComparison.Ordinal))
+            tail = tail[4..];
+        tail = tail.TrimEnd('\r', '\n');
+        return head.Length > 0
+            && tail.Length > 0
+            && head.Length + tail.Length < content.Length
+            && content.StartsWith(head, StringComparison.Ordinal)
+            && content.TrimEnd('\r', '\n').EndsWith(tail, StringComparison.Ordinal);
     }
 
     private static bool Flag(JsonNode? value) =>

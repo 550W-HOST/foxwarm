@@ -51,7 +51,8 @@ internal sealed partial class DesktopShell
                 )
         );
         instances = DesktopInstances.Load(data);
-        desktop = instances.CreateDesktopTools(new WindowsDesktop())!;
+        var dispatcher = DispatcherQueue.GetForCurrentThread();
+        desktop = instances.CreateDesktopTools(new WindowsDesktop(action => dispatcher.TryEnqueue(() => action())));
         var saved = instances.Windows;
         main = new DesktopWindow(this, saved[0].Instance, isMain: true);
         windows.Add(main);

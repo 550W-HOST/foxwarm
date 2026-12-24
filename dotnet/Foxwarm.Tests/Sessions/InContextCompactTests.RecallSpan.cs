@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
@@ -17,7 +18,8 @@ public sealed partial class InContextCompactTests
                     i == 0
                         ? new JsonArray(Call("sparse", "submit_compact_plan", Plan(2, 4)))
                         : Final()
-                )
+                ),
+            AcpBinding.Create("device-one", "/project")
         );
         // Removes raw #3 from active history; the Archive keeps it.
         await f.Owner.Entry.SaveLane.DeleteMessagesAsync(-1);
@@ -32,5 +34,13 @@ public sealed partial class InContextCompactTests
         );
         Assert.Contains("[msg#3 in raw span of B#1 (L1, in context)]", output);
         Assert.DoesNotContain("covered by", output);
+
+        // Exact Archive recall keeps the row; editor replay follows the deletion.
+        var replay = AcpConversation.Effective(f.Owner.Entry.Snapshot(), f.Owner.Archive).ToArray();
+        Assert.DoesNotContain(3L, replay.Select(AcpConversation.Sequence));
+        Assert.Contains(2L, replay.Select(AcpConversation.Sequence));
+        Assert.Contains(4L, replay.Select(AcpConversation.Sequence));
+        await f.Manager.ClearAsync(f.Owner);
+        Assert.Empty(AcpConversation.Effective(f.Owner.Entry.Snapshot(), f.Owner.Archive));
     }
 }

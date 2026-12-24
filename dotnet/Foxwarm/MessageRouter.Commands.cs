@@ -98,7 +98,20 @@ internal sealed partial class MessageRouter
                 return Task.CompletedTask;
             }
         );
-        await HandleExternalCommandAsync(source, command, rawArgs, selectedId);
-        return new(200, new JsonObject { ["success"] = true });
+        // A command that attaches the conversation to a Session (`/session new`, for example)
+        // tells the WebUI which Session to open.
+        string? opened = null;
+        await HandleExternalCommandAsync(source, command, rawArgs, selectedId, id => opened = id);
+        var result = new JsonObject { ["success"] = true };
+        if (opened is not null)
+        {
+            result["openSessionId"] = opened;
+            // Simple mode opens a topic (a top-level Session of its Agent) as the topic and a
+            // child in its read-only view; it leaves other Sessions where they are.
+            var meta = runtime.Catalog.Get(opened);
+            result["openParentSessionId"] = SessionCatalog.Text(meta?["parentSessionId"]);
+            result["openAgentId"] = SessionCatalog.Text(meta?["agent"]);
+        }
+        return new(200, result);
     }
 }

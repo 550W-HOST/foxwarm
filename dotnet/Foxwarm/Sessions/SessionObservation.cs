@@ -302,6 +302,7 @@ internal static class SessionStatus
                     ? "- current node: none\n"
                     : $"- current node: `{SessionWait.Text(node["id"])}` (connected={(SessionCatalog.Flag(node["connected"]) ? "true" : "false")}, type={SessionWait.Text(node["type"])})\n"
             )
+            + (status["brief"] is JsonObject brief ? $"- brief: `{brief["path"]}` ({brief["state"]})\n" : "")
             // Without a master Node there is no Agent directory to show.
             + (agentDirectory ? $"- agent directory: `{Value("agentDirectory")}`\n" : "")
             + $"- current cwd: {(SessionWait.Text(status["cwd"]) is { } cwd ? $"`{cwd}`" : agentDirectory ? $"not set (defaults to current node agent directory; master: `{Value("agentDirectory")}`)" : "not set")}\n"
@@ -318,7 +319,7 @@ internal static class SessionStatus
                     ? $"- total estimated cost: {ModelUsageCost.FormatUsd(totalCost)}\n"
                     : ""
             )
-            + $"- child model: raw={SessionWait.Text(status["childModel"]) ?? "follow current"}, effective={Value("effectiveChildModel")}; child effort: raw={SessionWait.Text(status["childEffort"]) ?? "unset"}, effective={Value("effectiveChildEffort")}\n"
+            + $"- child model: raw={SessionWait.Text(status["childModel"]) ?? "unset"}, effective={Value("effectiveChildModel")}; child effort: raw={SessionWait.Text(status["childEffort"]) ?? "unset"}, effective={Value("effectiveChildEffort")}\n"
             + $"- runtime state: {RuntimeText(status["runtime"]!.AsObject())}\n"
             + (SessionCatalog.Flag(status["busy"]) ? "- busy: yes\n" : "")
             + (
@@ -543,6 +544,12 @@ internal sealed partial class SessionManager
         if (meta.DisplayName is not null)
             status["displayName"] = meta.DisplayName;
         status["agent"] = statusTarget.Agent;
+        if (SessionWait.Text(Catalog.Get(statusTarget.Id)?["briefPath"]) is { } path)
+        {
+            var brief = meta.Brief?.DeepClone().AsObject() ?? new JsonObject();
+            brief["path"] = path;
+            status["brief"] = brief;
+        }
         // Without a master Node, the Agent directory is not a path any tool reaches.
         status["node"] = currentNode is null ? null : new JsonObject
         {
@@ -620,7 +627,7 @@ internal sealed partial class SessionManager
         status["compactThresholdSource"] = summary.Threshold is > 0 ? "override" : "model-default";
         if (meta.Cost is double totalCost)
             status["totalCost"] = totalCost;
-        // A null child model follows the current model; a null child effort is unset.
+        // Raw overrides remain unset even when a global child preference applies.
         status["childModel"] = catalog.Canonical(meta.ChildModel);
         status["effectiveChildModel"] = dto["effectiveChildModelKey"]?.DeepClone();
         status["childEffort"] = meta.ChildEffort;

@@ -176,7 +176,8 @@ internal static class SecretConfigurationChanges
             models = models.DeepClone().AsObject();
             platform.RemoveCollisions(models, install: false);
         }
-        foreach (var (_, leaf) in HostModels.Parse(models, app, platform: platform?.Catalog).Entries)
+        var catalog = HostModels.Parse(models, app, platform: platform);
+        foreach (var (_, leaf) in catalog.Entries)
         {
             if (leaf.IsVirtual || leaf.IsPlatform)
                 continue;
@@ -195,8 +196,31 @@ internal static class SecretConfigurationChanges
             }
             DetectorRoute(routes, leaf.Configuration["textRedaction"]);
         }
+        if (catalog.Live is { } live)
+        {
+            Add(routes, "live " + live.BaseUrl.AbsoluteUri, "apiKey", live.ApiKey);
+            if (live.IceServers is { } servers)
+                foreach (var entry in servers.OfType<JsonObject>())
+                    Add(
+                        routes,
+                        "live turn " + IceUrlsText(entry["urls"]),
+                        "credential",
+                        SessionWait.Text(entry["credential"])
+                    );
+        }
         return routes;
     }
+
+    private static string IceUrlsText(JsonNode? urls) =>
+        urls switch
+        {
+            JsonValue scalar when scalar.TryGetValue<string>(out var text) => text,
+            JsonArray list => string.Join(
+                ",",
+                list.Select(item => SessionWait.Text(item) ?? "")
+            ),
+            _ => "",
+        };
 
     private static void DetectorRoute(HashSet<Route> routes, JsonNode? settings)
     {

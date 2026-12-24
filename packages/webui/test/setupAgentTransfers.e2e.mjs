@@ -2,7 +2,7 @@
 // follows the administrator transfer contract (agentTransferFixture.mjs): both export modes, the
 // download to disk, busy refusals, discard and Unfreeze after expiry; a denied principal, the
 // capability absent and paused admissions.
-// The main flows run in English on a desktop and in Chinese on a phone. AGENT_TRANSFERS_SCREENSHOT_DIR
+// The main flows run in English on a desktop and in Chinese on a phone. FOXWARM_SCREENSHOT_DIR
 // runs every combination and collects screenshots of every state.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,12 +17,14 @@ import { webuiReactAliases } from './reactRendererAliases.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { createTransferBackend } from './agentTransferFixture.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { screenshotDir as screenshotDirFor } from './screenshots.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const entry = (path) => JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
-const screenshotDir = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
+const screenshotDir = screenshotDirFor(import.meta.url)
 const en = await catalog('agentTransfers'), zh = await catalog('agentTransfers', 'zh-CN')
 const agentsEn = await catalog('systemAgents')
 /** [locale, catalog, phone] combinations of the main flows. */
@@ -59,7 +61,7 @@ async function fixtureBundle() {
   const result = await build({
     absWorkingDir: packageRoot,
     stdin: { contents: source, loader: 'tsx', resolveDir: packageRoot, sourcefile: 'setup-agent-transfers-fixture.tsx' },
-    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, loader: { '.css': 'empty' },
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false,
     alias: webuiReactAliases, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent',
   })
   return result.outputFiles[0].text
@@ -250,9 +252,9 @@ test('Migrate export: credentials warning first, progress, a ready file download
     assert.equal(await page.$('[data-transfer-frozen-agent="research"]'), null)
 
     // Discard asks first; the file stops being offered.
-    const discard = confirmNext(page, true)
+    const discard = answerConfirm(page, true)
     await page.click('[data-transfer-discard]')
-    assert.equal(await discard, en.text('agentTransfers.job.discardConfirm'))
+    assert.equal(await discard, en.text('agentTransfers.job.discardTitle'))
     await page.waitForFunction(() => !document.querySelector('[data-transfer-download]'))
     assert.ok(backend.state.requests.some(request => request.method === 'DELETE' && request.path === `/api/agent-transfers/${job.id}`))
     // The discarded transfer no longer occupies the slot.

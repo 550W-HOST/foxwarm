@@ -5,7 +5,7 @@ import type { PlatformUsage } from '../platformUsage'
 export const formatPlatformUsd = (value: number, maximumFractionDigits = 2) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits }).format(value)
 
-const formatPeriodTime = (time: string) =>
+export const formatPeriodTime = (time: string) =>
   formatDateTime(new Date(time), { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 /**

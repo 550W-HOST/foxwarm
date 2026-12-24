@@ -3,7 +3,7 @@ title: Model options and routing
 description: Configure several providers, switch models per Session, set reasoning effort and limits, route with aliases and failover, and enable hosted search or image generation.
 ---
 
-All model configuration lives in `state/models.yaml`, which you edit in **Management › Models** (in Simple mode, **Model settings** in the menu). Its **YAML** tab shows the file itself. The editor validates the YAML and suggests field names as you type. Saving applies to the next request; nothing needs a restart. A request already in progress finishes with the settings it started with.
+All model configuration lives in `state/models.yaml`, which you edit in **Management › Models** (in Simple mode, **Model** in the **Foxwarm** menu at the bottom left of the sidebar). Its **YAML** tab shows the file itself. The editor validates the YAML and suggests field names as you type. Saving applies to the next request; nothing needs a restart. A request already in progress finishes with the settings it started with.
 
 Start with one working provider from [Set up your first model](/docs/model-setup/). This page covers what you can add after that. Model names in the examples are placeholders; use the IDs your endpoint offers.
 
@@ -100,6 +100,8 @@ Put this on a provider, or on an individual model object to override it for that
 
 The effort picker next to the message box shows the allowed levels for the Session's model. If a routed model does not accept the selected level, Foxwarm uses that model's default.
 
+To set defaults for the whole installation, choose a default reasoning effort and a default child model in **Management › Models**, or add `defaultEffort` and `defaultChildModel` to `models.yaml`. A choice made in a Session takes precedence.
+
 Effort is part of every request, so changing it normally makes the provider process the whole conversation again instead of reading it from its prompt cache. Models that support changing effort mid-conversation can keep the cache: set `perMessageEffort: true` on the provider or model. Foxwarm then records each change in the conversation and leaves the request-level effort as it was. [OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) applies the new level to the next response, including during a tool loop. [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) applies it from the next user input, so a running tool loop can finish at the previous level. Switching models or changing to or from `none` can start a new cache. On Anthropic, `thinking.type: between_tools` or `disabled` in `extraFields` disables per-message effort.
 
 ## Per-model settings
@@ -114,8 +116,13 @@ These go on a model object (`- id: ...`) or, for all of a provider's models, on 
 | `pricing` | `{ cached, input, output }` in USD per million tokens. Foxwarm then saves an estimated cost with each reply's token usage (model objects only). Optional fields price cache writes (`cacheWrite`, `cacheWrite12h`), hosted web search per call (`webSearchPerCall`), image generation (`imageGeneration`) and a higher tier for long prompts (`longContext`). Unknown pricing fields are ignored with a warning; releases before 0.12 reject these optional fields. |
 | `extraFields`, `extraHeaders` | Extra request-body fields or HTTP headers an endpoint needs. |
 | `providerImageOutputFormat` | Format for images Foxwarm optimizes before sending them: `webp` (default) or `jpeg`. |
+| `maxRequestImageBytes` | Image budget per request, in bytes after base64 encoding. Leave room for text, audio and tool definitions. |
+| `maxRequestImages` | Maximum number of input images per request after deduplication. |
 | `imageInput` | Set `false` for a text-only model. Images stay in the Session, but requests to this model carry a short note that the image was not sent. Switching back to an image-capable model sends them again. Default `true`. |
 | `audioInput` | Set `true` for a model that accepts audio input (OpenAI Responses providers only). Audio clips (wav, mp3, m4a, webm, ogg; up to 20 minutes each and 20 minutes per request) are then sent as audio; other models get a short note that the audio was not sent. Default `false`. |
+| `compactPrewarm` | Send one extra billed request to warm the prompt cache and reduce next-request latency. `off` (default) disables it. `busy` warms a background plan only if a turn is still running when planning finishes. `always` also warms after idle compaction, including tool-result pruning. |
+
+Set `compactPrewarm` only on a concrete provider or a model object, not under `defaults` or on a virtual route; a virtual model uses the concrete model that will answer the next turn.
 
 To change a setting for every model, use the root `defaults` block. Don't confuse it with `default`, which selects the default model. For example, to set default input and output limits and the image format:
 
@@ -128,6 +135,8 @@ defaults:
 ```
 
 Each value comes from the first place that sets it: the model, its provider, `defaults`, an older `llm` value in `state/config.yaml`, Foxwarm's built-in information for well-known models, and finally the standard default (200,000 tokens of context, 32,768 output tokens, `webp`). Context and output limits must be positive integers; set the context limit to what your endpoint actually accepts. A provider's `extraFields` can still override the requested output tokens. `providerImageOutputFormat` affects only images Foxwarm optimizes before sending; original images and image-generation settings are unchanged. With `jpeg`, images with transparency are sent as PNG.
+
+For Session requests using Responses (including WebSocket) or Chat Completions, set either image limit to a positive integer on the model, its provider or `defaults`, in that order of precedence. The defaults depend on the endpoint: OpenAI uses 128 MiB and 1,500 images, Google uses 12 MiB and 3,600 images, and other endpoints use 24 MiB and 600 images. When either limit is exceeded, Foxwarm replaces a batch of older images with labels in the request. Originals stay in the Session. Replaying generated images for editing takes priority and can exceed the byte budget.
 
 Compaction settings stay under `llm` in `state/config.yaml`; see [Long conversations](/docs/history-search/#compaction).
 
@@ -190,6 +199,8 @@ imageGeneration:
 ```
 
 Other image options are `action`, `model`, `size`, `quality` and `outputCompression` (0–100, for JPEG or WebP). The endpoint decides which values it actually supports.
+
+If your Session model lacks native web search, the built-in `web-search` skill can ask another model to search and return an answer with source links. Add an alias such as `web-search: gateway/fast-model` under `providers` in `models.yaml`, pointing to a model that supports web search and has `webSearch: true`.
 
 Search results and citations appear in the timeline. Generated images stay in the Session after reloading; keep the same model to keep editing an image, since another model does not receive the original generation result. Hosted tools are not used during compaction. Model-level settings override the provider's, and `false` turns a tool off.
 

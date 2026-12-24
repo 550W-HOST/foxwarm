@@ -1,8 +1,12 @@
+import { isMember } from '../memberAccess'
 import MobilePageHeader from './MobilePageHeader'
 import type { TimelineView } from '../chatPreferences'
 import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader, WorkbenchTabHeaderProvider, type WorkbenchTabHeaderValue } from './WorkbenchTabHeader'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ChevronDown, ClipboardList, CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch, X } from 'lucide-react'
+import { matchPages, pagesLead } from '../pageCatalog'
+import { usePageCatalog } from '../management/pageSearch'
+import { SECTION_ICONS } from '../management/icons'
 import type { Session } from './SessionListCore'
 import ContextMenu from './ContextMenu'
 import SessionSelector from './SessionSelector'
@@ -16,9 +20,10 @@ import { agentDisplayNames, type AgentSummary } from '../agentCreation'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
 import { formatRelativeTime } from '../i18n/format'
 import { t } from '../i18n'
+import { sessionDisplayTitle } from '../sessionTitle'
 import { useI18n } from '../i18n/react'
 import {
-  formatReference, parseSearchReference, readRecentSearches, readSessionsById, recordRecentSearch, searchMessages,
+  formatReference, parseSearchReference, readRecentSearches, readSessionsById, recordRecentSearch, searchErrorMessage, searchMessages,
   useRecentSessions, useReferenceCheck, useSessionSearch, type MessageHit, type ReferenceState, type ReferenceTarget, type SearchReference,
 } from '../globalSearch'
 
@@ -27,6 +32,7 @@ const SESSION_MORE = 20
 const SESSION_LIMIT_MAX = 100
 const MESSAGE_LIMIT = 20
 const RECENT_SHOWN = 5
+const PAGE_LIMIT = 4
 
 export type SearchDraft = { query: string; agentName: string; sessionId: string }
 
@@ -40,7 +46,7 @@ function errorText(error: unknown): string {
 async function readHistory(path: string, signal: AbortSignal): Promise<any> {
   const response = await fetch(`${API_BASE_PATH}${path}`, { signal })
   const body = await response.json()
-  if (!response.ok) throw new Error(body.error || t('historySearch.error.load'))
+  if (!response.ok) throw new Error(body.code || body.error ? searchErrorMessage(body, response.status) : t('historySearch.error.load'))
   return body
 }
 
@@ -50,7 +56,7 @@ function mergeMessages(previous: SearchResult['messages'], incoming: SearchResul
   return direction === 'earlier' ? [...unique, ...previous] : [...previous, ...unique]
 }
 
-const sessionName = (session: Session) => session.displayName?.trim() || session.id
+const sessionName = (session: Session) => sessionDisplayTitle(session)
 
 function Section({ id, label, aside, children }: { id: string; label: string; aside?: ReactNode; children: ReactNode }) {
   return <section data-search-section={id} className="space-y-2">
@@ -99,6 +105,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const agentChipRef = useRef<HTMLButtonElement>(null)
   const sessionPickerRef = useRef<HTMLDivElement>(null)
   const [searchHint, setSearchHint] = useState<(() => string) | null>(null)
+  // Message search off or down: the mobile page offers no message search, only references.
+  // Why message search can't run now: switched off on this server, or down for the moment.
+  const [messagesUnavailable, setMessagesUnavailable] = useState<'disabled' | 'unavailable' | null>(null)
   const [query, setQuery] = useState(initialDraft?.query || '')
   const [agentName, setAgentName] = useState(initialDraft?.agentName || '')
   const [sessionId, setSessionId] = useState(initialDraft?.sessionId || '')
@@ -130,6 +139,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   // Read again each time the page shows: Sessions opened meanwhile come first.
   const recent = useRecentSessions(undefined, RECENT_SHOWN, mobileHome && visible)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
+  // The mobile page also finds pages (the Management center's sections and settings), as the palette does.
+  const catalog = usePageCatalog(mobileHome && visible && !!trimmed)
+  const pageMatches = useMemo(() => mobileHome && catalog && !parsed ? matchPages(catalog.pages, trimmed).slice(0, PAGE_LIMIT) : [], [mobileHome, catalog, parsed, trimmed])
 
   useEffect(() => {
     if (visible) queryInputRef.current?.focus({ preventScroll: true })
@@ -150,18 +162,33 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     return () => controller.abort()
   }, [sessionId])
 
+  // Message search as last read: ready, starting, switched off on this server, or down for now;
+  // null until read, or when the status couldn't be read.
+  const messageState = useRef<'ready' | 'starting' | 'disabled' | 'unavailable' | null>(null)
+  const readMessageSearch = async (signal: AbortSignal) => {
+    const status = await readHistory(isMember() ? '/history/status' : '/setup/status', signal)
+    const capability = status?.capabilities?.historySearch
+    if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
+    if (signal.aborted) return null
+    const state = capability.available ? 'ready'
+      : capability.state === 'starting' ? 'starting'
+      : capability.state === 'off' && !capability.platformProvided ? 'disabled' : 'unavailable'
+    messageState.current = state
+    setMessagesUnavailable(state === 'disabled' || state === 'unavailable' ? state : null)
+    setSearchHint(state === 'ready' ? null
+      : state === 'disabled' ? () => () => t('historySearch.hint.unavailable')
+      : () => () => t('historySearch.hint.temporarilyUnavailable'))
+    return state
+  }
+
   useEffect(() => {
     if (!visible) return
     const controller = new AbortController()
     setSearchHint(() => () => t('historySearch.hint.checking'))
-    void readHistory('/setup/status', controller.signal).then(status => {
-      const capability = status?.capabilities?.historySearch
-      if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
-      if (!controller.signal.aborted) setSearchHint(capability.available ? null
-        : capability.platformProvided ? () => () => t('historySearch.hint.temporarilyUnavailable')
-        : capability.reason ? () => () => t('historySearch.hint.unavailableReason', { reason: capability.reason }) : () => () => t('historySearch.hint.unavailable'))
-    }).catch(() => {
-      if (!controller.signal.aborted) setSearchHint(() => () => t('historySearch.hint.unknown'))
+    void readMessageSearch(controller.signal).catch(() => {
+      if (controller.signal.aborted) return
+      messageState.current = null
+      setSearchHint(() => () => t('historySearch.hint.unknown'))
     })
     return () => controller.abort()
   }, [visible])
@@ -291,6 +318,18 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       else if (!reference || reference.status === 'checking') pendingOpen.current = value
       return
     }
+    // Unless message search was ready, read its state again first: it may have come back. If it
+    // is off or down, the mobile hint under the box already says so; the tab says it where results
+    // go, instead of sending a request that can only fail. An unreadable state lets the server answer.
+    if (!target && messageState.current !== 'ready') {
+      const turn = generation.current
+      const state = await readMessageSearch(new AbortController().signal).catch(() => null)
+      if (turn !== generation.current) return
+      if (state === 'disabled' || state === 'unavailable') {
+        if (!mobileHome) { invalidate(); setError(t(state === 'disabled' ? 'historySearch.error.disabled' : 'historySearch.error.unavailable')) }
+        return
+      }
+    }
     onSearchStarted?.(submittedDraft)
     const titleSession = target?.sessionId || submittedDraft.sessionId.trim()
     const knownName = reference?.status === 'found' && reference.target.kind !== 'task' && reference.target.session.id === titleSession
@@ -400,6 +439,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   }
 
   const rowClass = 'flex w-full min-w-0 items-start gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-fw-text hover:bg-fw-hover'
+  const agentLabelFor = (agent: string) => agentNames.get(agent) || agent
   const sessionRow = (session: Session, marked: string) => {
     const agent = session.agent || 'main'
     // A link, so a popped-out Search tab (no workbench to switch) opens the Session in a window.
@@ -415,7 +455,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium text-fw-text-strong"><Marked text={sessionName(session)} query={marked} /></span>
         <span className="block truncate text-xs text-fw-text-muted">
-          {[agentNames.get(agent) || agent, ...(session.displayName?.trim() && !mobileHome ? [session.id] : []), formatRelativeTime(session.lastMessageTime), ...(session.archived ? [t('globalSearch.archived')] : [])].join(' · ')}
+          {[...(agentLabelFor(agent) === sessionName(session) ? [] : [agentLabelFor(agent)]), ...(sessionName(session) !== session.id && !mobileHome ? [session.id] : []), formatRelativeTime(session.lastMessageTime), ...(session.archived ? [t('globalSearch.archived')] : [])].join(' · ')}
         </span>
       </span>
       {isSessionRuntimeActive(session) && <LoaderCircle className="mt-1 h-3.5 w-3.5 shrink-0 animate-spin text-fw-special" aria-hidden="true" />}
@@ -463,6 +503,26 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     </Section>
   }
 
+  // Pages: first when the query names one exactly (and no Session has that name), else after the
+  // Sessions, above the message search and its hits.
+  const pagesFirst = pageMatches.length > 0 && pagesLead(pageMatches, sessions.current ? sessions.page?.sessions || [] : [], trimmed)
+  const pagesSection = (): ReactNode => {
+    if (!pageMatches.length || !catalog) return null
+    return <Section id="pages" label={t('globalSearch.group.pages')}>
+      <div>{pageMatches.map(({ entry }) => {
+        const section = entry.kind === 'section' || entry.kind === 'anchor' ? entry.section : undefined
+        const Icon = section ? SECTION_ICONS[section] : Search
+        return <button key={entry.key} type="button" data-search-row="page" data-page-key={entry.key} data-page-section={section} onClick={() => catalog.open(entry)} className={rowClass}>
+          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium text-fw-text-strong"><Marked text={entry.label} query={trimmed} /></span>
+            {entry.hint && <span className="block truncate text-xs text-fw-text-muted">{entry.hint}</span>}
+          </span>
+        </button>
+      })}</div>
+    </Section>
+  }
+
   // The mobile page: recent lists for an empty box, then the action and compact hits.
   const mobileContent = (): ReactNode => {
     if (!trimmed) return <>
@@ -475,6 +535,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     </>
     if (parsed) return null
     const hits = compact.status !== 'idle' && compact.query === trimmed ? compact : null
+    if (!hits && messagesUnavailable) return null
     return <Section id="messages" label={t('globalSearch.group.messages')} aside={hits?.status === 'done' && hits.hits.length ? t('historySearch.resultCount', { count: hits.hits.length }) : undefined}>
       {!hits && <>
         <button type="submit" form={`search-form-${instanceId}`} data-search-row="search-messages" className="flex w-full items-center gap-3 rounded-xl border border-fw-border bg-fw-surface px-4 py-3 text-left text-sm text-fw-text-strong">
@@ -490,7 +551,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
         className="flex w-full min-w-0 flex-col gap-1 border-b border-fw-border px-1 py-3 text-left">
         <span className="flex w-full min-w-0 items-baseline gap-2">
           {hit.kind === 'block' && <Layers className="h-3.5 w-3.5 shrink-0 self-center text-fw-text-muted" aria-hidden="true" />}
-          <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-fw-text-strong">{hit.displayName?.trim() || hit.sessionId}</span>
+          <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-fw-text-strong">{sessionDisplayTitle({ id: hit.sessionId, displayName: hit.displayName })}</span>
           {hit.anchorTime && <span className="shrink-0 text-xs text-fw-text-muted">{formatRelativeTime(hit.anchorTime)}</span>}
         </span>
         <span className="line-clamp-2 break-words text-sm text-fw-text">
@@ -507,9 +568,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const chipClass = 'inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border border-fw-border bg-fw-surface px-3 py-1 text-sm hover:bg-fw-hover'
   const box = <div className={mobileHome ? 'relative' : 'flex items-center gap-2 rounded-xl border border-fw-border bg-fw-surface py-1.5 pl-3 pr-1.5 focus-within:border-fw-accent-border'}>
     {!mobileHome && <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />}
-    <input ref={queryInputRef} data-history-query-input value={query} onChange={event => edit(event.target.value)}
+    <input ref={queryInputRef} data-history-query-input data-bare-field={mobileHome ? undefined : true} value={query} onChange={event => edit(event.target.value)}
       type="search" enterKeyHint="search" spellCheck={false} autoComplete="off"
-      aria-label={t('globalSearch.placeholder')} placeholder={t('globalSearch.placeholder')}
+      aria-label={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')} placeholder={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')}
       className={mobileHome ? 'mobile-header-search w-full pr-11 [&::-webkit-search-cancel-button]:hidden' : 'min-w-0 flex-1 bg-transparent py-1 text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted [&::-webkit-search-cancel-button]:hidden'} />
     {mobileHome
       ? query && <button type="button" aria-label={t('historySearch.clear')} onClick={() => { edit(''); queryInputRef.current?.focus() }} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-fw-text-muted"><X size={18} /></button>
@@ -553,7 +614,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
         </form>}
         {mobileHome && searchHint && <p data-history-search-hint role="status" className="px-1 text-xs text-fw-text-muted">{searchHint()}</p>}
         {goTo(reference)}
+        {pagesFirst && pagesSection()}
         {sessionsSection()}
+        {!pagesFirst && pagesSection()}
         {mobileHome ? mobileContent() : <>
           {(loading || error || searched) && <Section id="messages" label={t('globalSearch.group.messages')} aside={searched && results.length ? t('historySearch.resultCount', { count: results.length }) : undefined}>
             {loading && <p role="status" className="flex items-center gap-2 px-1 text-sm text-fw-text-muted"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />{t('globalSearch.searching')}</p>}

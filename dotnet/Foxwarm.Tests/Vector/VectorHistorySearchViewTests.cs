@@ -182,6 +182,197 @@ public sealed class VectorHistorySearchViewTests
     }
 
     [Fact]
+    public async Task A_topic_search_shows_words_people_and_the_assistant_wrote_not_command_reports()
+    {
+        static JsonObject Event(string body) =>
+            new()
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["system"] =
+                            "<foxwarm-system kind=\"event\" type=\"background-process-finished\">\n"
+                            + body
+                            + "\n</foxwarm-system>",
+                    }
+                ),
+            };
+        static JsonObject Call() =>
+            new()
+            {
+                ["role"] = "model",
+                ["parts"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["functionCall"] = new JsonObject
+                        {
+                            ["id"] = "call-1",
+                            ["name"] = "exec",
+                            ["args"] = new JsonObject { ["command"] = "curl violet" },
+                        },
+                    }
+                ),
+            };
+        await using var f = await VectorFixture.CreateAsync();
+        await using (var seed = await f.ManagerAsync(lexical: true))
+        {
+            var page = await seed.CreateNamedAsync("main", "page", "Page topic", null);
+            await ForkClearLifecycleTests.AppendAsync(
+                page,
+                [
+                    VectorFixture.Message("Please make the violet page"),
+                    Call(),
+                    Event("[solar-bell] Finished: exit code 0 violet violet HTTPError 403"),
+                    VectorFixture.Message("The violet page is ready.", "model"),
+                ]
+            );
+            await seed.ForceVectorIndexAsync(page);
+            // A topic whose only matching content is a command and its report.
+            var logs = await seed.CreateNamedAsync("main", "logs", "Logs topic", null);
+            await ForkClearLifecycleTests.AppendAsync(
+                logs,
+                [Call(), Event("[misty-beacon] Finished: exit code 1 violet violet violet")]
+            );
+            await seed.ForceVectorIndexAsync(logs);
+        }
+        var (host, admin) = await HostAsync(f);
+        await using var _ = host;
+        using var __ = admin;
+
+        var found = JsonNode.Parse(
+            await admin.GetStringAsync(
+                "api/history/search?query=violet&limit=10&view=compact&scope=topics"
+            )
+        )!;
+        var hits = found["results"]!.AsArray().OfType<JsonObject>().ToArray();
+        Assert.NotEmpty(hits);
+        Assert.All(hits, hit => Assert.Equal("page", hit["sessionId"]!.GetValue<string>()));
+        foreach (var hit in hits)
+        {
+            var snippet = hit["snippet"]!;
+            Assert.Contains("violet page", snippet["text"]!.GetValue<string>());
+            Assert.Contains(snippet["speaker"]!.GetValue<string>(), new[] { "user", "assistant" });
+        }
+
+        // Elsewhere hits stay where the scorer put them, without the report's text.
+        var everywhere = JsonNode.Parse(
+            await admin.GetStringAsync("api/history/search?query=violet&limit=10&view=compact")
+        )!;
+        Assert.All(
+            everywhere["results"]!.AsArray().OfType<JsonObject>(),
+            hit =>
+                Assert.DoesNotContain("Finished", hit["snippet"]?["text"]?.GetValue<string>() ?? "")
+        );
+    }
+
+    [Fact]
+    public async Task A_topic_search_anchors_on_written_words_anywhere_in_a_hit_and_counts_only_those()
+    {
+        static JsonObject Event(string body) =>
+            new()
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["system"] =
+                            "<foxwarm-system kind=\"event\" type=\"background-process-finished\">\n"
+                            + body
+                            + "\n</foxwarm-system>",
+                    }
+                ),
+            };
+        await using var f = await VectorFixture.CreateAsync();
+        await using (var seed = await f.ManagerAsync(lexical: true))
+        {
+            // The words come first; the query matches only the last of ten reports after them.
+            var long_ = await seed.CreateNamedAsync("main", "long", "Long topic", null);
+            await ForkClearLifecycleTests.AppendAsync(
+                long_,
+                [
+                    VectorFixture.Message("Please collect the build results"),
+                    .. Enumerable
+                        .Range(1, 9)
+                        .Select(index => Event($"[step-{index}] Finished: exit code 0")),
+                    Event("[step-10] Finished: exit code 0 orange-target"),
+                ]
+            );
+            await seed.ForceVectorIndexAsync(long_);
+            // Six topics whose only match is a report, and one where someone wrote the word.
+            for (var index = 0; index < 6; index++)
+            {
+                var noise = await seed.CreateNamedAsync(
+                    "main",
+                    $"noise{index}",
+                    $"Noise {index}",
+                    null
+                );
+                await ForkClearLifecycleTests.AppendAsync(
+                    noise,
+                    [Event("[amber-bell] Finished: amber amber amber amber")]
+                );
+                await seed.ForceVectorIndexAsync(noise);
+            }
+            var written = await seed.CreateNamedAsync("main", "written", "Written topic", null);
+            await ForkClearLifecycleTests.AppendAsync(
+                written,
+                [VectorFixture.Message("Pack the amber jacket for the trip")]
+            );
+            await seed.ForceVectorIndexAsync(written);
+        }
+        var (host, admin) = await HostAsync(f);
+        await using var _ = host;
+        using var __ = admin;
+
+        var target = JsonNode.Parse(
+            await admin.GetStringAsync(
+                "api/history/search?query=orange-target&limit=6&view=compact&scope=topics"
+            )
+        )!["results"]!
+            .AsArray()
+            .OfType<JsonObject>()
+            .Single(hit => hit["sessionId"]!.GetValue<string>() == "long");
+        Assert.Equal(
+            "Please collect the build results",
+            target["snippet"]!["text"]!.GetValue<string>()
+        );
+        Assert.Equal("user", target["snippet"]!["speaker"]!.GetValue<string>());
+
+        // The reports don't take the six places: the written hit is listed, and ranks count only
+        // what is listed.
+        var amber = JsonNode.Parse(
+            await admin.GetStringAsync(
+                "api/history/search?query=amber&limit=6&view=compact&scope=topics"
+            )
+        )!["results"]!
+            .AsArray()
+            .OfType<JsonObject>()
+            .ToArray();
+        Assert.Contains(amber, hit => hit["sessionId"]!.GetValue<string>() == "written");
+        Assert.DoesNotContain(
+            amber,
+            hit =>
+                hit["sessionId"]!.GetValue<string>().StartsWith("noise", StringComparison.Ordinal)
+        );
+        Assert.Equal(
+            Enumerable.Range(1, amber.Length),
+            amber.Select(hit => hit["rank"]!.GetValue<int>())
+        );
+        // Elsewhere the reports are still found.
+        var everywhere = JsonNode.Parse(
+            await admin.GetStringAsync("api/history/search?query=amber&limit=6&view=compact")
+        )!["results"]!
+            .AsArray()
+            .OfType<JsonObject>();
+        Assert.Contains(
+            everywhere,
+            hit =>
+                hit["sessionId"]!.GetValue<string>().StartsWith("noise", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
     public async Task A_topic_search_finds_a_topic_behind_closer_hits_outside_the_topics()
     {
         await using var f = await VectorFixture.CreateAsync();

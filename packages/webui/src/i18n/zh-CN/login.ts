@@ -4,6 +4,7 @@ import type { Translation } from '../types.ts'
 const zh: Translation<typeof en> = {
   'login.title': '登录 · Foxwarm',
   'login.signIn': '登录',
+  'login.signInSpace': '登录你的空间',
   'login.accessToken': '访问令牌',
   'login.pasteToken': '粘贴你的令牌',
   'login.showToken': '显示令牌',
@@ -25,6 +26,7 @@ const zh: Translation<typeof en> = {
   'login.timedOut': '连接超时，请重试。',
   'login.connectFailed': '无法连接，请重试。',
   'login.invalidLink': '登录链接无效。',
+  'login.expired': '访问已失效，请重新登录。',
   'login.again': '重新登录',
   'login.continueGithub': '使用 GitHub 登录',
   'login.continueGoogle': '使用 Google 登录',

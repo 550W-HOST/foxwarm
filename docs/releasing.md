@@ -123,10 +123,10 @@ For 14 days after a workflow run, the **Artifacts** section offers each release 
 1. Refresh built-in model knowledge: run `node scripts/known-models/refresh.mjs`, review the diff in `dotnet/Foxwarm/Models/KnownModels/known-models.json` (new model IDs, changed limits and prices), verify new or changed rows against each vendor's official documentation, and update `dotnet/Foxwarm/Models/KnownModels/known-models.overlay.json` (`recommended`, `families`, `aliases`, `services`) and `templates/models.example.yaml` if recommended models changed. Release notes should note that downgrading an installation whose `models.yaml` uses the `service:` shorthand to a version predating built-in service rows requires restoring explicit `providerType` and `baseUrl` on those providers.
 2. Set `version` in the root `package.json` (and the root entries of `package-lock.json`) to the release version.
 3. Push a tag `v<version>` for that commit. The workflow refuses a tag that differs from `package.json`.
-4. After all qualification jobs pass, the workflow creates the GitHub release with the assets and pushes `ghcr.io/550w-host/foxwarm` tagged with the version, its minor version and `latest`.
+4. After all qualification jobs pass, the workflow creates the GitHub release with the assets and pushes `ghcr.io/550w-host/foxwarm` tagged with the version, its minor version and `latest`, and `ghcr.io/550w-host/foxwarm-hosted` tagged the same way from the hosted image qualified in that run. Every push to `testing` also publishes `ghcr.io/550w-host/foxwarm-hosted` with the full commit SHA and `testing` tags.
 5. Afterwards, move `PREVIOUS_RELEASE` at the top of `release.yml`, the release the upgrade checks start from, to the new release.
 
-The container package must be public on GitHub for anonymous `docker pull`; set its visibility once after the first push.
+The container packages must be public on GitHub for anonymous `docker pull`; set their visibility once after the first push.
 
 ## Android signing
 

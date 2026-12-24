@@ -1,7 +1,7 @@
 // The Sidebar's tree view orders by activity only. A pinned parent with many old children, some
 // still carrying a saved order from the retired manual ordering, opens with its recently active
-// children first; a stored `default` view preference reads as Time and is rewritten; the
-// display menu offers Time and Flat; and the list API no longer accepts the retired mode.
+// children first; a stored `default` view preference reads as `time` and is rewritten; the
+// display menu offers Tree and Flat; and the list API no longer accepts the retired mode.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -40,6 +40,7 @@ async function seedOrderedTree(data, now = Date.now()) {
   await add('lead-active-b', 'Check the sidebar order', now - 5 * 60 * 1000, { parentSessionId: 'lead' })
   await add('triage', 'Weekly triage', now - 3 * HOUR, { sidebarOrder: 1000 })
   await add('notes', 'Meeting notes', now - HOUR)
+  await add('triage-old', 'Older issue', now - 48 * HOUR, { parentSessionId: 'triage' })
   await writeFile(join(data, 'state/sessions.json'), JSON.stringify({ sessions: rows }))
 }
 
@@ -82,6 +83,11 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     assert.deepEqual(withNew.body.sessions.map(row => row.id), ['lead', created.body.sessionId, 'notes', 'triage'])
     assert.equal((await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent(created.body.sessionId))).status, 200)
 
+    const limited = await fixture.api('GET', '/api/sessions?limit=2')
+    assert.equal(limited.body.sessions.length, 2)
+    assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, 30)
+    assert.equal((await fixture.api('GET', '/api/sessions?limit=101')).status, 400)
+
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 900 })
     await page.evaluate(() => localStorage.setItem('foxwarm_session_list_view_mode_v1', 'default'))
@@ -95,16 +101,64 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     await page.waitForSelector(`${LIST} [data-session-id="lead-old-24"]`)
     assert.deepEqual(await branchRows(page, 'lead'), ['lead-active-b', 'lead-active-a', 'lead-old-24'])
 
-    // More continues by activity; a saved October order doesn't lift a row.
+    // Every response sees a different presentation revision. A click still needs only the
+    // requested branch, including when it grows beyond the usual 20-row batch limit.
+    await page.evaluate(() => {
+      const fetch = window.fetch
+      window.branchRequests = []
+      const resume = new Promise(resolve => { window.resumeRefresh = resolve })
+      let revision = 0
+      window.fetch = async (...args) => {
+        const response = await fetch(...args)
+        const path = new URL(response.url).pathname
+        if (!/\/session-list\/(sidebar|children)$/.test(path)) return response
+        const body = await response.json()
+        // Hold any background invalidation. Neither click should wait for it.
+        if (path.endsWith('/sidebar')) await resume
+        else window.branchRequests.push([path, JSON.parse(args[1]?.body ?? '{}').parents])
+        // Like Main, reject a cursor from a previous revision.
+        if (JSON.parse(args[1]?.body ?? '{}').parents?.some(parent => parent.cursor)) body.reset = true
+        body.revision = `change-${++revision}`
+        return Response.json(body)
+      }
+    })
     await page.click(`${LIST} [data-session-continuation-owner="lead"]`)
-    await page.waitForFunction(() => document.querySelectorAll('[data-session-list-scroll-container] [data-session-id^="lead-old-"]').length === 11)
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-list-scroll-container] [data-session-id^="lead-old-"]').length === 11, { timeout: 3000 })
     assert.deepEqual(await branchRows(page, 'lead'), ['lead-active-b', 'lead-active-a', ...Array.from({ length: 11 }, (_, index) => 'lead-old-' + String(24 - index).padStart(2, '0'))])
 
-    // The display menu offers Time and Flat only.
+    await page.click(`${LIST} [data-session-continuation-owner="lead"]`)
+    await page.waitForSelector(`${LIST} [data-session-id="lead-old-04"]`, { timeout: 3000 })
+    const expanded = await branchRows(page, 'lead')
+    assert.equal(expanded.length, 23)
+    assert.equal(new Set(expanded).size, 23)
+    assert.deepEqual(await page.evaluate(() => window.branchRequests), [
+      ['/api/session-list/children', [{ parentSessionId: 'lead' }]],
+      ['/api/session-list/children', [{ parentSessionId: 'lead' }]],
+    ])
+
+    await page.evaluate(() => window.resumeRefresh())
+
+    // The display menu offers Tree and Flat only (each label above its one-line detail).
     await page.click('[data-session-list-display-options]')
-    const views = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.textContent.trim()))
-    assert.deepEqual(views.filter(label => ['Default', 'Time', 'Flat'].includes(label)), ['Time', 'Flat'])
+    const views = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.querySelector('[data-context-menu-label]').textContent.trim()))
+    assert.deepEqual(views.filter(label => ['Default', 'Time', 'Tree', 'Flat'].includes(label)), ['Tree', 'Flat'])
     await page.keyboard.press('Escape')
+
+    // Keep a second branch open while lead owns 23 rows. Each structural refresh
+    // must publish even as revisions change between its independent requests.
+    const disclosure = `${LIST} [data-session-id="triage"] button[aria-expanded="false"]`
+    await page.waitForSelector(disclosure)
+    await page.click(disclosure)
+    await page.waitForSelector(`${LIST} [data-session-id="triage-old"]`)
+    await page.evaluate(() => { window.branchRequests.length = 0 })
+    const added = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'added' })
+    await page.waitForSelector(`${LIST} [data-session-id="${added.body.sessionId}"]`, { timeout: 5000 })
+    assert.equal((await branchRows(page, 'lead')).length, 23)
+    const requests = await page.evaluate(() => window.branchRequests)
+    // One round takes three requests; the creation's notices can arrive apart and cause a second.
+    assert.ok(requests.length > 0 && requests.length <= 6, JSON.stringify(requests))
+    assert.ok(requests.every(([, parents]) => parents.length === 1 && !parents[0].cursor))
+    await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent(added.body.sessionId))
 
     // The collapsed rail lists its roots by activity too.
     await page.click('button[aria-label="Collapse sidebar"]')

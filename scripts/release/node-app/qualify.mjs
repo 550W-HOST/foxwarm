@@ -47,6 +47,10 @@ async function step(name, action) {
   evidence.steps.push({ name, seconds: Math.round((Date.now() - started) / 100) / 10 })
 }
 
+// The reply's result (or error); a reply without it fails showing the whole reply.
+function resultOf(reply) { assert(reply.result, JSON.stringify(reply)); return reply.result }
+function errorOf(reply) { assert(reply.error, JSON.stringify(reply)); return reply.error }
+
 const strip = text => text.trim().replace(/^\[(.*)\]$/, '$1').trim()
 async function menu() { return (await driver.menu()).map(strip) }
 async function stateLine() { return (await menu())[0] }
@@ -154,12 +158,12 @@ try {
     const written = await peer.tool('write', { filePath: 'ordinary é🙂.txt', content: 'app file\né🙂', createDirs: true })
     assert.equal(written.type, 'tool_call_response', JSON.stringify(written))
     assert.equal(await readFile(join(agent, 'ordinary é🙂.txt'), 'utf8'), 'app file\né🙂')
-    const read = await peer.tool('read', { filePath: 'ordinary é🙂.txt' }, { programmatic: true })
-    assert.equal(read.result.content, 'app file\né🙂')
-    const exec = await peer.tool('exec', { command: windows ? 'Write-Output "app é🙂 $env:fw_agentdir"; exit 3' : 'printf "app é🙂 %s\\n" "$fw_agentdir"; exit 3', timeout: 30 }, { programmatic: true })
-    assert.equal(exec.result.status, 'completed', JSON.stringify(exec))
-    assert.equal(exec.result.exitCode, 3)
-    assert.equal(exec.result.content.replaceAll('\r\n', '\n'), `app é🙂 ${agent}\n`)
+    const read = resultOf(await peer.tool('read', { filePath: 'ordinary é🙂.txt' }, { programmatic: true }))
+    assert.equal(read.content, 'app file\né🙂')
+    const exec = resultOf(await peer.tool('exec', { command: windows ? 'Write-Output "app é🙂 $env:fw_agentdir"; exit 3' : 'printf "app é🙂 %s\\n" "$fw_agentdir"; exit 3', timeout: 30 }, { programmatic: true }))
+    assert.equal(exec.status, 'completed', JSON.stringify(exec))
+    assert.equal(exec.exitCode, 3, JSON.stringify(exec))
+    assert.equal(exec.content.replaceAll('\r\n', '\n'), `app é🙂 ${agent}\n`)
     const metadata = await until(async () => JSON.parse(await readFile(join(appDir, 'state', 'node_local_trigger.json'), 'utf8')), 'trigger metadata')
     const helper = windows
       ? spawn(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', metadata.scriptFile, 'main/owned', 'app trigger é🙂'], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -171,39 +175,46 @@ try {
     assert.deepEqual(JSON.parse(output), { success: true })
     assert(peer.framesOf('session_event').some(frame => frame.message === 'app trigger é🙂'))
     if (!windows) {
-      const shell = await peer.tool('exec', { command: 'printf "%s|%s" "$FOXWARM_LOGIN_SHELL_MARK" "$PATH"', timeout: 30 }, { programmatic: true })
-      const [mark, path] = shell.result.content.split('|')
+      const shell = resultOf(await peer.tool('exec', { command: 'printf "%s|%s" "$FOXWARM_LOGIN_SHELL_MARK" "$PATH"', timeout: 30 }, { programmatic: true }))
+      const [mark, path] = shell.content.split('|')
       assert.equal(mark, 'from-zprofile', 'commands start from the login shell environment')
       assert(path.split(':').includes(join(root, 'login-tools')), path)
     }
   })
 
-  if (capabilities.desktop)
-    await step('desktop tools: status, a screenshot, a validated move and the Allow desktop control toggle', async () => {
-      const status = await peer.tool('desktop_status', {}, { programmatic: true })
-      assert.equal(status.type, 'tool_call_response', JSON.stringify(status))
-      evidence.desktopStatus = status.result
-      if (status.result.ready) {
-        const shot = await peer.tool('desktop_screenshot', {}, { programmatic: true })
-        assert.equal(shot.type, 'tool_call_response', JSON.stringify(shot).slice(0, 500))
-        const { frame, width, height, inlineData } = shot.result
-        const image = Buffer.from(inlineData.data, 'base64')
-        if (inlineData.mimeType === 'image/png') assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [width, height])
-        evidence.desktopScreenshot = { width, height, mimeType: inlineData.mimeType, bytes: image.length }
-        const invalid = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: 1, y: 1 }, { type: 'type', text: 'a\nb' }] })
-        assert.equal(invalid.error?.code, 'invalid_arguments', JSON.stringify(invalid))
-        const moved = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: Math.floor(width / 2), y: Math.floor(height / 2) }] })
-        assert.equal(moved.result?.performed, 1, JSON.stringify(moved))
-      } else
-        assert(['no_interactive_desktop', 'disconnected', 'locked', 'secure_desktop'].includes(status.result.reason), JSON.stringify(status.result))
-      await driver.menuCommand('Allow desktop control')
-      const off = await peer.tool('desktop_status', {})
-      assert.equal(off.result.enabled, false)
-      assert.equal(off.result.reason, 'off')
-      assert.equal((await peer.tool('desktop_screenshot', {})).error?.code, 'desktop_off')
-      await driver.menuCommand('Allow desktop control')
-      assert.equal((await peer.tool('desktop_status', {})).result.enabled, true)
-    })
+  await step('desktop tools: status, a screenshot, marks, a validated move and the Allow desktop control toggle', async () => {
+    const status = await peer.tool('desktop_status', {}, { programmatic: true })
+    assert.equal(status.type, 'tool_call_response', JSON.stringify(status))
+    evidence.desktopStatus = status.result
+    assert.equal(status.result.platform, windows ? 'windows' : 'macos')
+    const { ready, reason } = status.result
+    if (ready || (!windows && reason === 'accessibility_required')) {
+      const shot = await peer.tool('desktop_screenshot', {}, { programmatic: true })
+      assert.equal(shot.type, 'tool_call_response', JSON.stringify(shot).slice(0, 500))
+      const { frame, width, height, inlineData } = shot.result
+      const image = Buffer.from(inlineData.data, 'base64')
+      if (inlineData.mimeType === 'image/png') assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [width, height])
+      evidence.desktopScreenshot = { width, height, mimeType: inlineData.mimeType, bytes: image.length }
+      const marked = await peer.tool('desktop_annotate', { frame, marks: [{ type: 'circle', x: 50, y: 50 }] })
+      assert.equal(resultOf(marked).shown, 1, JSON.stringify(marked))
+      assert.equal(resultOf(await peer.tool('desktop_annotate', { marks: [] })).shown, 0)
+      const invalid = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: 1, y: 1 }, { type: 'type', text: 'a\nb' }] })
+      assert.equal(errorOf(invalid).code, 'invalid_arguments', JSON.stringify(invalid))
+      const moved = await peer.tool('desktop_action', { frame, actions: [{ type: 'move', x: Math.floor(width / 2), y: Math.floor(height / 2) }] })
+      if (ready) assert.equal(resultOf(moved).performed, 1, JSON.stringify(moved))
+      else assert.equal(errorOf(moved).code, reason, JSON.stringify(moved))
+    } else if (!windows && ['screen_recording_required', 'screen_recording_and_accessibility_required'].includes(reason)) {
+      assert.equal(errorOf(await peer.tool('desktop_screenshot', {})).code, reason)
+    } else {
+      assert(['no_interactive_desktop', 'disconnected', 'locked', 'secure_desktop'].includes(reason), JSON.stringify(status.result))
+    }
+    await driver.menuCommand('Allow desktop control')
+    await until(async () => (await peer.tool('desktop_status', {})).result?.reason === 'off', 'desktop control off')
+    assert.equal(errorOf(await peer.tool('desktop_screenshot', {})).code, 'desktop_off')
+    assert.equal(errorOf(await peer.tool('desktop_annotate', { marks: [] })).code, 'desktop_off')
+    await driver.menuCommand('Allow desktop control')
+    await until(async () => (await peer.tool('desktop_status', {})).result?.enabled, 'desktop control on')
+  })
 
   await step('Pause: foreground exec moves to the background, the connection closes, new work waits', async () => {
     const marker = join(agent, 'paused-finished')
@@ -215,7 +226,7 @@ try {
     await driver.menuCommand('Pause')
     const reply = await call
     assert.equal(reply.type, 'tool_call_response')
-    assert.equal(reply.result.status, 'running', JSON.stringify(reply))
+    assert.equal(resultOf(reply).status, 'running', JSON.stringify(reply))
     await until(() => connection.closed, 'pause close')
     assert.deepEqual(connection.closed, { code: 1000, reason: 'Paused on this computer' })
     await waitLine("Paused — Agents can't use this computer", 'paused line')
@@ -241,7 +252,7 @@ try {
 
   await step('local Stop says it was stopped on this computer', async () => {
     const reply = await peer.tool('exec', { command: windows ? 'Start-Sleep -Seconds 300' : 'sleep 300', timeout: 1 }, { programmatic: true, backgroundExecId: 'local-stop', completionCapability: 'synthetic-stop-grant' })
-    assert.equal(reply.result.status, 'running')
+    assert.equal(resultOf(reply).status, 'running', JSON.stringify(reply))
     const items = await menu()
     assert.equal(items.find(item => item.startsWith('Running')), 'Running (1)')
     const row = items.find(item => (windows ? /^Start-Sleep -Seconds 300 — main · / : /^sleep 300 — main · /).test(item))
@@ -264,7 +275,7 @@ try {
   await step('background exec survives Quit and completes after restart with its original grant', async () => {
     const release = join(agent, 'release-after-quit')
     const reply = await peer.tool('exec', { command: windows ? `while (-not (Test-Path -LiteralPath '${release}')) { Start-Sleep -Milliseconds 100 }; Write-Output survived` : `while [ ! -f '${release}' ]; do sleep .1; done; echo survived`, timeout: 1 }, { programmatic: true, backgroundExecId: 'survives-quit', completionCapability: 'synthetic-quit-grant' })
-    assert.equal(reply.result.status, 'running')
+    assert.equal(resultOf(reply).status, 'running', JSON.stringify(reply))
     await driver.menuCommand('Quit Foxwarm Node')
     const dialog = await driver.dialog()
     assert(dialog.texts.includes('Quit Foxwarm Node?'))

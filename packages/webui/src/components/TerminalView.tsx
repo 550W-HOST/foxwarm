@@ -21,8 +21,16 @@ import { attachTerminalInput, replayTerminalBacklog } from '../terminalInput'
 import { requestTerminalKill, terminalKillConfirmation } from '../terminalRegistry'
 import { terminalThemeFromSnapshot } from '../theme/integrations'
 import { getThemeSnapshot, THEME_CHANGED_EVENT } from '../theme/runtime'
+import { useI18n } from '../i18n/react'
 
 type TerminalStatus = 'connecting' | 'ready' | 'disconnected' | 'closed' | 'error'
+const statusLabels = {
+  connecting: 'terminal.status.connecting',
+  ready: 'terminal.status.ready',
+  disconnected: 'terminal.status.disconnected',
+  closed: 'terminal.status.closed',
+  error: 'terminal.status.error',
+} as const
 
 type TerminalInfo = {
   id: string
@@ -39,6 +47,7 @@ interface TerminalViewProps {
   initialCwd?: string
   initialNodeId?: string
   initialTerminalId?: string
+  workSessionId?: string
   createMode?: 'new' | 'reuse'
   onBack?: () => void
   onSessionsChanged?: () => void
@@ -49,7 +58,7 @@ interface TerminalViewProps {
   onTerminalKilled?: (terminalId: string) => void
 }
 
-export default function TerminalView({ initialCwd, initialNodeId, initialTerminalId, createMode = 'reuse', onBack, onSessionsChanged, onTerminalReady, onTerminalClosed, onTerminalKilled }: TerminalViewProps) {
+export default function TerminalView({ initialCwd, initialNodeId, initialTerminalId, workSessionId, createMode = 'reuse', onBack, onSessionsChanged, onTerminalReady, onTerminalClosed, onTerminalKilled }: TerminalViewProps) {
   const tabHeader = useWorkbenchTabHeader()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const xtermRef = useRef<Terminal | null>(null)
@@ -63,6 +72,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
   const onTerminalClosedRef = useRef(onTerminalClosed)
   const parsingBacklogRef = useRef(false)
 
+  const { t } = useI18n()
   const [status, setStatus] = useState<TerminalStatus>('connecting')
   const statusRef = useRef<TerminalStatus>(status)
   statusRef.current = status
@@ -84,6 +94,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
   }
 
   const requestedTarget = useMemo(() => normalizeTerminalTarget({ nodeId: initialNodeId, cwd: initialCwd }), [initialCwd, initialNodeId])
+  const scope = workSessionId ? '?' + new URLSearchParams({ sessionId: workSessionId, nodeId: requestedTarget.nodeId }) : ''
   const requestedTargetRef = useRef(requestedTarget)
   const initialTerminalIdRef = useRef<string | undefined>(initialTerminalId)
   const createModeRef = useRef<'new' | 'reuse'>(createMode)
@@ -112,6 +123,8 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
       fontSize: initialFontSize,
       convertEol: false,
       scrollback: 5000,
+      // Light themes keep a dark terminal, where their ANSI colors, made for light surfaces, are too dark.
+      minimumContrastRatio: 4.5,
       theme: terminalThemeFromSnapshot(getThemeSnapshot()),
     })
     const syncTheme = () => { term.options.theme = terminalThemeFromSnapshot(getThemeSnapshot()) }
@@ -250,7 +263,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
     let disposed = false
     let exited = false
     const input = attachTerminalInput(term, () => parsingBacklogRef.current, () => {
-      setError('Too much input while connecting. Retype it when the terminal is ready.')
+      setError(t('terminal.error.tooMuchInput'))
     })
 
     const reportError = (message: string) => {
@@ -272,7 +285,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
         let terminalId = terminalIdRef.current || initialTerminalIdRef.current || null
 
         if (terminalId) {
-          const lookupRes = await fetch(`${API_BASE_PATH}/terminals/${encodeURIComponent(terminalId)}`)
+          const lookupRes = await fetch(`${API_BASE_PATH}/terminals/${encodeURIComponent(terminalId)}${scope}`)
           const lookupData = await lookupRes.json().catch(() => ({}))
           if (disposed) return
           if (lookupRes.status === 404) {
@@ -285,15 +298,15 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
             return
           }
           if (!lookupRes.ok || !lookupData.terminal) {
-            throw new Error(lookupData.error || 'Failed to look up terminal')
+            throw new Error(lookupData.error || t('terminal.error.lookup'))
           }
         }
 
         if (!terminalId && createModeRef.current !== 'new') {
-          const listRes = await fetch(`${API_BASE_PATH}/terminals`)
+          const listRes = await fetch(`${API_BASE_PATH}/terminals${scope}`)
           const listData = await listRes.json().catch(() => ({}))
           if (!listRes.ok) {
-            throw new Error(listData.error || 'Failed to list terminals')
+            throw new Error(listData.error || t('terminal.error.list'))
           }
 
           const terminals: TerminalInfo[] = Array.isArray(listData.terminals) ? listData.terminals : []
@@ -308,24 +321,25 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
         if (disposed) return
 
         if (!terminalId) {
-          const createRes = await fetch(`${API_BASE_PATH}/terminals`, {
+          const createRes = await fetch(`${API_BASE_PATH}/terminals${scope}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(buildTerminalCreateRequest(requestedTargetRef.current, cols, rows)),
           })
           const createData = await createRes.json().catch(() => ({}))
           if (!createRes.ok) {
-            throw new Error(createData.error || 'Failed to create terminal')
+            throw new Error(createData.error || t('terminal.error.create'))
           }
           terminalId = createData.terminal.id
         }
 
         if (disposed) return
-        if (!terminalId) throw new Error('Failed to create terminal')
+        if (!terminalId) throw new Error(t('terminal.error.create'))
 
         terminalIdRef.current = terminalId
 
         const wsUrl = makeWebSocketUrl('/terminals/stream')
+        if (scope) wsUrl.search = scope
         wsUrl.searchParams.set('terminalId', terminalId)
         const ws = new WebSocket(wsUrl)
         wsRef.current = ws
@@ -374,7 +388,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
             }
 
             if (payload.type === 'error') {
-              reportError(payload.message || 'Terminal stream error')
+              reportError(payload.message || t('terminal.error.stream'))
             }
           } catch (err) {
             reportError(err instanceof Error ? err.message : String(err))
@@ -383,7 +397,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
 
         ws.onerror = () => {
           if (!isCurrentConnection()) return
-          reportError('Terminal websocket error')
+          reportError(t('terminal.error.connection'))
         }
 
         ws.onclose = () => {
@@ -410,7 +424,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
       wsRef.current = null
       ws?.close()
     }
-  }, [connectionAttempt])
+  }, [connectionAttempt, scope])
 
   const showReconnect = status === 'disconnected' || status === 'error' || (status === 'connecting' && reconnecting)
 
@@ -436,7 +450,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
     if (!terminalId) return
     if (!window.confirm(terminalKillConfirmation(terminalInfo ?? requestedTarget))) return
     try {
-      await requestTerminalKill(terminalId)
+      await requestTerminalKill(terminalId, scope)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       return
@@ -465,12 +479,12 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
                   type="button"
                   onClick={onBack}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-strong md:hidden"
-                  aria-label="Back"
+                  aria-label={t('common.back')}
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>
               )}
-              {!showReconnect && <span>status {status}</span>}
+              {!showReconnect && <span data-terminal-status={status}>{t(statusLabels[status])}</span>}
               {keyboardMode !== 'web' && (
                 <TerminalKeyboardHeaderControl
                   nativeMode={keyboardMode === 'native'}
@@ -479,20 +493,20 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
               )}
               {terminalInfo && (
                 <>
-                  <span>node {terminalInfo.nodeId}</span>
-                  <span>pid {terminalInfo.pid}</span>
+                  <span data-terminal-node={terminalInfo.nodeId}>{t('terminal.node', { node: terminalInfo.nodeId })}</span>
+                  <span>{t('terminal.pid', { pid: terminalInfo.pid })}</span>
                 </>
               )}
               {showReconnect && (
                 <span className="inline-flex items-center gap-2">
-                  <span className="text-fw-danger" role="status">Disconnected</span>
+                  <span className="text-fw-danger" role="status">{t('terminal.status.disconnected')}</span>
                   <button
                     type="button"
                     disabled={status === 'connecting'}
                     onClick={reconnect}
                     className="rounded border border-fw-border px-1.5 py-0.5 text-[11px] leading-none text-fw-text hover:bg-fw-hover disabled:opacity-50"
                   >
-                    {status === 'connecting' ? 'Reconnecting…' : 'Reconnect'}
+                    {status === 'connecting' ? t('terminal.reconnecting') : t('terminal.reconnect')}
                   </button>
                 </span>
               )}
@@ -503,7 +517,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
                   data-terminal-new
                   className="rounded border border-fw-border px-1.5 py-0.5 text-[11px] leading-none text-fw-text hover:bg-fw-hover"
                 >
-                  New terminal
+                  {t('nodes.newTerminal')}
                 </button>
               )}
             </div>
@@ -518,8 +532,8 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
               <button
                 type="button"
                 onClick={() => { void killTerminal() }}
-                title="Kill terminal"
-                aria-label="Kill terminal"
+                title={t('nodes.terminals.kill')}
+                aria-label={t('nodes.terminals.kill')}
                 data-terminal-kill
                 className="foxwarm-terminal-kill inline-flex h-5 w-5 items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-danger"
               >

@@ -4,7 +4,7 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Models;
 
-internal sealed class SessionChatService(
+internal sealed partial class SessionChatService(
     ModelRequestOwner requests,
     ResponsesClientOptions baseOptions,
     SessionOwner hosted,
@@ -76,11 +76,11 @@ internal sealed class SessionChatService(
             selected.RawModel is not null && catalog.Contains(selected.RawModel)
                 ? selected.RawModel
                 : catalog.DefaultKey;
-        var rawEffort = selected.RawEffort;
+        var requestedEffort = selected.RequestedEffort;
         var selectedRawModel = selected.RawModel;
         var selectionRecaptured = false;
         var turnId = hosted.LogicalTurnId;
-        var captured = requests.Capture(catalog, routeKey, rawEffort);
+        var captured = requests.Capture(catalog, routeKey, requestedEffort);
         var cacheKey = await hosted.Entry.SaveLane.EnsurePromptCacheKeyAsync();
         var notice = new ModelRetryNotice(hosted);
         var attempts = 0;
@@ -105,11 +105,14 @@ internal sealed class SessionChatService(
             var (value, current) = hosted.Entry.WithState(state =>
                 (
                     SessionWait.Text(state.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "",
-                    memory.SnapshotCurrent(state.AuthorityEnvelope, leaf.Key)
+                    memory.SnapshotCurrent(state.AuthorityEnvelope, leaf)
                 )
             );
             if (!current)
             {
+                // Read once from the leaf this request selected, so the prompt and the request's
+                // tools agree.
+                var webSearch = AgentMemory.WebSearch(leaf);
                 value = await memory.BuildAsync(
                     hosted.Agent,
                     hosted.Id,
@@ -118,9 +121,14 @@ internal sealed class SessionChatService(
                     hosted.Entry.WithState(state => AgentMemory.Selection(state.AuthorityEnvelope)),
                     topLevel: hosted.Entry.WithState(state =>
                         AgentMemory.TopLevel(state.AuthorityEnvelope)
-                    )
+                    ),
+                    webSearch: webSearch
                 );
-                await hosted.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile);
+                await hosted.Entry.SaveLane.CommitMemorySnapshotAsync(
+                    value,
+                    memory.Profile,
+                    webSearch
+                );
             }
             capturedSnapshot = value;
             return baseOptions.Instructions.Length == 0
@@ -185,7 +193,7 @@ internal sealed class SessionChatService(
                     captured = requests.Capture(
                         nextCatalog,
                         next.RawModel ?? nextCatalog.DefaultKey,
-                        next.RawEffort
+                        next.RequestedEffort
                     );
                     return captured;
                 },
@@ -235,7 +243,7 @@ internal sealed class SessionChatService(
                         var now = catalog.Select(state.AuthorityEnvelope);
                         return state.HistoryVersion == historyVersion
                             && now.RawModel == selectedRawModel
-                            && now.RawEffort == rawEffort
+                            && now.RequestedEffort == requestedEffort
                             && !state.Queue.Any(item => item.Type == QueueItemType.CompactCommit)
                             && (
                                 SessionWait.Text(

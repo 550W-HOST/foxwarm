@@ -33,6 +33,8 @@ rules:
 - 一条规则里的所有条件都要满足。`agent` 和 `session` 选择**发起调用**的 Agent 或会话；`tool` 选择具体的工具（`source: builtin`、`node` 或 `mcp`）；`node` 选择工具在哪里运行；`args` 和 `path` 匹配参数和文件路径。
 - 没有匹配任何规则的调用使用 `defaultAction`。来自外部 MCP 客户端、没有匹配任何规则的调用一律拒绝。
 
+在 WebUI 里，到**管理 › 工具授权**编辑这些规则。还没有规则时，编辑器里有三条加了注释的示例：节点只读、执行任何命令前审批、写入 `master` 上某个目录前审批。要启用某条示例，去掉 `rules:` 和这条示例各行开头的 `#`。在**管理 › 节点**里节点那一行的菜单（**…**）中选**权限…**，会为这个节点打开编辑器。文件有错误时，报错会指出所在的行、列和字段。
+
 要限制某个 Agent，先列出它可以做的事，最后为这个 Agent 加一条 deny，如上例所示。完整的匹配写法和安全的更新步骤，可以让 Agent 加载 `access-control` 技能查看。
 
 ## 工具运行前先询问
@@ -149,6 +151,28 @@ Alex 用这个令牌登录后，只能看到这些会话的对话、历史和工
 
 这些会话仍按各自 Agent 的规则运行。不想让 Alex 看到的内容，就不要让这个会话的工具返回它。
 
+### 成员
+
+要让对方在整个 Agent 里工作，而不只是聊天，把身份设为成员：
+
+```yaml
+access:
+  identities:
+    sam:
+      token: ANOTHER_LONG_PRIVATE_TOKEN
+      surfaces:
+        webui:
+          role: member
+          agents: [sam-assistant, frontend]   # 可在这些 Agent 的所有会话里工作
+          sessions: [backend/api-review]      # 可选：只能对话
+```
+
+Sam 会看到普通的工作台，但只包含这些 Agent：可以新建、重命名、停止、继续和 Fork 其中的会话，搜索它们，处理它们的任务。`sessions` 里列出的会话和访客一样，只能对话。Agent 设置、规则、节点和实例配置仍然只有你能改。
+
+在可以工作的会话里，Sam 还能在这个会话当前所在的节点上打开 Code 和终端。前提是会话的规则允许它在那里运行任意命令：只要有规则拒绝某些命令或要求审批，入口就不会出现。同一节点上的终端共用它的系统账号。
+
+成员能做的事，以共享给他的 Agent 为上限。共享一个能在 `master` 上运行任意命令的 Agent，就等于给了对方管理员权限。要给某人配个人助手，先为他创建一个 Agent（比如继承某个模板 Agent），再把它写进 `agents`。
+
 ## 外部 MCP 客户端
 
 其他程序和其他 Foxwarm 实例可以通过入站 MCP 端点，用自己的身份（`surfaces.mcp: {}`）调用进来。在实例规则按 `externalId` 允许之前，它们没有任何工具可用。见[外部 MCP 客户端](/zh/docs/mcp-inbound/)。
@@ -156,3 +180,7 @@ Alex 用这个令牌登录后，只能看到这些会话的对话、历史和工
 ## Webhook
 
 GitHub、Cloudflare 和监控工具可以通过 Webhook 身份（`surfaces.webhook`）通知某一个会话。投递的内容只是给那个会话的数据，不会让发送方获得任何工具权限。见 [Webhook](/zh/docs/webhooks/)。
+
+## 编辑器
+
+支持 ACP 的编辑器通过编辑器身份（`surfaces.acp`）接入，可以在身份列出的 Agent 下创建会话。连接期间，编辑器所在的电脑是一个节点，只有这些会话及其下级会话能使用，并且照常受 Agent 工具规则的约束。见[在编辑器中使用 Foxwarm](/zh/docs/acp/#权限)。

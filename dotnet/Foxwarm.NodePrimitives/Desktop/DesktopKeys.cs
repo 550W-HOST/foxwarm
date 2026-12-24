@@ -7,10 +7,13 @@ namespace Foxwarm.DesktopControl;
 internal static class DesktopKeys
 {
     internal static readonly IReadOnlyList<string> Modifiers = ["ctrl", "alt", "shift", "win"];
+    internal static IEnumerable<string> ModifierNames => [.. Modifiers, "cmd", "option"];
 
     private static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["control"] = "ctrl",
+        ["cmd"] = "win",
+        ["option"] = "alt",
         ["meta"] = "win",
         ["super"] = "win",
         ["windows"] = "win",

@@ -12,6 +12,50 @@ public sealed class SessionIngress
 
     public SessionIngress(SessionRegistry registry) => this.registry = registry;
 
+    /// <summary>Submit normalized user text parts to this owner. Recheck access immediately before strict admission.</summary>
+    internal ForegroundTicket SubmitForeground(
+        string sessionId,
+        IReadOnlyList<JsonObject> parts,
+        Action beforeAdmission,
+        CancellationToken attachment
+    )
+    {
+        if (parts.Count == 0 || parts.Any(part => part.Count != 1 || SessionWait.Text(part["text"]) is null))
+            throw new InvalidDataException("Foreground input requires text parts.");
+        var text = string.Join("\n", parts.Select(part => part["text"]!.GetValue<string>()));
+        return SubmitUser(sessionId, text, "acp", null, null, beforeAdmission, attachment);
+    }
+
+    internal ForegroundTicket SubmitUser(
+        string sessionId,
+        string text,
+        string platform,
+        JsonObject? sender,
+        JsonObject? author,
+        Action beforeAdmission,
+        CancellationToken attachment,
+        bool queueIfBusy = false
+    )
+    {
+        var entry = registry.GetRequired(sessionId);
+        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (MessageRouter.IsKnownCommand(text, allowMention: true))
+            throw new InvalidDataException("Foreground input cannot run Session commands.");
+        var item = new QueueItem(
+            QueueItemType.User,
+            SessionBoundary.ChannelInput(
+                [new JsonObject { ["text"] = SessionBoundary.NeutralizeFraming(text) }],
+                platform,
+                entry.State.Clock.Zone,
+                author
+            ),
+            OpenFields: InputSender.With(
+                new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }, sender, author
+            )
+        );
+        return entry.Foreground.Submit(registry, item, beforeAdmission, attachment, queueIfBusy);
+    }
+
     public Task EnqueueAsync(
         string sessionId,
         QueueItem item,

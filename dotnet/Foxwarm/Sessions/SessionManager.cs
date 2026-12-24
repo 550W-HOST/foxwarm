@@ -88,6 +88,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     /// <summary>The runtime's capability profile, fixed at construction.</summary>
     internal RuntimeCapabilities Capabilities { get; }
+    internal RuntimeTimeZone Clock { get; }
 
     /// <summary>The runtime's Node HTTP previews; null until its HTTP server starts them, and when no preview domain is configured.</summary>
     internal Foxwarm.Previews.PreviewService? Previews { get; set; }
@@ -100,6 +101,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Channels.WebUi.HostedUploadStaging? UploadStaging { get; }
 
     internal AgentCatalog AgentCatalog => agents;
+
+    internal Task ChangeTimeZoneAsync(TimeZoneInfo zone) => timers.ChangeTimeZoneAsync(zone);
 
     public SessionManager(
         string root,
@@ -119,6 +122,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     )
     {
         Capabilities = capabilities ?? RuntimeCapabilities.File;
+        Clock = new(Capabilities.Profile is null ? null : Capabilities.InitialTimeZone);
         // The model client and Responses WebSockets are the tenant's: the egress guard is on
         // their handlers, and no connection is shared with another runtime.
         http = ProviderHttpRequest.CreateClient(Capabilities.Egress);
@@ -179,7 +183,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             Recording = Storage.Journal.RecordingPolicy,
         };
         RecallTargets = new(this.root);
-        Nodes = new(this.root, Storage.Documents, Storage.Credentials)
+        Nodes = new(this.root, Storage.Documents, Storage.Credentials, pendingWrites)
         {
             MasterNode = Capabilities.MasterNode,
         };
@@ -206,7 +210,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
             Nodes,
             models.ConfigurationOwner?.AppConfiguration["nodeProviders"] as JsonObject,
             pendingWrites,
-            Capabilities.Providers
+            Capabilities.Providers,
+            Clock,
+            Capabilities.Connections?.TenantId
         );
         Nodes.Changed += () => TopologyChanged?.Invoke();
         var workspaceRoot = Path.GetFullPath(workspace);
@@ -363,8 +369,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in Foxwarm.Nodes.NodeToolDefinitions.All())
             definitions.Add(definition?.DeepClone());
         if (LocalExecManager.IsSupported)
-            foreach (var definition in LocalExecManager.Definitions())
+            foreach (var definition in LocalExecManager.Definitions(Capabilities.Connections is not null))
                 definitions.Add(definition?.DeepClone());
+        if (Capabilities.Connections is not null)
+            definitions.Add(ConnectionTools.ListDefinition());
         definitions.Add(ArtifactToolDefinition.Definition());
         definitions.Add(ArchiveRecallTool.Definition());
         foreach (var definition in ArchiveControlTools.Definitions())
@@ -404,7 +412,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             definitions.Add(definition?.DeepClone());
         definitions.Add(CompactToolDefinition.Definition());
         definitions.Add(CompactPrompt.ToolDefinition());
-        foreach (var definition in UnifiedToolDefinitions.All())
+        foreach (var definition in UnifiedToolDefinitions.All(Capabilities.Connections is not null))
             definitions.Add(definition?.DeepClone());
         mcp = new Foxwarm.McpClient(
             Capabilities.Egress,
@@ -427,9 +435,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
             NodeProviders,
             Capabilities
         );
+        tools.AcpProjects = AcpProjects;
         secrets = models.ConfigurationOwner?.Secrets;
         if (secrets is { } owned)
         {
+            Capabilities.Connections?.Attach(owned);
             mcp.Configuration.SecretLookup = owned.Lookup;
             owned.AddSource("mcp", () => McpSecretLiterals(mcp));
             tools.Redaction = (result, sessionId) => owned.Redact(result, "tool-output", sessionId);
@@ -447,7 +457,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
         clientOptions = options with { Tools = tools.ModelDefinitions() };
         this.models = models;
-        timers = Foxwarm.Timers.MainTimers.Reporting(Storage.Documents, DeliverTimerAsync);
+        timers = new(Storage.Documents, DeliverTimerAsync, Clock);
         timers.ReportedModel = model => this.models.Canonical(model);
         waitTimeouts = new SessionWaitTimeouts(this);
         waitLiveness = new WaitLiveness(this);
@@ -641,6 +651,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     "Catalog Session binding is unsupported or its Agent is missing."
                 );
         }
+        foreach (var row in Catalog.BriefRows())
+            WatchBrief(SessionWait.Text(row["id"])!, SessionWait.Text(row["agent"])!, SessionWait.Text(row["briefPath"])!);
         phases?.Mark("catalog");
         await executor.RegisterRecordsAsync(id => Catalog.Get(id) is not null);
         phases?.Mark("execRecords");
@@ -687,7 +699,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (
                 SessionWait
                     .Strings(CatalogMetadata(id)?.Wait?["waitExecIds"])
-                    .Any(SessionSaveLane.LostAfterRestart)
+                    .Any(value => IsAcpExec(value) || SessionSaveLane.LostAfterRestart(value))
             )
                 lostWaits.Add(id);
         }
@@ -706,7 +718,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             }
             using var use = acquired;
             if (use is not null)
-                await use.Owner.Entry.SaveLane.ClearLostBackgroundWaitsAsync();
+                await RecoverBackgroundWaitsAsync(use.Owner);
         }
         phases?.Mark("lostWaits");
         if (startMainServices)
@@ -801,7 +813,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     {
                         var owner = use.Owner;
                         if (lostWaits.Contains(id))
-                            await owner.Entry.SaveLane.ClearLostBackgroundWaitsAsync();
+                            await RecoverBackgroundWaitsAsync(owner);
                         if (startMainServices)
                             await ReconcileTimerWaitsAsync(owner);
                         StartRecoveredProcessing(owner);
@@ -894,6 +906,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     internal void NotifyCreated(SessionOwner owner)
     {
+        var wasBusy = false;
         owner.ChangedProjection = (value, row) =>
         {
             if (!IsCurrentOwner(owner))
@@ -911,6 +924,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
                             waitTimeouts.Transition(owner.Id, meta.Wait ?? SessionCatalog.WaitProjection(row?["meta"]?["wait"]));
                         waitLiveness.Transition(owner.Id, meta);
                     }
+                    var ended = wasBusy && !meta.Busy;
+                    wasBusy = meta.Busy;
+                    if (ended && briefFiles.ContainsKey(owner.Id))
+                        _ = Task.Run(() => RefreshBriefAsync(owner.Id));
                     ObserveChannelTurn(owner, meta);
                 }
                 Overview.SessionChanged(owner.Id);
@@ -966,6 +983,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
         owner.Entry.InputAdmission = () => BeginTransferInput(owner);
         owner.Entry.PauseTurns = () => turnsPaused;
+        owner.Entry.QueuedInputsAppended = rows =>
+        {
+            // Detached; never delays the turn's model request.
+            if (!ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
+                StartAutoTitle(owner, rows);
+        };
         owner.Entry.ExternalTurn = (host, token) =>
         {
             RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);
@@ -1090,6 +1113,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         )
         {
             MasterNode = Capabilities.MasterNode,
+            Clock = Clock,
             Traces = Traces,
         };
         if (secrets is { } owner)
@@ -1115,7 +1139,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         };
         registry.OnTurnStarting = async _ =>
         {
-            AutoTitleTurnStarting(hosted);
             StartChannelTurn(hosted);
             try
             {
@@ -1128,8 +1151,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         {
             if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
                 return Task.CompletedTask;
-            // Detached; never delays continuation maintenance or the next turn.
-            StartAutoTitle(hosted);
             return hosted.Compactor.AutoAfterTurnAsync(result);
         };
         registry.OnProcessorFinalizing = async (_, error, interrupted, suspended) =>
@@ -1210,6 +1231,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     private async Task ShutdownCoreAsync(MainPhaseTimeline? phases)
     {
+        // ShutdownAsync publishes this task under lifecycle. Release that lock before
+        // taking owner gates: a cancelling prewarm can publish readiness through lifecycle.
+        await Task.Yield();
         try
         {
             await DrainForShutdownAsync(phases);
@@ -1314,7 +1338,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
         // All owners are fenced before provider cancellation runs transport callbacks.
         foreach (var session in current)
+        {
+            session.Compactor.CancelPrewarm();
             session.Registry.Runner.CancelPendingProvider();
+        }
         admissionStop.Cancel();
         waitTimeouts.Stop();
         waitLiveness.Stop();

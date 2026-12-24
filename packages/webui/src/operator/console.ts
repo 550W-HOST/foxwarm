@@ -28,7 +28,7 @@ type Sample = {
 }
 type Replica = { id: string; role: string; version: string; draining: boolean; heartbeatAt: string; heldGrants: number }
 type Quotas = Record<QuotaKey, Amount>
-type QuotaKey = 'nodes' | 'execs' | 'lifecycleActionsPerHour'
+type QuotaKey = 'nodes' | 'execs' | 'lifecycleActionsPerHour' | 'ports'
 type Applicant = { id: string; displayName?: string | null; identities?: Array<{ provider: string; value: string }> | null }
 type Application = {
   id: string
@@ -75,6 +75,7 @@ const quotaFields: Array<[QuotaKey, PlainKey]> = [
   ['nodes', 'operator.grants.nodes'],
   ['execs', 'operator.grants.execs'],
   ['lifecycleActionsPerHour', 'operator.grants.lifecycle'],
+  ['ports', 'operator.grants.ports'],
 ]
 const providerReasons: Record<string, PlainKey> = {
   'tenancy-mismatch': 'operator.provider.tenancyMismatch',

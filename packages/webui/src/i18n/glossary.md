@@ -27,8 +27,10 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Search | 搜索 | Website |
 | Go to (a search result group) / Recent / Match (count) | 转到 / 最近 / 匹配 | Accepted, 2026-12-15 (global search) |
 | Message reference (`msg#N`) | 引用 | Accepted, 2026-12-15 (global search; as in `historySearch`) |
+| Quote (a message or selected text) | 引用 | User, 2026-12-22 |
 | Open at message | 在消息处打开 | Accepted, 2026-12-15 (Search tab) |
 | Topic / Conversation (Simple mode search) | 话题 / 对话 | Accepted, 2026-12-15 (global search; 话题 as in `simple`) |
+| Pages (global search group: Management sections, their settings, workbench pages) | 页面 | Proposed, 2026-12-20 (global search) |
 | Scope chip value All | 全部 | Accepted, 2026-12-15 (Search tab) |
 | Logs | 日志 | Website |
 | Approve (a Node) | 批准 | Website ("批准它") |
@@ -60,6 +62,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Allowlist | 允许列表 | Website |
 | Token (a credential) / pairing token | 令牌 / 配对令牌 | Website |
 | Token (model usage) | token | Website ("token 用量") |
+| Token counts (abbreviated) | K / M in every language, never 万: `272K`, `1.2M` | Coordinator decision, 2026-12-21 |
 | Credential | 凭据 | Website |
 | Usage | 用量 | Website |
 | Activity (System section) | 活动 | Proposed |
@@ -133,6 +136,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Replica / lease / drain (hosted placement) | 副本 / 租约 / 排空 | Proposed |
 | Platform models (hosted, provided by the operator) | 平台模型 | Proposed |
 | Weekly budget / reset | 每周预算 / 重置 | Proposed |
+| Weekly allowance / resets (platform refusal) | 本周额度 / 恢复 | Product copy |
 | Provider grant / quota | Provider 授权 / 配额 | Proposed |
 | Journal (hosted model request records) | 模型请求记录 | Coordinator decision |
 | Hot / busy Sessions (operator console) | 已加载会话 / 运行中会话 | Proposed |
@@ -148,6 +152,19 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Import as (the imported Agent's name) | 导入为 | Proposed |
 | Paused / Resume (Simple mode conversations during a transfer) | 已暂停 / 恢复 | Proposed |
 | Continue with GitHub (provider sign-in) | 使用 GitHub 登录 | Proposed |
+| Transport (an MCP server's) | 传输方式 | Proposed |
+| Header (HTTP request) / Bearer token | 请求头 / Bearer 令牌 | Proposed |
+| Policy (tool authorization) / expanded rules | 策略 / 展开后的规则 | Proposed |
+| Detected values / Dismiss (a detection) | 检测到的值 / 忽略 | Proposed |
+| Older / Newer / Latest · Live (Logs) | 较早 / 较新 / 最新 · 实时 | Proposed |
+| Ready / Exited (a terminal) | 就绪 / 已退出 | Proposed |
+| Web keyboard / Native keyboard (terminal) | 网页键盘 / 系统键盘 | Proposed |
+| Conversation tokens (the usage pie's total) | 对话 token | Proposed |
+| Model error | 模型错误 | Coordinator decision, 2026-12-21 |
+| Browser extension (the browser Node's extension) | 浏览器扩展 | Coordinator decision, 2026-12-21 |
+| Sidebar | 侧栏 | Coordinator decision, 2026-12-21; website |
+| Connected services (Management section) / connect, reconnect, disconnect | 已连接的服务 / 连接、重新连接、断开连接 | Proposed (connected services) |
+| Authorization, access (granted at Cloudflare) | 授权 | Proposed (connected services) |
 
 ## Style
 
@@ -158,4 +175,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 - Sentences (dialog text, errors, confirmations, explanatory tooltips) use full-width punctuation
   (`，。？：；`). Key-value tooltips use the full-width colon: `节点：gpu-1`.
 - Progress keeps the single ellipsis character: `正在加载…`.
+- A button or menu name in another product's UI is written as the user actually sees it there,
+  followed by an explanation in parentheses: the browser extension has only an English UI, so
+  `Connect（连接）`; Chinese Firefox shows Chinese, so `“此 Firefox”（This Firefox）` (coordinator
+  decision, 2026-12-21).
 - Chinese has no plural forms: a plural English message becomes one string with `{count}`.

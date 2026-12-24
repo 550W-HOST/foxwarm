@@ -11,14 +11,14 @@ export type ChildPolicyChainEntry = {
   effort?: string | null
   childModelDefault?: string | null
   childEffortDefault?: string | null
-  source?: 'explicit' | 'inherited' | 'follow-parent'
+  source?: 'explicit' | 'inherited' | 'global' | 'follow-parent'
   supplies?: boolean
 }
 
 export type ChildModelComposerInput = {
   childModelDefault?: string | null
   effectiveChildModelKey?: string
-  childModelPolicySource?: 'explicit' | 'follow-parent'
+  childModelPolicySource?: 'explicit' | 'global' | 'follow-parent'
   childPolicyChain?: ChildPolicyChainEntry[]
   childEffortDefault?: string | null
   effectiveChildEffort?: string
@@ -30,7 +30,7 @@ export type ChildModelComposerInput = {
 export type ChildModelComposerState = {
   /** `pinned` when a concrete child model is set, otherwise `follow`. */
   mode: 'pinned' | 'follow'
-  source: 'explicit' | 'follow-parent'
+  source: 'explicit' | 'global' | 'follow-parent'
   /** Compact chip label: the concrete key when pinned, else "Follow parent → target". */
   label: string
   /** Narrow-screen label, dropping the resolved target. */
@@ -80,7 +80,8 @@ export function buildChildModelComposerState(input: ChildModelComposerInput): Ch
   const target = trimOrNull(input.effectiveChildModelKey) || pinned
   const mode: ChildModelComposerState['mode'] = pinned ? 'pinned' : 'follow'
   const source: ChildModelComposerState['source'] = pinned ? 'explicit' : (input.childModelPolicySource || 'follow-parent')
-  const label = pinned ? pinned : `Follow parent → ${target || 'model'}`
+  const automatic = source === 'global' ? t('composer.model.useGlobalDefault') : t('composer.effort.followSession')
+  const label = pinned ? pinned : `${automatic} → ${target || 'model'}`
 
   const stale = trimOrNull(input.childStaleEffort)
   const fallback = trimOrNull(input.childFallbackLabel) || trimOrNull(input.effectiveChildEffort) || t('composer.effort.perLeafDefault')
@@ -93,7 +94,7 @@ export function buildChildModelComposerState(input: ChildModelComposerInput): Ch
     mode,
     source,
     label,
-    shortLabel: pinned ? pinned : 'Follow parent',
+    shortLabel: pinned ? pinned : automatic,
     target,
     chainLabel: chain.length ? chain.map(hopNode).join(' → ') : null,
     chainTitle: chain.length ? chain.map(hopNode).join('\n') : null,

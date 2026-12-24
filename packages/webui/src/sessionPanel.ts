@@ -14,8 +14,8 @@ export const SESSION_PANEL_MIN_PANES_WIDTH = 640
 /** The gap between the panes and a docked panel, as between panes. */
 export const SESSION_PANEL_GAP = 6
 
-export type SessionPanelSection = 'requests' | 'children' | 'tasks' | 'files'
-const SECTIONS: readonly SessionPanelSection[] = ['requests', 'children', 'tasks', 'files']
+export type SessionPanelSection = 'requests' | 'brief' | 'children' | 'tasks' | 'files'
+const SECTIONS: readonly SessionPanelSection[] = ['requests', 'brief', 'children', 'tasks', 'files']
 
 export interface SessionPanelPreference {
   open: boolean
@@ -26,9 +26,10 @@ export interface SessionPanelPreference {
   showFinished: boolean
   /** The Files section includes the files of child Sessions. */
   filesTree: boolean
+  briefExpanded: boolean
 }
 
-const DEFAULT: SessionPanelPreference = { open: false, width: SESSION_PANEL_DEFAULT_WIDTH, collapsed: {}, showFinished: false, filesTree: false }
+const DEFAULT: SessionPanelPreference = { open: false, width: SESSION_PANEL_DEFAULT_WIDTH, collapsed: {}, showFinished: false, filesTree: false, briefExpanded: false }
 
 export const clampSessionPanelWidth = (width: number) =>
   Math.round(Math.min(SESSION_PANEL_MAX_WIDTH, Math.max(SESSION_PANEL_MIN_WIDTH, Number.isFinite(width) ? width : SESSION_PANEL_DEFAULT_WIDTH)))
@@ -45,6 +46,7 @@ export function parseSessionPanelPreference(raw: string | null): SessionPanelPre
       collapsed,
       showFinished: value.showFinished === true,
       filesTree: value.filesTree === true,
+      briefExpanded: value.briefExpanded === true,
     }
   } catch { return DEFAULT }
 }

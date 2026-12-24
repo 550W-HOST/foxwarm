@@ -1,3 +1,4 @@
+import { bindWorkSession, isWorkSession } from '../../workSession';
 import { AGENT_FILES_DOCUMENT, codeFileUri, codeWorkspaceKey, type CodeFileOwner } from '../../../shared/src/codeFileTarget';
 import { codeWorkspaceDocumentName, codeWorkspaceNode } from '../../../shared/src/codeWorkspace';
 import * as vscode from 'vscode';
@@ -156,6 +157,10 @@ async function openFoxwarmFolder(): Promise<void> {
   if (!value) {
     return;
   }
+  if (isWorkSession()) {
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.parse(codeFileUri({ ...owner, path: value })), false);
+    return;
+  }
   await addFoxwarmFolder({ kind: 'addFolder', ...owner, path: value });
 }
 
@@ -229,7 +234,7 @@ async function openFoxwarmFile(
     }
   }
   // A remembered custom editor opening in this group can cancel the pending text input.
-  await vscode.commands.executeCommand('foxwarm-webui.waitForEditorRestore');
+  if (!isWorkSession()) await vscode.commands.executeCommand('foxwarm-webui.waitForEditorRestore');
   await vscode.window.showTextDocument(document, { preview: true, selection });
   await revealWorkspaceRoot(uri);
   if (existing?.isDirty) {
@@ -246,7 +251,8 @@ async function handleOpenRequest(request: FoxwarmOpenRequest, provider: FoxwarmF
   return openFoxwarmFile(normalized, provider);
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  const work = await bindWorkSession(vscode.commands);
   const provider = FoxwarmFileSystemProvider.fromExtensionContext(context);
   context.subscriptions.push(
     vscode.workspace.registerFileSystemProvider('foxwarm', provider, {
@@ -259,6 +265,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('foxwarm-fs.addFolderToWorkspace', addExplorerFolderToWorkspace),
     vscode.commands.registerCommand('foxwarm-fs.handleOpenRequest', (request: FoxwarmOpenRequest) => handleOpenRequest(request, provider)),
   );
+  if (work) {
+    await vscode.commands.executeCommand('setContext', 'foxwarm-fs.noManagedRoots', true);
+    return;
+  }
   // Without a master Node the App and Data commands have no folder; hide them.
   void provider.getWorkspaceRoots()
     .then((roots) => { if (!roots) void vscode.commands.executeCommand('setContext', 'foxwarm-fs.noManagedRoots', true); })

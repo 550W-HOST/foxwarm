@@ -22,6 +22,35 @@ public sealed class ActivityAttributionTests
     }
 
     [Fact]
+    public void Old_identity_messages_use_the_public_name_and_viewer_alignment_without_changing_history()
+    {
+        var message = new JsonObject { ["__meta"] = new JsonObject { ["sender"] = InputSender.Identity("alice") } };
+        var own = InputSender.Without(message, sender => SessionWait.Text(sender["id"]) == "alice")!["__meta"]!;
+        Assert.Equal("alice", (string?)own["author"]!["displayName"]);
+        Assert.True((bool)own["author"]!["mine"]!);
+        Assert.Null(own["sender"]);
+        Assert.False((bool)InputSender.Without(message, _ => false)!["__meta"]!["author"]!["mine"]!);
+        Assert.Null(InputSender.Without(message)!["__meta"]!["author"]);
+        Assert.Null(message["__meta"]!["author"]);
+    }
+
+    [Theory]
+    [InlineData(true, "administrator")]
+    [InlineData(false, "user")]
+    public void Account_initiators_retain_the_verified_account_and_name(bool administrator, string kind)
+    {
+        var sender = InputSender.Account("private-account", administrator);
+        var message = new JsonObject
+        {
+            ["__meta"] = InputSender.With(new(), sender, new() { ["displayName"] = "Ada" }),
+        };
+        var initiator = TurnInitiator.FromInput(7, message);
+        Assert.Equal(new ToolEffectInitiator(7, kind, "private-account", "Ada"), initiator);
+        message["__meta"]!["initiator"] = initiator!.ToJson();
+        Assert.DoesNotContain("private-account", InputSender.Without(message)!.ToJsonString());
+    }
+
+    [Fact]
     public async Task Pure_granted_calls_keep_runner_attribution_only_in_administrator_views()
     {
         if (!Foxwarm.ToolScript.MontyWorker.IsSupported || !OperatingSystem.IsLinux())

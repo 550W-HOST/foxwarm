@@ -11,10 +11,11 @@ import { join, resolve } from 'node:path'
 import { WebSocketServer } from 'ws'
 import { createHostFixture } from './mainHostFixture.mjs'
 import { writeModelFixture } from './mainModelFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const DOMAIN = 'preview.test'
 const NODE = 'fixture/svc'
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const cli = resolve(process.env.FOXWARM_TEST_CLI_NODE || 'dotnet/Foxwarm.CliNode/bin/Debug/net10.0/Foxwarm.CliNode')
 const providerScript = resolve('dotnet/Foxwarm.Tests/Tools/Fixtures/node-provider-services.py')
 

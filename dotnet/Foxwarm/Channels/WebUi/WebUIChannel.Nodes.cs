@@ -25,7 +25,7 @@ internal sealed partial class WebUIChannel
                     : node => sessions.NodeUsable(visibility, node);
                 foreach (
                     var node in (
-                        await sessions.NodeSummariesAsync(token: request.HttpContext.RequestAborted)
+                        await sessions.NodeSummariesAsync(token: request.HttpContext.RequestAborted, session: canonical)
                     ).OfType<JsonObject>()
                 )
                 {
@@ -93,7 +93,7 @@ internal sealed partial class WebUIChannel
                         owner,
                         node,
                         request.HttpContext.RequestAborted,
-                        clearCwd: false
+                        keepCwdWhenUnchanged: true
                     );
                     return Results.Ok(new JsonObject { ["session"] = owner.BuildDto() });
                 }

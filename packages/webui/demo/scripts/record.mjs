@@ -71,6 +71,14 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
   const tasks = await recordGet('/tasks?limit=50')
   for (const task of tasks.tasks || []) await recordGet(`/tasks/${enc(task.id)}`).catch(() => {})
 
+  // The Sessions Timeline: every page, newest first, as its older pages are requested in turn.
+  for (let before, index = 0; index < 100; index++) {
+    const page = await fetchApi('/session-sequence', { method: 'POST', body: JSON.stringify({ ...(before ? { before } : {}), limit: 400 }) })
+    post[`/session-sequence page ${index}`] = page
+    before = page.body.next
+    if (!page.body.hasMore || !before) break
+  }
+
   // Browser crawl: every GET the real WebUI makes while visiting each surface.
   const browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
   try {
@@ -121,7 +129,7 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
 }
 
 // Read-only POST endpoints whose exact recorded answers are worth replaying.
-const READ_POSTS = new Set(['/session-sequence', '/session-list/group-pages'])
+const READ_POSTS = new Set(['/session-list/group-pages'])
 
 function contextBlocks(values) {
   const found = new Set()

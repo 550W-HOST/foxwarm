@@ -47,17 +47,21 @@ peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
 await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} } }))
 await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${peer.address().port}`, models: ['wire'], contextLimit: 100000, asyncCompact: false } } }))
 await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
-const menu = '[data-session-ui-settings-menu]'
+// The Chat header's view switch shows each Timeline view as a button; a narrow Chat (this page's
+// default viewport) shows the same buttons in its Session options panel instead.
 async function detailed(page, id) {
-  const options = await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${id}"] [aria-label="Open session options"]`, { visible: true })
-  if (!await page.$(menu)) await options.evaluate(button => button.click())
-  await page.waitForSelector(menu)
-  await page.$eval(menu, root => {
-    const button = [...root.querySelectorAll('button')].find(button => button.textContent.trim() === 'Detailed')
-    if (!button) throw new Error('Missing Detailed view')
-    button.click()
-  })
-  if (await page.$(menu)) await page.keyboard.press('Escape')
+  const root = `.foxwarm-chat-root[data-chat-session-id="${id}"]`
+  const menuButton = await page.waitForSelector(`${root} button[aria-label="Open session options"]`, { visible: true })
+  const header = await page.$(`${root} [data-timeline-view-switch="detailed"]`)
+  if (await header?.evaluate(button => button.checkVisibility())) {
+    if (await header.evaluate(button => button.getAttribute('aria-pressed')) !== 'true') await header.evaluate(button => button.click())
+    return
+  }
+  await menuButton.evaluate(button => button.click())
+  const option = await page.waitForSelector('[data-session-ui-timeline-view] [data-timeline-view="detailed"]', { visible: true })
+  if (await option.evaluate(button => button.getAttribute('aria-pressed')) !== 'true') await option.evaluate(button => button.click())
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-session-ui-settings-menu]'))
 }
 const timeline = page => page.evaluate(() => ({
   reasoning: [...document.querySelectorAll('[data-model-thread-card="reasoning"]')].map(node => node.textContent.slice(0, 80)),

@@ -34,7 +34,7 @@ async function waitText(text, target = page) {
   await target.waitForFunction(value => document.querySelector('[data-logs-text]')?.textContent.includes(value), { timeout: 10000 }, text)
 }
 async function openMenu(target = page) {
-  await target.click('button[aria-label="Open UI settings"]')
+  await target.locator('button[aria-label="Open settings"]').click()
   await target.waitForSelector('[data-global-ui-settings-menu]', { visible: true })
 }
 async function waitLoaded(target = page) {
@@ -65,7 +65,6 @@ before(async () => {
   await page.setViewport({ width: 1440, height: 900 })
   await page.goto(`${baseUrl}/#token=${encodeURIComponent(token)}`, { waitUntil: 'networkidle2' })
   await waitForWebUiReady(page)
-  await page.waitForSelector('button[aria-label="Open UI settings"]')
 })
 
 after(async () => {
@@ -196,9 +195,13 @@ test('Logs menu, bounded history/live, approximate time jump, restoration, popup
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true)
   await page.locator('#mobile-tab-sessions').click()
   await page.locator('button[aria-label="Workspace tools"]').click()
-  await page.waitForSelector('[role="menu"]', { visible: true })
-  const bounds = await page.$eval('[role="menu"]', element => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right }))
-  assert.ok(bounds.left >= 7 && bounds.right <= 383)
+  const menu = await page.waitForSelector('[role="menu"][data-context-menu-sheet]', { visible: true })
+  const bounds = await menu.evaluate(element => {
+    const { left, right } = element.getBoundingClientRect()
+    return { left, right, width: window.innerWidth }
+  })
+  assert.equal(bounds.left, 0)
+  assert.equal(bounds.right, bounds.width)
   assert.equal(await page.$('[role="menuitem"]::-p-text(Logs)'), null)
   await page.keyboard.press('Escape')
   await page.locator('#mobile-tab-manage').click()

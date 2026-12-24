@@ -6,35 +6,13 @@ import { useWorkbenchContentActivation } from './WorkbenchContentHost'
 import MobilePageHeader from './MobilePageHeader'
 import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n/core'
-import { sectionLabel, SECTION_TEXT, MANAGEMENT_GROUPS, type ManagementSection } from '../management/sections'
-import { AppearanceSearch, useManagementHost, type AppearanceTarget } from '../management/ManagementRuntime'
+import { sectionText, MANAGEMENT_GROUPS, SIMPLE_GROUPS, type ManagementSection } from '../management/sections'
+import { useManagementHost, useManagementNavigator } from '../management/ManagementRuntime'
+import { MANAGEMENT_DETAIL_BACK_EVENT, MANAGEMENT_HEADER_BACK_ATTRIBUTE } from '../management/sectionActions'
 import { ManagementOffers, useOfferedSections, type ManagementAvailability } from '../management/offered'
-import { writeModelsSource, type ModelsSource } from '../platformUsage'
-
-/** Settings inside sections that search also finds. */
-// `models` opens that half of Models where the tenant has platform models.
-const ANCHORS: ReadonlyArray<{ label: PlainMessageKey; section: ManagementSection; keywords?: string; focus?: AppearanceTarget; models?: ModelsSource }> = [
-  { label: 'management.anchor.defaultModel', section: 'models', keywords: 'default' },
-  { label: 'management.anchor.aliases', section: 'models', keywords: 'alias' },
-  { label: 'management.anchor.advisor', section: 'models', keywords: 'advisor' },
-  { label: 'management.anchor.addProvider', section: 'models', keywords: 'provider', models: 'own' },
-  { label: 'management.anchor.modelsYaml', section: 'models', keywords: 'yaml', models: 'own' },
-  { label: 'management.anchor.language', section: 'appearance', keywords: 'language', focus: 'language' },
-  { label: 'management.anchor.theme', section: 'appearance', keywords: 'theme dark', focus: 'theme' },
-  { label: 'management.anchor.instanceName', section: 'appearance', keywords: 'name general', focus: 'instanceName' },
-  { label: 'management.anchor.tabIcon', section: 'appearance', keywords: 'icon favicon', focus: 'tabIcon' },
-  { label: 'management.anchor.weixin', section: 'channels', keywords: 'weixin wechat qr' },
-  { label: 'management.anchor.oauth', section: 'mcp', keywords: 'oauth' },
-  { label: 'management.anchor.agentRules', section: 'agents', keywords: 'rules' },
-  { label: 'management.anchor.agentMemory', section: 'agents', keywords: 'memory' },
-  { label: 'management.anchor.pairNode', section: 'nodes', keywords: 'pair' },
-  { label: 'management.anchor.nodeApprovals', section: 'nodes', keywords: 'approval' },
-  { label: 'management.anchor.approvalRules', section: 'authorization', keywords: 'approve ask' },
-  { label: 'management.anchor.platform', section: 'models', keywords: 'platform budget', models: 'platform' },
-  { label: 'management.anchor.importAgent', section: 'transfers', keywords: 'import' },
-  { label: 'management.anchor.exportAgent', section: 'transfers', keywords: 'export' },
-  { label: 'management.anchor.browserNotifications', section: 'notifications', keywords: 'push' },
-]
+import type { ModelsSource } from '../platformUsage'
+import { useWebUiMode } from '../webUiMode'
+import { buildPageCatalog, matchPages, type ManagementFocusTarget } from '../pageCatalog'
 
 export type ManagementBadge = { text: string; long?: string; tone?: 'muted' | 'accent' | 'warning' | 'danger'; dot?: boolean }
 export type ManagementBadges = Partial<Record<ManagementSection, ManagementBadge>>
@@ -62,34 +40,22 @@ function writeStored(key: string, value: string | null) {
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value) } catch { /* storage unavailable */ }
 }
 
-type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: AppearanceTarget; models?: ModelsSource }
+type NavRow = { key: string; section: ManagementSection; label?: PlainMessageKey; focus?: ManagementFocusTarget; models?: ModelsSource }
 
-function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean) {
-  const { t, locale } = useI18n()
-  return useMemo(() => {
-    const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-    if (!words.length) return null
-    const offered = new Set(sections)
-    const groupOf = (section: ManagementSection) => MANAGEMENT_GROUPS.find(group => group.sections.includes(section))?.label
-    const matches = (texts: string[]) => { const haystack = texts.join(' ').toLocaleLowerCase(); return words.every(word => haystack.includes(word)) }
-    const rows: NavRow[] = []
-    for (const section of sections) {
-      const group = groupOf(section)
-      if (matches([section, t(sectionLabel(section)), t(SECTION_TEXT[section].description), t(SECTION_TEXT[section].keywords), group ? t(group) : ''])) rows.push({ key: section, section })
-    }
-    for (const anchor of ANCHORS) {
-      if (anchor.label === 'management.anchor.weixin' && !availability?.weixin) continue
-      if (anchor.label === 'management.anchor.exportAgent' && !availability?.transfers?.export) continue
-      if (anchor.label === 'management.anchor.importAgent' && !availability?.transfers?.import) continue
-      if (anchor.label === 'management.anchor.platform' && !platform) continue
-      const synonyms = anchor.focus === 'instanceName' ? t('management.keywords.identity') : ''
-      if (offered.has(anchor.section) && matches([t(anchor.label), anchor.keywords || '', synonyms])) {
-        rows.push({ key: `anchor:${anchor.label}`, section: anchor.section, label: anchor.label, focus: anchor.focus, models: anchor.models })
-      }
-    }
-    return rows
+function useNavSearch(query: string, sections: readonly ManagementSection[], availability: ManagementAvailability | undefined, platform: boolean, simple: boolean) {
+  const { locale } = useI18n()
+  const { timeZone, switchable } = useWebUiMode()
+  // The page catalog global search uses, with its availability rules and matcher.
+  const pages = useMemo(() => buildPageCatalog({
+    simple, sections, weixin: availability?.weixin, exportAgents: availability?.transfers?.export, importAgents: availability?.transfers?.import,
+    platform, timeZone: !!timeZone, switchable,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, sections, locale, availability, platform])
+  }), [sections, locale, availability, platform, timeZone, switchable, simple])
+  return useMemo(() => {
+    if (!query.trim()) return null
+    return matchPages(pages, query).flatMap(({ entry }): NavRow[] => entry.kind === 'section' ? [{ key: entry.section, section: entry.section }]
+      : entry.kind === 'anchor' ? [{ key: entry.key, section: entry.section, label: entry.labelKey, focus: entry.focus, models: entry.models }] : [])
+  }, [pages, query])
 }
 
 function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }: {
@@ -101,7 +67,7 @@ function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }:
     placeholder={t('management.search')} aria-label={t('management.search')} className="mobile-header-search w-full" />
   return <label className="flex h-8 items-center gap-2 rounded-md border border-fw-border bg-fw-surface px-2 text-[13px] text-fw-text-muted focus-within:border-fw-accent-border">
     <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-    <input ref={inputRef} data-management-search autoFocus={autoFocus} value={value} onChange={event => onChange(event.target.value)} onKeyDown={onKeyDown}
+    <input ref={inputRef} data-management-search data-bare-field autoFocus={autoFocus} value={value} onChange={event => onChange(event.target.value)} onKeyDown={onKeyDown}
       placeholder={t('management.search')} aria-label={t('management.search')}
       className="min-w-0 flex-1 bg-transparent text-fw-text-strong outline-none placeholder:text-fw-text-muted" />
     {value ? <button type="button" aria-label={t('management.search.clear')} onClick={() => onChange('')} className="text-fw-text-muted hover:text-fw-text"><X className="h-3.5 w-3.5" /></button>
@@ -109,7 +75,7 @@ function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }:
   </label>
 }
 
-function NavList({ section, sections, rows, highlighted, onSelect, badges, elsewhere, variant, collapsedGroups, onToggleGroup }: {
+function NavList({ section, sections, rows, highlighted, onSelect, badges, elsewhere, variant, collapsedGroups, onToggleGroup, simple }: {
   section: ManagementSection | null
   sections: readonly ManagementSection[]
   rows: NavRow[] | null
@@ -120,10 +86,13 @@ function NavList({ section, sections, rows, highlighted, onSelect, badges, elsew
   variant: 'column' | 'popover' | 'phone'
   collapsedGroups: ReadonlySet<string>
   onToggleGroup: (id: string) => void
+  simple: boolean
 }) {
   const { t } = useI18n()
   const phone = variant === 'phone'
-  const groupLabel = (id: ManagementSection) => MANAGEMENT_GROUPS.find(group => group.sections.includes(id))?.label
+  const groups = simple ? SIMPLE_GROUPS : MANAGEMENT_GROUPS
+  const sectionLabel = (id: ManagementSection) => sectionText(id, simple).label
+  const groupLabel = (id: ManagementSection) => groups.find(group => group.sections.includes(id))?.label
   const item = (row: NavRow, index = -1) => {
     const Icon = SECTION_ICONS[row.section]
     const current = row.section === section && !row.label
@@ -155,7 +124,7 @@ function NavList({ section, sections, rows, highlighted, onSelect, badges, elsew
   }
   const offered = new Set(sections)
   return <div className={phone ? 'space-y-5 pb-8' : 'space-y-2'}>
-    {MANAGEMENT_GROUPS.map(group => {
+    {groups.map(group => {
       const items = group.sections.filter(id => offered.has(id))
       if (!items.length) return null
       const collapsed = !phone && !!group.label && collapsedGroups.has(group.id)
@@ -196,6 +165,10 @@ export interface ManagementCenterProps {
   /** Phone: returns to the index. */
   onBack?: () => void
   visible?: boolean
+  /** Simple mode's Settings: its section whitelist and names, titled Settings. */
+  simple?: boolean
+  /** Shown below the navigation (column, switcher and phone index). */
+  footer?: ReactNode
 }
 
 /**
@@ -205,13 +178,26 @@ export interface ManagementCenterProps {
  */
 export default function ManagementCenter({
   hostId, variant, section, availability, settingsOnly = false, onSelect, badges = {}, elsewhere = new Set(), onOpenBeside, onMoveBack, onBack,
-  visible = true,
+  visible = true, simple = false, footer,
 }: ManagementCenterProps) {
   const { t } = useI18n()
   const phone = variant === 'phone'
-  const sections = useOfferedSections(section, availability, settingsOnly)
+  const sections = useOfferedSections(section, availability, settingsOnly, simple)
+  const title = t(simple ? 'simple.settings.title' : 'management.title')
   const rootRef = useRef<HTMLDivElement>(null)
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  // On a phone the header's Back first leaves a details page the slot shows (`SystemSplit`).
+  const [detailShown, setDetailShown] = useState(false)
+  useEffect(() => {
+    if (!slot || !phone) return
+    const DETAIL = '[data-system-split-layout="detail"]'
+    const update = () => setDetailShown(!!slot.querySelector(DETAIL))
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(slot, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-system-split-layout'] })
+    return () => observer.disconnect()
+  }, [slot, phone])
+  const leaveDetail = () => slot?.querySelector('[data-system-split-layout="detail"]')?.dispatchEvent(new CustomEvent(MANAGEMENT_DETAIL_BACK_EVENT))
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -261,7 +247,7 @@ export default function ManagementCenter({
     return next
   })
   const { platform, platformFailed } = useContext(ManagementOffers)
-  const rows = useNavSearch(query, sections, availability, !!platform)
+  const rows = useNavSearch(query, sections, availability, !!platform, simple)
   // No own catalog is needed where the platform supplies a usable model budget.
   const modelsAttention = availability?.ownModels ? availability.placeholderKeys
     : availability?.ownModels === false && (platformFailed || platform !== undefined) && !((platform?.budgetUsd ?? 0) > 0)
@@ -274,14 +260,11 @@ export default function ManagementCenter({
     if (rows) rootRef.current?.querySelector('[data-highlighted]')?.scrollIntoView({ block: 'nearest' })
   }, [rows, highlighted])
 
-  const [, setAppearanceFocus] = useContext(AppearanceSearch)
+  const openSection = useManagementNavigator(onSelect)
   const select = (row: NavRow) => {
     setSwitcherOpen(false)
     setQuery('')
-    setAppearanceFocus(row.focus ?? null)
-    // Also while the catalog answer is pending: Models applies it if a catalog arrives.
-    if (row.models && platform !== null) writeModelsSource(row.models)
-    onSelect(row.section)
+    openSection(row)
   }
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
@@ -319,21 +302,22 @@ export default function ManagementCenter({
     return () => document.removeEventListener('pointerdown', close)
   }, [switcherOpen])
 
-  const label = section ? t(sectionLabel(section)) : t('management.title')
-  const body = <div ref={setSlot} data-management-slot={section || ''} className="flex min-h-0 min-w-0 flex-1 flex-col" />
+  const label = section ? t(sectionText(section, simple).label) : title
+  const body = <div ref={setSlot} data-management-slot={section || ''} {...(phone && onBack ? { [MANAGEMENT_HEADER_BACK_ATTRIBUTE]: '' } : {})} className="flex min-h-0 min-w-0 flex-1 flex-col" />
 
   if (phone) {
     return <div ref={rootRef} data-management-center="phone" data-management-section={section || undefined} className="h-full min-h-0 overflow-hidden bg-fw-canvas">
       <div hidden={!!section} data-management-index className="mobile-page-root h-full min-h-0 overflow-hidden">
-        <MobilePageHeader title={t('sidebar.nav.management')}>
+        <MobilePageHeader title={simple ? title : t('sidebar.nav.management')}>
           <SearchField phone value={query} onChange={setQuery} inputRef={searchRef} onKeyDown={onSearchKey} />
         </MobilePageHeader>
         <div className="h-full overflow-y-auto px-4" style={{ paddingTop: 'calc(var(--mobile-page-header-height, 120px) + 8px)', paddingBottom: 'calc(var(--foxwarm-app-safe-area-bottom) + 96px)' }}>
-          <NavList section={null} sections={sections} rows={rows} highlighted={-1} onSelect={select} badges={badges} elsewhere={elsewhere} variant="phone" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} />
+          <NavList section={null} sections={sections} rows={rows} highlighted={-1} onSelect={select} badges={badges} elsewhere={elsewhere} variant="phone" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} simple={simple} />
+          {footer && <div data-management-footer className="mt-5 overflow-hidden rounded-2xl bg-fw-surface">{footer}</div>}
         </div>
       </div>
       {section && <div className="mobile-page-root mobile-management-section flex h-full min-h-0 flex-col overflow-hidden">
-        <MobilePageHeader title={label} leading={onBack && <button type="button" onClick={onBack} aria-label={t('management.back')} className="mobile-header-circle"><ArrowLeft size={20} /></button>}
+        <MobilePageHeader title={label} leading={onBack && <button type="button" onClick={detailShown ? leaveDetail : onBack} aria-label={detailShown ? t('common.back') : t('management.back')} className="mobile-header-circle"><ArrowLeft size={20} /></button>}
           actions={<div ref={setActions} data-management-actions className="flex items-center gap-2" />} />
         {body}
       </div>}
@@ -345,8 +329,8 @@ export default function ManagementCenter({
   const SectionIcon = section ? SECTION_ICONS[section] : LayoutDashboard
   const switcher = <div ref={switcherRef} className="relative min-w-0">
     <button type="button" data-management-switcher aria-expanded={switcherOpen} aria-haspopup="dialog" aria-label={t('management.switchSection')}
-      onClick={() => setSwitcherOpen(open => !open)} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left hover:bg-fw-hover">
-      {width >= 570 && <><span className="shrink truncate text-[13px] text-fw-text-muted">{t('management.title')}</span>
+      onClick={() => setSwitcherOpen(open => !open)} className="flex h-fw-control-compact w-full min-w-0 items-center gap-1.5 rounded-fw-control border border-fw-border bg-fw-surface px-2 text-left hover:bg-fw-hover">
+      {width >= 570 && <><span className="shrink truncate text-[13px] text-fw-text-muted">{title}</span>
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" aria-hidden="true" /></>}
       <span className="truncate text-[15px] font-semibold text-fw-text-strong">{label}</span>
       <ChevronDown className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
@@ -355,8 +339,9 @@ export default function ManagementCenter({
       className="absolute left-0 top-full z-30 mt-1 flex max-h-[min(640px,calc(100vh-140px))] w-[260px] flex-col rounded-xl border border-fw-border bg-fw-surface p-2 shadow-xl">
       <SearchField value={query} onChange={setQuery} onKeyDown={onSearchKey} inputRef={searchRef} autoFocus />
       <nav aria-label={t('management.navigation')} className="mt-2 min-h-0 flex-1 overflow-y-auto pr-0.5">
-        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="popover" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} />
+        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="popover" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} simple={simple} />
       </nav>
+      {footer && <div data-management-footer className="mt-2 border-t border-fw-border-muted pt-2">{footer}</div>}
       {navHidden && width >= NAVIGATION_MIN_WIDTH && <button type="button" onClick={() => { setNavHidden(false); setSwitcherOpen(false); writeStored(NAV_HIDDEN_KEY, null) }}
         className="mt-2 flex h-8 items-center gap-2 rounded-md border-t border-fw-border-muted px-2 pt-2 text-[12px] text-fw-text-muted hover:text-fw-text"><PanelLeftOpen className="h-4 w-4" />{t('management.pinNavigation')}</button>}
     </div>}
@@ -369,14 +354,16 @@ export default function ManagementCenter({
       <WorkbenchHeaderDragArea className="flex h-12 shrink-0 items-center gap-1.5 px-2.5">
         {workbench && tabClose}
         {tabIcon(<LayoutDashboard className="h-4 w-4" />)}
-        <span data-workbench-pane-drag-blank className="min-w-0 flex-1 text-[13px] font-semibold leading-4 text-fw-text-strong">{t('management.title')}</span>
+        {/* The 212px column fits one line; English uses a shorter name than the tab title. */}
+        <span data-workbench-pane-drag-blank data-management-column-title className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-4 text-fw-text-strong" title={title}>{simple ? title : t('management.columnTitle')}</span>
         <button type="button" title={t('management.collapseNavigation')} aria-label={t('management.collapseNavigation')} onClick={() => { setNavHidden(true); writeStored(NAV_HIDDEN_KEY, '1') }}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><PanelLeftClose className="h-4 w-4" /></button>
       </WorkbenchHeaderDragArea>
       <div className="px-2.5 pb-2"><SearchField value={query} onChange={setQuery} onKeyDown={onSearchKey} inputRef={searchRef} /></div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="column" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} />
+        <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="column" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} simple={simple} />
       </div>
+      {footer && <div data-management-footer className="shrink-0 border-t border-fw-border-muted px-2 py-2">{footer}</div>}
     </nav>}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <WorkbenchHeaderDragArea data-management-header className="flex h-12 shrink-0 items-center gap-2 border-b border-fw-border-muted px-3 md:px-4">
@@ -388,7 +375,7 @@ export default function ManagementCenter({
           <h1 className="min-w-0 truncate text-[15px] font-semibold text-fw-text-strong">{label}</h1>
         </> : navVisible ? <>
           <h1 className="shrink-0 text-[15px] font-semibold text-fw-text-strong">{label}</h1>
-          {section && <span data-workbench-pane-drag-blank className="hidden min-w-0 truncate text-[13px] text-fw-text-muted lg:block">{t(SECTION_TEXT[section].description)}</span>}
+          {section && <span data-workbench-pane-drag-blank className="hidden min-w-0 truncate text-[13px] text-fw-text-muted lg:block">{t(sectionText(section, simple).description)}</span>}
         </> : <>
           {workbench && tabClose}
           {workbench && tabIcon(<LayoutDashboard className="h-4 w-4" />)}

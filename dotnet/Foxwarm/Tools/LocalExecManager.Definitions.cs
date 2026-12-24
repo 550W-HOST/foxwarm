@@ -4,8 +4,9 @@ namespace Foxwarm.Tools;
 
 internal sealed partial class LocalExecManager
 {
-    internal static JsonArray Definitions() =>
-        new(
+    internal static JsonArray Definitions(bool connections = false)
+    {
+        var result = new JsonArray(
             new JsonObject
             {
                 ["type"] = "function",
@@ -22,7 +23,7 @@ internal sealed partial class LocalExecManager
                         {
                             ["type"] = "string",
                             ["description"] =
-                                "Briefly describe what this command or script will do. State its purpose, not an expected result.",
+                                "Briefly describe what this command or script will do, in the user's language; the user sees it as progress. State its purpose, not an expected result.",
                         },
                         ["command"] = new JsonObject
                         {
@@ -55,4 +56,8 @@ internal sealed partial class LocalExecManager
                 ["strict"] = false,
             }
         );
+        if (connections)
+            result[0]!["parameters"]!["properties"]!["connection"] = ConnectionTools.Parameter();
+        return result;
+    }
 }

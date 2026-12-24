@@ -9,6 +9,8 @@ Loads configured outbound MCP servers, maintains official SDK clients/transports
 
 ## Stable methods and callers
 
+[Editor-provided stdio MCP](./acp-agent.md#temporary-execution-authority) has an attachment-owned process and tool list. It shares result normalization with `McpClient` and has no configured client, global pool or inbound exposure.
+
 - `McpConfiguration.Get`, `Snapshot`, `UpdateAsync`, `ReplaceAsync` and `RemoveAsync` own validated, persist-before-publish live server configuration; all changes run in one mutation lane (`MutateAsync`); `McpClient.Summaries` builds the [redacted summaries](#d-mcp-safe-summary). Manual file edits are startup-only.
 - `McpClient.ListToolsAsync` and `CallAsync` accept the actual trusted Session owner and its captured connection generation from `UnifiedTools`/`ToolRegistry`; nested ToolScript uses the same Session executor. List/call admission requires that trusted Session owner or a verified external context; there is no unowned HTTP connection mode.
 - `WithClientAsync`, `ConnectEntryAsync`, and `ObserveDisconnectAsync` acquire/release pooled bindings for every connection, fence late initialization, and remove disconnected clients. `MatchesConfiguration` rechecks the live configuration at acquisition and publication, including concurrent publication before the mutation hook runs.

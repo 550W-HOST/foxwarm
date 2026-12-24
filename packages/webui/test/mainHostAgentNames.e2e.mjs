@@ -1,18 +1,19 @@
 // Original App with an owned normal Main: Agent display names and descriptions travel through the
 // Agent API, name the Agent in Sidebar tags, Agent group headers, the New session picker and
 // System › Agents, and a child row of another Agent's Session carries that Agent's tag.
-// FOXWARM_AGENT_NAMES_SCREENSHOTS=<dir> also writes zh-CN screenshots of those surfaces.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes zh-CN screenshots of those surfaces.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const options = { env: {} }
 const host = await createHostFixture('agent-names', options)
 options.cwd = host.root
 const errors = []
-const screenshots = process.env.FOXWARM_AGENT_NAMES_SCREENSHOTS
+const screenshots = screenshotDir(import.meta.url)
 await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} } }))
 // No turn runs here; the provider only completes Setup.
 await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'], contextLimit: 100000 } } }))
@@ -139,15 +140,7 @@ test('System › Agents edits the display name and description and the Sidebar f
   await chooseManagementSection(page, 'agents')
   await page.waitForSelector('[data-architecture-agent-id="evals"]')
   assert.equal(await text('[data-architecture-agent-id="evals"] [data-agent-name]'), '模型评测')
-  // The New session picker opened from System › Agents names Agents the same way.
-  await page.click('[data-system-summary="agents"] + div button[aria-haspopup="dialog"]')
-  await page.waitForSelector('[data-creation-agent="evals"]')
-  assert.equal(await text('[data-creation-agent="evals"]'), '模型评测')
-  await page.click('[data-creation-agent="evals"]')
-  await page.waitForSelector('[data-creation-agent-description]')
-  assert.match(await text('[data-creation-agent-description]'), /汇总结果/)
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(() => !document.querySelector('form[role="dialog"]'))
+  // (The New session picker's names are checked from the Sidebar above; Agents' header offers New agent.)
   await page.click('[data-architecture-agent-id="evals"]')
   await page.waitForSelector('[data-agent-inspector-id]')
   assert.equal(await text('[data-agent-inspector-name]'), '模型评测')
@@ -158,10 +151,18 @@ test('System › Agents edits the display name and description and the Sidebar f
   assert.equal(await page.$eval('[data-agent-display-name]', element => element.value), '模型评测')
   await fill('[data-agent-display-name]', '评测运行')
   await fill('[data-agent-description]', '运行评测并比较模型。')
-  await page.waitForSelector('[data-agent-settings-save]:not([disabled])')
+  await page.waitForSelector('[data-agent-settings-bar] [data-save-bar-save]:not([disabled])')
   await shoot('system-agents-editor.png', '[data-architecture-agent-inspector-id="evals"]')
-  // The inspector scrolls under the status bar; activate the button itself rather than a point.
-  await page.$eval('[data-agent-settings-save]', button => button.click())
+  // Bringing a field into view must leave it above the sticky bar, including when dirty.
+  for (const selector of ['[data-agent-default-node]', '[data-agent-default-cwd]']) {
+    const visible = await page.$eval(selector, field => {
+      field.scrollIntoView({ block: 'nearest' })
+      const bar = document.querySelector('[data-agent-settings-bar]')
+      return field.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top
+    })
+    assert.ok(visible, `${selector} is above the save bar`)
+  }
+  await page.click('[data-agent-settings-bar] [data-save-bar-save]')
   // The inspector shows the name once the PUT and the following registry reload are done.
   await page.waitForFunction(() => document.querySelector('[data-agent-inspector-name]')?.textContent.trim() === '评测运行')
   const saved = await agent('evals')

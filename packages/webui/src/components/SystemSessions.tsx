@@ -5,13 +5,13 @@ import type { Session } from './SessionListCore'
 import { RunningCommandList } from './RunningCommands'
 import { formatUsdCost } from '../usageCost'
 import type { TokenUsage } from './TokenUsageDetails'
-import type { WebUiNodeTarget } from '../nodeTargets'
+import { isEditorWorkspaceNode, type WebUiNodeTarget } from '../nodeTargets'
 import Select from './Select'
 import WaitReasonText from './WaitReasonText'
-import { getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
+import { getRuntimePhaseLabel, getRuntimeStateLabel, getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import { getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
-import { UsagePie, formatBusyDuration, formatTokenCount, getStatusTone, renderMetaBadge } from './SystemShared'
-import { formatRelativeTime } from '../i18n'
+import { SYSTEM_INSPECTOR_HEADING_CLASS, UsagePie, formatBusyDuration, getStatusTone, renderMetaBadge } from './SystemShared'
+import { formatCompactCount, formatRelativeTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
 
@@ -141,7 +141,7 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
             </div>
             {session.displayName ? <div className="mt-1 break-all font-mono text-[10px] text-fw-text-muted">{session.id}</div> : null}
           </div>
-          <button type="button" onClick={() => onOpen(session.id)} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text">
+          <button type="button" data-session-inspector-open onClick={() => onOpen(session.id)} className="fw-button fw-button-primary fw-button-compact shrink-0">
             <ExternalLink className="h-3.5 w-3.5" /> {t('system.sessions.inspector.open')}
           </button>
         </div>
@@ -154,10 +154,10 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
 
       <div className="p-4">
         <section>
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.runtime')}</h3>
+          <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.inspector.runtime')}</h3>
           <dl className="mt-1">
-            <InspectorField label={t('system.sessions.inspector.state')} value={state} />
-            <InspectorField label={t('system.sessions.inspector.phase')} value={runtime?.active?.phase || '—'} />
+            <InspectorField label={t('system.sessions.inspector.state')} value={getRuntimeStateLabel(state)} />
+            <InspectorField label={t('system.sessions.inspector.phase')} value={runtime?.active?.phase ? getRuntimePhaseLabel(runtime.active.phase) : '—'} />
             <InspectorField label={t('system.sessions.inspector.model')} value={model || '—'} mono />
             <InspectorField label={t('system.sessions.inspector.queue')} value={String(queueLength)} />
             {tool ? <InspectorField label={t('system.sessions.inspector.tool')} value={`${tool.name}${typeof tool.index === 'number' && typeof tool.total === 'number' ? ` ${tool.index + 1}/${tool.total}` : ''}`} /> : null}
@@ -167,7 +167,7 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
 
         {waiting ? (
           <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-            <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-warning">{t('system.sessions.inspector.waitCondition')}</h3>
+            <h3 className="text-fw-control font-semibold text-fw-warning">{t('system.sessions.inspector.waitCondition')}</h3>
             <dl className="mt-1">
               <InspectorField label={t('system.sessions.inspector.waitingFor')} value={waiting.waitingFor} />
               <InspectorField label={t('system.sessions.inspector.reason')} value={waiting.reason || '—'} />
@@ -180,17 +180,17 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
 
         {session.runningExecs ? (
           <section data-inspector-running-commands className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-            <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.runningCommands')}</h3>
+            <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.inspector.runningCommands')}</h3>
             <div className="mt-1"><RunningCommandList key={session.id} sessionId={session.id} active revision={session.runningExecs} emptyText={t('system.sessions.inspector.noCommands')} /></div>
           </section>
         ) : null}
 
         <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.placement')}</h3>
+          <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.inspector.placement')}</h3>
           <dl className="mt-1">
             <InspectorField label={t('system.sessions.inspector.agent')} value={session.agent || 'main'} />
             <InspectorField label={t('system.sessions.inspector.node')} value={nodeId
-              ? <span className="inline-flex items-center gap-1.5"><span className={`h-1.5 w-1.5 rounded-full ${node?.online ? 'bg-fw-success' : 'bg-fw-text-subtle'}`} />{node?.displayName || nodeId}</span>
+              ? <span className="inline-flex items-center gap-1.5">{isEditorWorkspaceNode([], nodeId) ? null : <span className={`h-1.5 w-1.5 rounded-full ${node?.online ? 'bg-fw-success' : 'bg-fw-text-subtle'}`} />}{node?.displayName || nodeId}</span>
               : <span data-inspector-no-node>{t('system.sessions.inspector.noNode')}</span>} />
             <InspectorField label={t('system.sessions.inspector.nodeId')} value={nodeId || '—'} mono />
             <InspectorField label={t('system.sessions.inspector.cwd')} value={session.cwd || '—'} mono />
@@ -198,19 +198,19 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
         </section>
 
         <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.activity')}</h3>
+          <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.activity')}</h3>
           <dl className="mt-1">
             <InspectorField label={t('system.sessions.inspector.messages')} value={String(session.messageCount || 0)} />
             <InspectorField label={t('system.sessions.inspector.updated')} value={session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : t('system.sessions.inspector.noMessages')} />
-            <InspectorField label={t('system.sessions.inspector.tokens')} value={formatTokenCount(totalTokens)} />
+            <InspectorField label={t('system.sessions.inspector.tokens')} value={formatCompactCount(totalTokens)} />
             {tokenUsage.cost !== undefined ? <InspectorField label={t('system.sessions.inspector.cost')} value={formatUsdCost(tokenUsage.cost)} /> : null}
-            <InspectorField label={t('system.sessions.inspector.cached')} value={formatTokenCount(tokenUsage.cachedTokens)} />
-            <InspectorField label={t('system.sessions.inspector.inputOutput')} value={`${formatTokenCount(tokenUsage.inputTokens)} / ${formatTokenCount(tokenUsage.outputTokens)}`} />
+            <InspectorField label={t('system.sessions.inspector.cached')} value={formatCompactCount(tokenUsage.cachedTokens)} />
+            <InspectorField label={t('system.sessions.inspector.inputOutput')} value={`${formatCompactCount(tokenUsage.inputTokens)} / ${formatCompactCount(tokenUsage.outputTokens)}`} />
           </dl>
         </section>
 
         <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.relationships')}</h3>
+          <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.inspector.relationships')}</h3>
           <div className="mt-2 space-y-1.5">
             {parent ? (
               <button type="button" onClick={() => onInspect(parent.id)} className="flex w-full items-center gap-2 rounded-lg border border-fw-border px-2.5 py-2 text-left text-xs hover:bg-fw-hover dark:border-fw-border dark:hover:bg-fw-hover">

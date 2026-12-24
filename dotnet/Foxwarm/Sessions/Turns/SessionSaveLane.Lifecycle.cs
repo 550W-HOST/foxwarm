@@ -106,6 +106,7 @@ public sealed partial class SessionSaveLane
             envelope["nextBlockId"] = nextBlock;
             envelope["promptCacheKey"] = cache;
             envelope.Remove(AcpHistory.Key);
+            (envelope["acpBinding"] as JsonObject)?.Remove("deletedSeqs");
             envelope.Remove("acpControls");
             if (ExternalRuntimeState.IsExternal(envelope))
                 envelope["externalRuntime"] = ExternalRuntimeState.NewCheckpoint(
@@ -148,6 +149,8 @@ public sealed partial class SessionSaveLane
                 state.Stopping = false;
                 state.AuthorityEnvelope["promptCacheKey"] = cache;
                 state.AuthorityEnvelope.Remove(AcpHistory.Key);
+                (state.AuthorityEnvelope["acpBinding"] as JsonObject)?.Remove("deletedSeqs");
+                state.ConversationVersion++;
                 state.AuthorityEnvelope.Remove("acpControls");
                 if (ExternalRuntimeState.IsExternal(envelope))
                     state.AuthorityEnvelope["externalRuntime"] = envelope[

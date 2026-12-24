@@ -9,9 +9,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence directory for card screenshots.
-const shots = process.env.QUESTION_CONTEXT_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const fixture = await createHostFixture('question-context', {
   onPage: page => page.evaluateOnNewDocument(light => {
@@ -189,6 +190,58 @@ try {
   assert.equal(await page.evaluate(selector => [...document.querySelectorAll(selector)].find(item => item.textContent.includes('Any naming preference?')).querySelector('[data-question-context]'), CARD), null)
   await page.waitForSelector('[data-question-dock]')
   assert.equal(await page.$('[data-question-dock] [data-question-context]'), null)
+  // On a phone the form's controls take taps from at least 44px around their centers, and none
+  // of those areas reaches into another control: every point of a control's own box hits it.
+  const phone = await page.browser().newPage()
+  try {
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await phone.goto(page.url(), { waitUntil: 'domcontentloaded' }); await waitForWebUiReady(phone)
+    await phone.waitForFunction(() => window.foxwarmTest?.switchToSession && matchMedia('(pointer: coarse)').matches)
+    await phone.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
+    await phone.waitForSelector('[data-question-dock]')
+    // The question doesn't hold the turn, so the dock starts collapsed.
+    if (await phone.$('[data-question-dock][data-question-dock-expanded="false"]')) await phone.click('[data-question-dock] > button')
+    await phone.waitForSelector('[data-question-dock] [data-question-form] textarea, [data-question-dock] [data-question-form] input', { visible: true })
+    const touch = await phone.evaluate(() => {
+      const form = document.querySelector('[data-question-dock] [data-question-form]')
+      form.scrollIntoView({ block: 'center' })
+      const controls = [...form.querySelectorAll('button, textarea, input:not([type="hidden"])')].filter(element => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden')
+      const owner = hit => controls.find(control => control === hit || control.contains(hit))
+      const name = element => (element.getAttribute('aria-label') || element.textContent || element.getAttribute('placeholder') || element.tagName).trim().slice(0, 30)
+      const covered = []
+      for (const control of controls) {
+        const box = control.getBoundingClientRect()
+        for (const fx of [0.1, 0.5, 0.9]) for (const fy of [0.1, 0.5, 0.9]) {
+          const x = box.left + box.width * fx, y = box.top + box.height * fy
+          if (y < 0 || y > innerHeight) continue
+          const hit = document.elementFromPoint(x, y)
+          if (owner(hit) !== control) covered.push({ control: name(control), x: Math.round(x), y: Math.round(y), hit: hit && name(hit) })
+        }
+      }
+      // The buttons and the Add a note link reach 44px tall around their centers.
+      const short = []
+      for (const control of controls.filter(element => element.tagName === 'BUTTON' && !element.closest('[role="radiogroup"], [role="group"]'))) {
+        const box = control.getBoundingClientRect()
+        const x = box.left + box.width / 2, y = box.top + box.height / 2
+        for (const dy of [-21, 21]) { const hit = document.elementFromPoint(x, y + dy); if (owner(hit) !== control) short.push({ control: name(control), dy, hit: hit && name(hit) }) }
+      }
+      return { controls: controls.map(name), covered, short }
+    })
+    assert.deepEqual(touch.covered, [], 'a control box taken by another control: ' + JSON.stringify(touch))
+    assert.deepEqual(touch.short, [], 'a control without a 44px tap area: ' + JSON.stringify(touch))
+    assert(touch.controls.includes('Add a note') && touch.controls.includes('Skip'), JSON.stringify(touch.controls))
+  } finally { await phone.close() }
+  // Skipped while its card is in view, a plain-text question (no options) keeps its question
+  // and the skip's note.
+  const plain = (await fixture.api('GET', route + '/questions')).body.questions.find(item => item.questions[0].question === 'Any naming preference?' && item.status === 'open')
+  assert(plain, 'the plain question is open')
+  assert((await fixture.api('POST', route + '/questions/' + plain.id + '/answer', { skip: true, note: 'Decide later' })).status < 300)
+  const skippedPlain = await until(() => page.evaluate(selector => {
+    const element = document.querySelector(selector)
+    return element?.getAttribute('data-question-status') === 'skipped' && element.textContent
+  }, `${CARD}[data-ask-user-card="${plain.id}"]`), 'skipped plain card')
+  assert(skippedPlain.includes('Any naming preference?'), 'the skipped card keeps its question')
+  assert(skippedPlain.includes('Decide later'), 'the skipped card keeps its note')
 
   // Expanded resolved cards show every option as the form did, read-only, with exactly the
   // chosen ones marked: an answered single- and multi-select question, then a skipped one.

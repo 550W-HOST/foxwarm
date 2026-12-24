@@ -8,6 +8,46 @@ using YamlDotNet.RepresentationModel;
 
 namespace Foxwarm;
 
+/// <summary>
+/// YAML text that doesn't parse, at the parser's one-based line and column. The error stays an
+/// <see cref="InvalidDataException"/> and carries the position in its <c>Data</c>; save routes
+/// report it as <c>code: "YAML_SYNTAX"</c> with the position, so the WebUI can point at the line.
+/// </summary>
+internal static class YamlSyntaxError
+{
+    private const string LineKey = "Foxwarm.YamlSyntax.Line";
+    private const string ColumnKey = "Foxwarm.YamlSyntax.Column";
+
+    internal static InvalidDataException Create(string label, Mark start)
+    {
+        var line = (int)start.Line;
+        var column = (int)start.Column;
+        var error = new InvalidDataException($"Invalid {label} YAML at line {line}, column {column}.");
+        error.Data[LineKey] = line;
+        error.Data[ColumnKey] = column;
+        return error;
+    }
+
+    /// <summary>The position of a YAML syntax error, or null for any other error.</summary>
+    internal static (int Line, int Column)? Position(Exception error) =>
+        error is InvalidDataException && error.Data[LineKey] is int line && error.Data[ColumnKey] is int column
+            ? (line, column)
+            : null;
+
+    /// <summary>A failed save's response body: the message, and the position of a YAML syntax error.</summary>
+    internal static JsonObject ErrorBody(string message, Exception error)
+    {
+        var body = new JsonObject { ["error"] = message };
+        if (Position(error) is var (line, column))
+        {
+            body["code"] = "YAML_SYNTAX";
+            body["line"] = line;
+            body["column"] = column;
+        }
+        return body;
+    }
+}
+
 internal static class ConfigurationYaml
 {
     internal static JsonObject Parse(string text, string label, int nodes = 100_000, int scalarBytes = 8 * 1024 * 1024, int depth = 64, int mergeWork = 100_000) =>
@@ -31,9 +71,7 @@ internal static class ConfigurationYaml
         }
         catch (YamlException error)
         {
-            throw new InvalidDataException(
-                $"Invalid {label} YAML at line {error.Start.Line + 1}, column {error.Start.Column + 1}."
-            );
+            throw YamlSyntaxError.Create(label, error.Start);
         }
     }
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted;
 using Foxwarm.Hosted.Lease;
+using Foxwarm.Hosted.Operator;
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Hosted.Providers;
 using Foxwarm.Hosted.Runtimes;
@@ -13,6 +14,152 @@ namespace Foxwarm.Tests.Hosted;
 
 public sealed partial class ProviderTenancyTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task ConnectedProviderClosesOnSuspendAndDeleteOrIdleRelease(bool suspend, bool pendingExec)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var temp = new TempDirectory();
+        var deployment = Deployment(temp.Path, ("shared", "extended", true));
+        deployment.Root["nodeProviders"]!["shared"]!["timeoutSeconds"] = JsonNode.Parse("60");
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await db.ExecuteOwnerAsync("INSERT INTO provider_grants(tenant_id,provider_id) SELECT tenant_id,'shared' FROM tenants");
+        var slug = PostgresServer.Tenant;
+        var key = Path.Combine(temp.Path, "kek", "current.key");
+        var kek = KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(key));
+        var boot = new HostedBootstrap(null, null, slug, PostgresServer.AppRole,
+            ScratchRoot: Path.Combine(temp.Path, "scratch"), KekFile: key);
+        var timings = new LeaseTimings(TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(5));
+        var endpoint = new IPEndPoint(IPAddress.Loopback, 0);
+        var options = new TenantReplicaOptions("provider-host", null, null, endpoint,
+            s => $"http://{s}.test", timings, TimeSpan.FromSeconds(8), 2)
+        {
+            Mesh = new(endpoint, "127.0.0.1", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+            MaxInFlight = pendingExec ? 1 : TenantDb.DefaultMaxInFlight,
+        };
+        MainHostRuntime current = null!;
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replica = new TenantReplica(options, db.OpenApp(), db.AppConnectionString,
+            async (context, ct) => current = (MainHostRuntime)await HostedEntry.CreateTenantRuntimeAsync(context, boot, deployment, ct),
+            _ => { }, code => exited.TrySetResult(code));
+        using var stop = new CancellationTokenSource();
+        var serving = replica.RunAsync(stop.Token);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        try
+        {
+            await replica.Serving.WaitAsync(token);
+            var generation = await replica.Activations!.ActivateAsync(slug, token: token);
+            var sessions = current.Host.Sessions;
+            var owner = await sessions.CreateNamedAsync("main", "work", null, null);
+            var registry = sessions.NodeProviders;
+            await registry.LifecycleAsync("create", "shared", "shared/one", new(), owner.Id, owner.Agent, token);
+            await sessions.SelectNodeAsync(owner, "shared/one");
+            await registry.RequestServiceAsync("shared/one", "vscode-fs", "stat", new(), token);
+            var channel = registry.LiveServiceTarget("shared/one", "vscode-fs", 1);
+            var disconnected = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+            registry.ServicesDisconnected += (id, _) => disconnected.TrySetResult(id);
+
+            if (suspend)
+            {
+                await using var admin = new PgDatabase(db.OperatorConnectionString, "provider-operator");
+                var store = new OperatorStore(admin, kek);
+                var fenced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var lost = generation.Fence.Lost.Register(() => fenced.TrySetResult());
+                Task<JsonObject> suspending;
+                if (pendingExec)
+                {
+                    // Keep the owner's mutation admitted until the same reconciliation the
+                    // periodic loop runs has observed the foreground-to-background transition.
+                    using var mutation = owner.Entry.AdmitMutation();
+                    var backend = await registry.AdmitExecAsync("shared/one", token);
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var command = owner.Executor.ExecuteAsync(owner.Id,
+                        new JsonObject { ["command"] = "background", ["timeout"] = 30 }, wait.Token, backend: backend);
+                    while (await db.ScalarAsync("SELECT 1 FROM state_documents WHERE name='running-exec'") is null)
+                        await Task.Delay(10, token);
+
+                    // Hold the only tenant database slot until renewal observes suspension.
+                    // The exec has changed in memory, but its registry write is still pending.
+                    var tenant = Assert.IsType<PostgresStorageContext>(sessions.Storage).Database;
+                    var occupied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var slot = tenant.ReadAsync(async (_, ct) =>
+                    {
+                        occupied.TrySetResult();
+                        await fenced.Task.WaitAsync(ct);
+                        return true;
+                    }, token: token);
+                    await occupied.Task.WaitAsync(token);
+                    var cancelled = wait.CancelAsync();
+                    while (!(bool)owner.Executor.Tracked.Single()["notifyOnCompletion"]!)
+                        await Task.Delay(10, token);
+                    Assert.False(command.IsCompleted);
+                    suspending = store.SuspendAsync(slug, token);
+                    await Task.WhenAll(slot, cancelled).WaitAsync(token);
+                    await command.WaitAsync(token);
+                    await owner.Executor.ReconcileNowAsync().WaitAsync(token);
+                }
+                else
+                {
+                    // Hold the final Session save behind renewal's loss of the grant.
+                    var held = owner.Entry.SaveLane.MutateIdentityAsync(() => fenced.Task.WaitAsync(token));
+                    suspending = store.SuspendAsync(slug, token);
+                    await held;
+                }
+                Assert.Equal("suspended", (string?)(await suspending)["state"]);
+                Assert.Equal("deleting", (string?)(await store.DeleteAsync(slug, token))["state"]);
+            }
+            else
+                Assert.Equal(IdleReleaseOutcome.Released,
+                    await replica.Activations.TryReleaseIdleAsync(generation.Id, TimeSpan.Zero, token));
+
+            Assert.True(await generation.Supervision.WaitAsync(token), generation.Disposed.Exception?.ToString());
+            Assert.Equal(channel.ConnectionId, await disconnected.Task.WaitAsync(token));
+            Assert.False(exited.Task.IsCompleted);
+            Assert.False(serving.IsCompleted);
+        }
+        finally
+        {
+            stop.Cancel();
+            await serving.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+    }
+
+    [Fact]
+    public async Task ARefusedExecStopMarkerDoesNotSignalTheProvider()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var temp = new TempDirectory();
+        var deployment = Deployment(temp.Path, ("shared", "extended", true));
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await db.ExecuteOwnerAsync("INSERT INTO provider_grants(tenant_id,provider_id) SELECT tenant_id,'shared' FROM tenants");
+        await using var app = db.OpenApp();
+        var id = await db.TenantIdAsync();
+        var tenant = new TenantDb(app, id, await db.TakeLeaseAsync(id));
+        var drivers = await new ProviderGrants(deployment).LoadAsync(tenant, PostgresServer.Tenant, TenantProfile.Hosted, default);
+        using var hub = new NodeConnectionHub(Path.Combine(temp.Path, "native"));
+        await using var nodes = new NodeProviderRegistry(hub, deployment.Root["nodeProviders"]!.AsObject(), tenant: drivers);
+        await nodes.LifecycleAsync("create", "shared", "shared/job", new(), "s", "main", default);
+        var backend = await nodes.AdmitExecAsync("shared/job", default);
+        await using var manager = new LocalExecManager(temp.Path, _ => temp.Path, (_, _, _) => Task.CompletedTask,
+            documents: new PgStateDocuments(tenant))
+        {
+            ResolveProviderBackend = nodes.ResolveExecBackend,
+            ResolveProviderStop = (_, _, _, _) =>
+            {
+                // Stop was admitted while the lease was live. Fence just its marker write.
+                tenant.Close();
+                return Task.FromResult<ProviderExecBackend?>(backend);
+            },
+        };
+        await manager.ExecuteAsync("s", new() { ["command"] = "held", ["timeout"] = 1 }, default, backend: backend);
+        var job = Assert.Single(manager.Running("s"));
+        await Assert.ThrowsAsync<Foxwarm.Sessions.HostShuttingDownException>(() => manager.StopAsync("s", job.Id, default));
+        Assert.DoesNotContain(Calls(temp.Path), call => (string?)call["operation"] == "exec-stop");
+    }
+
     [Fact]
     public async Task ConcurrentQuotaCountsStartsInFlightAndRestoredJobsWithoutTakingAResidentRpcSlot()
     {

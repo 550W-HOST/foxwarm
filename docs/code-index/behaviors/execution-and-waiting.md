@@ -2,6 +2,8 @@
 
 For developers and Agents changing shell execution, file-copy transfers, turn controls, or explicit waits. This page owns their observable meanings; [ToolScript and scheduled work](./automation-and-scheduled-work.md) owns program results, continuations and scheduled invocation. A Session turn, a shell process, a persisted script run, and a wait are different lifetimes; ending one does not imply that the others ended. [Messages and turns](./messages-and-turns.md) owns input/request boundaries, while [Nodes, workspaces, and permissions](./nodes-workspaces-and-permissions.md) owns placement and path authority.
 
+Product atlas journeys that show this behavior: [J03 conversation](../units/product-atlas.md#j03-conversation), [J05 background-work](../units/product-atlas.md#j05-background-work), [J15 tool-activity](../units/product-atlas.md#j15-tool-activity).
+
 ## Exec waits for a process; it does not lease its lifetime
 
 **Governing lifetime constraint; directly requested.** A tool wait may finish or be interrupted while its process continues. Foreground/background exec, completion events and log inspection derive from that separation; transport timeouts must not silently become process termination.
@@ -100,7 +102,7 @@ A terminal handoff can also end a turn, with or without a Session activity wait.
 
 ### Asking the user
 
-[2026-11-06] User decisions. `ask_user` asks the user one to four questions, optionally with choices. By default (`afterAsk:"wait"`) it is the same terminal control as `wait` on the new question ID: it applies after the batch and a sibling tool error suppresses it. `afterAsk:"continue"` returns at once and the answer arrives later as user input. Answers are user input, not system events: a WebUI card answer becomes a user message carrying structured answer metadata, and while the Session waits on a question any ordinary user message (WebUI or external channel) is its answer. Messages from other Sessions, timers and system events never answer. The first answer wins; there is no default answer or timeout choice. Delegated Sessions are told to ask their parent first. Records, projection and WebUI behavior are owned by the [structured user questions](../units/session-questions.md) unit.
+[2026-11-06] User decisions. `ask_user` asks the user one to four questions, optionally with choices. By default (`afterAsk:"wait"`) it is the same terminal control as `wait` on the new question ID: it applies after the batch and a sibling tool error suppresses it. `afterAsk:"continue"` returns at once and the answer arrives later as user input. A WebUI card answer becomes a user message carrying structured answer metadata. An ordinary user message (WebUI or external channel) can answer a waited question only if the Main server received it after the question was asked. Earlier messages still wake the Session and leave the question open. Messages from other Sessions, timers and system events never answer. The first answer wins; there is no default answer or timeout choice. Delegated Sessions are told to ask their parent first. Records, projection and WebUI behavior are owned by the [structured user questions](../units/session-questions.md) unit.
 
 ## A call can wait for approval
 

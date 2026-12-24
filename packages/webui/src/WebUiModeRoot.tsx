@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal } from './components/FoxLoaders'
 import { enableWebUiModeSwitch, loadWebUiMode, useWebUiMode } from './webUiMode'
+import { isMember } from './memberAccess'
 import { rememberBootRoot } from './bootRoot'
+import { LiveCallProvider } from './components/LiveCalls'
 
 const App = lazy(() => import('./App'))
 const SimpleApp = lazy(() => import('./SimpleApp'))
@@ -45,6 +47,7 @@ export default function WebUiModeRoot() {
 
   // Simple mode needs a model configuration; until first-run Setup is done the workbench shows it.
   useEffect(() => {
+    if (isMember()) { setSetupPending(false); return }
     let active = true
     fetch(`${API_BASE_PATH}/setup/status`).then(response => response.ok ? response.json() : null)
       .then(data => { if (active) setSetupPending(!!data?.oobe) })
@@ -59,7 +62,7 @@ export default function WebUiModeRoot() {
 
   if (!resolved) return <Shell />
   return (
-    <>
+    <LiveCallProvider>
       <Suspense fallback={<Shell />}>
         {simple ? <SimpleApp /> : <App initialSetupPending={setupPending} />}
         <Mounted onMount={appReady} />
@@ -67,6 +70,6 @@ export default function WebUiModeRoot() {
       {/* Its own boundary: loading the screen must not hide the page under it. */}
       {mode.choicePending && <Suspense fallback={null}><ModeChoiceScreen /><Mounted onMount={choiceReady} /></Suspense>}
       {appMounted && (!mode.choicePending || choiceMounted) && <BootReadySignal />}
-    </>
+    </LiveCallProvider>
   )
 }

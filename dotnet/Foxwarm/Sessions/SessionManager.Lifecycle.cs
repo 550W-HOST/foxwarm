@@ -49,7 +49,8 @@ internal sealed partial class SessionManager
     public async Task<SessionOwner> ForkAsync(
         SessionOwner parent,
         string? suffix = null,
-        bool childMode = false
+        bool childMode = false,
+        string? displayName = null
     )
     {
         ExternalRuntimeState.RequireFoxwarm(parent, "Fork");
@@ -66,7 +67,14 @@ internal sealed partial class SessionManager
         try
         {
             return (
-                await ForkLockedAsync(parent, suffix, childMode, null, null, userInitiated: true)
+                await ForkLockedAsync(
+                    parent,
+                    suffix,
+                    childMode,
+                    displayName,
+                    null,
+                    userInitiated: true
+                )
             ).Owner;
         }
         finally
@@ -165,7 +173,14 @@ internal sealed partial class SessionManager
                     ["nextBlockId"] = original.AuthorityEnvelope["nextBlockId"]?.DeepClone(),
                 };
                 foreach (
-                    var field in new[] { "systemPromptFiles", "verbose", "currentNode", AgentMemory.ProfileKey }
+                    var field in new[]
+                    {
+                        "systemPromptFiles",
+                        "verbose",
+                        "currentNode",
+                        AgentMemory.ProfileKey,
+                        AgentMemory.WebSearchKey,
+                    }
                 )
                     if (original.AuthorityEnvelope.ContainsKey(field))
                         envelope[field] = original.AuthorityEnvelope[field]?.DeepClone();
@@ -277,7 +292,8 @@ internal sealed partial class SessionManager
                                 parent.Id,
                                 id,
                                 inherited: true,
-                                SessionBoundary.Placement(envelope, Capabilities.MasterNode)
+                                SessionBoundary.Placement(envelope, Capabilities.MasterNode),
+                                Clock.Zone
                             )
                         )
                     );
@@ -355,7 +371,9 @@ internal sealed partial class SessionManager
         string agentName,
         string? sessionName,
         string parentSessionId,
-        string runtime = "foxwarm"
+        string runtime = "foxwarm",
+        Action? beforeCreation = null,
+        string? initialCwd = null
     )
     {
         using var parentUse = await UseRequiredAsync(parentSessionId);
@@ -372,7 +390,9 @@ internal sealed partial class SessionManager
                 CurrentNode(parent)
             ),
             parentSessionId: parentSessionId,
-            runtime: runtime
+            runtime: runtime,
+            beforeCreation: beforeCreation,
+            initialCwd: initialCwd
         );
         try
         {
@@ -383,7 +403,8 @@ internal sealed partial class SessionManager
                         SessionBoundary.UserChildCreated(
                             parentSessionId,
                             child.Id,
-                            child.Entry.WithState(SessionBoundary.Placement)
+                            child.Entry.WithState(SessionBoundary.Placement),
+                            Clock.Zone
                         )
                     ),
                     SystemRow(SessionBoundary.UserChildNotice(parentSessionId)),
@@ -420,11 +441,10 @@ internal sealed partial class SessionManager
                 .Select(row =>
                 {
                     var copy = (JsonObject)row.DeepClone();
-                    copy["__meta"] = new JsonObject
-                    {
-                        ["seq"] = next++,
-                        ["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    };
+                    var meta = copy["__meta"] as JsonObject ?? new JsonObject();
+                    meta["seq"] = next++;
+                    meta["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    copy["__meta"] = meta;
                     InputWrapperMetadata.StampSequence(copy);
                     return copy;
                 })
@@ -457,7 +477,7 @@ internal sealed partial class SessionManager
         string? initialMessage
     )
     {
-        var text = SessionBoundary.ManualForkNotice(parent.Id, child.Id, initialMessage);
+        var text = SessionBoundary.ManualForkNotice(parent.Id, child.Id, initialMessage, Clock.Zone);
         if (parent.Entry.Snapshot().Busy)
             await parent.Registry.Ingress.EnqueueAsync(
                 parent.Id,

@@ -18,12 +18,27 @@ public sealed class CodeRoutesTests
         internal string Data => Path.Combine(Temp.Path, "data literal%20 space 雪");
         internal string Work => Path.Combine(Temp.Path, "work");
 
-        internal static async Task<Fixture> Create()
+        internal static async Task<Fixture> Create(bool withMember = false)
         {
             var f = new Fixture();
             Directory.CreateDirectory(f.Data);
             Directory.CreateDirectory(f.Work);
             var resources = Directory.CreateDirectory(Path.Combine(f.Temp.Path, "resources"));
+            if (withMember)
+            {
+                Directory.CreateDirectory(Path.Combine(f.Data, "state"));
+                await File.WriteAllTextAsync(Path.Combine(f.Data, "state", "models.yaml"), """
+                    {"default":"local","providers":{"local":{"providerType":"openai-responses","baseUrl":"http://127.0.0.1:1","models":["local"]}}}
+                    """);
+                await File.WriteAllTextAsync(Path.Combine(f.Data, "state", "config.yaml"), """
+                    access:
+                      identities:
+                        member:
+                          token: fixture-member-token
+                          surfaces:
+                            webui: {role: member, agents: [main]}
+                    """);
+            }
             var config = new ModelConfiguration(
                 HostPaths.ForDataRoot(f.Data, resourceRoot: resources.FullName)
             );
@@ -71,6 +86,18 @@ public sealed class CodeRoutesTests
     }
 
     [Fact]
+    public async Task Member_launch_probe_requires_installed_Code_but_preserves_terminal_access()
+    {
+        await using var f = await Fixture.Create(withMember: true);
+        var session = await f.Manager.CreateNamedAsync("main", "work", null, null);
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "fixture-member-token");
+        var launch = await f.Json(await f.Client.GetAsync($"/api/sessions/{Uri.EscapeDataString(session.Id)}/node-access"));
+        Assert.Equal("master", launch["nodeId"]?.ToString());
+        Assert.False(launch["code"]!.GetValue<bool>());
+        Assert.Equal(Foxwarm.Terminal.TerminalRegistry.IsSupported, launch["terminal"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task Auth_origin_no_fake_remote_or_PTY_and_missing_asset_truth()
     {
         await using var f = await Fixture.Create();
@@ -112,6 +139,13 @@ public sealed class CodeRoutesTests
         var missing = await f.Client.GetAsync("/vscode-web/");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, missing.StatusCode);
         Assert.Contains("no-store", missing.Headers.CacheControl!.ToString());
+        // The page is outside the WebUI bundle: it carries both languages and picks one itself.
+        var placeholder = await missing.Content.ReadAsStringAsync();
+        Assert.Contains(
+            "<span lang=\"en\">Code is not installed</span><span lang=\"zh-CN\">Code 未安装</span>",
+            placeholder
+        );
+        Assert.Contains("foxwarm_locale_v1", placeholder);
         Assert.Equal(
             HttpStatusCode.NotFound,
             (await f.Client.GetAsync("/vscode-web/static/missing.js")).StatusCode

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, RefreshCw } from 'lucide-react'
 import { CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX, openSessionAtSeq, updateChatBottomFollow, type ChatBottomFollowState } from '../chatViewportState'
 import { SessionMessageNamesContext } from './SessionMessageCard'
@@ -6,6 +6,8 @@ import { formatTimelineTimeMarker } from './timelineTime'
 import { OTHER_SESSION_PEER, SequenceCell, type SequenceItemActions } from './SessionSequenceItems'
 import { useSequencePaging } from './useSequencePaging'
 import {
+  SEQUENCE_COLUMN_JOIN,
+  SEQUENCE_COLUMN_LEAVE,
   SEQUENCE_COLUMN_STRIDE,
   buildSequenceRows,
   connectedSequenceSessions,
@@ -27,6 +29,7 @@ import {
 } from '../sessionSequence'
 import { useI18n } from '../i18n/react'
 import WaitReasonText from './WaitReasonText'
+import SegmentedControl from './SegmentedControl'
 
 const COLUMN_CONTENT_WIDTH = SEQUENCE_COLUMN_STRIDE - 12
 const WIDTH_ANIMATION_MS = 180
@@ -108,7 +111,7 @@ function ColumnHeader({ column, width, pinned, onOpen }: { column: SequenceColum
   )
 }
 
-export default function SessionSequenceView({ currentSession, onSelectSession }: { currentSession?: string; onSelectSession: (sessionId: string) => void }) {
+export default function SessionSequenceView({ currentSession, onSelectSession, viewSwitch }: { currentSession?: string; onSelectSession: (sessionId: string) => void; viewSwitch?: ReactNode }) {
   const { t } = useI18n()
   const pinned = currentSession || null
   const { data, paging, loading, error, loadNewest, loadOlder, trimOlder } = useSequencePaging()
@@ -184,13 +187,13 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
     return () => instance.disconnect()
   }, [])
 
-  // Columns: join with items within one viewport of the visible rows, leave only with none
-  // within two, so columns do not flicker at the edge. The pinned Session never leaves.
+  // Columns: join with items just outside the visible rows and leave a little further out, so
+  // columns do not flicker at the edge. The pinned Session never leaves.
   const [shown, setShown] = useState<string[]>([])
   useEffect(() => {
     const { top, height } = viewport
-    const near = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, height))
-    const far = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, 2 * height))
+    const near = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, height * SEQUENCE_COLUMN_JOIN))
+    const far = sequenceRowSessions(rows, ...sequenceRowWindow(offsets, top, height, height * SEQUENCE_COLUMN_LEAVE))
     setShown(current => {
       const next = nextSequenceColumns({ order, current: current.filter(id => order.includes(id)), near, far, pinned })
       return next.length === current.length && next.every((id, index) => id === current[index]) ? current : next
@@ -411,7 +414,6 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
   const totalWidth = rendered.reduce((sum, id) => sum + (widths[id] ?? 0), 0)
   const separatorWidth = Math.max(0, Math.min((viewport.width || 0) - 24, totalWidth - 12))
   const pinnedLabel = pinned ? names[pinned] || pinned.split('/').pop() : null
-  const pill = (active: boolean) => `rounded-md px-2.5 py-1 font-medium ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
   const status = loading === 'older' ? t('sequence.loadingEarlier')
     : !paging.hasMore ? (rows.length ? t('sequence.startOfHistory') : null)
     : !autoOlder ? null : ' '
@@ -419,15 +421,13 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
   return (
     <div className="flex min-w-0 flex-col gap-3" data-session-sequence>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-        <p className="text-xs text-fw-text-muted">{t('sequence.description')}</p>
+        {viewSwitch}
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {pinned ? (
-            <div className="inline-flex rounded-lg border border-fw-border bg-fw-surface p-0.5" role="group" aria-label={t('sequence.shown')}>
-              <button type="button" aria-pressed={!connectedOnly} onClick={() => setConnectedOnly(false)} className={pill(!connectedOnly)}>{t('sequence.all')}</button>
-              <button type="button" aria-pressed={connectedOnly} onClick={() => setConnectedOnly(true)} title={t('sequence.connectedTitle', { session: pinnedLabel || '' })} className={`max-w-[220px] truncate ${pill(connectedOnly)}`}>{t('sequence.connected', { session: pinnedLabel || '' })}</button>
-            </div>
+            <SegmentedControl label={t('sequence.shown')} size="compact" attribute="data-sequence-shown" value={connectedOnly ? 'connected' : 'all'} onChange={value => setConnectedOnly(value === 'connected')}
+              options={[{ value: 'all', label: t('sequence.all') }, { value: 'connected', label: t('sequence.connected', { session: pinnedLabel || '' }), title: t('sequence.connectedTitle', { session: pinnedLabel || '' }) }]} />
           ) : null}
-          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={reload} className="rounded-lg border border-fw-border bg-fw-surface p-1.5 text-fw-text-muted hover:bg-fw-hover"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={reload} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
       {error ? <div className="rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{error}</div> : null}

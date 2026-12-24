@@ -22,7 +22,6 @@ internal sealed partial class WebUIChannel
             "/api/webui/settings",
             async (HttpRequest request) =>
             {
-                var modeChanged = false;
                 var answeredChoice = false;
                 string? locale = null;
                 JsonObject? saved = null;
@@ -35,6 +34,7 @@ internal sealed partial class WebUIChannel
                     if (
                         body.Any(pair =>
                             pair.Key is not ("instanceName" or "tabIcon" or "mode" or "locale")
+                            && !(sessions.Clock.Hosted && pair.Key is "timeZone" or "initialTimeZone")
                         )
                     )
                         throw new InvalidDataException("Unsupported settings fields.");
@@ -46,13 +46,28 @@ internal sealed partial class WebUIChannel
                         locale = SessionWait.Text(body["locale"]);
                     }
                     var settings = ReadSettings();
+                    TimeZoneInfo? zone = null;
+                    if (body.ContainsKey("initialTimeZone"))
+                    {
+                        if (!body.ContainsKey("mode") || body.ContainsKey("timeZone"))
+                            throw new InvalidDataException("initialTimeZone goes only with mode.");
+                        if (WebUiMode.Parse(settings["mode"]) is null
+                            && SessionWait.Text(settings["modeChoice"]) == WebUiMode.ChoicePending
+                            && !settings.ContainsKey("timeZone") && sessions.Catalog.Count() == 0)
+                            zone = RuntimeTimeZone.Resolve(SessionWait.Text(body["initialTimeZone"]))
+                                ?? TimeZoneInfo.Utc;
+                    }
+                    if (body.ContainsKey("timeZone"))
+                        zone = RuntimeTimeZone.Resolve(SessionWait.Text(body["timeZone"]))
+                            ?? throw new InvalidDataException("Choose a valid time zone.");
+                    if (zone is not null)
+                        settings["timeZone"] = zone.Id;
                     if (body.ContainsKey("mode"))
                     {
                         // Simple mode is presentation: the administrator WebUI may switch it freely.
                         var mode =
                             WebUiMode.Parse(body["mode"])
                             ?? throw new InvalidDataException("mode must be simple or full.");
-                        modeChanged = (WebUiMode.Parse(settings["mode"]) ?? WebUiMode.Full) != mode;
                         settings["mode"] = mode;
                         // A recorded choice answers the first-run question, which creates the
                         // first topic in the chosen mode.
@@ -92,6 +107,8 @@ internal sealed partial class WebUIChannel
                         settings[key] = normalized;
                     }
                     await SaveSettingsAsync(settings);
+                    if (zone is not null && zone.Id != sessions.Clock.Zone.Id)
+                        await sessions.ChangeTimeZoneAsync(zone);
                     saved = settings;
                 }
                 catch (Exception error)
@@ -103,14 +120,10 @@ internal sealed partial class WebUIChannel
                 {
                     settingsGate.Release();
                 }
-                // The simple-mode prompt section follows the mode: recently active topics rebuild
-                // their snapshot once now, the others at their next turn.
-                var refreshed = modeChanged ? await sessions.RefreshSimpleModeSnapshotsAsync() : [];
                 var receipt = new JsonObject
                 {
                     ["success"] = true,
                     ["settings"] = JsonData.WebNode(Presented(saved!)),
-                    ["refreshedSessions"] = refreshed.Length,
                 };
                 // Only on an installation without Sessions; whether models were saved through
                 // Setup first doesn't matter (hosted tenants use platform models).
@@ -143,6 +156,7 @@ internal sealed partial class WebUIChannel
                         && text.Trim().Length > 0
                             ? text.Trim()
                             : null;
+                    WebUiAccess.Request(request)?.RequireWork(canonical);
                     await runtime.UpdateDisplayNameAsync(canonical, name);
                     return Results.Ok(
                         new JsonObject
@@ -199,9 +213,11 @@ internal sealed partial class WebUIChannel
     /// The settings as the WebUI reads them. Installations without the first-run record
     /// keep Ctrl/Cmd+Enter and full mode; these defaults are presented, never written.
     /// </summary>
-    private static JsonObject Presented(JsonObject settings)
+    private JsonObject Presented(JsonObject settings)
     {
         var presented = (JsonObject)settings.DeepClone();
+        if (sessions.Clock.Hosted)
+            presented["timeZone"] = sessions.Clock.Zone.Id;
         presented["sendKeyDefault"] ??= "modEnter";
         presented["mode"] = WebUiMode.Parse(settings["mode"]) ?? WebUiMode.Full;
         presented.Remove("modeChoice");
@@ -218,7 +234,12 @@ internal sealed partial class WebUIChannel
             CancellationToken.None
         );
 
-    private JsonObject ReadSettings()
+    internal static string SendKeyDefault(SessionManager sessions) =>
+        SessionWait.Text(ReadSettings(sessions)["sendKeyDefault"]) ?? "modEnter";
+
+    private JsonObject ReadSettings() => ReadSettings(sessions);
+
+    private static JsonObject ReadSettings(SessionManager sessions)
     {
         try
         {
@@ -233,6 +254,8 @@ internal sealed partial class WebUIChannel
                         settings["instanceName"]?.DeepClone() ?? JsonValue.Create(""),
                     ["tabIcon"] = settings["tabIcon"]?.DeepClone() ?? JsonValue.Create(""),
                 };
+                if (sessions.Clock.Hosted && settings.ContainsKey("timeZone"))
+                    result["timeZone"] = settings["timeZone"]?.DeepClone();
                 if (SessionWait.Text(settings["sendKeyDefault"]) is "enter" or "modEnter")
                     result["sendKeyDefault"] = SessionWait.Text(settings["sendKeyDefault"]);
                 if (WebUiMode.Parse(settings["mode"]) is { } mode)
@@ -242,7 +265,7 @@ internal sealed partial class WebUIChannel
                 return result;
             }
         }
-        catch (Exception error) when (error is IOException or System.Text.Json.JsonException) { }
+        catch (Exception error) when (error is System.Text.Json.JsonException || (!sessions.Clock.Hosted && error is IOException)) { }
         return new JsonObject { ["instanceName"] = "", ["tabIcon"] = "" };
     }
 }

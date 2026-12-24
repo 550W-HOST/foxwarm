@@ -27,7 +27,7 @@ Group members' messages enter the Session and the agent may use its tools to ans
 
 ## Add a Channel
 
-Open **Management › Channels** (in Simple mode, through **Model settings** in the menu), choose **Add channel** and pick a platform. Give each instance a unique **Channel ID**. For Weixin, follow the [QR sign-in steps](#weixin). For other platforms, enter the connection details and choose **Add and enable**. You can select an existing secret or enter a new credential to save as a secret.
+Open **Management › Channels**, choose **Add channel** and pick a platform. (In Simple mode, choose **Chat apps** in the **Foxwarm** menu at the bottom left of the sidebar, then **Connect a chat app**.) Give each instance a unique **Channel ID**. For Weixin, follow the [QR sign-in steps](#weixin). For other platforms, enter the connection details and choose **Add and enable**. You can select an existing secret or enter a new credential to save as a secret.
 
 For channels that receive messages, enter platform user IDs under **Allowed user IDs**, one per line. To find your own ID, send `/whoami` to the bot once it is connected. You can leave this blank and add users later with **Edit**. Check which Session receives the messages and which tools its agent may use.
 

@@ -13,6 +13,8 @@ The Session boundary validates a bounded visual prompt and at most eight same-Se
 
 ## Request backends
 
+During [fast thread](./session-fast-thread.md) dispatch, authorization and separate generation use the leaf captured for that batch, scoped to its asynchronous execution. The ordinary turn retains its own selection.
+
 `imageGeneration.api` selects the backend of the separate request ([D-image-generation-images-api](#d-image-generation-images-api)):
 
 - `responses` (default when omitted): a Responses request with a single forced native image tool. Its wire builder is selected before ordinary Responses planning; reserved `extraFields` cannot restore reasoning, ordinary conversation state, functions or cache continuation. Image options use the same native image-tool builder as hosted generation. Other provider extensions retain their established behavior. HTTP and WebSocket providers use their normal transport.

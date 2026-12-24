@@ -1,4 +1,5 @@
 import type { Message } from './components/chatShared'
+import { withoutQuotes } from './messageQuote'
 
 /**
  * Turns of the Conversation turn scrollbar: one per committed input that starts work.
@@ -77,7 +78,7 @@ export function getTurnPreview(message: Message): string {
       const wrapper = parseFoxwarmWrapper(part.system)
       value = wrapper ? wrapper.body : part.system.trimStart().startsWith('</foxwarm-') ? null : part.system
     }
-    if (value && value.trim()) pieces.push(value)
+    if (value && value.trim()) pieces.push(withoutQuotes(value))
     if (pieces.join(' ').length > TURN_PREVIEW_LENGTH * 4) break
   }
   const collapsed = pieces.join(' ').split(/\s+/).filter(Boolean).join(' ')

@@ -20,18 +20,9 @@ internal sealed record NodePairing(string BaseUrl, string NodeId, string AuthTok
     internal bool Unencrypted =>
         Address.Scheme == Uri.UriSchemeHttp && !IsLoopback(Address);
 
-    // The same server address and Node ID, regardless of the token.
+    // The same server address (NodeServerAddress) and Node ID, regardless of the token.
     internal bool SameNode(string? baseUrl, string? nodeId) =>
-        baseUrl is not null
-        && nodeId == NodeId
-        && Uri.TryCreate(baseUrl, UriKind.Absolute, out var other)
-        && Uri.Compare(
-            other,
-            Address,
-            UriComponents.SchemeAndServer | UriComponents.Path,
-            UriFormat.UriEscaped,
-            StringComparison.OrdinalIgnoreCase
-        ) == 0;
+        nodeId == NodeId && Foxwarm.CliNode.NodeServerAddress.Same(baseUrl, BaseUrl);
 
     internal static string DisplayHostOf(string baseUrl)
     {

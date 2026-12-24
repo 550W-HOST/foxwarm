@@ -360,7 +360,7 @@ internal static partial class UnifiedTools
                 scope = ToolRegistry.TargetNode(target.Node, currentNode);
                 await registry.RefreshNodeAsync(scope, token);
                 definition = registry
-                    .NodeDefinitions(scope)
+                    .NodeDefinitions(scope, owner)
                     .OfType<JsonObject>()
                     .FirstOrDefault(item => SessionWait.Text(item["name"]) == target.Name);
                 // A declared tool the current Node provides is described by its declaration.
@@ -380,7 +380,7 @@ internal static partial class UnifiedTools
                     return null;
                 scope = target.Server;
                 definition = (
-                    await registry.Mcp.ListToolsAsync(scope, token, owner, owner?.McpGeneration)
+                    await registry.SessionMcpToolsAsync(scope, owner, token)
                 ).FirstOrDefault(item => SessionWait.Text(item["name"]) == target.Name);
                 break;
             }

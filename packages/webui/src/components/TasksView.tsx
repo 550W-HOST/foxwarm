@@ -1,3 +1,4 @@
+import { isMember, personalKey } from '../memberAccess'
 import ContextMenu, {type ContextMenuEntry} from './ContextMenu'
 import { createPortal } from 'react-dom'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -6,6 +7,7 @@ import { makeApiUrl } from '../config'
 import { ManagementSectionActions } from '../management/ManagementRuntime'
 import SessionSelector from './SessionSelector'
 import Select from './Select'
+import SegmentedControl from './SegmentedControl'
 import { TaskStatusBadge, taskStatusLabel } from './StatusBadge'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -54,7 +56,7 @@ type TaskDetails = {
 type TaskWriteResult = { task: TaskSummary; warning?: string }
 type TaskScope = typeof TASK_SCOPES[number]
 
-const LAST_TASK_OWNER_KEY = 'foxwarm_tasks_last_owner_v1'
+const LAST_TASK_OWNER_KEY = personalKey('foxwarm_tasks_last_owner_v1')
 const readLastTaskOwner = (): string | null => {
   try {
     const value = localStorage.getItem(LAST_TASK_OWNER_KEY)
@@ -439,7 +441,7 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
           </dl>
           <section className="tasks-detail-section">
             <h4 className="mb-2 text-sm font-semibold">{t('tasks.field.owner')}</h4>
-            <SessionSelector value={ownerDraft} onChange={setOwnerDraft} allowUnassigned disabled={ownerSaving || details.task.status === 'completed' || details.task.status === 'cancelled'} placeholder={t('tasks.chooseOwner')} />
+            <SessionSelector value={ownerDraft} onChange={setOwnerDraft} allowUnassigned={!isMember() || !!details.task.createdBySessionId} disabled={ownerSaving || details.task.status === 'completed' || details.task.status === 'cancelled'} placeholder={t('tasks.chooseOwner')} />
             <label className="mt-3 flex items-center gap-2 text-xs text-fw-text-muted"><input type="checkbox" checked={ownerNotify} onChange={event => setOwnerNotify(event.target.checked)} disabled={ownerSaving || details.task.status === 'completed' || details.task.status === 'cancelled'} /> {t('tasks.owner.notify')}</label>
             {ownerError && <p role="alert" className="mt-2 text-xs text-fw-danger">{ownerError}</p>}
             <button type="button" data-task-owner-save className={`${buttonClass} mt-3`} onClick={() => void submitOwner()} disabled={ownerSaving || details.task.status === 'completed' || details.task.status === 'cancelled' || ownerDraft === details.task.ownerSessionId}>{ownerSaving ? t('tasks.saving') : t('tasks.owner.save')}</button>
@@ -486,8 +488,9 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
       <ManagementSectionActions>{desktopActions}</ManagementSectionActions>
       <div className="tasks-toolbar-region foxwarm-content-gutter">
         <div className="tasks-toolbar foxwarm-content-column">
-          <div role="group" aria-label={t('tasks.scopeLabel')} className="tasks-scope-tabs" data-task-scopes>
-            {TASK_SCOPES.map(nextScope => <button key={nextScope} type="button" data-task-scope={nextScope} aria-pressed={scope === nextScope} onClick={() => setScope(nextScope)}>{t(TASK_SCOPE_LABELS[nextScope])}</button>)}
+          <div className="tasks-scope-tabs" data-task-scopes>
+            <SegmentedControl label={t('tasks.scopeLabel')} attribute="data-task-scope" value={scope} onChange={setScope}
+              options={TASK_SCOPES.map(nextScope => ({ value: nextScope, label: t(TASK_SCOPE_LABELS[nextScope]) }))} />
           </div>
           <div className="tasks-toolbar-actions" data-task-filters>
             <label className="tasks-search"><Search size={14} aria-hidden="true" /><input aria-label={t('tasks.search')} placeholder={t('tasks.search')} value={search} onChange={event => setSearch(event.target.value)} /></label>
@@ -562,10 +565,10 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
         <div className="mb-4 flex items-center justify-between gap-3"><h3 id="new-task-title" className="text-lg font-semibold">{t('tasks.new')}</h3><button type="button" className={buttonClass} onClick={() => setCreateOpen(false)} disabled={createSaving} aria-label={t('tasks.create.closeLabel')}>{t('tasks.create.close')}</button></div>
         <label className="block text-sm font-medium">{t('tasks.create.title')}<input value={createTitle} onChange={event => setCreateTitle(event.target.value)} maxLength={200} autoFocus className="mt-1 w-full rounded border border-fw-border bg-fw-canvas p-2 text-sm" disabled={createSaving} /></label>
         <label className="mt-3 block text-sm font-medium">{t('tasks.field.description')}<textarea value={createDescription} onChange={event => setCreateDescription(event.target.value)} maxLength={20000} rows={5} className="mt-1 w-full rounded border border-fw-border bg-fw-canvas p-2 text-sm" disabled={createSaving} /></label>
-        <label className="mt-3 block text-sm font-medium">{t('tasks.create.owner')}<div className="mt-2"><SessionSelector value={createOwner} onChange={setCreateOwner} allowUnassigned disabled={createSaving} placeholder={t('tasks.chooseOwner')} /></div></label>
+        <label className="mt-3 block text-sm font-medium">{t('tasks.create.owner')}<div className="mt-2"><SessionSelector value={createOwner} onChange={setCreateOwner} allowUnassigned={!isMember()} disabled={createSaving} placeholder={t('tasks.chooseOwner')} /></div></label>
         <label className="mt-3 flex items-center gap-2 text-xs text-fw-text-muted"><input type="checkbox" checked={createNotify} onChange={event => setCreateNotify(event.target.checked)} disabled={createSaving} /> {t('tasks.create.notify')}</label>
         {createError && <p role="alert" className="mt-3 text-sm text-fw-danger">{createError}</p>}
-        <div className="mt-5 flex justify-end gap-2"><button type="button" className={buttonClass} onClick={() => setCreateOpen(false)} disabled={createSaving}>{t('common.cancel')}</button><button type="submit" className={`${buttonClass} bg-fw-accent-surface text-fw-accent`} disabled={createSaving}>{createSaving ? t('tasks.create.creating') : t('tasks.create.submit')}</button></div>
+        <div className="mt-5 flex justify-end gap-2"><button type="button" className={buttonClass} onClick={() => setCreateOpen(false)} disabled={createSaving}>{t('common.cancel')}</button><button type="submit" className={`${buttonClass} bg-fw-accent-surface text-fw-accent`} disabled={createSaving || isMember() && !createOwner}>{createSaving ? t('tasks.create.creating') : t('tasks.create.submit')}</button></div>
       </form>
     </div>, document.body)}
   </section></SessionNames.Provider>

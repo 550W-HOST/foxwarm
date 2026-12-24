@@ -17,7 +17,7 @@ import {
   YAML_SCALAR_VALID_FOR,
   type ProviderModelConnection,
 } from '../modelsYamlCompletions'
-import { MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
+import { HOSTED_MODELS_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
 
 /**
  * Milliseconds before a language-server request is given up. lsp-client applies the same limit to
@@ -98,7 +98,8 @@ export function startYamlLanguageServer() {
  */
 export function yamlEditorSupport(modelUri: string, initialValue: string): { extension: Extension; destroy: () => void } {
   const lsp = languageServer()
-  const models = modelUri === MODELS_YAML_MODEL_URI ? createModelsYamlCompletionSupport(modelUri, listProviderModels) : null
+  const models = modelUri === MODELS_YAML_MODEL_URI || modelUri === HOSTED_MODELS_YAML_MODEL_URI
+    ? createModelsYamlCompletionSupport(modelUri, listProviderModels) : null
   models?.update(initialValue, true)
   return {
     extension: [

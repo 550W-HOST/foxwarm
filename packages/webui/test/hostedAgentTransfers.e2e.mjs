@@ -7,7 +7,7 @@
 // the imported Sessions arrive with history, paused timers and the secrets to add again; an
 // imported Session answers a new message.
 // Needs the hosted fixtures (FOXWARM_TEST_PG_PREFIX, FOXWARM_TEST_VERSITYGW), a Debug build of
-// Main and Chromium. AGENT_TRANSFERS_SCREENSHOT_DIR=<dir> writes screenshots of the import states.
+// Main and Chromium. FOXWARM_SCREENSHOT_DIR=<dir> writes screenshots of the import states.
 import testEnvironment from '../../../scripts/test/test-process-env.cjs'
 testEnvironment.initializeTestEnvironment()
 import assert from 'node:assert/strict'
@@ -24,11 +24,13 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { buildMainPackage } from './agentTransferSource.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
 const missing = !process.env.FOXWARM_TEST_PG_PREFIX || !process.env.FOXWARM_TEST_VERSITYGW ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.' : false
-const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
+const screenshots = screenshotDir(import.meta.url)
 /** The shared transfer copy and the import area, as one catalog per language. */
 async function messagesFor(locale) {
   const shared = await catalog('agentTransfers', locale), imported = await catalog('agentTransferImport', locale)
@@ -286,7 +288,7 @@ test('Migrate export: the file on disk has the job\'s digest, Range resumes it, 
   await question
   await page.waitForFunction(() => !document.querySelector('[data-transfer-still-frozen]'))
   assert.equal(await frozen('evals'), false)
-  const discard = confirmNext()
+  const discard = answerConfirm(page, true)
   await page.click('[data-transfer-discard]')
   await discard
   await until(async () => (await api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'slot freed', 30_000)

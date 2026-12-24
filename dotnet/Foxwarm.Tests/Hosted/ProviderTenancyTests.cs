@@ -37,9 +37,10 @@ public sealed partial class ProviderTenancyTests
         var validator = new ProviderGrants(Deployment(temp.Path,("shared","extended",true),("old","legacy",false)));
         ProviderQuotas Validate(string id, string json, TenantProfile profile = TenantProfile.Hosted) =>
             validator.Validate(id,profile,JsonNode.Parse(json),default);
-        Assert.Equal(new(10,8,60),Validate("shared","{}"));
+        Assert.Equal(new(10,8,60,0),Validate("shared","{}"));
         Assert.Equal(new(0,2,60),Validate("shared","{\"nodes\":0,\"execs\":2}"));
-        foreach (var json in new[] { "null", "[]", "{\"nodes\":null}", "{\"execs\":1.5}", "{\"nodes\":-1}", "{\"extra\":2}", "{\"execs\":\"2\"}", "{\"execs\":1.0000000000000001}" })
+        Assert.Equal(new(10,8,60,3),Validate("shared","{\"ports\":3}"));
+        foreach (var json in new[] { "null", "[]", "{\"nodes\":null}", "{\"execs\":1.5}", "{\"nodes\":-1}", "{\"ports\":-1}", "{\"ports\":1.5}", "{\"ports\":\"2\"}", "{\"ports\":null}", "{\"extra\":2}", "{\"execs\":\"2\"}", "{\"execs\":1.0000000000000001}" })
             Assert.Throws<InvalidDataException>(() => Validate("shared",json));
         Assert.Throws<InvalidDataException>(() => Validate("Shared","{}"));
         Assert.Throws<InvalidDataException>(() => Validate("old","{}"));

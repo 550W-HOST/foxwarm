@@ -17,6 +17,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Hosted database access, schema and fencing](../units/hosted-database.md): the hosted build switch, the transaction helper, migrations and the tenant write fence.
 - [Hosted runtime](../units/hosted-runtime.md): tenant lease, self-fencing, standby forwarding, health and the PostgreSQL storage context.
 - [Hosted accounts](../units/hosted-accounts.md): GitHub and Google sign-in, approved signup, tenant membership and browser credentials.
+- [Hosted connections](../units/hosted-connections.md): Cloudflare consent, one-time apex handoff, tenant grants and renewal.
 - [Hosted operator](../units/hosted-operator.md): separate control-plane process, tenant provisioning, settings, placement observations and first-run credential exchange.
 - [Hosted runtimes host](../units/hosted-runtimes-host.md): placement and eligibility at acquisition, and the replica that serves many tenants on one front.
 - [Hosted timers and wake-ups](../units/hosted-channels-timers.md): release deadlines, scheduled cron handoff and autonomous grant recovery.
@@ -38,8 +39,10 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Windows Desktop host](../units/desktop-windows.md)
 - [macOS Desktop host](../units/desktop-macos.md)
 - [Desktop instances](../units/desktop-instances.md)
+- [Desktop notifications](../units/desktop-notifications.md): OS permissions, presentation and callbacks in both hosts.
 - [Main JSON and frontmatter serialization](../units/dotnet-serialization.md)
 - [Shared access identities and scoped WebUI](../units/dotnet-access-identities.md)
+- [ACP Agent WebSocket and editor bridge](../units/acp-agent.md)
 - [Secret store, references and redaction](../units/dotnet-secrets.md)
 - [Message routing and presentation commands](../units/message-routing.md)
 - [Public command administration](../units/dotnet-command-administration.md)
@@ -47,6 +50,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Matrix, Weixin and QR login](../units/dotnet-matrix-weixin.md)
 - [WeWork callback, WebSocket, streams and media](../units/dotnet-wework.md)
 - [Speech proxy](../units/asr.md)
+- [Live calls](../units/live-calls.md) — authenticated signaling and server-side delegation.
 - [OTLP tracing](../units/otlp-tracing.md)
 - [Repository quality scripts](../units/quality-scripts.md)
 - [Code Index generators](../units/code-index-generators.md)

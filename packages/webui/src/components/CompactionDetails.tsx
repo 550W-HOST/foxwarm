@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { compactionTriggerLabel } from '../runtimeStatus'
 import { t } from '../i18n/core'
-import { formatCount } from '../i18n/format'
+import { formatCompactCount, formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import type { FunctionResponse, MessageCompaction } from './chatShared'
 
@@ -52,15 +52,10 @@ function plannerCalls(planner: Planner) {
 
 type Usage = NonNullable<Planner['usage']>
 
-const compactCount = (count: number) => {
-  if (count < 1000) return String(count)
-  const unit = count < 1_000_000 ? 1000 : 1_000_000
-  return `${Number((count / unit).toFixed(count < unit * 10 ? 1 : 0))}${unit === 1000 ? 'k' : 'M'}`
-}
 const exactCount = (count: number) => formatCount(count)
 
 function tokenFacts({ inputTokens, cachedTokens, outputTokens, reasoningTokens }: Usage, compact: boolean) {
-  const format = compact ? compactCount : exactCount
+  const format = compact ? formatCompactCount : exactCount
   const facts: string[] = []
   if (cachedTokens != null) {
     const total = inputTokens != null ? cachedTokens + inputTokens : 0

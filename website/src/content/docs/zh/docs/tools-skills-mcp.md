@@ -26,6 +26,10 @@ description: 使用内置工具，加载可复用的技能，接入外部 MCP �
 
 内置的 `about-foxwarm` 技能介绍整个系统；`mcp-management` 讲出站和入站连接以及实例之间的显式回复；`access-control` 讲入口身份、限定范围的 WebUI 访问和具体的工具策略；`agent-management` 讲 Agent 的生命周期、记忆、继承和节点隔离绑定；`node-setup` 讲节点配对。加载技能不会授予工具权限，也不会改变操作系统权限。
 
+### 发布网站
+
+让 Agent 发布它做好的网站，内置的 `website-deploy` 技能会把网站发布到你自己的 Cloudflare 账号，并返回网址。网站所在的节点需要 Node.js 22.19 或更新版本。首次发布前 Agent 会先征求你的同意，并通过[密钥](/zh/docs/secrets/)提问向你索取 Cloudflare API 令牌，令牌不会出现在对话里。发布后的网站是公开的。
+
 ## 技能从哪里来
 
 Agent 按下面的顺序查找技能：
@@ -53,7 +57,7 @@ ctl skill propose <skill> <path> (--content @text | --edits @edits) --reason @re
 
 ## 接入 MCP 工具服务器
 
-Foxwarm 支持 stdio、Streamable HTTP 和 SSE 服务器。在完整模式中，或者从简洁模式的**模型设置**进入，打开**管理 › MCP**，点 **Add server**，填写服务器名称、传输方式、地址和认证信息（这一页暂时只有英文界面）。也可以让 Agent 加载 `mcp-management` 技能，用 Foxwarm 的 MCP 管理工具来配置。例如：
+Foxwarm 支持 stdio、Streamable HTTP 和 SSE 服务器。在完整模式中打开**管理 › MCP**，点**添加服务器**，填写服务器名称、传输方式、地址和认证信息。简洁模式的设置里没有 MCP 页，请先点那里的**更多设置（完整模式）**，或者在 **Foxwarm** 菜单里选**切换到完整模式**。也可以让 Agent 加载 `mcp-management` 技能，用 Foxwarm 的 MCP 管理工具来配置。例如：
 
 > 添加一个名为 project-tools 的 MCP 服务器，使用 Streamable HTTP，地址是我服务器的 MCP URL。然后列出它提供的工具。
 

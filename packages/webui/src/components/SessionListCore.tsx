@@ -1,9 +1,10 @@
+import { isMember, canWork } from '../memberAccess'
 import { agentDisplayNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
+import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
 import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
@@ -29,9 +30,11 @@ import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
+import { isGeneratedSessionName, sessionDisplayTitle } from '../sessionTitle'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 
 export interface Session {
+  brief?: import('../sessionBrief').BriefStamp
   id: string
   agent?: string
   messageCount: number
@@ -157,18 +160,14 @@ const SESSION_LIST_GROUPING_LABELS = {
 } as const satisfies Record<SessionListGrouping, string>
 
 const SESSION_LIST_VIEW_MODE_LABELS = {
-  time: 'sessionList.view.time',
+  time: 'sessionList.view.tree',
   'flat-time': 'sessionList.view.flat',
 } as const satisfies Record<SessionListViewMode, string>
 
-const SESSION_LIST_VIEW_MODE_ICONS = {
-  time: Clock3,
-  'flat-time': Rows3,
-} as const
-
-const SESSION_LIST_VIEW_MODE_TITLES = {
-  time: 'sessionList.view.timeTitle',
-  'flat-time': 'sessionList.view.flatTitle',
+// One muted line under each view says how it orders and nests the list.
+const SESSION_LIST_VIEW_MODE_DETAILS = {
+  time: 'sessionList.view.treeDetail',
+  'flat-time': 'sessionList.view.flatDetail',
 } as const satisfies Record<SessionListViewMode, string>
 
 const loadStoredSessionListViewMode = (mobile: boolean): SessionListViewMode => {
@@ -342,6 +341,7 @@ function SessionRowDropLayer({ session, disabled }: { session: Session; disabled
           type: 'sidebar-session-child',
           sessionId: session.id,
           parentSessionId: session.id,
+          label: sessionDisplayTitle(session),
         }}
         className="pointer-events-none absolute inset-x-0 top-[28%] bottom-[28%]"
       >
@@ -366,10 +366,16 @@ function DraggableSessionRow({
   setRowRef,
   dragEnabled,
   preview,
+  current,
+  menuTarget,
 }: {
   session: Session
   children: ReactNode
   className: string
+  /** The Session open in the focused Chat. */
+  current: boolean
+  /** The row menu is open on this row. */
+  menuTarget: boolean
   onClick: () => void
   onDoubleClick: () => void
   onContextMenu: (event: React.MouseEvent<HTMLDivElement>) => void
@@ -380,7 +386,7 @@ function DraggableSessionRow({
   preview: ReactNode
 }) {
   const { t } = useI18n()
-  const title = session.displayName || session.id
+  const title = sessionDisplayTitle(session)
   const suppressClickRef = useRef(false)
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null)
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -390,6 +396,7 @@ function DraggableSessionRow({
       type: 'session',
       sessionId: session.id,
       title,
+      label: title,
       sessionPinned: !!session.pinned,
       preview,
     },
@@ -436,15 +443,18 @@ function DraggableSessionRow({
         setRowRef(node)
       }}
       data-session-id={session.id}
+      data-session-current={current || undefined}
+      data-session-menu-target={menuTarget || undefined}
       className={`${className} ${isDragging ? 'opacity-50' : ''}`}
-      title={dragEnabled ? (session.pinned ? t('sessionList.row.dragPinned') : t('sessionList.row.drag')) : t('sessionList.row.open', { id: session.id })}
+      title={dragEnabled ? (session.pinned ? t('sessionList.row.dragPinned') : t('sessionList.row.drag')) : t('sessionList.row.open', { name: title })}
       onPointerDownCapture={handlePointerDownCapture}
       onPointerMoveCapture={handlePointerMoveCapture}
       onClick={handleClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}
-      {...(dragEnabled ? attributes : {})}
+      // Rows are focusable and open with Enter or Space whether or not they can be dragged.
+      {...(dragEnabled ? attributes : { role: 'button', tabIndex: 0 })}
       {...dragListeners}
     >
       {children}
@@ -487,6 +497,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     return { mobile, mode: loadStoredSessionListViewMode(mobile) }
   })
   const { mode: viewMode, mobile: mobileList } = viewPreference
+  // With a mouse the row's menu button covers the row's end only while it is needed.
+  const overlayMenuTrigger = !mobileList && !primaryPointerCoarse
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 767px)')
@@ -662,7 +674,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [questionSection, setQuestionSection] = useState<HTMLElement | null>(null)
   const visibleRootSessions = useMemo(() => rootSessions.filter(session => !getSessionQuestionAttention(session)), [rootSessions])
 
-  const resolvedCurrentSessionId = currentSession ? resolveSessionId(currentSession) || currentSession : undefined
+  // A member hash can name a Session outside the list. Expanding a missing branch
+  // would replay its window, prune the unreachable branch and immediately retry.
+  const resolvedCurrentSessionId = resolveSessionId(currentSession) ?? (isMember() ? undefined : currentSession)
   // A canonical current-Session change reopens its group if the user collapsed it, as it clears
   // manual collapse along a branch path; refreshes for the same Session keep the collapse.
   const revealedGroupSessionRef = useRef<string | undefined>(undefined)
@@ -859,9 +873,15 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     void loadRelationParent(sessionId)
   }
 
-  // Shift+F10 or the ContextMenu key on a focused row opens its menu below the row.
+  // Enter or Space on a focused row opens it, like a click; Shift+F10 or the ContextMenu key opens
+  // its menu below the row.
   const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, sessionId: string) => {
     if (e.target !== e.currentTarget) return
+    if ((e.key === 'Enter' || e.key === ' ') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat) {
+      e.preventDefault()
+      onSelectSession(sessionId)
+      return
+    }
     if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return
     e.preventDefault()
     e.stopPropagation()
@@ -877,14 +897,18 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     void loadRelationParent(sessionId)
   }
 
-  // Handle menu button click (for mobile)
+  // The row's menu button. Opened from the keyboard (a click without a pointer, detail 0), the
+  // menu focuses its first item and gives focus back to the button when it closes.
   const handleMenuClick = (e: React.MouseEvent, sessionId: string) => {
     e.stopPropagation()
+    const button = e.currentTarget as HTMLElement
+    const keyboard = e.detail === 0
     // Below the button, right-aligned to prevent overflow on mobile
     setContextMenu({
       sessionId,
-      anchor: e.currentTarget as HTMLElement,
+      anchor: button,
       preferredPlacement: 'bottom-end',
+      returnFocus: keyboard ? button : undefined,
     })
     void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
@@ -1033,13 +1057,19 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       console.log('[FORK] Sending request to:', url)
       console.log('[FORK] Token:', token ? 'present' : 'missing')
       
+      // The fork is named after its source, "<name> (fork)", in the user's language: its first input
+      // is inherited, so it never receives an automatic title. A source still unnamed (its title is
+      // the New session fallback) gives no name; automatic titling names the fork later.
+      const source = sessionMap.get(sessionId)
+      const named = !!source?.displayName?.trim() || !isGeneratedSessionName(sessionId)
+      const displayName = named ? t('sessionList.forkName', { name: sessionDisplayTitle(source, sessionId) }) : undefined
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({})
+        body: JSON.stringify({ displayName })
       })
       
       console.log('[FORK] Response status:', response.status)
@@ -1054,7 +1084,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       } else {
         const result = await response.json()
         console.log('[FORK] Success, new session:', result.newSessionId)
-        // Optionally switch to the new session
         onSelectSession(result.newSessionId)
       }
     } catch (err) {
@@ -1092,6 +1121,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     setContextMenu(null)
   }
 
+  const renameCurrentName = renameSessionId ? sessionMap.get(renameSessionId)?.displayName?.trim() || '' : ''
+  const renameUnchanged = renameValue.trim() === renameCurrentName
   const openRenameDialog = (sessionId: string) => {
     const session = sessionMap.get(sessionId)
     setRenameSessionId(sessionId)
@@ -1189,7 +1220,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
           const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
-          const label = agentGroup ? agentName(group.key) : group.label
+          const label = !agentGroup ? group.label : canWork(group.key) ? agentName(group.key) : `${agentName(group.key)} · ${t('members.chatOnly')}`
           return (
             <section key={group.key} aria-label={label} data-session-group={group.key} data-session-group-kind={view.grouping} className="mb-1">
               <SessionListSectionHeader
@@ -1202,7 +1233,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 count={group.count}
                 toggleAttributes={{ 'data-session-group-toggle': group.key }}
                 labelAttributes={{ 'data-session-group-label': '' }}
-                onContextMenu={agentGroup && (onOpenAgentSettings || onRequestSession) ? event => { event.preventDefault(); setGroupMenu({ agent: group.key, x: event.clientX, y: event.clientY }) } : undefined}
+                onContextMenu={agentGroup && canWork(group.key) && (onOpenAgentSettings || onRequestSession) ? event => { event.preventDefault(); setGroupMenu({ agent: group.key, x: event.clientX, y: event.clientY }) } : undefined}
                 status={!agentGroup ? (
                   <span
                     role="img"
@@ -1216,7 +1247,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     <title>{t('systemAgents.row.frozenForTransfer')}</title>
                   </Snowflake>
                 ) : undefined}
-                actions={agentGroup && onRequestSession ? (
+                actions={agentGroup && canWork(group.key) && onRequestSession ? (
                   <button
                     type="button"
                     onClick={() => onRequestSession({ agent: group.key })}
@@ -1268,11 +1299,13 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     // Get display ID (with parent prefix removed if applicable)
     const isDirectChild = !!parentSession && resolveSessionId(session.parentSessionId) === parentSession.id
     const displayId = getSessionListDisplayId(session.id, parentSession?.id, isDirectChild)
-    const title = session.displayName || displayId
+    const title = sessionDisplayTitle(session, displayId)
     // Top-level rows and children of another Agent's Session name their Agent, except inside an Agent group.
     const agentTagId = showAgentTags && !inAgentGroup ? getSessionListAgentTag(session, title, parentSession) : null
     const agentTag = agentTagId ? { id: agentTagId, label: agentName(agentTagId) } : null
     const isCurrentSession = resolvedCurrentSessionId === session.id
+    // While the row menu is open its row is outlined, so it's clear what the menu acts on.
+    const isMenuTarget = contextMenu?.sessionId === session.id
     const disableSidebarDrop = !draggingSessionId
       || !sessionDragEnabled
       || isFiltering
@@ -1363,8 +1396,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           className={`group session-row relative flex items-center rounded cursor-pointer active:cursor-grabbing mt-0.5 ${compact ? 'session-row-compact' : ''} ${
             isCurrentSession
               ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30'
-              : 'hover:bg-fw-hover dark:hover:bg-fw-hover'
-          } ${session.archived ? 'opacity-70' : ''}`}
+              : isMenuTarget ? 'bg-fw-hover' : 'hover:bg-fw-hover dark:hover:bg-fw-hover'
+          } ${isMenuTarget ? 'ring-1 ring-inset ring-fw-accent-border' : ''} ${session.archived ? 'opacity-70' : ''}`}
+          current={isCurrentSession}
+          menuTarget={isMenuTarget}
           onClick={() => onSelectSession(session.id)}
           onDoubleClick={() => onKeepSession?.(session.id)}
           onContextMenu={(e) => handleContextMenu(e, session.id)}
@@ -1414,18 +1449,21 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 descendantBusyCount={descendantBusyCount}
                 mobileList={mobileList}
               />
-              {/* The same menu owns row actions everywhere. The button shows on touch devices and in the
-                  mobile list; elsewhere right-click, Shift+F10 or the ContextMenu key opens it. */}
+              {/* The same menu owns row actions everywhere. Touch devices and the mobile list keep the
+                  ⋮ button in the row; with a mouse a ⋯ button covers the row's end while the row is
+                  hovered, focused, current or its menu is open. Right-click, Shift+F10 and the
+                  ContextMenu key open it too. */}
               <button
                 onClick={(e) => handleMenuClick(e, session.id)}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="session-menu-trigger inline-flex h-10 w-8 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:text-fw-text-strong hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
+                className={`session-menu-trigger ${overlayMenuTrigger ? 'session-menu-trigger-overlay h-7 w-7 rounded-fw-sm' : 'h-10 w-8 rounded-md'} inline-flex shrink-0 items-center justify-center text-fw-text-muted hover:text-fw-text-strong hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring`}
                 type="button"
-                aria-label={t('sessionList.row.moreOptionsFor', { name: session.displayName || displayId })}
+                aria-label={t('sessionList.row.moreOptionsFor', { name: title })}
                 aria-haspopup="menu"
+                aria-expanded={isMenuTarget}
                 title={t('sessionList.row.moreOptions')}
               >
-                <MoreVertical className="w-4 h-4" />
+                {overlayMenuTrigger ? <MoreHorizontal className="w-4 h-4" /> : <MoreVertical className="w-4 h-4" />}
               </button>
           </>
         </DraggableSessionRow>
@@ -1478,79 +1516,18 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const descendantSummaryKnown = descendantSummaries.has(contextMenu.sessionId) && !descendantSummaryLoading.has(contextMenu.sessionId)
     const descendantCount = descendantSummaries.get(contextMenu.sessionId)?.total || 0
 
-    return [
-      {
-        key: 'pin',
-        icon: isPinned ? <PinOff size={14} /> : <Pin size={14} />,
-        label: isPinned ? t('sessionList.menu.unpin') : t('sessionList.menu.pin'),
-        onSelect: () => { void togglePinned(contextMenu.sessionId, !isPinned) },
-      },
-      {
-        key: 'copy-id',
-        icon: <Copy size={14} />,
-        label: t('sessionList.menu.copyId'),
-        onSelect: () => { void copySessionId(contextMenu.sessionId) },
-      },
-      {
-        key: 'rename',
-        icon: <Pencil size={14} />,
-        label: t('sessionList.menu.rename'),
-        onSelect: () => openRenameDialog(contextMenu.sessionId),
-      },
-      {
-        key: 'archive',
-        icon: isArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />,
-        label: isArchived ? t('sessionList.menu.unarchive') : t('sessionList.menu.archive'),
-        disabled: !isArchived && !descendantSummaryKnown,
-        onSelect: () => {
-          if (!isArchived && descendantCount > 0) openArchiveDialog(contextMenu.sessionId)
-          else void toggleArchive(contextMenu.sessionId, !isArchived)
-        },
-      },
-      {
-        key: 'fork',
-        icon: <GitFork size={14} />,
-        label: t('sessionList.menu.fork'),
-        // A fork is a new Session of the same Agent, which a frozen Agent refuses.
-        disabled: frozenAgents.has(session?.agent || 'main'),
-        title: frozenAgents.has(session?.agent || 'main') ? t('agentCreation.frozen') : undefined,
-        onSelect: () => { void forkSession(contextMenu.sessionId) },
-      },
-      {
-        key: 'review',
-        icon: <Lightbulb size={14} />,
-        label: t('proposals.review.sessionAction'),
-        onSelect: () => {
-          // The Session's review bar starts it and shows its progress.
-          requestSessionReview(contextMenu.sessionId)
-          onSelectSession(contextMenu.sessionId)
-        },
-      },
-      ...(onRequestSession ? [{
-        key: 'create-child',
-        icon: <SquarePlus size={14} />,
-        label: t('sessionList.menu.createChild'),
-        onSelect: () => {
-          setContextMenu(null)
-          onRequestSession({ parent: { sessionId: contextMenu.sessionId, label: session?.displayName || contextMenu.sessionId }, agent: session?.agent })
-        },
-      }] : []),
-      {
-        key: 'idle-notification',
-        icon: idleNotificationMode
-          ? <BellRing size={14} className="text-fw-accent dark:text-fw-accent" />
-          : <Bell size={14} />,
-        label: t('sessionList.menu.notifyIdle'),
-        checked: idleNotificationMode === 'once',
-        disabled: !onToggleIdleNotificationMode,
-        onSelect: () => onToggleIdleNotificationMode?.(contextMenu.sessionId, 'once'),
-        trailingControl: {
-          label: t('sessionList.menu.notifyAlways'),
-          checked: idleNotificationMode === 'always',
-          disabled: !onToggleIdleNotificationMode,
-          onSelect: () => onToggleIdleNotificationMode?.(contextMenu.sessionId, 'always'),
-        },
-      },
+    // Off / next time / every time: choosing the current mode keeps it, Off turns the current one off.
+    const chooseNotifyMode = (mode: SessionIdleNotificationMode | null) => {
+      if (!onToggleIdleNotificationMode) return
+      if (mode === null) { if (idleNotificationMode) onToggleIdleNotificationMode(contextMenu.sessionId, idleNotificationMode) }
+      else if (idleNotificationMode !== mode) onToggleIdleNotificationMode(contextMenu.sessionId, mode)
+    }
+    const notifyModes = [
+      { key: 'off', mode: null, label: t('sessionList.menu.notify.off') },
+      { key: 'once', mode: 'once', label: t('sessionList.menu.notify.once') },
+      { key: 'always', mode: 'always', label: t('sessionList.menu.notify.always') },
+    ] as const
+    const moveEntries: ContextMenuEntry[] = [
       ...(hasParent && grandparentId && !isPinned ? [{
         key: 'promote-up',
         icon: <ArrowUpFromDot size={14} />,
@@ -1563,7 +1540,87 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         label: t('sessionList.menu.promote'),
         onSelect: () => { void promoteSession(contextMenu.sessionId) },
       }] : []),
-      { key: 'divider-1', type: 'separator' },
+    ]
+
+    // Groups by purpose: the row itself, new work from it, notification, its place in the tree,
+    // and its lifecycle with the destructive action last.
+    const items: ContextMenuEntry[] = [
+      {
+        key: 'pin',
+        icon: isPinned ? <PinOff size={14} /> : <Pin size={14} />,
+        label: isPinned ? t('sessionList.menu.unpin') : t('sessionList.menu.pin'),
+        onSelect: () => { void togglePinned(contextMenu.sessionId, !isPinned) },
+      },
+      {
+        key: 'rename',
+        icon: <Pencil size={14} />,
+        label: t('sessionList.menu.rename'),
+        onSelect: () => openRenameDialog(contextMenu.sessionId),
+      },
+      {
+        key: 'copy-id',
+        icon: <Copy size={14} />,
+        label: t('sessionList.menu.copyId'),
+        onSelect: () => { void copySessionId(contextMenu.sessionId) },
+      },
+      { key: 'divider-work', type: 'separator' },
+      {
+        key: 'fork',
+        icon: <GitFork size={14} />,
+        label: t('sessionList.menu.fork'),
+        // A fork is a new Session of the same Agent, which a frozen Agent refuses.
+        disabled: frozenAgents.has(session?.agent || 'main'),
+        title: frozenAgents.has(session?.agent || 'main') ? t('agentCreation.frozen') : undefined,
+        onSelect: () => { void forkSession(contextMenu.sessionId) },
+      },
+      ...(onRequestSession ? [{
+        key: 'create-child',
+        icon: <SquarePlus size={14} />,
+        label: t('sessionList.menu.createChild'),
+        onSelect: () => {
+          setContextMenu(null)
+          onRequestSession({ parent: { sessionId: contextMenu.sessionId, label: sessionDisplayTitle(session, contextMenu.sessionId), agent: session?.agent, node: session?.currentNode }, agent: session?.agent })
+        },
+      }] : []),
+      {
+        key: 'review',
+        icon: <Lightbulb size={14} />,
+        label: t('proposals.review.sessionAction'),
+        onSelect: () => {
+          // The Session's review bar starts it and shows its progress.
+          requestSessionReview(contextMenu.sessionId)
+          onSelectSession(contextMenu.sessionId)
+        },
+      },
+      { key: 'divider-notify', type: 'separator' },
+      {
+        key: 'idle-notification',
+        icon: idleNotificationMode
+          ? <BellRing size={14} className="text-fw-accent dark:text-fw-accent" />
+          : <Bell size={14} />,
+        label: t('sessionList.menu.notifyIdle'),
+        value: notifyModes.find(item => item.mode === (idleNotificationMode ?? null))?.label,
+        disabled: !onToggleIdleNotificationMode,
+        submenu: notifyModes.map(item => ({
+          key: `notify-${item.key}`,
+          label: item.label,
+          checked: (idleNotificationMode ?? null) === item.mode,
+          selection: 'radio' as const,
+          onSelect: () => chooseNotifyMode(item.mode),
+        })),
+      },
+      ...(moveEntries.length ? [{ key: 'divider-move', type: 'separator' as const }, ...moveEntries] : []),
+      { key: 'divider-lifecycle', type: 'separator' },
+      {
+        key: 'archive',
+        icon: isArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />,
+        label: isArchived ? t('sessionList.menu.unarchive') : t('sessionList.menu.archive'),
+        disabled: !isArchived && !descendantSummaryKnown,
+        onSelect: () => {
+          if (!isArchived && descendantCount > 0) openArchiveDialog(contextMenu.sessionId)
+          else void toggleArchive(contextMenu.sessionId, !isArchived)
+        },
+      },
       {
         key: 'delete',
         icon: <Trash2 size={14} />,
@@ -1571,7 +1628,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         danger: true,
         onSelect: () => openDeleteDialog(contextMenu.sessionId),
       },
-    ] as ContextMenuEntry[]
+    ]
+    if (!isMember()) return items
+    return items.filter(item => item.key === 'copy-id' || item.key === 'idle-notification' ||
+      canWork(session?.agent) && ['rename', 'divider-work', 'fork', 'create-child', 'divider-notify'].includes(item.key))
   })() : []
 
   const deleteDescendantCount = deleteConfirm ? descendantSummaries.get(deleteConfirm)?.total || 0 : 0
@@ -1593,7 +1653,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // One display menu on desktop and mobile: list mode, grouping (desktop) and row density.
   const displayEntries: ContextMenuEntry[] = [
     {key: 'head-view', type: 'header', label: t('sessionList.view.header')},
-    ...SESSION_LIST_VIEW_MODES.map(mode => ({key: mode, label: t(SESSION_LIST_VIEW_MODE_LABELS[mode]), title: t(SESSION_LIST_VIEW_MODE_TITLES[mode]), icon: (() => { const Icon = SESSION_LIST_VIEW_MODE_ICONS[mode]; return <Icon size={14} /> })(), checked: mode === viewMode, selection: 'radio' as const, onSelect: () => setViewPreference(current => ({...current, mode}))})),
+    ...SESSION_LIST_VIEW_MODES.map(mode => ({key: mode, label: t(SESSION_LIST_VIEW_MODE_LABELS[mode]), detail: t(SESSION_LIST_VIEW_MODE_DETAILS[mode]), checked: mode === viewMode, selection: 'radio' as const, onSelect: () => setViewPreference(current => ({...current, mode}))})),
     ...(groupView && !mobileList ? [
       {key: 'head-group', type: 'header' as const, label: t('sessionList.group.header')},
       ...(['none', 'agent', 'node'] as const).map(value => ({ key: `group-${value}`, label: t(SESSION_LIST_GROUPING_LABELS[value]), checked: groupView.grouping === value, selection: 'radio' as const, onSelect: () => selectGrouping(value) })),
@@ -1686,12 +1746,13 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
           </div>
-          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} />
+          {/* Only a child Session can move to the top level; a root Session is already there. */}
+          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop && !!sessionMap.get(draggingSessionId)?.parentSessionId} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} />
         </div>
 
         )}
         <ContextMenu open={!!displayAnchor} entries={displayEntries} anchor={displayAnchor} preferredPlacement="bottom-end" onClose={() => { setDisplayAnchor(null); displayButtonRef.current?.focus({ preventScroll: true }) }} />
-        <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
+        <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" title={t('sessionList.display.label')} onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
         <div className="relative flex min-h-0 flex-1 flex-col">
           <SessionListQuestionHint scroller={listScroller} section={questionSection} count={questionRoots.length} />
           <div ref={setListScroller} className="min-h-0 flex-1 touch-pan-y overflow-y-auto" data-session-list-scroll-container>
@@ -1764,6 +1825,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <ContextMenu
         open={!!contextMenu}
         entries={contextMenuEntries}
+        title={contextMenu ? sessionDisplayTitle(sessionMap.get(contextMenu.sessionId), contextMenu.sessionId) : undefined}
         point={contextMenu?.point ?? null}
         anchor={contextMenu?.anchor ?? null}
         preferredPlacement={contextMenu?.preferredPlacement || 'point'}
@@ -1777,7 +1839,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         }}
       />
 
-      {/* Rename Dialog */}
+      {/* Rename Dialog: Save stays disabled until the name changes; clearing is offered only for a named Session. */}
       {renameSessionId && (
         <div className="fixed inset-0 bg-fw-overlay flex items-center justify-center z-50">
           <div className="bg-fw-surface rounded-lg p-6 max-w-md w-full mx-4">
@@ -1797,7 +1859,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault()
-                      renameSession()
+                      if (!renameUnchanged) renameSession()
                     }
                     if (e.key === 'Escape') {
                       setRenameSessionId(null)
@@ -1810,8 +1872,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               </div>
               <p className="text-sm text-fw-text-muted">
                 {rich('sessionList.rename.sessionId', { id: <span className="font-mono text-xs">{renameSessionId}</span> })}
-                <br />
-                {t('sessionList.rename.hint')}
+                {renameCurrentName && <><br />{t('sessionList.rename.hint')}</>}
               </p>
             </div>
             <div className="flex justify-end gap-3 mt-6">
@@ -1827,10 +1888,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               </button>
               <button
                 onClick={() => renameSession()}
+                data-rename-submit=""
                 className="px-4 py-2 text-sm rounded bg-fw-accent text-fw-accent-text hover:bg-fw-accent disabled:opacity-60"
-                disabled={renameSubmitting}
+                disabled={renameSubmitting || renameUnchanged}
               >
-                {renameSubmitting ? t('sessionList.rename.saving') : (renameValue.trim() ? t('sessionList.rename.save') : t('sessionList.rename.clear'))}
+                {renameSubmitting ? t('sessionList.rename.saving') : (renameValue.trim() || !renameCurrentName ? t('sessionList.rename.save') : t('sessionList.rename.clear'))}
               </button>
             </div>
           </div>
@@ -1845,8 +1907,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               {t('sessionList.delete.title')}
             </h3>
             <p className="foxwarm-session-delete-modal-body text-fw-text-muted mb-4">
-              {rich('sessionList.delete.body', { id: <span className="foxwarm-session-delete-session-id font-mono text-sm">{deleteConfirm}</span> })}
+              {t('sessionList.delete.body', { name: sessionDisplayTitle(sessionMap.get(deleteConfirm), deleteConfirm) })}
             </p>
+            <p className="foxwarm-session-delete-session-id -mt-2 mb-4 break-all font-mono text-xs text-fw-text-muted">{t('sessionList.sessionId', { id: deleteConfirm })}</p>
             {deleteDescendantSummaryLoading && <p className="mb-4 text-sm text-fw-text-muted">{t('sessionList.delete.loadingDescendants')}</p>}
             {deleteDescendantCount > 0 && (
               <label className="mb-4 flex cursor-pointer items-start gap-2 rounded border border-fw-border p-3 text-sm text-fw-text dark:border-fw-border dark:text-fw-text">
@@ -1899,7 +1962,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           <div className="mx-4 w-full max-w-md rounded-lg bg-fw-surface p-6 dark:bg-fw-surface">
             <h3 className="mb-4 text-lg font-semibold text-fw-text-strong">{t('sessionList.archive.title')}</h3>
             <p className="mb-4 text-fw-text-muted">
-              {rich('sessionList.archive.body', { id: <span className="font-mono text-sm">{archiveConfirm}</span> })}
+              {t('sessionList.archive.body', { name: sessionDisplayTitle(sessionMap.get(archiveConfirm), archiveConfirm) })}
             </p>
             {archiveDescendantCount > 0 && (
               <label className="mb-4 flex cursor-pointer items-start gap-2 rounded border border-fw-border p-3 text-sm text-fw-text dark:border-fw-border dark:text-fw-text">

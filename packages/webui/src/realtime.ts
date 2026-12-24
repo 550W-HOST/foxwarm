@@ -56,6 +56,8 @@ export class WebUiRealtimeTransport {
   private readonly clearTimer: (timer: unknown) => void
   private readonly random: () => number
   private readonly listSubscriptions = new Map<number, ListSubscription>()
+  private checkLogin?: () => void
+  private accountAccess?: (role: 'admin' | 'guest' | 'webui' | 'member', sessionIds: string[], agents: string[]) => void
   private readonly sessionSubscriptions = new Map<number, SessionSubscription>()
   private readonly logsSubscriptions = new Map<number, LogsSubscription>()
   private logsId = ''
@@ -78,6 +80,19 @@ export class WebUiRealtimeTransport {
     this.setTimer = options.setTimer || ((callback, delayMs) => window.setTimeout(callback, delayMs))
     this.clearTimer = options.clearTimer || (timer => window.clearTimeout(timer as number))
     this.random = options.random || Math.random
+  }
+
+  /** Keep the principal's one socket even when no shared Session currently resolves. */
+  watchAccountAccess(listener: (role: 'admin' | 'guest' | 'webui' | 'member', sessionIds: string[], agents: string[]) => void, checkLogin: () => void): () => void {
+    this.accountAccess = listener
+    this.checkLogin = checkLogin
+    if (!this.subscriptionRevision) this.subscriptionRevision = 1
+    this.ensureConnected()
+    return () => {
+      this.accountAccess = undefined
+      this.checkLogin = undefined
+      if (!this.hasSubscriptions()) this.subscriptionChanged()
+    }
   }
 
   subscribeSessionList(ids: string[], handlers: WebUiRealtimeHandlers): () => void {
@@ -148,6 +163,7 @@ export class WebUiRealtimeTransport {
 
   dispose(): void {
     this.suspended = true
+    this.accountAccess = undefined
     this.listSubscriptions.clear()
     this.sessionSubscriptions.clear()
     this.logsSubscriptions.clear()
@@ -177,7 +193,7 @@ export class WebUiRealtimeTransport {
   }
 
   private hasSubscriptions(): boolean {
-    return this.listSubscriptions.size > 0 || this.sessionSubscriptions.size > 0 || this.logsSubscriptions.size > 0 || this.overviewSubscriptions.size > 0
+    return !!this.accountAccess || this.listSubscriptions.size > 0 || this.sessionSubscriptions.size > 0 || this.logsSubscriptions.size > 0 || this.overviewSubscriptions.size > 0
   }
 
   private ensureConnected(): void {
@@ -250,6 +266,11 @@ export class WebUiRealtimeTransport {
       return
     }
     if (message.type === 'connected') {
+      if (message.role === 'admin' || ((message.role === 'guest' || message.role === 'webui') && Array.isArray(message.sessionIds))) {
+        this.accountAccess?.(message.role, message.sessionIds || [], [])
+      } else if (message.role === 'member' && Array.isArray(message.agents) && Array.isArray(message.sessions)) {
+        this.accountAccess?.('member', message.sessions, message.agents)
+      }
       this.sendSubscriptions()
       return
     }
@@ -265,7 +286,7 @@ export class WebUiRealtimeTransport {
       }
       return
     }
-    if (message.type === 'sessions-updated' || message.type === 'session-list-invalidated' || message.type === 'timers-changed' || message.type === 'webhooks-changed' || message.type === 'usage-changed' || message.type === 'activity-changed' || message.type === 'proposals-changed') {
+    if (message.type === 'sessions-updated' || message.type === 'session-list-invalidated' || message.type === 'timers-changed' || message.type === 'webhooks-changed' || message.type === 'usage-changed' || message.type === 'activity-changed' || message.type === 'proposals-changed' || message.type === 'nodes-changed') {
       for (const subscription of this.listSubscriptions.values()) subscription.handlers.onMessage(message)
       return
     }
@@ -325,6 +346,7 @@ export class WebUiRealtimeTransport {
       if (!this.hasSubscriptions()) this.setStatus('disconnected')
       return
     }
+    this.checkLogin?.()
     const baseDelay = this.reconnectDelayMs
     const delayMs = Math.max(1, Math.round(baseDelay * (0.8 + this.random() * 0.4)))
     this.reconnectDelayMs = Math.min(baseDelay * 2, MAX_RECONNECT_DELAY_MS)

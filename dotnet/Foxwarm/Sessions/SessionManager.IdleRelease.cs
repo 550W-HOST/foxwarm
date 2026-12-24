@@ -117,7 +117,7 @@ internal sealed partial class SessionManager
             return "busy";
         if (owner.Registry.HasRunnableWork(entry))
             return "runnable-queue";
-        if (owner.Compactor.Active)
+        if (owner.Compactor.Active || owner.Compactor.Prewarming)
             return "compaction";
         // Only a released processor arms idle compaction; a new owner would never re-arm it.
         if (owner.Compactor.IdleScheduled)

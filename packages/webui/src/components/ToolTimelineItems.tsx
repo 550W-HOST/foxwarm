@@ -45,6 +45,7 @@ import { withLeadingExecLink } from './execLinks'
 import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import ThreadLineButton from './ThreadLineButton'
+import { quoteSource } from './MessageQuote'
 import { formatCompactDuration } from '../usageTiming'
 import type { SessionSearchMatch } from './chatSessionSearch'
 import { getLegacyEditLineCounts } from './legacyEditCounts'
@@ -190,8 +191,8 @@ export const getToolCallSearchText = (stored: FunctionCall): string => {
   const args = call.args || {}
   if (call.name === 'read') return `${args.filePath || ''}${args.startLine || args.endLine ? ` (lines ${args.startLine || 1}-${args.endLine || 'end'})` : ''}`
   if (call.name === 'write') return [args.filePath, args.content].filter(value => typeof value === 'string').join('\u0000')
-  if (hasEditBatch(call)) return [args.filePath, ...args.edits.map((edit: { oldText: string; newText: string }) => getUnifiedDiffSearchText(edit.oldText, edit.newText))].join('\u0000')
-  if (isLegacyDiffToolName(call.name) && hasLegacyDiffPayload(call)) return [args.filePath, getUnifiedDiffSearchText(args.oldText, args.newText)].join('\u0000')
+  if (hasEditBatch(call)) return [args.filePath, ...args.edits.map((edit: EditItem) => getUnifiedDiffSearchText(edit.oldText, edit.newText, edit.oldTextEnd))].join('\u0000')
+  if (isLegacyDiffToolName(call.name) && hasLegacyDiffPayload(call)) return [args.filePath, getUnifiedDiffSearchText(args.oldText, args.newText, args.oldTextEnd)].join('\u0000')
   if (isPatchCall(call)) {
     try {
       return parseApplyPatchPreview(patchText(call)).flatMap(operation => [
@@ -349,6 +350,27 @@ const renderTextResult = (text: string, expanded: boolean): ReactNode => (
 export type { OpenCodeFileHandler } from './CodeFileLink'
 
 type DisplayResolvedPaths = NonNullable<FunctionResponse['__meta']>['resolvedPaths']
+type EditItem = { oldText: string; oldTextEnd?: string; newText: string; replaceAll?: boolean }
+type CallDisplayOptions = {
+  partial?: boolean
+  purposeOnly?: boolean
+  onOpenCodeFile?: OpenCodeFileHandler
+  resolvedPaths?: DisplayResolvedPaths
+  replacedLines?: NonNullable<FunctionResponse['__meta']>['replacedLines']
+}
+
+const spanLineCount = (ranges: CallDisplayOptions['replacedLines'], index: number): number | undefined => {
+  const range = ranges?.find(item => item?.editIndex === index)
+  return range && Number.isSafeInteger(range.startLine) && Number.isSafeInteger(range.endLine)
+    && range.startLine > 0 && range.endLine >= range.startLine ? range.endLine - range.startLine + 1 : undefined
+}
+
+const editLineCounts = (edit: EditItem, removed?: number) => {
+  if (typeof edit.oldTextEnd !== 'string') return getLegacyEditLineCounts(edit.oldText, edit.newText)
+  if (removed === undefined) return { removed: 0, added: 0 }
+  return { removed, added: getLegacyEditLineCounts('', edit.newText.replace(/\r\n?/g, '\n')).added }
+}
+
 /** The file a path resolved to; null for a file in the Agent's folder (`@agent`), which is no Node's. */
 const resolvedCodePath = (paths: DisplayResolvedPaths | undefined, raw: unknown, index = 0): ResolvedCodePath | null | undefined => {
   if (typeof raw !== 'string') return undefined
@@ -418,7 +440,7 @@ const mcpToolArgs = (call: FunctionCall): Record<string, unknown> | undefined =>
   return target === call ? undefined : target.args ?? {}
 }
 
-const renderToolCallPreview = (original: FunctionCall, options: { partial?: boolean; purposeOnly?: boolean; onOpenCodeFile?: OpenCodeFileHandler; resolvedPaths?: DisplayResolvedPaths } = {}): ReactNode => {
+const renderToolCallPreview = (original: FunctionCall, options: CallDisplayOptions = {}): ReactNode => {
   const call = options.partial ? original : ctlAsUnified(original)
   if (call.name === 'ctl' && typeof call.args?.command === 'string') {
     const command = call.args.command.replace(/\s+/g, ' ').trim()
@@ -478,12 +500,12 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
   }
 
   if (hasEditBatch(call)) {
-    return <span className="flex items-center gap-2 min-w-0"><span className="shrink-0 text-xs text-fw-text-muted">{call.args.edits.length} replacements</span><ToolCodePath collapsed filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></span>
+    return <span className="flex items-center gap-2 min-w-0"><span className="shrink-0 text-fw-small text-fw-text-muted">{t('tools.replacements', { count: call.args.edits.length })}</span><ToolCodePath collapsed filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></span>
   }
 
   if (isLegacyDiffToolName(call.name) && !isPatchCall(call)) {
     const hasLegacyDiff = hasLegacyDiffPayload(call)
-    const lineCounts = hasLegacyDiff ? getLegacyEditLineCounts(call.args.oldText, call.args.newText) : null
+    const lineCounts = hasLegacyDiff ? editLineCounts(call.args, spanLineCount(options.replacedLines, 0)) : null
     return (
       <span className="flex items-center gap-2 min-w-0">
         {lineCounts ? (
@@ -562,7 +584,7 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
   return <span className="truncate break-all">{preview}</span>
 }
 
-const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unified' | 'split', options: { partial?: boolean; onOpenCodeFile?: OpenCodeFileHandler; resolvedPaths?: DisplayResolvedPaths } = {}) => {
+const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unified' | 'split', options: CallDisplayOptions = {}) => {
   if (typeof call.argsParseError === 'string' && typeof call.rawArgsText === 'string') {
     return <pre className="whitespace-pre-wrap break-all text-xs font-mono text-fw-text-muted">{call.rawArgsText}</pre>
   }
@@ -607,9 +629,9 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
   if (hasEditBatch(call)) {
     return <div className="space-y-2">
       <div className="text-xs text-fw-text"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
-      {call.args.edits.map((edit: { oldText: string; newText: string; replaceAll?: boolean }, index: number) => <div key={index}>
+      {call.args.edits.map((edit: EditItem, index: number) => <div key={index}>
         {edit.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
-        <DiffPreview oldText={edit.oldText} newText={edit.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
+        <DiffPreview oldText={edit.oldText} oldTextEnd={edit.oldTextEnd} replacedLineCount={spanLineCount(options.replacedLines, index)} newText={edit.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
       </div>)}
     </div>
   }
@@ -620,7 +642,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       <div className="space-y-2">
         <div className="text-xs text-fw-text">{call.name === 'edit' ? <ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /> : call.args.filePath}</div>
         {call.args.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
-        <DiffPreview oldText={call.args.oldText} newText={call.args.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
+        <DiffPreview oldText={call.args.oldText} oldTextEnd={call.args.oldTextEnd} replacedLineCount={spanLineCount(options.replacedLines, 0)} newText={call.args.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
       </div>
     ) : (
       <pre className="whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text">{formatToolArguments(call.args)}</pre>
@@ -802,7 +824,7 @@ const ToolScriptSubCallTag = ({ subCall, neutralSuccess }: { subCall: ToolScript
 
 const ToolScriptSubCallsTags = memo(function ToolScriptSubCallsTags({ subCalls, neutralSuccess }: { subCalls: ToolScriptSubCall[]; neutralSuccess?: boolean }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1 py-0.5">
+    <div className="flex min-h-[18px] min-w-0 flex-wrap items-center gap-1">
       {subCalls.map((sc) => (
         <span key={sc.id} className="inline-flex items-center gap-0.5">
           <ToolScriptSubCallTag subCall={sc} neutralSuccess={neutralSuccess} />
@@ -885,6 +907,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   modelMessage,
   responseMessage,
   runningTool = false,
+  toolBatch,
   onOpenCodeFile,
   toolIndex,
   searchTarget,
@@ -902,6 +925,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   /** The tool message holding `responses`, for the sent version. */
   responseMessage?: Message
   runningTool?: boolean
+  /** The call is in the batch whose results aren't committed yet, of a busy or idle Session. */
+  toolBatch?: 'busy' | 'idle'
   onOpenCodeFile?: OpenCodeFileHandler
   toolIndex: number
   searchTarget?: SessionSearchMatch | null
@@ -972,6 +997,10 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
     imagePartCount: mediaParts.length,
   })
   const primaryResponse = responses[0]
+  const displayOptions = {
+    partial: partialToolCall, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths,
+    replacedLines: isError ? undefined : primaryResponse?.__meta?.replacedLines,
+  }
   // A purpose in place of the command: Conversation shows a ctl caption (its exec and script purposes
   // come from renderToolCallPreview), Detailed and Grouped any stated summary, the command as tooltip.
   const purposeTitle = hideCollapsedContent ? ctlPurpose
@@ -982,8 +1011,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // A ctl command is tagged with its command path; the icon stays the tool it runs.
   const primaryLabel = storedCall ? getToolDisplayLabel(storedCall) : primaryName
   const hasResponseContent = responses.length > 0 || mediaParts.length > 0
-  const runningCallIds = useContext(ToolCallActivityContext)
-  const showRunning = (runningCallIds ? !!call?.id && runningCallIds.has(call.id) : runningTool) && !!call && !hasResponseContent && !partialToolCall
+  const toolCallIds = useContext(ToolCallActivityContext)
   // Approval of this call: the Session's live record while it waits, then the stored outcome.
   const sessionQuestions = useSessionQuestionsContext()
   const liveApproval = call?.id && !hasResponseContent ? sessionQuestions?.approvalByCallId.get(call.id) : undefined
@@ -991,6 +1019,21 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const approval = pendingApproval || primaryResponse?.__meta?.approval
   const approvalNotice = approval && (
     <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions && !sessionQuestions.readOnly ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
+  )
+  // One status line holds the result's place from the finalized call until its result arrives.
+  // Without per-call activity only the legacy running label exists.
+  // ToolScript sub-call tags take the line's place.
+  const callStatus = !call || hasResponseContent || hasToolScriptProgress || partialToolCall ? undefined
+    : !toolCallIds ? (runningTool ? 'running' : undefined)
+      // Call IDs can repeat, so activity only marks the open batch.
+      : !toolBatch ? undefined
+        : call.id && toolCallIds.running.has(call.id) ? 'running'
+          : call.id && toolCallIds.finished.has(call.id) ? 'done'
+            : toolBatch === 'busy' && !approvalNotice ? 'pending' : undefined
+  const statusLine = callStatus && (
+    <div data-tool-status={callStatus} className={callStatus === 'running' ? 'text-fw-text-muted' : 'text-fw-text-subtle'}>
+      {t(callStatus === 'running' ? 'tools.running' : callStatus === 'done' ? 'tools.done' : 'tools.pending')}
+    </div>
   )
   const showDiffToggles = !!call && !partialToolCall && (isLegacyDiffToolName(call.name) || isPatchCall(call))
 
@@ -1019,7 +1062,9 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   }, [audioParts.length, call, hideCollapsedContent, imageParts.length, responses])
 
   const baseTextClass = 'font-mono text-fw-text'
-  const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || showRunning) || !!approvalNotice
+  // The status line, its result and ToolScript sub-call tags share one slot; tags are 18px tall.
+  const resultSlotClass = isToolScriptTool ? 'min-h-[18px]' : 'min-h-4'
+  const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || !!callStatus) || !!approvalNotice
 
   const actionButtonsToneClass = `foxwarm-tool-action-buttons-${tagTone}`
   const resultSeparatorClass = `pt-2 border-t ${isError ? 'border-fw-danger-border dark:border-fw-danger-border/40' : 'border-fw-tool-border dark:border-fw-tool-border/40'}`
@@ -1034,7 +1079,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       )}
       {ctlPurpose !== undefined && call.name !== 'ctl' && <div data-ctl-summary className="mb-1 whitespace-pre-wrap break-all">{ctlPurpose}</div>}
       {ctlCommand && call.name !== 'ctl' && <div data-ctl-command className="mb-1 break-all font-mono text-fw-text-muted">ctl {ctlCommand}</div>}
-      {renderToolCallExpandedContent(call, displayedDiffViewMode, { partial: partialToolCall, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths })}
+      {renderToolCallExpandedContent(call, displayedDiffViewMode, displayOptions)}
     </div>
   ) : null
 
@@ -1061,7 +1106,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
         <div className="foxwarm-tool-call-header relative flex min-w-0 flex-1 items-center self-stretch">
           {includeCallPreview && call && <div ref={headerFade.ref} {...headerFade.overflowFadeProps} title={ctlCommand && call.name !== 'ctl' ? `ctl ${ctlCommand}` : undefined} className={`foxwarm-tool-call-summary min-w-0 max-w-full ${call.name === 'read' ? 'flex text-[13px] leading-[18px]' : THREAD_CARD_HEADER_PREVIEW_CLASS}`}>{purposeTitle !== undefined
             ? <span data-tool-summary-title={hideCollapsedContent ? undefined : ''} className="truncate" title={hideCollapsedContent ? undefined : toolCallTitleSource(storedCall!)}>{purposeTitle.replace(/\s+/g, ' ').trim()}</span>
-            : renderToolCallPreview(call, { partial: partialToolCall, purposeOnly: hideCollapsedContent, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths })}</div>}
+            : renderToolCallPreview(call, { ...displayOptions, purposeOnly: hideCollapsedContent })}</div>}
           {viewButtons}
         </div>
         {!expanded && imageParts.length > 0 && <ToolImageIndicator count={imageParts.length} />}
@@ -1100,7 +1145,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           <div className="space-y-1">
             {header(true)}
             {approvalNotice}
-            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || showRunning) && <div ref={resultFade.ref} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{showRunning ? t('tools.running') : responsePreview}</div>}
+            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || callStatus) && <div ref={resultFade.ref} data-quote-source={responseMessage && quoteSource(responseMessage)} {...resultFade.overflowFadeProps} className={`foxwarm-tool-result-preview ${resultSlotClass} pr-2 text-fw-text`} style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{statusLine || responsePreview}</div>}
             {!hideCollapsedContent && hasToolScriptProgress && <ToolScriptSubCallsTags subCalls={toolScriptSubCalls!} neutralSuccess={neutralSuccess} />}
           </div>
         </div>
@@ -1109,9 +1154,9 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           {header(false, true)}
           {approvalNotice && <div className="mt-1">{approvalNotice}</div>}
 
-          {(hasResponseContent || hasToolScriptProgress || showRunning) && (
-            <div className="foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 min-w-0 max-w-full cursor-default pr-2" onClick={(e) => e.stopPropagation()}>
-              {showRunning && <div className="text-fw-text">{t('tools.running')}</div>}
+          {(hasResponseContent || hasToolScriptProgress || callStatus) && (
+            <div data-quote-source={responseMessage && quoteSource(responseMessage)} className={`foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 ${resultSlotClass} min-w-0 max-w-full cursor-default pr-2`} onClick={(e) => e.stopPropagation()}>
+              {statusLine}
               {hasResponseContent && !hasToolScriptProgress && (
                 <div className="text-fw-text">
                   {responses.length > 0 && responses.map((resp, idx) => (
@@ -1279,7 +1324,7 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
   )
 })
 
-export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, toolBatch, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, usageBadge }: { msg: Message; runningTool?: boolean; toolBatch?: 'busy' | 'idle'; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const functionCalls = useMemo(() => msg.parts.filter(p => p.functionCall).map(p => p.functionCall!), [msg.parts])
   if (functionCalls.length === 0) return null
@@ -1305,6 +1350,7 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
           imageParts={[]}
           modelMessage={msg}
           runningTool={runningTool}
+          toolBatch={toolBatch}
           onOpenCodeFile={onOpenCodeFile}
         />
       ))}

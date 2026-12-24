@@ -161,7 +161,7 @@ internal sealed partial class ModelConfiguration
         if (next.Count == 0)
             throw new InvalidDataException("At least one provider is required.");
         var first = next.First();
-        var firstModel = (first.Value?["models"] as JsonArray)?.FirstOrDefault();
+        var firstModel = ((first.Value as JsonObject)?["models"] as JsonArray)?.FirstOrDefault();
         var firstId = SessionWait.Text(firstModel) ?? SessionWait.Text(firstModel?["id"]);
         var fallback = firstId is null ? first.Key : first.Key + "/" + firstId;
         var selectedDefault = SessionGoal.Trim(

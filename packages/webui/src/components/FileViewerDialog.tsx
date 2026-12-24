@@ -180,6 +180,8 @@ interface Props {
   overlays?: ReactNode
   /** Opens the file in Code, for editing; the caller closes the viewer. */
   onOpenInCode?: () => void
+  /** A line to show and place the cursor on (a file link's line); Markdown opens as Source then. */
+  revealLine?: number
 }
 
 /**
@@ -199,7 +201,7 @@ export default function FileViewerDialog(props: Props) {
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode }: Props) {
+function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode, revealLine }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -209,7 +211,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   const mountedRef = useRef(false)
   const [copied, setCopied] = useState(false)
   const [wrap, setWrap] = useState(true)
-  const [markdownMode, setMarkdownMode] = useState<'rendered' | 'source'>('rendered')
+  const [markdownMode, setMarkdownMode] = useState<'rendered' | 'source'>(revealLine ? 'source' : 'rendered')
+  const revealRequest = useMemo(() => revealLine ? { line: revealLine, column: 1 } : null, [revealLine])
   const overLimit = content.kind === 'file' && !!content.overReadLimit
   // Video and audio play from their source in the native player; the file isn't read as text.
   const media = content.kind === 'file' && !overLimit ? fileMediaKind(title, content.mimeType) : null
@@ -290,9 +293,10 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   // A complete JSON file is shown indented, each value spelled as in the file; in-memory JSON is
   // already formatted.
   const shownText = useMemo(() => {
-    if (kind !== 'json' || content.kind !== 'file' || loaded.state !== 'text' || loaded.truncated) return text
+    // A link to a line keeps the file's own lines.
+    if (kind !== 'json' || content.kind !== 'file' || loaded.state !== 'text' || loaded.truncated || revealLine) return text
     return formatJson(text) ?? text
-  }, [kind, content.kind, loaded, text])
+  }, [kind, content.kind, loaded, text, revealLine])
   const loading = content.kind === 'text' ? !!content.loading : loaded.state === 'loading'
   const viewKind = loaded.state === 'text' ? kind : loaded.state === 'binary' ? 'unsupported' : loaded.state === 'media' ? loaded.media : loaded.state
   // The player's error (a format the browser can't decode, an unreadable file) is the
@@ -432,7 +436,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
           ) : showEditor && (shownText || content.kind === 'file') ? (
             <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}
               language={kind === 'json' || kind === 'markdown' ? kind : undefined} fileName={title}
-              initialFoldLevel={kind === 'json' && content.kind === 'text' ? 2 : undefined} focusRequest={1} ariaLabel={title} />
+              initialFoldLevel={kind === 'json' && content.kind === 'text' ? 2 : undefined} focusRequest={1} revealRequest={revealRequest} ariaLabel={title} />
           ) : loaded.state === 'media' && mediaUrl && loaded.media === 'video' ? (
             <div className="relative min-h-0 flex-1 bg-black">
               {/* Focusable (tabIndex) so the dialog's Tab order reaches the player and its keys. */}

@@ -80,7 +80,9 @@ internal sealed partial class SessionManager
         internal ToolAuthorizationPolicy[] Policies =>
             policies ??= [.. manager.authorization.GlobalLayers(manager.authorization.Load()), .. Layers ?? []];
 
-        internal NodeAuthorizationForest Forest => forest ??= manager.Nodes.Registry.Forest();
+        internal NodeAuthorizationForest Forest => forest ??= manager.NodeProviders.IsWorkspace(CurrentNode)
+            ? manager.Nodes.Registry.Forest().WithRoot(CurrentNode)
+            : manager.Nodes.Registry.Forest();
     }
 
     internal sealed record NodeVisibility(
@@ -260,7 +262,9 @@ internal sealed partial class SessionManager
                 SessionTarget: sessionTarget,
                 NodeTargets: targets,
                 CurrentNode: context.CurrentNode,
-                NodeForest: targets is { Count: > 0 } ? context.Forest : null
+                NodeForest: targets is not { Count: > 0 } ? null
+                    : targetNode != context.CurrentNode && NodeProviders.IsWorkspace(targetNode)
+                        ? context.Forest.WithRoot(targetNode) : context.Forest
             );
             return context.Policies.All(policy =>
                 ToolAuthorizationEvaluation.Visible(
@@ -337,7 +341,8 @@ internal sealed partial class SessionManager
             names = CanonicalNodeTools;
         var tools = names.Where(name => ToolVisible(context, "node", name, node: id)).ToArray();
         // The other copy endpoint is the caller's choice, so only this Node's facts can hide it.
-        var transfer = TransferTools.Any(name =>
+        var workspace = NodeProviders.IsWorkspace(id);
+        var transfer = !workspace && TransferTools.Any(name =>
                 (!context.ExternalRuntime || ExternalRuntimeToolSupport.Visible("builtin", name))
                 && VisibleRequest(
                     context,
@@ -358,7 +363,7 @@ internal sealed partial class SessionManager
                 [id],
                 NodeTargetArgs
             );
-        var inspect = NodeActionVisible(
+        var inspect = !workspace && NodeActionVisible(
                 context,
                 new JsonObject { ["action"] = "inspect", ["nodeId"] = id },
                 [id],
@@ -385,7 +390,8 @@ internal sealed partial class SessionManager
         ProbeNode(
             context,
             id,
-            (id == "master" ? tools.NodeDefinitions(id) : NodeProviders.Definitions(id))
+            (id == "master" ? tools.NodeDefinitions(id)
+                : NodeProviders.IsWorkspace(id) ? tools.ProjectDefinitions() : NodeProviders.Definitions(id))
                 .OfType<JsonObject>()
                 .Take(200)
                 .Select(definition => SessionWait.Text(definition["name"]))

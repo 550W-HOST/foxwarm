@@ -45,7 +45,8 @@ internal sealed partial class SessionManager
         string? defaultCwd = null,
         string? guestTemplate = null,
         string? displayName = null,
-        string? description = null
+        string? description = null,
+        Guid? assistantScope = null
     )
     {
         await EnsureIdentityStartupAsync();
@@ -97,7 +98,8 @@ internal sealed partial class SessionManager
                     defaultCwd,
                     unlimitedChildren: guestTemplate is not null,
                     displayName: displayName,
-                    description: description
+                    description: description,
+                    assistantScope: assistantScope
                 );
             }
             catch (AuthorityCommittedException error)
@@ -231,7 +233,10 @@ internal sealed partial class SessionManager
         (string? Model, string? Effort)? inherited = null,
         IReadOnlyList<string>? selectedFiles = null,
         string? parentSessionId = null,
-        string runtime = "foxwarm"
+        string runtime = "foxwarm",
+        AcpBinding? acpBinding = null,
+        Action? beforeCreation = null,
+        string? initialCwd = null
     )
     {
         using var operation = TrackCreation();
@@ -260,7 +265,10 @@ internal sealed partial class SessionManager
                     forceModel,
                     selectedFiles: selectedFiles,
                     initialNode: initialNode,
-                    runtime: runtime
+                    runtime: runtime,
+                    acpBinding: acpBinding,
+                    beforeCreation: beforeCreation,
+                    initialCwd: initialCwd
                 );
             }
             finally
@@ -439,7 +447,8 @@ internal sealed partial class SessionManager
                             parentId,
                             child.Id,
                             inherited: false,
-                            child.Entry.WithState(SessionBoundary.Placement)
+                            child.Entry.WithState(SessionBoundary.Placement),
+                            Clock.Zone
                         )
                         + "\nYou are a child session (new, empty context). "
                         + SessionBoundary.Completion(
@@ -566,10 +575,7 @@ internal sealed partial class SessionManager
             : sourceParent == target.Id ? "direct-child"
             : targetParent == source.Id ? "parent"
             : "other";
-        var now = DateTimeOffset.Now;
-        var offset = now.ToString("zzz", CultureInfo.InvariantCulture)
-            .Replace(":", "", StringComparison.Ordinal);
-        var time = now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + offset;
+        var time = RuntimeTimeZone.Timestamp(Clock.Zone);
         var taskId = taskNotification?["taskId"]?.GetValue<string>() ?? "";
         if (taskId.Length > 128)
             taskId = taskId[..128];
@@ -705,14 +711,16 @@ internal sealed partial class SessionManager
                 return null;
             modelId = model.Key;
         }
+        var webSearch = memory.WebSearchFor(modelId);
         var value = await memory.BuildAsync(
             session.Agent,
             session.Id,
             modelId,
             selection: AgentMemory.Selection(snapshot.AuthorityEnvelope),
-            topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
+            topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope),
+            webSearch: webSearch
         );
-        await session.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile);
+        await session.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile, webSearch);
         return modelId;
     }
 
@@ -730,7 +738,11 @@ internal sealed partial class SessionManager
         string? initialNode = null,
         (string? Model, string? Effort)? childDefaults = null,
         bool agentMainCreation = false,
-        string runtime = "foxwarm"
+        string runtime = "foxwarm",
+        AcpBinding? acpBinding = null,
+        Action? beforeCreation = null,
+        // A directory the creator chose; it replaces the Agent's default from the start.
+        string? initialCwd = null
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
@@ -794,6 +806,9 @@ internal sealed partial class SessionManager
                     selectedModel is null || selectedModel.IsVirtual ? null : selectedModel.Key;
                 if (ExternalRuntimeState.IsExternalSelection(runtime))
                     snapshotModel = "";
+                bool? snapshotWebSearch = string.IsNullOrEmpty(snapshotModel)
+                    ? null
+                    : memory.WebSearchFor(snapshotModel);
                 var snapshotText = snapshotModel is null
                     ? ""
                     : await memory.BuildAsync(
@@ -804,7 +819,8 @@ internal sealed partial class SessionManager
                         externalRuntime: ExternalRuntimeState.IsExternalSelection(runtime)
                             ? runtime
                             : null,
-                        topLevel: parentId is null
+                        topLevel: parentId is null,
+                        webSearch: snapshotWebSearch
                     );
                 var store = MakeStore(id, agentName);
                 var hosted = MakeSession(id, agentName, store);
@@ -832,6 +848,13 @@ internal sealed partial class SessionManager
                         && agents.DefaultCwdFor(agentName, selectedNode) is { } defaultCwd
                     )
                         state.AuthorityEnvelope["cwd"] = defaultCwd;
+                    if (initialCwd is not null)
+                        state.AuthorityEnvelope["cwd"] = initialCwd;
+                    if (acpBinding is not null)
+                    {
+                        state.AuthorityEnvelope["acpBinding"] = acpBinding.ToJson();
+                        state.AuthorityEnvelope["cwd"] = acpBinding.Cwd;
+                    }
                     if (model is not null)
                         state.AuthorityEnvelope["model"] = models.Canonical(model);
                     if (effort is not null)
@@ -845,6 +868,7 @@ internal sealed partial class SessionManager
                     state.AuthorityEnvelope["persistentMemorySnapshot"] = snapshotText;
                     if (memory.Profile is { } profile)
                         state.AuthorityEnvelope[AgentMemory.ProfileKey] = profile;
+                    AgentMemory.RecordWebSearch(state.AuthorityEnvelope, snapshotWebSearch);
                     if (selectedFiles is not null)
                         state.AuthorityEnvelope["systemPromptFiles"] = new JsonArray(
                             selectedFiles
@@ -853,6 +877,7 @@ internal sealed partial class SessionManager
                         );
                     state.AuthorityEnvelope["promptCacheKey"] = Guid.NewGuid().ToString();
                 });
+                beforeCreation?.Invoke();
                 var branch = store.Archive.EnsureBranch();
                 try
                 {

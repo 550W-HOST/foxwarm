@@ -97,6 +97,16 @@ test('Agent rule layer schema accepts policy rules without caller selectors', ()
   assert.equal(documentUris.agentRulesYamlModelUri('docs writer'), 'inmemory://foxwarm/system/agents/docs%20writer/foxwarm-agent-rules.yaml')
 })
 
+test('platform models allow an empty tenant catalog with positive context sizes', () => {
+  const { schema } = schemas.YAML_CONFIG_SCHEMAS.find(entry => entry.fileMatch.includes('**/foxwarm-hosted-models.yaml'))
+  const validate = new Ajv({ strict: false }).compile(schema)
+  const document = limit => ({ providers: {}, platformContextLimits: { 'shared/chat': limit } })
+  assert.ok(validate(document(180000)))
+  assert.equal(validate(document(1.5)), false)
+  assert.equal(validate(document(0)), false)
+  assert.equal(new Ajv({ strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)(document(180000)), false)
+})
+
 test('models config schema validates service shorthand, knownAs, listPrices and longContext pricing', () => {
   assert.deepEqual(schemas.MODELS_CONFIG_SCHEMA, sharedSchemas.MODELS_CONFIG_SCHEMA)
   const validate = new Ajv({ allErrors: true, strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)
@@ -104,6 +114,14 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
     {
       defaults: { idleCompactSessions: ['*/main', 'team/*', 'team/Project One', 'notes'] },
       providers: { a: { idleCompactSessions: [], models: [{ id: 'm', idleCompactSessions: ['*'] }] } },
+    },
+    {
+      providers: {
+        a: {
+          compactPrewarm: 'busy',
+          models: ['m', { id: 'n', compactPrewarm: 'always' }, { id: 'o', compactPrewarm: 'off' }],
+        },
+      },
     },
     {
       providers: {
@@ -128,6 +146,9 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
   for (const doc of valid) assert.equal(validate(doc), true, `${JSON.stringify(doc)}: ${JSON.stringify(validate.errors)}`)
   const invalid = [
     { defaults: { idleCompactSessions: ['*/other'] }, providers: { a: { models: ['m'] } } },
+    { defaults: { maxRequestImageBytes: 0 }, providers: { a: { models: ['m'] } } },
+    { providers: { a: { models: [{ id: 'm', maxRequestImages: 2.5 }] } } },
+    { providers: { a: { providerType: 'failover', targets: ['x/a', 'x/b'], maxRequestImages: 100 } } },
     { providers: { a: { idleCompactSessions: ['a/test*'], models: ['m'] } } },
     { providers: { a: { models: [{ id: 'm', idleCompactSessions: '*' }] } } },
     { providers: { a: { providerType: 'session-hash', targets: ['x/a'], idleCompactSessions: [] } } },
@@ -143,6 +164,11 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
     { providers: { a: { models: [{ id: 'm', service: 'openai' }] } } },
     { providers: { a: { models: [{ id: 'm', listPrices: false }] } } },
     { providers: { a: { models: [{ id: 'm', pricing: { input: 1, cached: 0.1, output: 2, longContext: { above: 0, input: 2, cached: 0.2, output: 4 } } }] } } },
+    { defaults: { compactPrewarm: 'busy' }, providers: { a: { models: ['m'] } } },
+    { providers: { a: { compactPrewarm: 'sometimes', models: ['m'] } } },
+    { providers: { a: { models: [{ id: 'm', compactPrewarm: 'later' }] } } },
+    { providers: { a: { providerType: 'session-hash', targets: ['x/a'], compactPrewarm: 'busy' } } },
+    { providers: { a: { providerType: 'failover', targets: ['x/a', 'x/b'], compactPrewarm: 'always' } } },
   ]
   for (const doc of invalid) assert.equal(validate(doc), false, JSON.stringify(doc))
 })

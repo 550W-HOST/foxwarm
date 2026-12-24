@@ -20,7 +20,6 @@ import {
 } from '../sessionQuestions'
 import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
-import { questionContentSummary } from '../questionContent'
 import QuestionContent from './QuestionContent'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
@@ -82,6 +81,17 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   const canSubmit = canSubmitQuestionDraft(draft, record.questions, secretValues)
   const submit = () => { if (canSubmit && !pending) void send(buildQuestionAnswerBody(draft, note, record.questions, secretValues)) }
   const advance = () => { if (last) submit(); else setStep(value => value + 1) }
+  // In a set of several, Skip leaves only the shown question unanswered. On the last one it sends
+  // the other answers, or skips the whole set when there are none.
+  const skip = () => {
+    if (total === 1) { void send(buildQuestionSkipBody(note)); return }
+    const entries = draft.map((item, index) => index === step ? { selected: [], text: '' } : item)
+    const secrets = { ...secretValues }
+    delete secrets[step]
+    updateDraft(current => ({ ...current, entries, step: last ? step : step + 1 }))
+    setSecretValues(secrets)
+    if (last) void send(canSubmitQuestionDraft(entries, record.questions, secrets) ? buildQuestionAnswerBody(entries, note, record.questions, secrets) : buildQuestionSkipBody(note))
+  }
   const shortcut = sendShortcutLabel(sendKeyMode)
   const ariaShortcut = sendKeyMode === 'enter' ? 'Enter Control+Enter Meta+Enter' : 'Control+Enter Meta+Enter'
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -126,23 +136,23 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
             className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
         </label>
       ) : (
-        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
+        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="foxwarm-touch-link mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
       )}
       {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {step > 0 && (
-          <button type="button" disabled={pending} onClick={() => setStep(value => value - 1)} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
+          <button type="button" disabled={pending} onClick={() => setStep(value => value - 1)} className="foxwarm-touch-target inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
             <ChevronLeft size={14} aria-hidden="true" />{t('questions.back')}
           </button>
         )}
-        <button type="button" disabled={pending} onClick={() => void send(buildQuestionSkipBody(note))} className="rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
+        <button type="button" disabled={pending} onClick={skip} className="foxwarm-touch-target rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
         <span className="flex-1" />
         {last ? (
-          <button type="button" disabled={pending || !canSubmit} onClick={submit} title={shortcut} aria-keyshortcuts={ariaShortcut} className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="button" disabled={pending || !canSubmit} onClick={submit} title={shortcut} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
             {pending ? t('approvals.sending') : t('questions.submit')}
           </button>
         ) : (
-          <button type="button" disabled={pending} onClick={advance} title={shortcut} aria-keyshortcuts={ariaShortcut} className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
+          <button type="button" disabled={pending} onClick={advance} title={shortcut} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
         )}
       </div>
     </div>
@@ -260,44 +270,44 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
   )
 }
 
-/** Collapsed outcome of a resolved question set. */
+/**
+ * A resolved question set: every question stays readable whatever its outcome, muted, with its
+ * answer below when it was answered, then the note (the answer's or skip's, or the close note).
+ * The options as the form showed them, with any chosen ones marked, are one click away.
+ */
 export function QuestionOutcome({ record }: { record: QuestionRecord }) {
   const { t } = useI18n()
-  const [expanded, setExpanded] = useState(false)
-  const summary = record.status === 'answered'
-    ? record.questions.length === 1 ? questionContentSummary(describeQuestionAnswer(record, 0), record.answer?.viaMessage) : t('questions.answeredCount', { count: record.questions.length })
-    : record.status === 'closed' ? questionContentSummary(record.closeNote || '') : ''
+  const [options, setOptions] = useState(false)
+  const answered = record.status === 'answered'
+  const hasOptions = record.questions.some(question => question.options?.length)
   return (
-    <div className="min-w-0">
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex w-full min-w-0 items-center gap-1.5 text-left text-sm">
-        <span className={`shrink-0 font-medium ${record.status === 'answered' ? 'text-fw-text-strong' : 'text-fw-text-muted'}`}>{questionOutcomeLabel(record)}</span>
-        {summary && <span className="min-w-0 truncate text-fw-text-muted">· {summary}</span>}
-        <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${expanded ? 'rotate-180' : ''}`} />
-      </button>
-      {expanded && (
-        <dl className="mt-2 flex flex-col gap-3 text-sm">
+    <div className="min-w-0 text-sm">
+      {(
+        <dl data-question-outcome="" className="flex flex-col gap-2.5">
           {record.questions.map((question, index) => {
-            // The options read as they did in the answer form, with what was chosen marked; a
-            // free-text, Other, secret or by-message answer follows in its own box.
-            const entry = record.status === 'answered' && !record.answer?.viaMessage ? record.answer?.answers?.[index] : undefined
-            const options = !!question.options?.length
-            const text = record.status !== 'answered' ? ''
-              : record.answer?.viaMessage || entry?.secret || !options ? describeQuestionAnswer(record, index) || t('questions.noAnswer')
-                : entry?.text || (entry?.selected?.length ? '' : t('questions.noAnswer'))
+            const entry = !record.answer?.viaMessage ? record.answer?.answers?.[index] : undefined
+            const answer = describeQuestionAnswer(record, index)
             return (
               <div key={index} className="min-w-0">
-                <dt className="mb-2 font-medium text-fw-text-strong"><QuestionContent text={question.question} /></dt>
-                <QuestionOptionRows question={question} selected={entry?.selected || []} compact />
-                {text && <dd className="mt-2 min-w-0">
-                  {options && entry?.text && <div className="mb-1 text-xs text-fw-text-muted">{t('questions.other')}</div>}
-                  <div className="rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={text} viaMessage={record.answer?.viaMessage} /></div>
+                <dt className="text-fw-small text-fw-text-muted"><QuestionContent text={question.question} /></dt>
+                {(answered || options && !!question.options?.length) && <dd className="mt-0.5 min-w-0 font-medium text-fw-text-strong">
+                  {options && question.options?.length ? <>
+                    <div className="mt-1 font-normal"><QuestionOptionRows question={question} selected={entry?.selected || []} compact /></div>
+                    {entry?.text && <div className="mt-1"><QuestionContent text={entry.text} /></div>}
+                    {answered && !record.answer?.viaMessage && !entry?.selected?.length && !entry?.text && <div className="mt-1 font-normal text-fw-text-muted">{t('questions.noAnswer')}</div>}
+                  </> : <QuestionContent text={answer || t('questions.noAnswer')} viaMessage={record.answer?.viaMessage} />}
                 </dd>}
               </div>
             )
           })}
-          {record.answer?.note && <div className="text-fw-text-muted"><span className="text-xs">{t('questions.note')}</span><QuestionContent text={record.answer.note} /></div>}
-          {record.status === 'closed' && record.closeNote && <div className="text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
+          {record.answer?.note && <div className="text-fw-text-muted"><span className="text-fw-small">{t('questions.note')}</span><QuestionContent text={record.answer.note} /></div>}
         </dl>
+      )}
+      {record.status === 'closed' && record.closeNote && <div className="text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
+      {hasOptions && (
+        <button type="button" aria-expanded={options} onClick={event => { event.stopPropagation(); setOptions(value => !value) }} className="mt-2 text-fw-small text-fw-text-muted hover:text-fw-text hover:underline">
+          {options ? t('questions.hideOptions') : t('questions.showOptions')}
+        </button>
       )}
     </div>
   )
@@ -412,6 +422,25 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
   const waiting = !!record && questions?.waitingIds.has(record.id)
   const tone = !record || record.status !== 'open' ? 'resolved' : waiting ? 'waiting' : 'open'
   const answerable = tone !== 'resolved' && !questions?.readOnly
+  // While it can be answered below, the card is one line: the dock above the composer holds the
+  // questions and the form. The ask's context stays here, in the flow of the timeline.
+  if (answerable && record && questions && !error) {
+    return (
+      <div data-ask-user-card={record.id} data-question-status="open" data-question-compact="" className={`${cardClass(tone)} cursor-pointer !py-2`}
+        onClick={event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) }}>
+        <QuestionContextView text={context} />
+        <div className="flex min-w-0 items-center gap-1.5 text-sm">
+          <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : 'text-fw-accent'}`} />
+          <span className={`shrink-0 font-medium ${tone === 'waiting' ? 'text-fw-warning' : 'text-fw-text-strong'}`}>{tone === 'waiting' ? t('questions.card.waiting') : t('questions.card.open', { count: record.questions.length })}</span>
+          <span aria-hidden="true" className="shrink-0 text-fw-text-muted">·</span>
+          <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)} className="min-w-0 truncate text-left text-fw-text hover:underline">{t('questions.answerBelow')}</button>
+          {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
+        </div>
+        {/* The questions themselves are in the form below; a screen reader still hears what is asked here. */}
+        <span className="sr-only">{record.questions.map(question => question.question).join(' ')}</span>
+      </div>
+    )
+  }
   return (
     <div data-ask-user-card={record?.id || call.id} data-question-status={record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${answerable ? 'cursor-pointer' : ''}`}
       onClick={answerable && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
@@ -420,7 +449,8 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
         <span className="min-w-0 truncate">{t('questions.forYou', { count: asked.length })}</span>
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
-        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' ? 'ml-auto' : ''}`}>{headerEnd}</span>}
+        {tone === 'resolved' && record && <span data-question-outcome-label="" className={`ml-auto shrink-0 ${record.status === 'answered' ? 'text-fw-text' : ''}`}>{questionOutcomeLabel(record)}</span>}
+        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' && !record ? 'ml-auto' : ''}`}>{headerEnd}</span>}
       </header>
       <QuestionContextView text={context} />
       {error ? (
@@ -508,7 +538,10 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const cards = useContext(QuestionCardRevealContext)
-  const approvals = items.filter(item => item.kind === 'approval').length
+  const approvalItems = items.filter(item => item.kind === 'approval')
+  const approvals = approvalItems.length
+  // Questions count one by one, as the timeline card and the form's "Question 1 of 2" do.
+  const questionCount = items.reduce((sum, item) => sum + (item.kind === 'question' ? item.record.questions.length : 0), 0)
   const waitingAny = items.some(item => item.waiting)
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
@@ -556,16 +589,15 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
   useLayoutEffect(() => { shownKeyRef.current = isExpanded ? currentKey : null })
   if (!current || !currentKey) return null
   const Icon = approvals ? ShieldAlert : MessageCircleQuestion
-  const waitingLabel = approvals ? t('approvals.status.pending') : t('questions.waitingForAnswer')
   const itemFocus = currentKey === requestKey ? focusToken : 0
   return (
     <div data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
       <button type="button" aria-expanded={isExpanded} onClick={() => { setExpanded(!isExpanded); if (!isExpanded) requestReveal(currentKey) }} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
-        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, items.length - approvals)}</span>
+        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, questionCount)}</span>
         {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {current.ownerLabel ? `${current.ownerLabel}: ` : ''}{dockItemTitle(current, simple)}</span>}
-        {waitingAny && <span className="ml-auto shrink-0 text-xs font-medium text-fw-warning">{isMobile ? t('questions.waiting') : waitingLabel}</span>}
-        <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
+        {/* No waiting label here: the runtime line and the timeline card already say the turn waits. */}
+        <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
         <div data-question-dock-body className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] overflow-y-auto '}border-t border-fw-border px-3 pb-3 pt-2`}>
@@ -593,7 +625,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
           )}
           {current.kind === 'approval' ? (
             <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={body => current.decide ? current.decide(body) : Promise.resolve()}
-              simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
+              batch={approvals > 1 ? { index: approvalItems.indexOf(current) + 1, total: approvals } : undefined} simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
           ) : (
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
@@ -638,15 +670,16 @@ export function QuestionAnswerBubble({ answer }: { answer: QuestionAnswerMeta })
   const texts = answer.questions?.length ? answer.questions : questions?.byId.get(answer.questionId || '')?.questions.map(item => item.question) || []
   const skipped = answer.status === 'skipped'
   return (
-    <div data-question-answer-bubble={skipped ? 'skipped' : 'answered'} className="flex min-w-0 flex-col gap-1.5 text-sm">
+    <div data-question-answer-bubble={skipped ? 'skipped' : 'answered'} className="flex min-w-0 flex-col gap-2 text-sm">
       {skipped && <div className="font-medium">{t('questions.skipped', { count: texts.length })}</div>}
       {texts.map((question, index) => {
         const entry = answer.answers?.[index]
         const value = entry?.secret ? storedSecretLabel(entry.secret) : [...(entry?.selected || []), ...(entry?.text ? [entry.text] : [])].join('; ')
+        // The question is a small label; the answer reads as the message. Pairs are divided by a hairline.
         return (
-          <div key={index} className="min-w-0">
-            <div className="text-xs opacity-75"><QuestionContent text={question} userBubble /></div>
-            {!skipped && <QuestionContent text={value || t('questions.noAnswer')} userBubble />}
+          <div key={index} className={`min-w-0 ${index > 0 ? 'border-t border-fw-user-text/20 pt-2' : ''}`}>
+            <div className="text-fw-small opacity-70"><QuestionContent text={question} userBubble /></div>
+            {!skipped && <div className="font-medium"><QuestionContent text={value || t('questions.noAnswer')} userBubble /></div>}
           </div>
         )
       })}

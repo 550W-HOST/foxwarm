@@ -120,7 +120,7 @@ internal static class OperationEvaluation
                 perName.Add(new(name, ToolAuthorizationEffect.Allow, null, true, null));
             else
             {
-                fallback ??= UnrestrictedMasterExec(policy, rules, request);
+                fallback ??= ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(policy, request);
                 perName.Add(new(name, fallback.Effect, null, false, fallback));
             }
         }
@@ -214,42 +214,6 @@ internal static class OperationEvaluation
                 result.Add(rule);
         }
         return result;
-    }
-
-    // The caller's authorization for an unrestricted exec on master in a layer with operation
-    // rules: the first version-1 rule without argument or path conditions that matches exec on
-    // master, or the first env.exec operation rule whose only conditions are callers and a Node
-    // covering master; else the default.
-    internal static UnrestrictedExecDecision UnrestrictedMasterExec(
-        ToolAuthorizationPolicy policy,
-        IReadOnlyList<JsonObject> rules,
-        ToolAuthorizationRequest request
-    )
-    {
-        var exec = ToolAuthorizationEvaluation.UnrestrictedExecRequest(request);
-        var operation = new AuthorizationOperation(
-            "env.exec",
-            new JsonObject { ["node"] = "master" },
-            []
-        );
-        foreach (var rule in rules)
-        {
-            if (!Enabled(rule))
-                continue;
-            if (OperationRules.IsOperationRule(rule))
-            {
-                if (
-                    rule["with"] is null
-                    && (rule["resources"] as JsonObject ?? []).All(pair => pair.Key == "node")
-                    && OperationRules.Match(rule, operation, exec, Restrictive(rule)) == OperationMatch.Yes
-                )
-                    return new(ToolAuthorizationEvaluation.RuleEffect(rule, exec), rule);
-                continue;
-            }
-            if (ToolAuthorizationEvaluation.EstablishesUnrestrictedExec(rule, exec))
-                return new(ToolAuthorizationEvaluation.RuleEffect(rule, exec), rule);
-        }
-        return new(ToolAuthorizationEvaluation.DefaultEffect(policy, exec), null);
     }
 
     // Visibility of a request in a layer with operation rules. A capability is visible when one

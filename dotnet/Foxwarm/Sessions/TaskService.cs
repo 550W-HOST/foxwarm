@@ -39,7 +39,9 @@ internal sealed class TaskService : IDisposable
 
     internal string? CreatorSessionId(string taskId) => store.CreatorSessionId(taskId);
 
-    internal async Task<JsonObject> ExecuteAsUserAsync(JsonObject args)
+    internal Task<JsonObject> ExecuteAsUserAsync(JsonObject args) => ExecuteAsUserAsync(args, null);
+
+    internal async Task<JsonObject> ExecuteAsUserAsync(JsonObject args, TaskWorkScope? work)
     {
         var normalized = (JsonObject)args.DeepClone();
         // A user's create or assign notifies unless it opts out; comments notify only on request.
@@ -54,7 +56,7 @@ internal sealed class TaskService : IDisposable
         try
         {
             await NormalizeOwnerAsync(normalized);
-            result = await store.ExecuteAsUserAsync(normalized).ConfigureAwait(false);
+            result = await store.ExecuteAsync(normalized, null, actorKind: "user", work: work).ConfigureAwait(false);
             fullDescription = result.Assignment is null
                 ? null
                 : await store.ReadStoredDescriptionAsync(Text(result.Payload["task"]?["id"])!).ConfigureAwait(false);
@@ -100,7 +102,7 @@ internal sealed class TaskService : IDisposable
         if (warnings.Count > 0)
             result.Payload["warning"] = string.Join(" ", warnings);
         if (result.Assignment is not null || result.CommentOwner is not null)
-            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId! }, null))
+            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId! }, null, work: work))
                 .Payload["task"]!.DeepClone();
         result.Payload["sentNotifications"] = receipt.Count;
         return result.Payload;
@@ -129,7 +131,8 @@ internal sealed class TaskService : IDisposable
         int? httpLimit = null,
         long? anchor = null,
         Action<SessionDelivery>? delivered = null,
-        int httpOffset = 0
+        int httpOffset = 0,
+        TaskWorkScope? work = null
     )
     {
         TaskStore.Validate(args, httpLimit);
@@ -152,6 +155,7 @@ internal sealed class TaskService : IDisposable
             var normalizedArgs = (JsonObject)args.DeepClone();
             if (action is "assign" or "create")
                 await NormalizeOwnerAsync(normalizedArgs);
+            if (actor is not null) work?.Require(actor);
             var selectedAnchor = actor is not null && UsesAnchor(action) ? anchor ?? await anchorSeq(actor) : null;
             IReadOnlyList<string>? scopeIds = null;
             if (action == "list" && Text(args["scope"]) is string scope && scope != "all")
@@ -184,7 +188,8 @@ internal sealed class TaskService : IDisposable
                 httpLimit,
                 selectedAnchor,
                 scopeSessionIds: scopeIds,
-                httpOffset: httpOffset
+                httpOffset: httpOffset,
+                work: work
             ).ConfigureAwait(false);
             fullDescription = result.Assignment is null
                 ? null
@@ -251,7 +256,7 @@ internal sealed class TaskService : IDisposable
         if (warnings.Count > 0)
             result.Payload["warning"] = string.Join(" ", warnings);
         if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
-            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = resultTaskId! }, null))
+            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = resultTaskId! }, null, work: work))
                 .Payload["task"]!.DeepClone();
         if (action is not ("list" or "get"))
             result.Payload["sentNotifications"] = receipt.Count;
@@ -639,7 +644,8 @@ internal sealed class TaskService : IDisposable
         JsonObject args,
         string? targetSessionId,
         int? limit = null,
-        int offset = 0
+        int offset = 0,
+        TaskWorkScope? work = null
     )
     {
         var action = Text(args["action"]);
@@ -651,7 +657,8 @@ internal sealed class TaskService : IDisposable
                     args,
                     action == "list" ? targetSessionId : null,
                     limit,
-                    httpOffset: offset
+                    httpOffset: offset,
+                    work: work
                 )
             ).Payload;
             if (action == "list" && payload["tasks"] is JsonArray tasks)
@@ -677,7 +684,7 @@ internal sealed class TaskService : IDisposable
         var canonical =
             await resolveSessionId(target)
             ?? throw new TaskError("TASK_SESSION_NOT_FOUND", "Target Session was not found.", 404);
-        var result = (await ExecuteAsync(args, canonical, limit)).Payload;
+        var result = (await ExecuteAsync(args, canonical, limit, work: work)).Payload;
         result["sessionId"] = canonical;
         return result;
     }

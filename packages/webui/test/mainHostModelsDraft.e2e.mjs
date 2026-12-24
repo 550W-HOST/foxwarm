@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import test from 'node:test'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
-import { chooseSelectOption } from './selectDriver.mjs'
+import { chooseModelOption } from './selectDriver.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const models = `default: local/model-1
 providers:
@@ -19,13 +20,13 @@ const config = '#setup-panel-config [role="textbox"]'
 const dirty = '[data-models-unsaved]'
 const detached = '[data-management-center="detached"]'
 const center = '[data-management-center="center"]'
-const save = `${bar} button`
+const save = `${bar} [data-save-bar-save]`
 const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`
 
 async function checkScroll(page) {
   const state = await page.evaluate(() => {
     const scroller = document.querySelector('[data-models-scroll]')
-    const action = document.querySelector('[data-models-save-bar] button')
+    const action = document.querySelector('[data-models-save-bar] [data-save-bar-save]')
     const last = document.querySelector('[data-add-alias-btn]')
     const reachable = element => {
       const rect = element.getBoundingClientRect()
@@ -40,6 +41,84 @@ async function checkScroll(page) {
   })
   assert.deepEqual(state, { startVisible: true, endVisible: true, lastReachable: true, moved: false, long: true })
 }
+
+test('Model defaults edit the draft, use allowed effort levels and apply to an unpinned session', async () => {
+  const fixture = await createHostFixture('session-model-defaults')
+  try {
+    await writeFile(fixture.modelPath, `default: local/alpha # preserve
+defaultChildModel: retired/model
+providers:
+  local:
+    models:
+      - alpha
+      - { id: beta, effort: { allowed: [none, low], default: low } }
+  worker: local/beta
+`)
+    await fixture.start()
+    const id = (await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'unpinned' })).body.sessionId
+    const page = await fixture.openApp()
+    await page.click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    const popup = '[data-model-selector-popup]'
+    const filter = `${popup} input[type="search"]`
+    const slider = `${popup} input[type="range"]:enabled`
+    const effort = async (trigger, key, max) => {
+      await page.click(trigger)
+      // The first frame focuses the filter, even if the slider is already enabled.
+      await page.waitForSelector(`${filter}:focus`)
+      await page.waitForSelector(slider)
+      assert.equal(await page.$eval(slider, el => el.max), max)
+      await page.focus(slider)
+      await page.keyboard.press(key)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(popup, { hidden: true })
+      await page.waitForSelector('[data-provider-add-models="local"]:enabled', { visible: true })
+    }
+    await page.waitForSelector('[data-provider-add-models="local"]:enabled', { visible: true })
+    await page.waitForSelector('[data-overview-default-model]', { visible: true })
+    assert.match(await page.$eval('[data-model-keys] [role="status"]', el => el.textContent), /retired\/model/)
+    await effort('[data-overview-default-model]', 'End', '5')
+    await page.click('[data-overview-child-model]')
+    await page.waitForSelector(`${filter}:focus`)
+    await page.type(filter, 'worker')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${popup}`, { hidden: true })
+    await effort('[data-overview-child-model]', 'Home', '1')
+    assert.doesNotMatch(await readFile(fixture.modelPath, 'utf8'), /defaultEffort/)
+    await page.click(save)
+    await page.waitForSelector(`${bar} [role="status"]`)
+    const saved = await readFile(fixture.modelPath, 'utf8')
+    for (const line of ['default: local/alpha # preserve', 'defaultEffort: max', 'defaultChildModel: worker', 'defaultChildEffort: none']) assert.ok(saved.includes(line), saved)
+    const state = (await fixture.api('GET', `/api/sessions/${encodeURIComponent(id)}/state`)).body.session
+    assert.equal(state.effectiveEffort, 'max')
+    assert.equal(state.effectiveChildModelKey, 'worker')
+    assert.equal(state.effectiveChildEffort, 'none')
+    await page.waitForSelector('[data-provider-add-models="local"]:enabled')
+    await chooseModelOption(page, '[data-overview-child-model]', '__default__')
+    await effort('[data-overview-child-model]', 'End', '5')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/beta')
+    await page.click(save)
+    await page.waitForSelector(`${bar} [role="status"]`)
+    const switched = await readFile(fixture.modelPath, 'utf8')
+    assert.match(switched, /defaultEffort: max/)
+    assert.match(switched, /defaultChildEffort: max/)
+    assert.doesNotMatch(switched, /defaultChildModel/)
+    const updated = (await fixture.api('GET', `/api/sessions/${encodeURIComponent(id)}/state`)).body.session
+    assert.equal(updated.effectiveEffort, 'low')
+    assert.equal(updated.effectiveChildEffort, 'low')
+    for (const trigger of ['[data-overview-default-model]', '[data-overview-child-model]']) {
+      await page.click(trigger)
+      await page.waitForSelector(slider)
+      assert.deepEqual(await page.$eval(slider, el => [el.max, el.value]), ['5', '5'])
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(popup, { hidden: true })
+    }
+    await chooseModelOption(page, '[data-overview-child-model]', 'worker')
+    await page.click(save)
+    await page.waitForSelector(`${bar} [role="status"]`)
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /defaultChildEffort: max/)
+  } finally { await fixture.cleanup() }
+})
 
 test('An empty installed file has a baseline, and a completed save advances it even if typing continued', async () => {
   const fixture = await createHostFixture('models-empty-file')
@@ -92,12 +171,15 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     page.setDefaultTimeout(9000)
     await page.setViewport({ width: 1440, height: 850 })
     // File mode has no catalog; the page sees one as a hosted tenant would.
+    const preview = Promise.withResolvers()
     await page.setRequestInterception(true)
     page.on('request', request => {
-      if (new URL(request.url()).pathname.endsWith('/api/platform-usage')) {
+      if (request.url().endsWith('/api/setup/models/effective')) {
+        void preview.promise.then(() => request.continue())
+      } else if (new URL(request.url()).pathname.endsWith('/api/platform-usage')) {
         void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
           budgetUsd: 20, spentUsd: 1.5, periodStart: '2026-12-07T04:00:00Z', periodEnd: '2026-12-14T04:00:00Z',
-          models: [{ key: 'cloud/gpt-6-luna', label: 'gpt-6-luna', contextLimit: 272000, pricing: { cached: 0.01, input: 0.1, output: 0.5 } }],
+          models: [{ key: 'cloud/gpt-6-luna', label: 'gpt-6-luna', contextLimit: 272000, defaultContextLimit: 272000, maxContextLimit: 272000, pricing: { cached: 0.01, input: 0.1, output: 0.5 } }],
         }) })
       } else void request.continue()
     })
@@ -118,9 +200,17 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     assert.equal(await page.$(bar), null)
 
     await click('[data-models-source="own"]')
+    // A late preview populates the table above the trigger and rebuilds the same choices.
+    // The open list must keep its scroll position and remain clickable in the viewport.
+    await click('[data-overview-default-model]')
+    const list = await visible('[data-model-selector-scroll]')
+    const bottom = await list.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop })
+    assert.ok(bottom > 0)
+    preview.resolve()
     await visible('[data-provider-add-models="local"]:enabled')
+    assert.equal(await list.evaluate(node => node.scrollTop), bottom)
     assert.equal(await page.$('[data-platform-models]'), null)
-    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/model-2')
     await visible(dirty)
     await click('[data-models-view="yaml"]')
     await visible(yaml)
@@ -133,27 +223,34 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     assert.equal(await page.$('[data-models-view]'), null)
     assert.equal(await page.$eval('[data-overview-default-model]', node => node.value), 'local/model-2')
     // The default model is reachable here too, including platform models.
-    await chooseSelectOption(page, '[data-overview-default-model]', 'cloud/gpt-6-luna')
+    await chooseModelOption(page, '[data-overview-default-model]', 'cloud/gpt-6-luna')
+    const contextField = '[data-platform-model="cloud/gpt-6-luna"] input'
+    await page.type(contextField, '160000')
     await click('[data-models-source="own"]')
     await visible(yaml)
     assert.match(await page.$eval(yaml, node => node.textContent), /default: cloud\/gpt-6-luna/)
+    assert.match(await page.$eval(yaml, node => node.textContent), /cloud\/gpt-6-luna: 160000/)
     await page.evaluate(() => location.reload())
     await until(() => dialogs.length > 0, 'browser asks before unloading')
     assert.deepEqual(dialogs.splice(0), ['beforeunload'])
 
     // Save from the platform view writes the tenant file.
     await click('[data-models-source="platform"]')
-    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-3')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/model-3')
     await click(save); await visible(`${bar} [role="status"]`); await hidden(dirty)
     assert.match(await readFile(fixture.modelPath, 'utf8'), /^default: local\/model-3$/m)
 
     // The last choice is browser-local and survives a reload.
     await click('[data-models-source="own"]')
     await page.reload()
+    await waitForWebUiReady(page)
     await click('[data-sidebar-nav="management"]')
     await chooseManagementSection(page, 'models')
     await visible(pressed('own'))
     await visible('[data-provider-add-models="local"]')
+    await click('[data-models-source="platform"]')
+    await visible(contextField)
+    assert.equal(await page.$eval(contextField, field => field.value), '160000')
     assert.deepEqual(dialogs, [])
   } finally { await fixture.cleanup() }
 })
@@ -197,7 +294,7 @@ test('Models keeps its footer and draft across navigation, confirms destructive 
     await choose('models')
     await visible('[data-provider-add-models="local"]:enabled')
     await checkScroll(page)
-    await chooseSelectOption(page, '[data-overview-default-model]', 'local/model-2')
+    await chooseModelOption(page, '[data-overview-default-model]', 'local/model-2')
     await visible(dirty)
     await choose('appearance')
     await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
@@ -279,7 +376,7 @@ test('Models keeps its footer and draft across navigation, confirms destructive 
     await expectConfirm('[data-switch-simple-mode]')
     await visible(dirty)
     await expectConfirm('[data-switch-simple-mode]', true)
-    await click('[data-simple-menu-trigger]'); await click('[data-simple-menu-models]')
+    await click('[data-simple-account-card]'); await click('[data-simple-menu-model]')
     await click('[data-models-view="yaml"]'); await prepend(yaml, '# simple mode\n')
     await expectConfirm('[data-simple-setup-close]')
     await visible(dirty)

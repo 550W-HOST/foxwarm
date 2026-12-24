@@ -48,6 +48,10 @@
       "summary": "Deliver files to users."
     },
     {
+      "name": "live",
+      "summary": "Live calls"
+    },
+    {
       "name": "image",
       "summary": "Save, crop or generate images from this Session."
     },
@@ -81,6 +85,10 @@
       "summary": "Install configuration and explain tool authorization."
     },
     {
+      "name": "connection",
+      "summary": "Find connections for publishing."
+    },
+    {
       "name": "secret",
       "summary": "Store and list secrets."
     },
@@ -108,6 +116,10 @@
       "copy": {
         "user": "Review, accept and reject proposed memory and skill changes."
       }
+    },
+    {
+      "name": "fast",
+      "summary": "Run a fast thread beside your turn: a second model loop on this Session's history, for quick repeated steps while you plan and check."
     }
   ],
   "commands": [
@@ -948,8 +960,8 @@
     },
     {
       "path": "session model",
-      "summary": "Show or switch the model and effort of this Session or a descendant Session.",
-      "help": "A change applies from the Session's next model request, including later requests of a turn already in progress, and starts a new prompt cache. On a model with perMessageEffort, an effort-only change keeps the prompt cache, and the provider may apply it only from the Session's next input rather than within a running tool loop.",
+      "summary": "Show or change the model, effort and compaction prewarm for this Session or a descendant.",
+      "help": "Model and effort changes apply from the next request, even during a turn, and start a new prompt cache. With perMessageEffort, an effort-only change keeps the cache and may apply from the next input. Changing prewarm alone keeps the cache.",
       "ingress": [
         "model",
         "user"
@@ -967,7 +979,7 @@
           "name": "model",
           "type": "string",
           "kind": "positional",
-          "help": "Configured model key; default returns to the default model. Omit to show the current model and the configured models."
+          "help": "Configured model key; default returns to the default model. Omit all settings to inspect the current selection and available models."
         },
         {
           "name": "sessionId",
@@ -983,11 +995,20 @@
           "type": "string",
           "kind": "flag",
           "help": "Effort level; default or unset clears it."
+        },
+        {
+          "name": "compactPrewarm",
+          "type": "enum",
+          "values": ["off", "busy", "always", "default"],
+          "kind": "flag",
+          "help": "Prewarm the next request’s prefix after compaction: off, busy (during a turn), always (also when idle), or default (follow the model, at least busy while a fast thread runs). Each prewarm is a billed request.",
+          "ingress": ["model"]
         }
       ],
       "copy": {
         "user": {
           "summary": "Show or switch the model and effort of this conversation's Session.",
+          "help": "A change applies from the Session's next model request, including later requests of a turn already in progress, and starts a new prompt cache. On a model with perMessageEffort, an effort-only change keeps the prompt cache, and the provider may apply it only from the Session's next input rather than within a running tool loop.",
           "params": {
             "model": "Model key or a unique part of it; default returns to the default model. Omit to show the current model."
           }
@@ -1226,6 +1247,55 @@
           "params": {
             "sessionId": "Session whose defaults to inspect or change. Defaults to this conversation's Session.",
             "model": "Model key, or a unique part of it, for future child Sessions; default follows this conversation's Session model again."
+          }
+        }
+      }
+    },
+    {
+      "path": "session brief",
+      "summary": "Show, set or clear the file the WebUI shows as this Session's brief.",
+      "help": "A brief is a Markdown page in this Agent's folder that the WebUI shows beside the conversation for people to read: the current state of the work, kept up to date, not a log. Bind it once, then write it with the ordinary write and edit tools; when the Session isn't on master, call `node:@agent/write` and `node:@agent/edit` from ToolScript. The WebUI reads the file directly; it isn't added to model requests.\n\nKeep a brief only when the user asks for one or Agent memory says to. Update it when the state changes: a decision is needed or made, work is dispatched, finished or merged, something is deployed. Don't update it every turn. Rewrite stale parts rather than appending, and use edit for small changes. Start with what needs the user, then work in progress, things to look at, versions and open items. Keep it to about one screen. Leave out a title and an update time: the WebUI shows the Session name and when the file changed. Task IDs, `sessionId=<id> msg#<n>` references and a bare `msg#<n>` for this Session become links; for a commit, put a `<foxwarm-commit node=\"…\" path=\"…\" id=\"…\" />` marker on its own line.\n\nA child or forked Session doesn't inherit the binding.",
+      "ingress": [
+        "model",
+        "user"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "set_session_brief"
+      },
+      "params": [
+        {
+          "name": "path",
+          "type": "string",
+          "kind": "positional",
+          "help": "File in this Agent's folder, relative or $fw_agentdir/..., ending in .md and outside memory/. It may not exist yet. Omit to show the current binding.",
+          "ingress": [
+            "model"
+          ]
+        },
+        {
+          "name": "clear",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Remove the binding. The file stays."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "This Session or a descendant. Defaults to this Session."
+        }
+      ],
+      "user": {
+        "handler": "session-brief",
+        "session": "optional"
+      },
+      "copy": {
+        "user": {
+          "summary": "Show or clear a session’s brief binding.",
+          "help": "Show the file the agent keeps as a brief, or use --clear to stop showing it.",
+          "params": {
+            "sessionId": "Session to inspect or clear. Defaults to this conversation’s session."
           }
         }
       }
@@ -1990,6 +2060,37 @@
       ]
     },
     {
+      "path": "node port-publish",
+      "summary": "Make a TCP port (UDP with --udp) that a service on the Node listens on reachable from the internet. Returns the public host and port, which the Provider assigns and keeps until you unpublish it. TCP and UDP of the same port share one public port number; publish each one you need. The service must listen on all interfaces (0.0.0.0), not only localhost. Anyone who knows the address can connect, so publish only services meant for that; for web pages use an HTTP preview instead. Defaults to the current Node; only some Providers support it.",
+      "ingress": ["model"],
+      "target": { "source": "node", "name": "port_publish" },
+      "params": [
+        { "name": "port", "type": "integer", "kind": "positional", "required": true, "help": "Port number inside the Node (1–65535)." },
+        { "name": "udp", "type": "boolean", "kind": "flag", "help": "Use UDP instead of TCP." },
+        { "name": "node", "arg": "nodeId", "type": "string", "kind": "flag", "help": "Node to use instead of the Session's selected Node." }
+      ]
+    },
+    {
+      "path": "node port-list",
+      "summary": "List the Node's published ports and their public addresses.",
+      "ingress": ["model"],
+      "target": { "source": "node", "name": "port_list_published" },
+      "params": [
+        { "name": "node", "arg": "nodeId", "type": "string", "kind": "flag", "help": "Node to use instead of the Session's selected Node." }
+      ]
+    },
+    {
+      "path": "node port-unpublish",
+      "summary": "Stop forwarding a published port and release its public address.",
+      "ingress": ["model"],
+      "target": { "source": "node", "name": "port_unpublish" },
+      "params": [
+        { "name": "port", "type": "integer", "kind": "positional", "required": true, "help": "Port number inside the Node (1–65535)." },
+        { "name": "udp", "type": "boolean", "kind": "flag", "help": "Use UDP instead of TCP." },
+        { "name": "node", "arg": "nodeId", "type": "string", "kind": "flag", "help": "Node to use instead of the Session's selected Node." }
+      ]
+    },
+    {
       "path": "node preview",
       "summary": "Get a browser URL for an HTTP service on a Node.",
       "help": "Defaults to the Session's selected Node. Returns the preview URL for the port, creating it on first use; the same port keeps the same URL. The service must listen on 127.0.0.1, ::1 or all addresses of that Node. Opening the URL requires the user's WebUI sign-in. Share it with the user as a link. --remove deletes the preview and its URL.",
@@ -2633,6 +2734,9 @@
         },
         {
           "name": "oldText",
+          "aliases": [
+            "old"
+          ],
           "type": "string",
           "kind": "flag",
           "required": true,
@@ -2640,6 +2744,9 @@
         },
         {
           "name": "newText",
+          "aliases": [
+            "new"
+          ],
           "type": "string",
           "kind": "flag",
           "required": true,
@@ -3084,6 +3191,13 @@
           "help": "Node on which to save the image. Defaults to the current Node."
         }
       ]
+    },
+    {
+      "path": "live frame",
+      "summary": "Capture the current frame of this Session's live call, from the caller's camera or shared screen, and return it as an image that stays in history. To act on a desktop, take coordinates from that Node's desktop_screenshot instead.",
+      "ingress": ["model"],
+      "target": { "source": "builtin", "name": "live_frame" },
+      "params": []
     },
     {
       "path": "image crop",
@@ -4227,6 +4341,14 @@
       ]
     },
     {
+      "path": "connection list",
+      "summary": "List Cloudflare connections and accounts this Agent can use for Workers publishing.",
+      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval. An empty list includes the reason.",
+      "ingress": ["model"],
+      "target": { "source": "builtin", "name": "list_connections" },
+      "params": []
+    },
+    {
       "path": "secret list",
       "summary": "List secret names, owners and usage, never values.",
       "help": "Includes descriptions, owners and the configuration that uses each secret, and referenced names that have no value yet. `usable` tells whether your permissions let you use each stored secret from your current Node.",
@@ -4859,6 +4981,112 @@
             "off"
           ],
           "help": "Run fact promotion weekly. Needs --review on."
+        }
+      ]
+    },
+    {
+      "path": "fast start",
+      "summary": "Start a fast thread for this turn.",
+      "help": "It shares this Session's history and tools and works alongside you; its tool calls and results appear in history as it goes. Check its results, and update or stop it as needed. It ends when your turn ends. It starts after the tool batch containing this command finishes, so don't put long commands in the same batch.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "fast_thread",
+        "fixed": {
+          "action": "start"
+        }
+      },
+      "params": [
+        {
+          "name": "task",
+          "type": "string",
+          "kind": "flag",
+          "required": true,
+          "help": "What to do, when to stop and what to report."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "kind": "flag",
+          "help": "A configured model key; defaults to yours."
+        },
+        {
+          "name": "effort",
+          "type": "string",
+          "kind": "flag",
+          "help": "Defaults to the lowest the model supports."
+        },
+        {
+          "name": "tools",
+          "type": "string",
+          "kind": "flag",
+          "help": "Tool names it may call; defaults to all ordinary tools. Session controls stay with you. Provider-hosted tools such as web search stay available."
+        },
+        {
+          "name": "observe",
+          "type": "object",
+          "kind": "flag",
+          "help": "A fixed tool call {\"name\", \"args\"} run after each of its tool batches, with the result added to history, for example a screenshot or run_script with a fixed script."
+        }
+      ]
+    },
+    {
+      "path": "fast update",
+      "summary": "Replace the fast thread's task or automatic observation.",
+      "help": "New user input pauses it; run this, with no options to keep the current task, to let it continue.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "fast_thread",
+        "fixed": {
+          "action": "update"
+        }
+      },
+      "params": [
+        {
+          "name": "task",
+          "type": "string",
+          "kind": "flag",
+          "help": "What to do, when to stop and what to report."
+        },
+        {
+          "name": "observe",
+          "type": "object",
+          "kind": "flag",
+          "help": "A fixed tool call {\"name\", \"args\"} run after each of its tool batches, with the result added to history, for example a screenshot or run_script with a fixed script."
+        },
+        {
+          "name": "noObserve",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Turn automatic observation off."
+        }
+      ]
+    },
+    {
+      "path": "fast stop",
+      "summary": "Stop the fast thread; your turn continues.",
+      "help": "The fast thread runs this itself when it is done or blocked, with its result as the reason.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "fast_thread",
+        "fixed": {
+          "action": "stop"
+        }
+      },
+      "params": [
+        {
+          "name": "reason",
+          "type": "string",
+          "kind": "flag",
+          "help": "Why it stopped: the result, or what blocked it."
         }
       ]
     }

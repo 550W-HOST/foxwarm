@@ -2,6 +2,8 @@
 
 For developers and Agents changing input admission, queued steering, or model-request scheduling. This page explains when an input becomes conversation history, when it can affect a request, and why a visible message is not necessarily a completed turn. History retrieval and mutation remain in [conversation and history](./conversation-and-history.md); process lifetime, Stop, Continue, and waits remain in [execution and waiting](./execution-and-waiting.md).
 
+Product atlas journeys that show this behavior: [J03 conversation](../units/product-atlas.md#j03-conversation), [J15 tool-activity](../units/product-atlas.md#j15-tool-activity).
+
 ## From Send to an observable result
 
 Ordinary admitted input follows the Session's owned queue into conversation processing:

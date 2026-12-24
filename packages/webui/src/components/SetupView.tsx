@@ -4,7 +4,7 @@ import ChannelsPanel from './ChannelsPanel'
 import type { ChannelSave } from './ChannelDialog'
 import type { ChannelStatus } from '../setupChannels'
 import { confirmDiscardModels, protectModelsDraft } from '../management/modelsDraft'
-import { AppearanceSearch, ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
+import { ManagementFocus, ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
 import { ManagementOffers, managementAvailability, type ManagementAvailability } from '../management/offered'
 import type { ManagementSection, SetupSectionId } from '../management/sections'
 import { API_BASE_PATH } from '../config'
@@ -21,9 +21,10 @@ import {
   removeProviderFieldInYaml,
   removeProviderFromYaml,
   setAliasInYaml,
-  setDefaultModelInYaml,
+  setSessionDefaultInYaml,
   setModelConnectionInYaml,
   setModelFieldInYaml,
+  setPlatformContextLimitInYaml,
   updateProviderSettingsInYaml,
   type AddProviderInput,
   type EffectivePreview,
@@ -38,7 +39,7 @@ import ProviderSettingsDialog from './ProviderSettingsDialog'
 import AddProviderDialog from './AddProviderDialog'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
-import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
+import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, HOSTED_MODELS_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import ThemeManager from './ThemeManager'
 import LanguageSettings from './LanguageSettings'
@@ -48,16 +49,22 @@ import SecretsPanel from './SecretsPanel'
 import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings from './WebUiBrandingSettings'
+import SpaceTimeZoneSettings from './SpaceTimeZoneSettings'
+import InterfaceModeSettings from './InterfaceModeSettings'
 import type { WebUiBranding } from '../webUiBranding'
 import PlatformModelsSection from './PlatformModelsSection'
 import ModelKeysCard from './ModelKeysCard'
 import SegmentedControl from './SegmentedControl'
 import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
+import SaveBar from './SaveBar'
 import MembersPanel from './MembersPanel'
+import ConnectionsPanel from './ConnectionsPanel'
 import AgentTransfersPanel from './AgentTransfersPanel'
 import { parseTransferCapability } from '../agentTransfers'
 import { preloadYamlEditor } from '../codeEditor/loader'
+import { yamlErrorPosition, yamlSaveError, type YamlErrorPosition } from '../yamlSaveError'
+import type { ManagementFocusTarget } from '../pageCatalog'
 
 type SetupStatus = {
   oobe: boolean
@@ -73,6 +80,7 @@ type SetupStatus = {
     placeholderProviders: string[]
     /** Hosted: names in the tenant's file that platform models reserve. */
     platformNameCollisions?: string[]
+    ignoredPlatformContextLimits?: string[]
   }
   config: {
     appConfigPath: string
@@ -113,9 +121,13 @@ export interface SetupViewProps {
   onFocusModelsRequestHandled?: (request: number) => void
   webUiSettings?: WebUiBranding
   onBrandingSaved?: (value: WebUiBranding) => void
+  /** Simple mode's Settings: no instance identity and no way into the config file. */
+  simple?: boolean
 }
 
 const DEFAULT_MODELS_YAML = defaultModelsYaml()
+/** Search results whose setting is in Models. */
+const MODELS_FOCUS_TARGETS: ReadonlySet<ManagementFocusTarget> = new Set(['defaultModel', 'childModel', 'effort', 'advisor', 'aliases'])
 
 const DEFAULT_CONFIG_YAML = `# Foxwarm settings.
 # bot:
@@ -169,25 +181,12 @@ function SaveFeedback({ section, result }: { section: 'models' | 'config'; resul
  * Models step. One instance owns `/setup/status`, the Models and config YAML drafts and their
  * saves, and renders each requested section; a section mounts its panel when first requested.
  */
-export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved }: SetupViewProps) {
+export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved, simple = false }: SetupViewProps) {
   const { t } = useI18n()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
   const modelsOwner = forced ? 'first-run' : targets.find(target => target.section === 'models')?.owner
   const appearanceActive = isActive('appearance')
-  const [appearanceFocus, setAppearanceFocus] = useContext(AppearanceSearch)
-  useEffect(() => {
-    if (!appearanceActive || !appearanceFocus) return
-    const selector = {
-      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon',
-      theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
-    }[appearanceFocus]
-    const field = document.querySelector<HTMLElement>(`#setup-panel-appearance ${selector}`)
-    if (!field) return
-    field.scrollIntoView({ block: 'center' })
-    field.focus({ preventScroll: true })
-    setAppearanceFocus(null)
-  }, [appearanceActive, appearanceFocus, setAppearanceFocus, webUiSettings])
   const configActive = isActive('config')
   const authorizationActive = isActive('authorization')
   const [modelsEditorFocusRequest, setModelsEditorFocusRequest] = useState(0)
@@ -208,7 +207,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const effectiveGenerationRef = useRef(0)
   const firstRunYamlEditedRef = useRef(false)
   const [status, setStatus] = useState<SetupStatus | null>(null)
-  const { platform, platformFailed, refreshPlatform, members } = useContext(ManagementOffers)
+  const { platform, platformFailed, refreshPlatform, members, connections, connectionsFailed, retryConnections } = useContext(ManagementOffers)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   // Refresh belongs to the section that owns the button. Other open files can have edits.
@@ -228,7 +227,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   }
   const refreshAction = (section: SetupSectionId) => (
     <button type="button" data-setup-refresh disabled={section === 'models' && savingModels} onClick={() => refreshSection(section)} title={t('management.refresh')} aria-label={t('management.refresh')}
-      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
+      className="fw-button fw-button-compact fw-button-icon">
       <RefreshCw className="h-4 w-4" />
     </button>
   )
@@ -241,6 +240,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [savingConfig, setSavingConfig] = useState(false)
   const [modelsSaveResult, setModelsSaveResult] = useState<SaveResult | null>(null)
   const [configSaveResult, setConfigSaveResult] = useState<SaveResult | null>(null)
+  // A failed save with a source position moves that editor's cursor to the error.
+  const [modelsErrorAt, setModelsErrorAt] = useState<YamlErrorPosition | null>(null)
+  const [configErrorAt, setConfigErrorAt] = useState<YamlErrorPosition | null>(null)
   const modelsSectionRef = useRef<HTMLElement | null>(null)
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
   const rawModelsYamlRef = useRef(rawModelsYaml)
@@ -258,7 +260,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   rawModelsYamlRef.current = rawModelsYaml
   configYamlRef.current = configYaml
   configDirtyRef.current = configDirty
-  const modelsOutline = useMemo(() => inspectModelsYaml(rawModelsYaml), [rawModelsYaml])
+  const hasPlatform = !!platform
+  const modelsOutline = useMemo(() => inspectModelsYaml(rawModelsYaml, hasPlatform), [rawModelsYaml, hasPlatform])
   const hasUnsavedModels = savedModelsYaml !== null && rawModelsYaml !== savedModelsYaml
 
   const platformCollisions = status?.models.platformNameCollisions ?? []
@@ -331,7 +334,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         fetch(`${API_BASE_PATH}/setup/models/services`).catch(() => null),
       ])
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to load setup status (${res.status})`)
+      if (!res.ok) throw new Error(data.error || t('setup.error.loadStatus', { status: res.status }))
       if (loadGeneration !== loadGenerationRef.current) return
       onAvailability?.(managementAvailability(data))
       if (servicesRes && servicesRes.ok) {
@@ -386,6 +389,46 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     requestAnimationFrame(() => modelsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
   }, [modelsActive, focusModelsRequest, onFocusModelsRequestHandled, status])
 
+  // A search result's setting: once its section shows it, scroll it into view and focus it.
+  // Appearance waits for the settings it shows; Models leaves YAML for Overview when the file has
+  // one, else gives up (a file it can't outline).
+  const [focus, setFocusTarget] = useContext(ManagementFocus)
+  // Consume a Node request once. The selector belongs to this visit, even if the editor
+  // stays mounted in a hidden tab and keeps its draft for the next visit.
+  const [authorizationNode, setAuthorizationNode] = useState<string>()
+  useEffect(() => {
+    if (!authorizationActive) setAuthorizationNode(undefined)
+    else if (focus && typeof focus === 'object') {
+      setAuthorizationNode(focus.authorizationNode)
+      setFocusTarget(null)
+    }
+  }, [authorizationActive, focus, setFocusTarget])
+  const focusTarget = typeof focus === 'string' ? focus : null
+  const focusSection = !focusTarget ? null : MODELS_FOCUS_TARGETS.has(focusTarget) ? 'models' : 'appearance'
+  const focusSectionActive = focusSection === 'models' ? modelsActive : focusSection === 'appearance' && appearanceActive
+  const modelsShown = !!status && (platform !== undefined || !!platformFailed)
+  useEffect(() => {
+    if (!focusTarget || !focusSectionActive) return
+    const selector = {
+      instanceName: '#webui-instance-name', tabIcon: '#webui-tab-icon', timeZone: '#webui-time-zone', interfaceMode: '[data-interface-mode][aria-pressed="true"]',
+      theme: '[data-theme-color-mode][aria-pressed="true"]', language: '[data-language-option][aria-pressed="true"]',
+      // Effort is set in the default model's picker.
+      defaultModel: '[data-overview-default-model]', effort: '[data-overview-default-model]', childModel: '[data-overview-child-model]',
+      advisor: '[data-overview-advisor-model]', aliases: '[data-model-aliases]',
+    }[focusTarget]
+    const field = document.querySelector<HTMLElement>(`#setup-panel-${focusSection} ${selector}`)
+    if (!field) {
+      if (focusSection !== 'models' || !modelsShown) return
+      // The YAML view of a file Overview can show: show Overview (the same draft) and focus there.
+      if (modelsYamlShown && modelsOutline.ok) { setModelsView('overview'); return }
+      setFocusTarget(null)
+      return
+    }
+    field.scrollIntoView({ block: 'center' })
+    field.focus({ preventScroll: true })
+    setFocusTarget(null)
+  }, [focusTarget, focusSection, focusSectionActive, setFocusTarget, webUiSettings, modelsShown, modelsOutline, modelsYamlShown])
+
   // Debounced effective-value preview for Overview and the platform view's default model and
   // aliases, bound to the exact YAML text it was computed from.
   useEffect(() => {
@@ -416,7 +459,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         const data = await res.json().catch(() => ({}))
         if (gen !== effectiveGenerationRef.current) return
         if (!res.ok) {
-          setEffectiveError(typeof data.error === 'string' ? data.error : `Preview failed (${res.status})`)
+          setEffectiveError(yamlSaveError(data, t('setup.error.preview', { status: res.status })).message)
         } else {
           setEffectiveState({ yaml: submittedYaml, data: data as EffectivePreview })
           setEffectiveError(null)
@@ -454,7 +497,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml, locale: navigator.language }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to save models (${res.status})`)
+      if (!res.ok) throw yamlSaveError(data, t('setup.error.saveModels', { status: res.status }))
       refreshModelOptions()
       onModelsSaved?.(extraReceipt?.secretFallbackNotice ? { ...data, secretFallbackNotice: extraReceipt.secretFallbackNotice } : data)
       if (saveGeneration !== modelsSaveGenerationRef.current) return
@@ -477,6 +520,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         && modelsRevisionRef.current === submittedRevision
         && rawModelsYamlRef.current === submittedYaml) {
         setModelsSaveResult({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+        // Only while the editor still holds the text that failed: its position means nothing in other text.
+        const position = yamlErrorPosition(err)
+        if (position) setModelsErrorAt(position)
       }
     } finally {
       savingModelsRef.current = false
@@ -500,7 +546,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         body: JSON.stringify({ yaml: submittedYaml }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || `Failed to save config (${res.status})`)
+      if (!res.ok) throw yamlSaveError(data, t('setup.error.saveConfig', { status: res.status }))
       if (saveGeneration !== configSaveGenerationRef.current) return
       const submissionIsCurrent = configRevisionRef.current === submittedRevision && configYamlRef.current === submittedYaml
       if (submissionIsCurrent) {
@@ -520,6 +566,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         && configRevisionRef.current === submittedRevision
         && configYamlRef.current === submittedYaml) {
         setConfigSaveResult({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+        const position = yamlErrorPosition(err)
+        if (position) setConfigErrorAt(position)
       }
     } finally {
       savingConfigRef.current = false
@@ -567,6 +615,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const catalogServices = servicesCatalog?.services ?? []
   const catalogKnownModels = servicesCatalog?.models ?? []
   const platformKeys = useMemo(() => platform?.models.map(model => model.key) ?? [], [platform])
+  // The YAML editor does not send drafts for preview. Match its literal keys locally while typing.
+  const ignoredLimits = !hasUnsavedModels ? status?.models.ignoredPlatformContextLimits
+    : effectiveMatchesYaml ? effectivePreview?.ignoredPlatformContextLimits
+    : modelsOutline.ok && modelsOutline.platformContextLimits
+      ? [...modelsOutline.platformContextLimits.keys()].filter(key => !platformKeys.includes(key)) : undefined
   const reservedProviders = platformKeys.map(key => key.split('/')[0])
   const allEntryKeys = [...(modelsOutline.ok ? modelsOutline.allEntryKeys : []), ...reservedProviders]
   const existingServiceIds = useMemo(() => {
@@ -646,8 +699,19 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setAddProviderOpen(false)
   }
 
-  const modelsSave = (
-    <div className={forced ? 'mt-4 flex shrink-0 flex-wrap items-center gap-3' : `flex w-full items-center gap-3 border-t border-fw-border py-2.5 ${modelsYamlShown ? '' : 'mx-auto max-w-5xl'}`}>
+  const modelsUnsaved = hasUnsavedModels && (!forced || !modelsSaveResult) && (
+    <span data-models-unsaved className="inline-flex items-center gap-1.5 text-fw-small text-fw-text-muted">
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-fw-warning" />{t('setup.models.unsaved')}
+    </span>
+  )
+  // Management keeps Cancel and Save at the bottom right of the page, the draft state at the left.
+  const modelsSave = !forced ? (
+    <SaveBar dirty={hasUnsavedModels} saving={savingModels} onSave={() => void saveModels()}
+      onCancel={() => { if (savedModelsYaml !== null) updateModelsYaml(savedModelsYaml) }}
+      saveLabel={t('setup.models.save')} className={`border-fw-border ${modelsYamlShown ? '' : 'max-w-5xl'}`}
+      status={modelsUnsaved || modelsSaveResult ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{modelsUnsaved}<SaveFeedback section="models" result={modelsSaveResult} /></div> : null} />
+  ) : (
+    <div className="mt-4 flex shrink-0 flex-wrap items-center gap-3">
       <button
         disabled={savingModels}
         onClick={() => void saveModels()}
@@ -655,12 +719,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       >
         {savingModels ? t('setup.models.saving') : forced ? t('setup.models.saveAndContinue') : t('setup.models.save')}
       </button>
-      <div className={forced ? 'contents' : 'min-w-0 flex-1'}>
-        {hasUnsavedModels && (!forced || !modelsSaveResult) && (
-          <span data-models-unsaved className="block text-xs font-medium text-fw-warning">
-            {t('setup.models.unsaved')}
-          </span>
-        )}
+      <div className="contents">
+        {modelsUnsaved}
         <SaveFeedback section="models" result={modelsSaveResult} />
       </div>
     </div>
@@ -673,7 +733,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       platformKeys={platformKeys}
       preview={effectiveState}
       yaml={rawModelsYaml}
-      onChangeDefaultModel={(modelKey) => updateModelsYaml(setDefaultModelInYaml(rawModelsYamlRef.current, modelKey))}
+      onChangeDefault={(field, value) => updateModelsYaml(setSessionDefaultInYaml(rawModelsYamlRef.current, field, value))}
       onChangeAdvisorModel={(modelKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, 'advisor', modelKey))}
       onSetAlias={(aliasKey, targetKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, targetKey))}
       onRemoveAlias={(aliasKey) => updateModelsYaml(setAliasInYaml(rawModelsYamlRef.current, aliasKey, null))}
@@ -681,7 +741,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   ) : null
 
   const modelsBody = (
-    <div className={modelsYamlShown && !forced ? 'foxwarm-setup-editor-section' : 'mx-auto flex w-full max-w-5xl flex-col'}>
+    <div className={modelsYamlShown && !forced ? 'foxwarm-setup-editor-section' : forced ? 'mx-auto flex w-full max-w-5xl flex-col' : 'flex w-full max-w-5xl flex-col'}>
       <div className={`flex shrink-0 flex-wrap items-start gap-3 ${forced ? 'justify-end' : 'justify-between'}`}>
         {!forced && <div className="min-w-0">
           {platform && <SegmentedControl
@@ -692,11 +752,13 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             className="mb-2"
             options={[{ value: 'platform', label: t('platformModels.title') }, { value: 'own', label: t('platformModels.ownTitle') }]}
           />}
-          <p className="mt-1 text-sm text-fw-text">{!showOwnModels
+          {/* The section header already says what the page holds; own models without a platform need no second line. */}
+          {(!showOwnModels || platform || modelsView !== 'overview') && <p className="mt-1 text-fw-ui text-fw-text">{!showOwnModels
             ? t('platformModels.subtitle')
             : modelsView === 'overview'
-              ? platform ? t('platformModels.ownSubtitle') : t('setup.models.subtitleOverview')
-              : t('setup.models.subtitleYaml')}</p>
+              ? t('platformModels.ownSubtitle')
+              : t('setup.models.subtitleYaml')}</p>}
+          {!!ignoredLimits?.length && <p data-ignored-context-limits role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.ignoredContext', { names: ignoredLimits.join(', ') })}</p>}
           {showOwnModels && platformCollisions.length > 0 && <p data-platform-collisions role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.collisions', { names: platformCollisions.join(', ') })}</p>}
         </div>}
         {forced ? (
@@ -716,23 +778,17 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         ) : (
           <ManagementSectionActions>
           {/* Overview and YAML are two views of the tenant's own models file. */}
-          {showOwnModels && <div role="group" aria-label={t('setup.models.viewGroupLabel')} className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
-            {(['overview', 'yaml'] as const).map((view) => (
-              <button
-                key={view}
-                type="button"
-                aria-pressed={modelsView === view}
-                data-models-view={view}
-                onClick={() => {
-                  setModelsView(view)
-                  setModelsSaveResult(null)
-                }}
-                className={`rounded-md px-3 py-1 text-sm font-medium ${modelsView === view ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface' : 'text-fw-text hover:bg-fw-hover'}`}
-              >
-                {view === 'overview' ? t('setup.models.viewOverview') : t('setup.models.viewYaml')}
-              </button>
-            ))}
-          </div>}
+          {showOwnModels && <SegmentedControl
+            label={t('setup.models.viewGroupLabel')}
+            value={modelsView}
+            size="compact"
+            attribute="data-models-view"
+            onChange={(view) => {
+              setModelsView(view)
+              setModelsSaveResult(null)
+            }}
+            options={[{ value: 'overview', label: t('setup.models.viewOverview') }, { value: 'yaml', label: t('setup.models.viewYaml') }]}
+          />}
           {refreshAction('models')}
           </ManagementSectionActions>
         )}
@@ -765,7 +821,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         </div>
       ) : platform && !showOwnModels ? (
         <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
-          <PlatformModelsSection usage={platform} />
+          <PlatformModelsSection
+            usage={platform}
+            limits={modelsOutline.ok ? modelsOutline.platformContextLimits : null}
+            onOpenYaml={() => { writeModelsSource('own'); setModelsView('yaml') }}
+            onLimitChange={(key, value) => updateModelsYaml(setPlatformContextLimitInYaml(rawModelsYamlRef.current, key, value))}
+          />
           {keysCard && <div className="mt-4">{keysCard}</div>}
         </div>
       ) : (
@@ -806,9 +867,10 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           }}
           language="yaml"
           height="100%"
-          modelUri={MODELS_YAML_MODEL_URI}
+          modelUri={platform ? HOSTED_MODELS_YAML_MODEL_URI : MODELS_YAML_MODEL_URI}
           focusRequest={modelsEditorFocusRequest}
-          ariaLabel="Models YAML editor"
+          revealRequest={modelsErrorAt}
+          ariaLabel={t('setup.models.yamlEditor')}
         />
       </div>
 
@@ -959,7 +1021,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       callback={status.capabilities?.weworkCallback === true}
       unavailable={status.capabilities?.managedChannels === false
         ? status.capabilities.externalChannelMessage || t('management.channels.unavailable') : undefined}
-      openFile={() => navigate?.('config')} refresh={refreshAction('channels')} />
+      openFile={simple ? undefined : () => navigate?.('config')} simple={simple} refresh={refreshAction('channels')} />
   </>
 
   const config = !status ? loadState : <div className="foxwarm-setup-editor-section">
@@ -967,12 +1029,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     {statusError}
     <p className="shrink-0 text-sm text-fw-text">{t('management.config.description')}</p>
     <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
-      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
+      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
     </div>
-    <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
-      <button disabled={savingConfig} onClick={() => void saveConfig()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{savingConfig ? t('management.config.saving') : t('management.config.save')}</button>
-      <SaveFeedback section="config" result={configSaveResult} />
-    </div>
+    <SaveBar className="mt-4 shrink-0" dirty={configDirty} saving={savingConfig} saveLabel={t('management.config.save')} onSave={() => void saveConfig()}
+      onCancel={() => updateConfigYaml(configEditorText(status.config))}
+      status={configSaveResult ? <SaveFeedback section="config" result={configSaveResult} /> : undefined} />
   </div>
 
   const modelsReady = !!status && (platform !== undefined || !!platformFailed)
@@ -985,11 +1046,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         return <section ref={modelsSectionRef} id="setup-panel-models" data-setup-section="models" className="flex min-h-0 flex-1 flex-col">
           <div data-models-scroll className={`${fillClass} [scrollbar-gutter:stable]`}>
             {statusError}
-            {platformFailed && !platform && <div role="alert" className="mx-auto mb-6 w-full max-w-5xl shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
+            {platformFailed && !platform && <div role="alert" className="mb-6 w-full max-w-5xl shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
             {/* Wait for the platform answer too, so a hosted tenant doesn't see its own models flash first. */}
             {modelsReady ? modelsBody : loadState}
           </div>
-          {/* The platform view edits only the default model and aliases; Save shows once they change. */}
+          {/* Both views share the same draft. The platform view shows Save after an edit. */}
           {modelsReady && (showOwnModels || hasUnsavedModels || savingModels || modelsSaveResult) && <footer data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 [scrollbar-gutter:stable] md:px-5">
             {modelsSave}
           </footer>}
@@ -1001,38 +1062,44 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       case 'authorization':
         return <section id="setup-panel-authorization" data-setup-section="authorization" className={fillClass}>
           <ManagementSectionActions>{refreshAction('authorization')}</ManagementSectionActions>
-          <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0} />
+          <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0}
+            nodeId={authorizationNode} />
         </section>
       case 'mcp':
         return <section id="setup-panel-mcp" data-setup-section="mcp" className={sectionClass}>
-          <ManagementSectionActions>{refreshAction('mcp')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl"><McpServersPanel refreshRequest={panelRefresh.mcp} onFailures={onMcpFailures} /></div>
+          <div className="w-full max-w-5xl"><McpServersPanel refreshRequest={panelRefresh.mcp} onFailures={onMcpFailures} headerActions={refreshAction('mcp')} /></div>
         </section>
       case 'secrets':
         return <section id="setup-panel-secrets" data-setup-section="secrets" className={sectionClass}>
-          <ManagementSectionActions>{refreshAction('secrets')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl"><SecretsPanel refreshRequest={panelRefresh.secrets} /></div>
+          <div className="w-full max-w-5xl"><SecretsPanel refreshRequest={panelRefresh.secrets} headerActions={refreshAction('secrets')} /></div>
         </section>
       case 'members':
         if (members === undefined) return <SetupLoadState error={null} onRetry={() => {}} />
         if (!members) return <p className="p-5 text-sm text-fw-text-muted">{t('management.members.unavailable')}</p>
         return <section id="setup-panel-members" data-setup-section="members" className={sectionClass}>
-          <ManagementSectionActions>{refreshAction('members')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl"><MembersPanel refreshRequest={panelRefresh.members || 0} /></div>
+          <div className="w-full max-w-5xl"><MembersPanel headerActions={refreshAction('members')} refreshRequest={panelRefresh.members || 0} /></div>
+        </section>
+      case 'connections':
+        if (connections === undefined) return <SetupLoadState error={connectionsFailed ? t('connections.loadFailed') : null} onRetry={() => retryConnections?.()} />
+        if (!connections) return <p className="p-5 text-fw-control text-fw-text-muted">{t('management.connections.unavailable')}</p>
+        return <section id="setup-panel-connections" data-setup-section="connections" className={sectionClass}>
+          <div className="w-full max-w-5xl"><ConnectionsPanel headerActions={refreshAction('connections')} refreshRequest={panelRefresh.connections || 0} /></div>
         </section>
       case 'transfers':
         return <section id="setup-panel-transfers" data-setup-section="transfers" className={sectionClass}>
           <ManagementSectionActions>{transferCapability && refreshAction('transfers')}</ManagementSectionActions>
-          <div className="mx-auto w-full max-w-5xl">{transferCapability ? <AgentTransfersPanel active={isActive('transfers')} capability={transferCapability} refreshRequest={panelRefresh.transfers || 0} /> : status ? <p className="text-sm text-fw-text-muted">{t('management.transfers.unavailable')}</p> : loadState}</div>
+          <div className="w-full max-w-5xl">{transferCapability ? <AgentTransfersPanel active={isActive('transfers')} capability={transferCapability} refreshRequest={panelRefresh.transfers || 0} /> : status ? <p className="text-sm text-fw-text-muted">{t('management.transfers.unavailable')}</p> : loadState}</div>
         </section>
       case 'notifications':
-        return <section id="setup-panel-notifications" data-setup-section="notifications" className={sectionClass}><div className="mx-auto w-full max-w-5xl"><NotificationSettings /></div></section>
+        return <section id="setup-panel-notifications" data-setup-section="notifications" className={sectionClass}><div className="w-full max-w-[760px]"><NotificationSettings /></div></section>
       case 'appearance':
         return <section id="setup-panel-appearance" data-setup-section="appearance" className={sectionClass}>
-          <div className="mx-auto w-full max-w-3xl space-y-7">
-            {webUiSettings && onBrandingSaved && <WebUiBrandingSettings value={webUiSettings} onSaved={onBrandingSaved} />}
+          <div className="w-full max-w-[760px] space-y-7">
+            {!simple && webUiSettings && onBrandingSaved && <WebUiBrandingSettings value={webUiSettings} onSaved={onBrandingSaved} />}
+            <InterfaceModeSettings />
+            <SpaceTimeZoneSettings />
             {appearanceActive && <section>
-              <h2 className="mb-3 text-base font-semibold text-fw-text-strong">{t('appearance.thisDevice')}</h2>
+              <h2 className="mb-3 text-fw-ui font-semibold text-fw-text-strong">{t('appearance.thisDevice')}</h2>
               <LanguageSettings />
               <ThemeManager />
               <FoxLoaderPreview />

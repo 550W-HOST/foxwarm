@@ -103,6 +103,17 @@ internal static class SessionCatalogRules
         }
     }
 
+    internal static (JsonObject Result, JsonObject[] Rows) SetBrief(
+        ICatalogRowView view, string id, string path, JsonObject stamp
+    )
+    {
+        var row = view.Get(id);
+        if (row is null || Text(row["briefPath"]) != path || JsonNode.DeepEquals(row["brief"], stamp))
+            return (new(), []);
+        row["brief"] = stamp.DeepClone();
+        return (new(), [row]);
+    }
+
     internal static (JsonObject Result, JsonObject[] Rows) SetLastChannel(
         ICatalogRowView view,
         string id,
@@ -380,6 +391,8 @@ internal static class SessionCatalogRules
             throw new InvalidDataException("Identity move lacks its exact Main lifetime.");
         var row = source ?? existing!;
         row["id"] = to;
+        if (Text(row["agent"]) != agent)
+            row.Remove("acpBinding");
         row["agent"] = agent;
         row["aliases"] = new JsonArray(
             aliases.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()

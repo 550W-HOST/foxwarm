@@ -7,11 +7,12 @@ import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 const en = await catalog('accounts'), zh = await catalog('accounts', 'zh-CN')
 const avatar = await readFile(new URL('../public/icon-192.png', import.meta.url))
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 
 const account = { id: 'a1', displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/alice.png', identities: [{ provider: 'github', value: 'alice', emailVerified: false }] }
 const tenantUrl = 'https://{slug}.cloud.example.test'
@@ -97,6 +98,7 @@ test('every state renders in both languages on desktop and mobile without CSP vi
     ['pending', states.pending, '/'],
     ['rejected', states.rejected, '/'],
     ['not-a-member', states.spaces, '/?error=not_a_member'],
+    ['connection-failed', states.spaces, '/?error=connection_failed'],
     ['failed', 'failed', '/'],
   ]
   for (const [name, me, path] of cases)
@@ -107,7 +109,7 @@ test('every state renders in both languages on desktop and mobile without CSP vi
         const { page, done } = await open({ path, locale, mobile })
         try {
           assert.equal(await page.evaluate(() => document.documentElement.lang), locale)
-          const title = { 'signed-out': 'accounts.signIn.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title', pending: 'accounts.pending.title', rejected: 'accounts.apply.title', 'not-a-member': 'accounts.spaces.title', failed: 'accounts.title' }[name]
+          const title = { 'signed-out': 'accounts.landing.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title', pending: 'accounts.pending.title', rejected: 'accounts.apply.title', 'not-a-member': 'accounts.spaces.title', 'connection-failed': 'accounts.spaces.title', failed: 'accounts.title' }[name]
           assert.equal(await textOf(page, 'h1'), messages.text(title))
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal overflow')
           if (name === 'apply') {
@@ -116,6 +118,7 @@ test('every state renders in both languages on desktop and mobile without CSP vi
           }
           if (name === 'rejected') assert.equal(await textOf(page, '#notice'), messages.text('accounts.rejected', { url: 'https://beta.cloud.example.test' }))
           if (name === 'not-a-member') assert.equal(await textOf(page, '#notice'), messages.text('accounts.notMember'))
+          if (name === 'connection-failed') assert.equal(await textOf(page, '#notice'), messages.text('accounts.connectionFailed'))
           if (name === 'failed') assert.equal(await textOf(page, '#notice'), messages.text('accounts.loadFailed'))
           if (name === 'apply') {
             await page.$eval('#slug', input => { input.value = '' })
@@ -132,6 +135,15 @@ test('every state renders in both languages on desktop and mobile without CSP vi
       }
 })
 
+test('Cloudflare handoff asks a signed-out administrator to return to the space after signing in', async () => {
+  site.me = null
+  const { page, done } = await open({ path: '/?error=connection_signin_required', locale: 'en' })
+  try {
+    assert.equal(await textOf(page, '#notice'), en.text('accounts.connectionSignIn'))
+    assert.equal(await visible(page, '#providerGithub'), true)
+  } finally { await done() }
+})
+
 test('signed out offers both providers; spaces open through the grant route', async () => {
   site.me = null
   let { page, done } = await open()
@@ -140,12 +152,28 @@ test('signed out offers both providers; spaces open through the grant route', as
     assert.equal(await page.$eval('#providerGithub', link => link.getAttribute('href')), '/signin?provider=github')
     assert.equal(await page.$eval('#providerGoogle', link => link.getAttribute('href')), '/signin?provider=google')
     assert.equal(await visible(page, '#account'), false)
+    // It explains before asking: the examples and the Beta terms come before the providers, and both
+    // providers are in the first desktop screen. The footer links may fall below it with wider fonts.
+    for (const selector of ['#eyebrow', '.accounts-examples', '.accounts-terms', '#signinNeed', '#signinWhy', '#links']) assert.equal(await visible(page, selector), true, selector)
+    // Before either button, it says an existing account is needed.
+    assert.equal(await textOf(page, '#signinNeed'), en.text('accounts.signIn.existing'))
+    assert.equal(await page.evaluate(() => !!(document.querySelector('#signinNeed').compareDocumentPosition(document.querySelector('#providerGithub')) & Node.DOCUMENT_POSITION_FOLLOWING)), true)
+    assert.equal(await page.$$eval('.accounts-examples li', items => items.length), 3)
+    assert.equal(await page.evaluate(() => !!(document.querySelector('.accounts-terms').compareDocumentPosition(document.querySelector('#signin')) & Node.DOCUMENT_POSITION_FOLLOWING)), true)
+    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/docs/cloud/', 'https://foxwarm.net/'])
+    assert.deepEqual(await page.$$eval('#signin .login-provider', links => links.map(link => { const box = link.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight })), [true, true], 'providers in the first desktop screen')
+  } finally { await done() }
+  ;({ page, done } = await open({ locale: 'zh-CN' }))
+  try {
+    assert.deepEqual(await page.$$eval('#links a', links => links.map(link => link.href)), ['https://foxwarm.net/zh/docs/cloud/', 'https://foxwarm.net/zh/'])
+    assert.equal(await textOf(page, '#signinNeed'), zh.text('accounts.signIn.existing'))
   } finally { await done() }
   site.me = states.spaces
   ;({ page, done } = await open())
   try {
     assert.equal(await textOf(page, '#accountName'), 'Alice Example')
     assert.equal(await textOf(page, '#accountHandle'), 'GitHub · alice')
+    for (const selector of ['#eyebrow', '#intro', '#links']) assert.equal(await visible(page, selector), false, selector)
     assert.deepEqual(await page.$$eval('.accounts-space', links => links.map(link => link.getAttribute('href'))), ['/api/spaces/alpha/enter', '/api/spaces/research-lab/enter'])
     assert.equal(await page.$$eval('.accounts-badge', badges => badges.map(badge => badge.textContent).join()), en.text('accounts.state.suspended'))
     await Promise.all([page.waitForNavigation(), page.click('.accounts-space')])
@@ -223,7 +251,7 @@ test('the pages wear the Foxwarm brand theme in light and dark, whatever theme t
       const { page, done } = await open({ locale, dark: true })
       try {
         assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#e9a56d')
-        assert.equal(await textOf(page, 'h1'), messages.text({ 'signed-out': 'accounts.signIn.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title' }[name]))
+        assert.equal(await textOf(page, 'h1'), messages.text({ 'signed-out': 'accounts.landing.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title' }[name]))
         await shot(page, `accounts-${name}-dark-${locale}`)
       } finally { await done() }
     }
@@ -235,7 +263,7 @@ test('the pages wear the Foxwarm brand theme in light and dark, whatever theme t
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
     await page.goto(origin + '/')
     await page.waitForFunction(() => document.body.dataset.view === 'signedOut')
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#b85324')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#a94b1e')
     assert.equal(await page.$eval('meta[name="theme-color"]', meta => meta.content), '#f6f3ef')
   } finally { await context.close() }
 })

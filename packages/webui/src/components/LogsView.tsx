@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { makeApiUrl } from '../config'
+import { formatEventTime, t } from '../i18n'
+import { useI18n } from '../i18n/react'
 import { webUiRealtime } from '../realtime'
 
 type LogWindow = {
@@ -19,7 +21,7 @@ function cleanText(text: string): string {
 
 function appendWindow(current: LogWindow[], next: LogWindow): LogWindow[] {
   const last = current[current.length - 1]
-  if (!last || last.fileId !== next.fileId || last.endOffset !== next.startOffset) throw new Error('The live log position changed. Return to latest logs.')
+  if (!last || last.fileId !== next.fileId || last.endOffset !== next.startOffset) throw new Error(t('logs.error.positionChanged'))
   if (!next.text) return [...current.slice(0, -1), { ...last, size: next.size, pendingBytes: next.pendingBytes }]
   const blocks = [...current]
   // Merge small chunks without deriving any cursor from decoded or cleaned text.
@@ -31,6 +33,7 @@ function appendWindow(current: LogWindow[], next: LogWindow): LogWindow[] {
 }
 
 export default function LogsView() {
+  const { t } = useI18n()
   const [blocks, setBlocks] = useState<LogWindow[]>([])
   const [live, setLive] = useState(true)
   const [liveEpoch, setLiveEpoch] = useState(0)
@@ -77,12 +80,12 @@ export default function LogsView() {
             setBlocks(next)
             setBusy(false)
           } catch (cause) {
-            setError(cause instanceof Error ? cause.message : 'Unable to follow logs.')
+            setError(cause instanceof Error ? cause.message : t('logs.error.follow'))
             setLive(false)
             setBusy(false)
           }
         } else if (['logs-gap', 'logs-reset', 'logs-error'].includes(message.type)) {
-          setError(message.message || 'Unable to follow logs. Return to latest logs.')
+          setError(message.message || t('logs.error.followReturn'))
           setLive(false)
           setBusy(false)
         }
@@ -110,7 +113,7 @@ export default function LogsView() {
     url.searchParams.set('fileId', first.fileId)
     if (direction === 'time') {
       const parsed = new Date(time)
-      if (!time || !Number.isFinite(parsed.getTime())) { setError('Choose a valid date and time.'); setBusy(false); return }
+      if (!time || !Number.isFinite(parsed.getTime())) { setError(t('logs.error.invalidTime')); setBusy(false); return }
       url.searchParams.set('time', parsed.toISOString())
     } else {
       url.searchParams.set('direction', direction)
@@ -119,14 +122,14 @@ export default function LogsView() {
     try {
       const response = await fetch(url, { signal: controller.signal })
       const data = await response.json()
-      if (!response.ok) throw new Error(data.error || 'Unable to read logs.')
+      if (!response.ok) throw new Error(data.error || t('logs.error.read'))
       if (epoch !== generation.current) return
       blocksRef.current = [data.window]
       setBlocks([data.window])
       setLocatedTime(data.locatedTime || '')
       if (viewport.current) viewport.current.scrollTop = 0
     } catch (cause) {
-      if (epoch === generation.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Unable to read logs.')
+      if (epoch === generation.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('logs.error.read'))
     } finally { if (epoch === generation.current) setBusy(false) }
   }
 
@@ -137,29 +140,29 @@ export default function LogsView() {
     setLive(true)
     setLiveEpoch(value => value + 1)
   }
-  const buttonClass = 'rounded border border-fw-border px-2 py-1.5 text-xs text-fw-text hover:bg-fw-hover disabled:opacity-40'
+  const buttonClass = 'fw-button fw-button-compact'
 
   return <section data-logs-view aria-busy={busy} className="flex h-full min-h-0 flex-col bg-fw-canvas text-fw-text">
     <div data-logs-toolbar className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-b border-fw-border bg-fw-surface p-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <button type="button" className={buttonClass} disabled={busy || !first || first.startOffset <= (last?.earliestOffset ?? 0)} onClick={() => void load('before')}>Older</button>
-        <button type="button" className={buttonClass} disabled={busy || live || !last || last.endOffset >= last.size - last.pendingBytes} onClick={() => void load('after')}>Newer</button>
-        <button type="button" className={buttonClass} onClick={latest}>Latest · Live</button>
+        <button type="button" className={buttonClass} disabled={busy || !first || first.startOffset <= (last?.earliestOffset ?? 0)} onClick={() => void load('before')}>{t('logs.older')}</button>
+        <button type="button" className={buttonClass} disabled={busy || live || !last || last.endOffset >= last.size - last.pendingBytes} onClick={() => void load('after')}>{t('logs.newer')}</button>
+        <button type="button" className={buttonClass} onClick={latest}>{t('logs.latest')}</button>
         <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void load('time') }}>
-          <input type="datetime-local" step="1" aria-label="Log date and time" value={time} onChange={event => setTime(event.target.value)} className="min-w-0 rounded border border-fw-border bg-fw-surface px-2 py-1 text-xs text-fw-text" />
-          <button type="submit" className={buttonClass} disabled={busy || !first?.fileId || !time} title="Approximate lookup. Older time-only logs cannot be located by date.">Jump</button>
+          <input type="datetime-local" step="1" aria-label={t('logs.time')} value={time} onChange={event => setTime(event.target.value)} className="h-fw-control-compact min-w-0 rounded-fw-control border border-fw-border bg-fw-surface px-2 text-xs text-fw-text" />
+          <button type="submit" className={buttonClass} disabled={busy || !first?.fileId || !time} title={t('logs.jumpHint')}>{t('logs.jump')}</button>
         </form>
       </div>
       <div className="flex items-center gap-2">
-        <span data-logs-line-count className="whitespace-nowrap text-right text-xs text-fw-text-muted">{lines} {lines === 1 ? 'line' : 'lines'} shown</span>
+        <span data-logs-line-count className="whitespace-nowrap text-right text-xs text-fw-text-muted">{t('logs.lineCount', { count: lines })}</span>
       </div>
     </div>
     {error && <div role="alert" className="shrink-0 border-b border-fw-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">{error}</div>}
-    {locatedTime && <div className="shrink-0 px-3 py-2 text-xs text-fw-text-muted">Located near {new Date(locatedTime).toLocaleString()} (approximate)</div>}
-    {first?.missing ? <div className="p-4 text-sm text-fw-text-muted">No log file yet.</div> : !busy && last && last.size === (last.earliestOffset ?? 0) ? <div className="p-4 text-sm text-fw-text-muted">The log file is empty.</div> : null}
+    {locatedTime && <div className="shrink-0 px-3 py-2 text-xs text-fw-text-muted">{t('logs.located', { time: formatEventTime(new Date(locatedTime), true) })}</div>}
+    {first?.missing ? <div className="p-4 text-sm text-fw-text-muted">{t('logs.noFile')}</div> : !busy && last && last.size === (last.earliestOffset ?? 0) ? <div className="p-4 text-sm text-fw-text-muted">{t('logs.emptyFile')}</div> : null}
     <pre ref={viewport} data-logs-text data-start-offset={first?.startOffset} data-end-offset={last?.endOffset} onScroll={() => {
       const element = viewport.current
       if (element) follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 4
-    }} className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre p-3 font-mono text-xs leading-5" tabIndex={0}>{text}</pre>
+    }} className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre p-3 font-mono text-xs leading-5 max-md:whitespace-pre-wrap max-md:[overflow-wrap:anywhere]" tabIndex={0}>{text}</pre>
   </section>
 }

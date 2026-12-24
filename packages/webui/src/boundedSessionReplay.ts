@@ -127,9 +127,13 @@ export async function replayCursorBranches<T>(options: {
   targets: Map<string, number>
   pageCap: number
   parentBatchCap: number
+  /** A deep Sidebar branch can use the entire response budget on its own. */
+  singleParentCap?: number
   fetchBatch: (parents: BranchReplayRequest[], limit: number) => Promise<{ reset?: boolean; revision?: string; groups: BranchReplayGroup<T>[] }>
   maxRestarts?: number
   expectedRevision?: string
+  /** Independent complete Sidebar windows can come from different invalidations. */
+  independentWindows?: boolean
 }): Promise<Map<string, { items: T[]; nextCursor: string | null; total: number }>> {
   const pageCap = Math.max(1, Math.floor(options.pageCap))
   const batchCap = Math.max(1, Math.floor(options.parentBatchCap))
@@ -143,13 +147,16 @@ export async function replayCursorBranches<T>(options: {
     let revision = options.expectedRevision
     while ([...states.values()].some(state => !state.done)) {
       const pending = [...states.entries()].filter(([, state]) => !state.done)
-      for (let offset = 0; offset < pending.length; offset += batchCap) {
-        const batch = pending.slice(offset, offset + batchCap)
-        const limit = Math.min(pageCap, Math.max(...batch.map(([, state]) => state.initial ? INITIAL_BRANCH_WINDOW_MAX : state.target - state.items.length)))
+      const deep = options.singleParentCap ? pending.filter(([, state]) => state.target > pageCap) : []
+      const ordinary = deep.length ? pending.filter(([, state]) => state.target <= pageCap) : pending
+      const batches = [...chunkBoundedIds(ordinary, batchCap), ...deep.map(entry => [entry])]
+      for (const batch of batches) {
+        const cap = batch.length === 1 ? options.singleParentCap ?? pageCap : pageCap
+        const limit = Math.min(cap, Math.max(...batch.map(([, state]) => state.initial ? INITIAL_BRANCH_WINDOW_MAX : state.target - state.items.length)))
         const response = await options.fetchBatch(batch.map(([parentSessionId, state]) => ({
           parentSessionId, ...(state.cursor ? { cursor: state.cursor } : {}), ...(state.initial ? { window: 'recent' as const } : {}),
         })), limit)
-        if (response.revision !== undefined && revision !== undefined && response.revision !== revision) {
+        if (!options.independentWindows && response.revision !== undefined && revision !== undefined && response.revision !== revision) {
           throw new BoundedReplayRevisionMismatch()
         }
         revision ??= response.revision
@@ -167,6 +174,9 @@ export async function replayCursorBranches<T>(options: {
           if (state.initial) {
             state.initial = false; state.target = Math.max(group.items.length, Math.min(state.minimum, state.total))
             state.done = state.items.length >= state.target || (!state.cursor && state.items.length > 0)
+            // A short recent page needs at most three rows. Replace it with a complete
+            // prefix instead of continuing a cursor invalidated by unrelated activity.
+            if (!state.done && options.independentWindows) { state.items = []; state.cursor = null }
             continue
           }
           state.done = state.items.length >= state.target || !state.cursor || group.items.length === 0

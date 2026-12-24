@@ -130,6 +130,21 @@ export function agentStartLocation(agent: AgentSummary | undefined, installDefau
   return node === 'master' && masterOffered === false ? { node: null, cwd: null } : { node, cwd: agent.defaultCwd || null }
 }
 
+/**
+ * Where a new child of a Session in the same Agent starts: on its parent's Node (master when the
+ * parent names none and there is one). The Agent's working directory applies only when that is
+ * the Agent's effective default Node, as Main decides it. A parent without a Node where there is
+ * no master passes that on: the child starts without a Node, whatever the Agent's default.
+ */
+export function childStartLocation(agent: AgentSummary | undefined, parentNode: string | null | undefined, installDefaultNode: string | null | undefined, masterOffered: boolean | null): { node: string | null; cwd: string | null } | null {
+  if (!agent) return null
+  const node = parentNode || (masterOffered === false ? null : 'master')
+  if (!node) return { node: null, cwd: null }
+  const resolved = installDefaultNode === undefined && agent.startingNode !== 'master' ? agent.startingNode : null
+  const effective = agent.defaultNode || installDefaultNode || resolved || 'master'
+  return { node, cwd: agent.defaultCwd && node === effective ? agent.defaultCwd : null }
+}
+
 export function validateAgentId(agentId: string): string | null {
   if (!agentId.trim()) return t('agentCreation.error.agentIdRequired')
   if (!/^[a-zA-Z0-9_-]+$/.test(agentId.trim())) {
@@ -143,8 +158,9 @@ export function validateSessionId(sessionId: string): string | null {
   return null
 }
 
-export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } {
-  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } = { agentId }
+export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string, cwd?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string; cwd?: string } {
+  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string; cwd?: string } = { agentId }
+  if (cwd?.trim()) body.cwd = cwd.trim()
   if (runtime !== 'foxwarm') body.runtime = runtime
   const trimmed = sessionId.trim()
   if (trimmed) body.sessionId = trimmed

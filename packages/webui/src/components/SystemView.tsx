@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2 } from 'lucide-react'
-import { ManagementSectionActions, type ManagementTarget } from '../management/ManagementRuntime'
+import { ManagementSectionActions, useManagementNavigator, type ManagementTarget } from '../management/ManagementRuntime'
 import type { ManagementSection, SystemSectionId } from '../management/sections'
 import type { Session } from './SessionListCore'
 import type { TokenUsage } from './TokenUsageDetails'
@@ -17,7 +17,7 @@ import type { UsagePeriod } from '../usageOverview'
 import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type AgentTab } from './SystemAgents'
 import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
-import { renderMetaBadge } from './SystemShared'
+import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
 import SegmentedControl from './SegmentedControl'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
@@ -34,7 +34,7 @@ import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
 
 // The Timeline shares Chat rendering pieces; load them only when it is opened.
-const SessionSequenceView = lazy(() => import('./SessionSequenceView'))
+const SessionTimeline = lazy(() => import('./SessionTimeline'))
 
 export type SystemSection = SystemSectionId
 
@@ -123,6 +123,7 @@ export default function SystemView({
   const nodeTargetsSettled = nodeDirectoryLoaded || !!nodeTargetsError
   const navigateRef = useRef(navigate); navigateRef.current = navigate
   const setSection = useCallback((next: ManagementSection) => navigateRef.current(next), [])
+  const openSection = useManagementNavigator(setSection)
   const agentsActive = targets.some(target => target.section === 'agents' && target.active)
   const [agentRegistry, setAgentRegistry] = useState<AgentRegistryEntry[]>([])
   // An Agent request applies once; a remount doesn't replay it.
@@ -536,7 +537,7 @@ export default function SystemView({
     extra={inspectedSession ? <>
       <SessionTimersSection key={inspectedSession.id} sessionId={inspectedSession.id} onShowTimers={showSessionTimers} />
       <section className="mt-4 flex items-center justify-between gap-2 border-t border-fw-border-muted pt-4" data-session-activity={inspectedSession.id}>
-        <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.activity')}</h3>
+        <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('system.sessions.activity')}</h3>
         <button type="button" onClick={() => showActivity({ sessionId: inspectedSession.id, tree: true })} className="text-xs font-medium text-fw-accent hover:underline" data-session-activity-open>{t('system.sessions.viewActivity')}</button>
       </section>
     </> : null}
@@ -550,7 +551,7 @@ export default function SystemView({
       {sessionsSummary.map(item => (
         <button key={item.id} type="button" aria-pressed={sessionsView === 'list' && statusFilter === item.id}
           onClick={() => { setSessionsView('list'); setStatusFilter(statusFilter === item.id ? 'all' : item.id) }}
-          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-section text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
+          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
           {rich(item.label, { value: <strong className="font-semibold tabular-nums text-fw-text-strong">{item.value}</strong> })}
         </button>
       ))}
@@ -579,17 +580,22 @@ export default function SystemView({
   // The list holds a bounded window: say how much of it is shown and how much exists.
   const sessionLoadMore = (
     <>
-      <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-xs text-fw-text-muted" data-system-session-count>
+      {/* Only worth a line when the list doesn't show every Session. */}
+      {visibleSessions.length < summary.sessionCount ? <div className="flex items-center justify-between border-t border-fw-border-muted px-3 py-2 text-fw-small tabular-nums text-fw-text-muted" data-system-session-count>
         <span>{t('system.sessions.loadedCount', { count: sessions.length, visible: visibleSessions.length, total: summary.sessionCount })}</span>
-      </div>
-      {rootCursor ? <button type="button" onClick={() => { void replayArchitecture(rootTargetRef.current + 50, new Map(branchTargetsRef.current)) }} className="w-full border-t border-fw-border-muted px-3 py-2.5 text-sm font-medium text-fw-accent hover:bg-fw-section">{t('system.sessions.loadMoreRoots', { count: 50 })}</button> : null}
+      </div> : null}
+      {rootCursor ? <button type="button" onClick={() => { void replayArchitecture(rootTargetRef.current + 50, new Map(branchTargetsRef.current)) }} className="w-full border-t border-fw-border-muted px-3 py-2.5 text-sm font-medium text-fw-accent hover:bg-fw-hover">{t('system.sessions.loadMoreRoots', { count: 50 })}</button> : null}
     </>
   )
+  // New agent is the section's primary action; a new Session starts from an Agent's details.
   const agentToolbar = (
-    <div className="flex items-center gap-2">
-      <span className="text-xs text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
-      <AgentCreationMenu agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} compact onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
-    </div>
+    <>
+      <ManagementSectionActions>
+        <AgentCreationMenu kind="agent" agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} triggerLabel={t('agentCreation.title.agent')}
+          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
+      </ManagementSectionActions>
+      <span className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
+    </>
   )
   const inspectSessionFromSection = (sessionId: string) => sessionMap.has(sessionId) ? showSession(sessionId) : onSelectSession(sessionId)
   const renderSection = (section: SystemSection, phone: boolean) => (
@@ -605,7 +611,7 @@ export default function SystemView({
         {sessionsView === 'timeline' ? (
           <div className="space-y-4 pb-4">
             {sessionsHeaderRow}
-            <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionSequenceView currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
+            <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionTimeline currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
           </div>
         ) : (
           <SystemSessionsList
@@ -673,7 +679,8 @@ export default function SystemView({
     ) : (
       <>
         {nodeTargetsError ? <ManagementSectionActions>{renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning')}</ManagementSectionActions> : null}
-        <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
+        <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} onOpenConfig={() => setSection('config')}
+          onOpenPermissions={nodeId => openSection({ section: 'authorization', focus: { authorizationNode: nodeId } })} />
       </>
     )
   )

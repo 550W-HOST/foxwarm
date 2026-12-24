@@ -37,6 +37,7 @@ internal sealed record RuntimeCapabilities(
 {
     /// <summary>The tenant profile from the grant; null for a standalone installation.</summary>
     internal TenantProfile? Profile { get; private init; }
+    internal TimeZoneInfo InitialTimeZone { get; init; } = TimeZoneInfo.Utc;
 
     // A master Node on an operator's replica does not make that tenant a file installation.
     internal bool FileAgentTools => Profile is null;
@@ -63,6 +64,7 @@ internal sealed record RuntimeCapabilities(
     internal string? OperatorPrompt { get; init; }
 
     internal Nodes.TenantProviders? Providers { get; init; }
+    internal Tools.ICommandConnections? Connections { get; init; }
 
     internal static RuntimeCapabilities File { get; } =
         new(true, true, true, true, true, true, true);

@@ -121,10 +121,6 @@ internal static class OperationRules
     // selectors, `resources` and `with`.
     internal static void Normalize(JsonObject rule, string id, JsonObject normalized)
     {
-        ToolAuthorizationPolicy.Fields(
-            rule,
-            ["id", "enabled", "action", "reason", "approval", .. Selectors]
-        );
         var ops = Ops(rule["op"], id);
         var match = new JsonObject();
         if (rule.ContainsKey("agent"))

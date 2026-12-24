@@ -112,6 +112,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
         onShowUsageBadgeChange={preferences.setShowUsageBadge}
         onShowUserMessageMetadataChange={preferences.setShowUserMessageMetadata}
         onOpenModelSettings={() => navigate({ kind: 'manage', section: 'models' })}
+        onOpenConnections={() => navigate({ kind: 'manage', section: 'connections' })}
         onOpenSession={sessionId => navigate({ kind: 'chat', sessionId })}
         onOpenCodeCommit={openCommit}
       />

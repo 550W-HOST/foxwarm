@@ -158,8 +158,14 @@ internal sealed partial class MainToolScript
                         throw new InvalidDataException(
                             "request_model_without_context model must be a string."
                         );
+                    var search = positional.Count > 2 ? positional[2] : kwargs["web_search"];
+                    var requireSearch = false;
+                    if (search is not null && !(search is JsonValue flag && flag.TryGetValue(out requireSearch)))
+                        throw new InvalidDataException(
+                            "request_model_without_context web_search must be a boolean."
+                        );
                     var answer = await context.RequestModel(
-                        new ToolScriptModelCall(model, prompt),
+                        new ToolScriptModelCall(model, prompt, WebSearch: requireSearch),
                         budget,
                         run.Token
                     );

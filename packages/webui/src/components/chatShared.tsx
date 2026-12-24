@@ -10,6 +10,7 @@ import {
   BellRing,
   Bot,
   Camera,
+  CircleX,
   ClipboardList,
   GitFork,
   Info,
@@ -45,6 +46,8 @@ export {
 
 export interface SlashCommandOption {
   name: string
+  // Identifies the description for translations (i18n/commandCopy.ts).
+  copyKey?: string
   description: string
   usage?: string | null
   requiresSession?: boolean
@@ -55,6 +58,7 @@ export interface SlashCommandOption {
 export interface SlashCommandAutocompleteNode {
   value: string
   kind?: 'literal' | 'placeholder'
+  copyKey?: string
   description?: string
   usage?: string | null
   insertValue?: string
@@ -145,6 +149,7 @@ export interface FunctionResponse {
   executionTiming?: { startedAt: number; completedAt: number; durationMs: number }
   __meta?: {
     resolvedPaths?: Array<{ raw: string; resolved: string; nodeId: string }>
+    replacedLines?: Array<{ editIndex: number; startLine: number; endLine: number }>
     toolScriptSubCalls?: ToolScriptSubCall[]
     sessionMessages?: SessionDeliveryRecord[]
     approval?: ToolApprovalMeta
@@ -153,6 +158,8 @@ export interface FunctionResponse {
     exec?: { nodeId?: string; cwd?: string; sessionCwd?: string; finalCwd?: string }
     /** The Session's Node and cwd once the call settled, as later file links resolve. */
     placementAfter?: { node?: string; cwd?: string }
+    /** Present only when the call moved the Session to another Node: its Node before the call. */
+    placementBefore?: { node?: string }
   }
   name: string
   response: any
@@ -212,6 +219,8 @@ export interface MessagePart {
   inlineData?: {
     data: string
     mimeType: string
+    /** An object URL of the browser's own file, on a pending send row only. */
+    url?: string
   }
   inlineDataUnavailable?: {
     mimeType?: string
@@ -829,6 +838,84 @@ export const getSlashCommandCompletion = (value: string, commands: SlashCommandO
   }
 }
 
+const isRestPlaceholder = (node: SlashCommandAutocompleteNode) => /\.\.\.[>\]]*$/.test(node.value)
+
+/**
+ * Whether the text already is a whole command the server can run: a known head, every typed word
+ * a command word, option or argument, an executable command reached, no required argument and
+ * no option value still missing. Enter then runs it instead of applying the highlighted
+ * suggestion. Words are matched exactly; anything unsure counts as not complete.
+ */
+export const isSlashCommandComplete = (value: string, commands: SlashCommandOption[]): boolean => {
+  if (!isSlashCommandValue(value)) return false
+  const tokens = value.trim().split(/\s+/).filter(Boolean)
+  const command = commands.find(item => item.name === tokens[0])
+  if (!command) return false
+  let executable = !!command.usage
+  let level = command.autocomplete?.children || []
+  // An option that takes a value, waiting for it.
+  let pendingOption: SlashCommandAutocompleteNode | null = null
+  const isLiteral = (node: SlashCommandAutocompleteNode) => (node.kind ?? 'literal') === 'literal'
+  // A listed value must be given whole; a free value needs only to be there.
+  const fitsOption = (option: SlashCommandAutocompleteNode, value: string) => {
+    const values = (option.children || []).filter(isLiteral)
+    return values.length > 0 ? values.some(node => node.value === value) : value.length > 0
+  }
+  for (const token of tokens.slice(1)) {
+    if (pendingOption) {
+      if (!fitsOption(pendingOption, token)) return false
+      pendingOption = null
+      continue
+    }
+    const literal = level.find(node => isLiteral(node) && node.value === token)
+    if (literal?.value.startsWith('--')) {
+      if ((literal.children?.length ?? 0) > 0) pendingOption = literal
+      continue
+    }
+    if (literal) {
+      executable ||= !!literal.usage
+      level = literal.children || []
+      continue
+    }
+    if (token.startsWith('--')) {
+      // `--name=value` gives an option and its value in one word.
+      const separator = token.indexOf('=')
+      const option = separator > 0 ? level.find(node => isLiteral(node) && node.value === token.slice(0, separator)) : undefined
+      if (option && fitsOption(option, token.slice(separator + 1))) continue
+      return false
+    }
+    const placeholder = level.find(node => node.kind === 'placeholder')
+    if (!placeholder) return false
+    if (isRestPlaceholder(placeholder)) return executable
+    level = placeholder.children || []
+  }
+  return executable && !pendingOption
+    && !level.some(node => node.kind === 'placeholder' && !node.value.startsWith('['))
+}
+
+/**
+ * The suggestion highlighted when the slash text changes: the one that is exactly the word being
+ * typed, so Enter runs what is highlighted; none after a whole command and a space, where Enter
+ * runs the command; otherwise the first.
+ */
+export const defaultSlashSuggestionIndex = (completion: SlashCommandCompletion, complete: boolean): number => {
+  if (completion.suggestions.length === 0) return 0
+  if (completion.trailingSpace) return complete ? -1 : 0
+  const exact = completion.suggestions.findIndex(item => item.insertValue === completion.tokens[completion.currentIndex])
+  return exact >= 0 ? exact : 0
+}
+
+/**
+ * Whether Enter runs the slash text rather than applying the highlighted suggestion: the text is a
+ * whole command, the user has not chosen a suggestion with the arrow keys, and nothing else is
+ * highlighted (no suggestion, or exactly the word already typed).
+ */
+export const slashEnterRunsCommand = (completion: SlashCommandCompletion, complete: boolean, highlightedIndex: number, chosen: boolean): boolean => {
+  if (!complete || chosen) return false
+  const highlighted = completion.suggestions[highlightedIndex]
+  return !highlighted || (!completion.trailingSpace && highlighted.insertValue === completion.tokens[completion.currentIndex])
+}
+
 export const applySlashCommandSuggestion = (completion: SlashCommandCompletion, suggestion: SlashCommandSuggestion): string => {
   const nextTokens = completion.trailingSpace
     ? [...completion.tokens, suggestion.insertValue]
@@ -959,7 +1046,7 @@ const toolIcons: Record<string, LucideIcon> = {
   'system-system': Info,
 }
 
-const getToolIcon = (name: string, fallback: LucideIcon = Wrench) => toolIcons[name] || fallback
+export const getToolIcon = (name: string, fallback: LucideIcon = Wrench) => toolIcons[name] || fallback
 
 export type ToolTagTone = 'neutral' | 'success' | 'error' | 'system'
 
@@ -981,10 +1068,13 @@ export const ToolTag = ({ name, label = name, tone = 'neutral', className = '', 
   const reasoningTag = name === 'reasoning' && !toolCall
   const visibleLabel = reasoningTag ? label.match(/×\d+$/)?.[0] : label
   const resolvedIconName = iconName || name
-  const Icon = getToolIcon(resolvedIconName, iconName?.startsWith('system-') ? Bell : Wrench)
+  // Failed calls carry a failure mark, not only the red tone.
+  const failed = tone === 'error' && toolCall
+  const Icon = failed ? CircleX : getToolIcon(resolvedIconName, iconName?.startsWith('system-') ? Bell : Wrench)
+  const failedLabel = failed ? t('timeline.toolTag.failed', { label }) : undefined
 
   return (
-    <span role={reasoningTag ? 'img' : undefined} title={reasoningTag ? label : undefined} aria-label={reasoningTag ? label : undefined} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
+    <span role={reasoningTag || failed ? 'img' : undefined} title={reasoningTag ? label : failedLabel} aria-label={reasoningTag ? label : failedLabel} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
       <Icon size={12} aria-hidden={reasoningTag || undefined} />
       {visibleLabel && <span>{visibleLabel}</span>}
     </span>

@@ -42,9 +42,13 @@ export type PlatformModel = {
   key: string
   label: string
   contextLimit: number | null
+  defaultContextLimit: number | null
+  maxContextLimit: number | null
   pricing: { cached: number | null; input: number; output: number }
   /** A higher rate above an input size, when the provider bills one. */
   longContext: { aboveInputTokens: number; input: number; output: number } | null
+  /** The model searches the web itself. */
+  webSearch?: boolean
 }
 
 /** This budget period of a hosted tenant's platform models (`GET /platform-usage`). */
@@ -71,8 +75,11 @@ function readModel(value: unknown): PlatformModel | null {
     key: model.key,
     label: typeof model.label === 'string' && model.label.trim() ? model.label : model.key,
     contextLimit: finite(model.contextLimit),
+    defaultContextLimit: finite(model.defaultContextLimit),
+    maxContextLimit: finite(model.maxContextLimit),
     pricing: { cached: finite(pricing.cached), input, output },
     longContext: above !== null && longInput !== null && longOutput !== null ? { aboveInputTokens: above, input: longInput, output: longOutput } : null,
+    ...(model.webSearch === true ? { webSearch: true } : {}),
   }
 }
 
@@ -83,6 +90,15 @@ export function readPlatformUsage(value: unknown): PlatformUsage | null {
   if (budgetUsd === null || spentUsd === null || typeof data.periodStart !== 'string' || typeof data.periodEnd !== 'string') return null
   const models = Array.isArray(data.models) ? data.models.map(readModel).filter((model): model is PlatformModel => !!model) : []
   return { budgetUsd, spentUsd, periodStart: data.periodStart, periodEnd: data.periodEnd, models }
+}
+
+/** The share of this week's allowance already used, rounded down so it reads 100% only when used up. */
+export function allowanceUsedShare(usage: Pick<PlatformUsage, 'budgetUsd' | 'spentUsd'>): number {
+  if (usage.budgetUsd <= 0) return 0
+  // The tolerance only absorbs floating-point rounding (1.4 of 20 is 7%, not 6%). Anything short of
+  // the budget shows at most 99%: 100% means used up.
+  const percent = Math.floor((usage.spentUsd / usage.budgetUsd) * 100 + 1e-9)
+  return Math.min(usage.spentUsd < usage.budgetUsd ? 99 : 100, percent) / 100
 }
 
 /**

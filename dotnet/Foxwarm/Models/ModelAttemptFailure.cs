@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
@@ -21,6 +23,8 @@ internal sealed class ModelAttemptFailure(
     internal bool Retryable { get; } = retryable;
     internal bool Countable { get; } = countable;
     internal string? Status { get; } = status;
+    internal string? LimitCode { get; init; }
+    internal ModelStop? Stop { get; init; }
 
     /// <summary>
     /// A provider configuration problem that repeating the same request cannot repair:
@@ -30,13 +34,14 @@ internal sealed class ModelAttemptFailure(
     internal string? Cause { get; } = cause;
 
     /// <summary>
-    /// The egress policy refused the target's address: repeating it can't succeed and says
-    /// nothing about the provider, so it isn't retried or counted.
+    /// A local policy refusal says nothing about the provider, so it isn't retried or counted.
     /// </summary>
     internal bool PolicyRefusal { get; private init; }
 
-    internal static ModelAttemptFailure PlatformRefusal(string message) =>
-        new(message, "platform-budget", false, false) { PolicyRefusal = true };
+    internal PlatformBudgetFailure? Platform { get; private init; }
+
+    internal static ModelAttemptFailure PlatformRefusal(string message, PlatformBudgetFailure failure) =>
+        new(message, "platform-budget", false, false) { PolicyRefusal = true, Platform = failure };
 
     internal static ModelAttemptFailure Refused(Exception denied, string? prefix = null) =>
         new((prefix is null ? "" : prefix + " ") + denied.Message, "request-error", false, false, null, denied)
@@ -44,8 +49,8 @@ internal sealed class ModelAttemptFailure(
             PolicyRefusal = true,
         };
 
-    internal static ModelAttemptFailure Empty() =>
-        new("Selected model disallows an empty completed response.", "response-error", true, true);
+    internal static ModelAttemptFailure Empty(ModelStop? stop = null) =>
+        new("Selected model disallows an empty completed response.", "response-error", true, true) { Stop = stop };
 
     internal static ModelAttemptFailure GeneratedImageFailure(string message) =>
         new(message, "response-error", false, false);
@@ -75,6 +80,37 @@ internal sealed class ModelAttemptFailure(
         : status == 401 ? "authentication"
         : status == 403 ? "permission"
         : null;
+
+    // Presentation only. These causes must not exhaust a target, change the retry budget,
+    // or suppress a planner's recovery with a smaller input.
+    internal string? RequestCause(Exception error, bool bodyLimit)
+    {
+        if (PolicyRefusal || Cause is not null || error is OperationCanceledException or TimeoutException)
+            return null;
+        if (Kind == "request-error" && IsConnectionFailure(error))
+            return "connection-failed";
+        if (bodyLimit || error is OpenAiResponsesTerminalException { Code: "context_length_exceeded" })
+            return "context-length-exceeded";
+        return Status is null or "400" or "413" or "422" && RequestSizeDiagnostics.IsSizeFailure(this)
+            ? "context-length-exceeded"
+            : null;
+    }
+
+    private static bool IsConnectionFailure(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+        {
+            if (error is HttpRequestException
+                { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError }
+                or System.Security.Authentication.AuthenticationException)
+                return true;
+            if (error is SocketException socket && socket.SocketErrorCode is
+                SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.TryAgain
+                or SocketError.NoData or SocketError.NoRecovery)
+                return true;
+        }
+        return false;
+    }
 
     internal static string ConfigurationExplanation(string cause, ConcreteHostModel leaf) =>
         cause switch
@@ -230,7 +266,9 @@ internal sealed record ModelRetryEvent(
     string? Cause = null,
     string? Explanation = null,
     // The transient identity of the backoff that follows this failure, for Retry now. Never persisted.
-    string? WaitId = null
+    string? WaitId = null,
+    PlatformBudgetFailure? Platform = null,
+    string? Host = null
 )
 {
     internal JsonObject ToJson()
@@ -248,19 +286,24 @@ internal sealed record ModelRetryEvent(
             ["delayMs"] = DelayMs,
             ["final"] = Final,
         };
-        // Present only for configuration failures, so ordinary retry records keep their shape.
         if (Cause is not null)
         {
             value["cause"] = Cause;
-            value["explanation"] = Explanation;
+            if (Explanation is not null)
+                value["explanation"] = Explanation;
+            if (Host is not null)
+                value["host"] = Host;
         }
+        Platform?.WriteTo(value);
         return value;
     }
 
-    /// <summary>Readable terminal text for a configuration failure, or null for other failures.</summary>
-    internal string? ConfigurationMessage()
+    /// <summary>Specific guidance for text-only clients, when available.</summary>
+    internal string? UserMessage()
     {
-        if (Explanation is null)
+        if (Platform is not null)
+            return Final ? Reason : "Trying another model.";
+        if (!Final || Explanation is null)
             return null;
         var response = Status is null ? Reason : Status + ": " + Reason;
         return $"{Explanation} Check Management Center › Models.\nProvider response: {response}";
@@ -276,4 +319,5 @@ internal sealed class ModelRequestException(
     internal ModelRetryEvent Final { get; } = final;
     internal ModelRequestScope Scope { get; } = scope;
     internal bool TerminalNoticeDelivered { get; set; }
+    internal ModelStop? Stop { get; init; }
 }

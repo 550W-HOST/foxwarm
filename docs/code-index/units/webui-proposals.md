@@ -25,7 +25,7 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 | `ProposalsView` | Status tabs (Open with count, Accepted, Rejected, Stale), Agent filter, a run filter, groups by target Agent with each Agent's review state and a Turn on action, empty states that say when review is off and offer to turn it on |
 | `ProposalDetailPanel` | Rule, reason, file, the Agents the change reaches, source, changes with three lines of current-file context, evidence that opens the source Session at the cited message or block start, decisions, and the actions |
 | `AgentReviewPanel` | Review and weekly fact-promotion switches, Agent family, run now / cancel, recent runs with status, Session and produced proposals |
-| `SessionReviewBar` / `ReviewBlockContext` | A Session's running review with Cancel (from the summary), then its result: proposals with Show, none, failed, cancelled, nothing new, or review off with Turn on and review. Chat keys it by Session |
+| `SessionReviewBar` / `ReviewBlockContext` | A Session's running review with Cancel (from the summary), then its result: proposals with Show, none, failed, cancelled, nothing new, or review off with Turn on and review. Chat keys it by Session and passes its owner Agent; without one it derives the Agent from the Session ID, a bare ID meaning `main` |
 
 ## Routes
 
@@ -58,7 +58,7 @@ All strings are in the `proposals` catalog area and `sidebar.nav.proposals*`; th
 
 ## Tests
 
-`mainHostProposals.e2e.mjs` runs an owned Main with a scripted provider and fictional Agents: no review read while switching Sessions, review off in the empty state, turning review on from the settings panel, a review from the Session menu with the bar's running and result states, rebase confirmation, edit then accept, reject with a reason, a second review shown in another tab and after its reload, cancelled from that tab with both showing the outcome, and the run history. `proposalsSummary.test.mjs` covers the normalizers. `mainHostScopedAccess.e2e.mjs` checks that a scoped page makes no Proposals request; `webuiDemo.e2e.mjs` opens the demo's Proposals view and has turning review on refused. `FOXWARM_PROPOSALS_SHOTS`, `FOXWARM_PROPOSALS_LOCALE` and `FOXWARM_PROPOSALS_THEME` add screenshots. Route authority is covered by `WebUiProposalRoutesTests`.
+`mainHostProposals.e2e.mjs` runs an owned Main with a scripted provider and fictional Agents: no review read while switching Sessions, review off in the empty state, turning review on from the settings panel, a review from the Session menu with the bar's running and result states, rebase confirmation, edit then accept, reject with a reason, a second review shown in another tab and after its reload, cancelled from that tab with both showing the outcome, and the run history. `proposalsSummary.test.mjs` covers the normalizers. `mainHostScopedAccess.e2e.mjs` checks that a scoped page makes no Proposals request; `webuiDemo.e2e.mjs` opens the demo's Proposals view and has turning review on refused. `FOXWARM_SCREENSHOT_DIR`, `FOXWARM_PROPOSALS_LOCALE` and `FOXWARM_PROPOSALS_THEME` add screenshots. Route authority is covered by `WebUiProposalRoutesTests`.
 
 ## Open Questions
 

@@ -151,6 +151,7 @@ public sealed class SessionRegistry
     public LocalSessionTurnHost HostFor(string sessionId) => hosts.For(GetRequired(sessionId));
 
     internal bool MasterNode { get; init; } = true;
+    internal RuntimeTimeZone Clock { get; init; } = new();
 
     public Func<string, Task>? TriggerOverride { get; set; }
     internal Func<Exception, bool, Task>? OnTurnFailure { get; set; }
@@ -194,7 +195,12 @@ public sealed class SessionRegistry
 
     public SessionEntry Add(string sessionId, SessionSnapshot? snapshot = null)
     {
-        var state = new SessionState(sessionId) { HistoryRedaction = HistoryRedaction, MasterNode = MasterNode };
+        var state = new SessionState(sessionId)
+        {
+            HistoryRedaction = HistoryRedaction,
+            MasterNode = MasterNode,
+            Clock = Clock,
+        };
         if (snapshot is not null)
             Restore(state, snapshot);
         var entry = new SessionEntry(state, Store, migrateGoal);
@@ -227,13 +233,12 @@ public sealed class SessionRegistry
             ? entry
             : throw new KeyNotFoundException($"Session '{sessionId}' not found.");
 
-    internal void Trigger(string sessionId)
-    {
-        if (TriggerOverride is not null)
-            _ = TriggerOverride(sessionId);
-        else
-            _ = ObserveTriggeredProcessorAsync(sessionId, Runner.ProcessQueueAsync(sessionId));
-    }
+    internal void Trigger(string sessionId) => _ = TriggerAsync(sessionId);
+
+    internal Task TriggerAsync(string sessionId) =>
+        TriggerOverride is not null
+            ? TriggerOverride(sessionId)
+            : ObserveTriggeredProcessorAsync(sessionId, Runner.ProcessQueueAsync(sessionId));
 
     public Task TriggerProcessingAsync(string sessionId) => Runner.ProcessQueueAsync(sessionId);
 

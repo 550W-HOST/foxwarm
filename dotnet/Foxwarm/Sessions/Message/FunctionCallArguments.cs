@@ -5,6 +5,13 @@ namespace Foxwarm.Sessions;
 
 public static class FunctionCallArguments
 {
+    // Duplicate names are malformed provider output. JsonNode.Parse accepts them and
+    // JsonObject throws ArgumentException on first access, outside per-call containment.
+    private static readonly JsonDocumentOptions StrictDocument = new()
+    {
+        AllowDuplicateProperties = false,
+    };
+
     public static string Stringify(
         JsonObject? args = null,
         string? rawArgsText = null,
@@ -28,7 +35,22 @@ public static class FunctionCallArguments
         if (raw is null)
             return new ParsedArguments(new JsonObject());
         if (raw is JsonObject obj)
-            return new ParsedArguments((JsonObject)obj.DeepClone());
+        {
+            try
+            {
+                var clone = (JsonObject)obj.DeepClone();
+                ValidatePropertyNames(clone);
+                return new ParsedArguments(clone);
+            }
+            catch (ArgumentException error)
+            {
+                return new ParsedArguments(
+                    new JsonObject(),
+                    RawInputText(raw),
+                    $"Invalid tool arguments JSON: {error.Message}"
+                );
+            }
+        }
         if (raw is not JsonValue value || !value.TryGetValue<string>(out var text))
             return new ParsedArguments(
                 new JsonObject(),
@@ -39,7 +61,7 @@ public static class FunctionCallArguments
             return new ParsedArguments(new JsonObject());
         try
         {
-            var parsed = JsonNode.Parse(text);
+            var parsed = JsonNode.Parse(text, documentOptions: StrictDocument);
             if (parsed is not JsonObject parsedObject)
                 return new ParsedArguments(
                     new JsonObject(),
@@ -55,6 +77,22 @@ public static class FunctionCallArguments
                 text,
                 $"Invalid tool arguments JSON: {error.Message}"
             );
+        }
+    }
+
+    // Direct input (including assembled Anthropic tool_use blocks) can still contain
+    // lazy objects. Enumerate each dictionary while failures are local to this call.
+    private static void ValidatePropertyNames(JsonNode? node)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var (_, child) in obj)
+                ValidatePropertyNames(child);
+        }
+        else if (node is JsonArray array)
+        {
+            foreach (var child in array)
+                ValidatePropertyNames(child);
         }
     }
 

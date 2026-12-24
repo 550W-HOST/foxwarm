@@ -213,6 +213,9 @@ internal sealed partial class NodeProviderRegistry
             }
             if (provider.ChargeLifecycle is { } charge)
                 await charge(token).ConfigureAwait(false);
+            if (creating && provider.TenantId.HasValue && description["createTimeZone"]?.GetValue<bool>() == true
+                && clock?.TenantZone is { } zone)
+                request["context"]!["timeZone"] = zone.Id;
             var result = await provider.LifecycleAsync(action, request, token);
             var returned =
                 action == "destroy"

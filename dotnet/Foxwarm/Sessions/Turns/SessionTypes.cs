@@ -66,6 +66,8 @@ public sealed record QueueItem(
     // Runtime-only: the model request in flight when no-wake input arrived at a busy Session.
     internal object? AdmittedDuringRequest { get; init; }
 
+    internal ForegroundInput? ForegroundInput { get; init; }
+
     // An in-flight submission already owns this item; changing delivery cannot recall it.
     internal bool SentToModel { get; set; }
 
@@ -123,12 +125,19 @@ public sealed class SessionState
     // Runtime-only identity of the current model request, renewed at busy claim and before each
     // request and cleared at release; it tells whether queued input reached the next request.
     internal object? RequestToken { get; set; }
+    // Immediate human admissions invalidate dispatch by an older fast-thread plan, even
+    // after the ordinary loop has consumed the input. Only an explicit update resumes it.
+    internal long HumanInputVersion { get; set; }
     public JsonObject Meta { get; } = new();
     public long NextMessageSeq { get; internal set; } = 1;
     public long HistoryVersion { get; internal set; }
+    // An attached, append-only view can survive context maintenance. Only explicit
+    // deletions and clears invalidate its already presented messages on this owner.
+    internal long ConversationVersion { get; set; }
     public JsonObject AuthorityEnvelope { get; } = new();
     // Runtime capability used when recording placement in model-facing history, not tenant data.
     internal bool MasterNode { get; init; } = true;
+    internal RuntimeTimeZone Clock { get; init; } = new();
 
     public SessionState(string id) => Id = id;
 

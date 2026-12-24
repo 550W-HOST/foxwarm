@@ -1,5 +1,14 @@
 import { t } from './i18n'
 
+// Main's tool errors for a connected Node or a Provider Node that isn't there. Tool results carry
+// them as text only, with no code.
+const NODE_UNAVAILABLE = /Node is offline|Node is (?:not available|unavailable)|Node '[^']*' is not available|Node disconnected|Node (?:exec|file) capability is unavailable/
+
+/** Whether a tool result says its Node is offline or unavailable. */
+export function reportsNodeUnavailable(result: string): boolean {
+  return NODE_UNAVAILABLE.test(result)
+}
+
 export type WebUiNodeTarget = {
   id: string
   type: string
@@ -8,6 +17,7 @@ export type WebUiNodeTarget = {
   availability?: 'ready' | 'offline' | 'unavailable' | 'error'
   lastSeenAt?: number
   services: Record<string, number>
+  portPublishing?: boolean
   credentialManaged?: boolean
   unavailable?: boolean
   /** Listed before the first directory load has settled: nothing is known about it yet. */
@@ -67,6 +77,7 @@ export function parseWebUiNodeTargets(payload: unknown): WebUiNodeTarget[] {
       ...(['ready', 'offline', 'unavailable', 'error'].includes(String(item.availability)) ? { availability: item.availability as WebUiNodeTarget['availability'] } : {}),
       ...(Number.isFinite(item.lastSeenAt) ? { lastSeenAt: Number(item.lastSeenAt) } : {}),
       services,
+      ...(item.portPublishing === true ? { portPublishing: true } : {}),
       ...(item.launch && typeof item.launch === 'object' && typeof (item.launch as Record<string, unknown>).method === 'string'
         ? { launch: {
             method: (item.launch as Record<string, string>).method,
@@ -120,13 +131,22 @@ export function splitNodeRows(nodes: WebUiNodeTarget[], sessionCounts: Map<strin
   const outside = (ids: Iterable<string>) => [...ids].filter(id => !known.has(id))
   const kept = outside(startNodes.keys()).sort().map(id => missingNodeTarget(id, !loaded))
   const keptIds = new Set(kept.map(node => node.id))
+  // Editor projects are never in the directory, so their absence says nothing about them.
   const folded = directoryLoaded
-    ? outside(sessionCounts.keys()).filter(id => !keptIds.has(id))
+    ? outside(sessionCounts.keys()).filter(id => !keptIds.has(id) && !isEditorWorkspaceNode(nodes, id))
       .sort((left, right) => (sessionCounts.get(right) || 0) - (sessionCounts.get(left) || 0) || left.localeCompare(right))
       .map(id => missingNodeTarget(id))
     : []
   const foldedSessions = folded.reduce((total, node) => total + (sessionCounts.get(node.id) || 0), 0)
   return { rows: [...nodes, ...kept], folded, foldedSessions }
+}
+
+/**
+ * A connected editor's project (`acp-workspace/…`). It belongs to its Sessions only, so the page
+ * directory never lists it; a configured Provider of that name does list its Nodes.
+ */
+export function isEditorWorkspaceNode(nodes: readonly WebUiNodeTarget[], nodeId: string): boolean {
+  return nodeId.startsWith('acp-workspace/') && !nodes.some(node => node.id === nodeId)
 }
 
 export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string, pending = false): WebUiNodeTarget[] {

@@ -47,13 +47,15 @@ internal sealed record SessionMetadata(
     string? ChildModel = null,
     string? ChildEffort = null,
     double? CompactThreshold = null,
+    string? CompactPrewarm = null,
     double? Cost = null,
     bool LlmFailed = false,
     string Runtime = "foxwarm",
     JsonObject? ExternalRuntime = null,
     JsonObject? Questions = null,
     string? LastReplyExcerpt = null,
-    bool PreserveCatalogReplyExcerpt = false
+    bool PreserveCatalogReplyExcerpt = false,
+    JsonObject? Brief = null
 );
 
 /// <summary>Session-semantic in-process API. Channels receive cloned projections, never mutable owners.</summary>
@@ -268,7 +270,10 @@ internal sealed class SessionRuntime(SessionManager manager)
         using var use = await manager.UseRequiredAsync(id);
         var owner = use.Owner;
         if (owner.Compactor.Standalone)
+        {
+            owner.Compactor.CancelPrewarm();
             return new(false, false);
+        }
         var result = await owner.Registry.Control.StopAsync(owner.Id);
         await owner.DrainForegroundAsync();
         return result;
@@ -337,7 +342,8 @@ internal sealed class SessionRuntime(SessionManager manager)
     public async Task<QueuedInputChange> ChangeQueuedInputAsync(
         string id,
         string clientMessageId,
-        QueueDelivery? delivery
+        QueueDelivery? delivery,
+        Func<System.Text.Json.Nodes.JsonObject, bool>? owns = null
     )
     {
         using var use = await manager.UseRequiredAsync(id);
@@ -345,7 +351,8 @@ internal sealed class SessionRuntime(SessionManager manager)
         return await owner.Registry.Control.ChangeQueuedInputAsync(
             owner.Id,
             clientMessageId,
-            delivery
+            delivery,
+            owns
         );
     }
 }
@@ -430,6 +437,7 @@ internal sealed partial class SessionOwner
                 Text(envelope["childModelDefault"]),
                 Text(envelope["childEffortDefault"]),
                 SessionWait.Number(envelope["compactThresholdTokens"]),
+                Text(envelope["compactPrewarm"]),
                 Cost: SessionWait.Number(envelope["stats"]?["totalCost"]),
                 LlmFailed: Flag(state.Meta["llmFailed"]),
                 Runtime: Text(envelope["runtime"]) ?? "foxwarm",
@@ -446,7 +454,14 @@ internal sealed partial class SessionOwner
 
     public JsonObject BuildDto(SessionMetadata meta)
     {
-        var dto = SessionPresentation.Build(meta, models.Capture(), ResolveAncestry, ToolActive, Compacting);
+        var catalog = models.Capture();
+        var dto = SessionPresentation.Build(meta, catalog, ResolveAncestry, ToolActive, Compacting);
+        if (!ExternalRuntimeState.IsExternalKind(meta.Runtime) && catalog.All.Count > 0 && Compactor is not null)
+        {
+            var prewarm = Compactor.PrewarmSettings(catalog, meta);
+            dto["effectiveCompactPrewarm"] = prewarm.Mode;
+            dto["asyncCompact"] = prewarm.Background;
+        }
         dto["runtimeState"] = RuntimeSnapshot(meta);
         // Background commands still tracked for this Session; the WebUI lists them on request.
         dto["runningExecs"] = RunningExecCount?.Invoke() ?? 0;

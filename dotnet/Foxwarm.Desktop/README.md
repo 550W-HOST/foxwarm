@@ -140,6 +140,11 @@ writers against the same user data, and to every copy: starting an installed
 copy while a portable one runs shows the portable one's window. External links open in
 your default browser; the app view remains on its own local WebUI.
 
+The selected instance can use the default microphone for dictation, subject to Windows
+privacy settings. Camera and screen capture are disabled. Session alerts appear as
+Foxwarm notifications in Windows. Clicking one brings its window forward and opens
+the conversation. You can turn off Foxwarm notifications in Windows Settings.
+
 Settings, conversations and the owned WebView2 profile live under
 `%LOCALAPPDATA%\Foxwarm\Desktop\data`, not in the extracted ZIP. Each Agent owns
 its own directory: `data/agents/main`, `data/agents/<name>`. `paths.agentsDir` in

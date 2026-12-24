@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { listenForUserNavigation } from '../appNavigation'
 
 /** A retained surface can leave the document while its overlays still portal to the body. */
 export const OverlayOwnerVisible = createContext(true)
@@ -93,17 +94,19 @@ export function placeAnchoredMenuVertically({
   gap?: number
   gutter?: number
 }): VerticalMenuPlacement {
-  const below = viewportHeight - gutter - (anchorBottom + gap)
-  const above = anchorTop - gap - gutter
-  if (prefer === 'above' && menuHeight <= above) return { top: anchorTop - gap - menuHeight, side: 'above' }
-  if (menuHeight <= below) return { top: anchorBottom + gap, side: 'below' }
-  if (menuHeight <= above) return { top: anchorTop - gap - menuHeight, side: 'above' }
+  // Scrolling or rows loading above a trigger can move it beyond the viewport.
+  const belowTop = Math.max(gutter, anchorBottom + gap)
+  const aboveBottom = Math.min(viewportHeight - gutter, anchorTop - gap)
+  const below = viewportHeight - gutter - belowTop
+  const above = aboveBottom - gutter
+  if (menuHeight <= above && (prefer === 'above' || menuHeight > below)) return { top: aboveBottom - menuHeight, side: 'above' }
+  if (menuHeight <= below) return { top: belowTop, side: 'below' }
   if (shrinkToFit) {
     return below >= above
-      ? { top: anchorBottom + gap, side: 'below', maxHeight: Math.max(0, below) }
+      ? { top: belowTop, side: 'below', maxHeight: Math.max(0, below) }
       : { top: gutter, side: 'above', maxHeight: Math.max(0, above) }
   }
-  const top = Math.min(Math.max(gutter, anchorBottom + gap), Math.max(gutter, viewportHeight - menuHeight - gutter))
+  const top = Math.min(belowTop, Math.max(gutter, viewportHeight - menuHeight - gutter))
   return { top, side: 'below' }
 }
 
@@ -151,20 +154,28 @@ export function listenForFocusIntoFrame(onDismiss: () => void): () => void {
  * Presses are seen in the capture phase, so a control that stops its press from
  * propagating (pane toolbar buttons, tab close buttons, another menu's trigger)
  * still closes the menu. A press inside `menuRef` or `insideRefs`, such as on
- * the menu's own trigger, is left to its owner.
+ * the menu's own trigger, is left to its owner. A surface that doesn't depend on
+ * the viewport's size, such as a full-screen sheet, keeps open on resize
+ * (`resize: false`), which phones fire when the on-screen keyboard appears.
+ * The user's history navigation (Back, Forward, a typed hash) closes the menu; the app's own
+ * hash changes, such as activating the tab whose menu opens, don't.
  */
 export function useMenuDismissal({
   open,
   menuRef,
   insideRefs = [],
+  returnFocusRef,
   onDismiss,
   escape = true,
+  resize = true,
 }: {
   open: boolean
   menuRef: RefObject<HTMLElement | null>
   insideRefs?: ReadonlyArray<RefObject<Element | null>>
+  returnFocusRef?: RefObject<HTMLElement | null>
   onDismiss: () => void
   escape?: boolean
+  resize?: boolean
 }) {
   // Owners pass a new closure every render; the listeners call the latest one
   // without subscribing again.
@@ -180,25 +191,37 @@ export function useMenuDismissal({
     const inside = (target: EventTarget | null) => target instanceof Node
       && [menuRef, ...insideRefs].some(ref => ref.current?.contains(target))
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
-      if (!inside(event.target)) dismiss()
+      if (inside(event.target)) return
+      // Let the pointer target take focus normally after the popup releases its filter.
+      // A history navigation must not focus the tab it just left.
+      if (menuRef.current?.contains(document.activeElement)) returnFocusRef?.current?.focus({ preventScroll: true })
+      dismiss()
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (escape && event.key === 'Escape') dismiss()
+      if (!escape || event.key !== 'Escape') return
+      if (returnFocusRef?.current) {
+        event.preventDefault()
+        returnFocusRef.current.focus({ preventScroll: true })
+      }
+      dismiss()
     }
     document.addEventListener('mousedown', handlePointerDown, true)
     document.addEventListener('touchstart', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('resize', dismiss)
+    if (resize) window.addEventListener('resize', dismiss)
+    // Back, Forward or a typed hash shows another page; the menu belonged to the old one.
+    const stopNavigation = listenForUserNavigation(dismiss)
     const stopFrameFocus = listenForFocusIntoFrame(dismiss)
     return () => {
       stopFrameFocus()
+      stopNavigation()
       document.removeEventListener('mousedown', handlePointerDown, true)
       document.removeEventListener('touchstart', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('resize', dismiss)
     }
     // insideRefs holds stable ref objects; a new array each render must not re-subscribe.
-  }, [open, escape, menuRef])
+  }, [open, escape, resize, menuRef, returnFocusRef])
 }
 
 export type AnchorBox = {

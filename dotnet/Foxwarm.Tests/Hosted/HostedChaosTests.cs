@@ -13,6 +13,33 @@ namespace Foxwarm.Tests.Hosted;
 [Collection("Process console")]
 public sealed partial class HostedChaosTests
 {
+    [Fact]
+    public async Task FenceBetweenFinalAuthorityAndCatalogLeavesTheCommittedSnapshotReadable()
+    {
+        await using var cluster = await HostedRuntimeHarness.CreateAsync();
+        const string slug = "checkpoint";
+        const string id = "inbox";
+        await using (var old = await cluster.StartAsync(slug))
+        {
+            var manager = old.Main.Sessions;
+            var owner = await manager.CreateNamedAsync("main", id, null, null);
+            var backend = Assert.IsType<PostgresSessionAuthorityBackend>(manager.Storage.Authority);
+            // Leave a hot change for the final strict save. The generation loses ownership
+            // just after that commit, before its separate catalog transaction can start.
+            backend.BeforeCommit = _ => throw new IOException("Queue save unavailable.");
+            await owner.Entry.SaveLane.AdmitAsync(QueueItem.UserText("pending") with { Trigger = false }, SaveKind.BestEffort);
+            backend.BeforeCommit = null;
+            backend.Committed = _ => backend.Database.Close();
+        }
+
+        await using var next = await cluster.StartAsync(slug);
+        var sessions = next.Main.Sessions;
+        var recovered = await sessions.RequiredAsync(id);
+        Assert.Single(recovered.Entry.Snapshot().Queue);
+        await recovered.Entry.SaveLane.SaveStrictAsync();
+        Assert.Contains(id, sessions.Catalog.RestartIds());
+    }
+
     // Disconnect after all the statements of the write, either before COMMIT is sent or
     // after PostgreSQL accepted it but before the owner could see the acknowledgement.
     // In both cases the old connection is gone when the successor takes the lease.

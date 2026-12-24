@@ -111,6 +111,30 @@ public sealed class FrameworkPromptProfileTests
     }
 
     [Fact]
+    public async Task The_web_search_note_reaches_only_models_without_hosted_search()
+    {
+        using var temp = new TempDirectory();
+        var paths = HostPaths.ForDataRoot(temp.Path, resourceRoot: VectorFixture.Repository());
+        Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
+        await File.WriteAllTextAsync(
+            Path.Combine(temp.Path, "state", "models.yaml"),
+            "default: local/plain\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic\n"
+                + "    models:\n      - id: plain\n      - id: searching\n        webSearch: true\n"
+        );
+        var config = new ModelConfiguration(paths);
+        var agents = new AgentCatalog(temp.Path, Path.Combine(temp.Path, "work"));
+        var memory = new AgentMemory(
+            agents, new Skills(agents, Path.Combine(temp.Path, "skills")),
+            FrameworkPrompt.TemplatePath(paths.ResourceRoot), config.Models
+        );
+        const string note = "ctl skill run web-search";
+        Assert.Contains(note, await memory.BuildAsync("main", "main/main", "local/plain"));
+        Assert.DoesNotContain(note, await memory.BuildAsync("main", "main/main", "local/searching"));
+        // Claude Code brings its own tools.
+        Assert.DoesNotContain(note, await memory.BuildAsync("main", "main/main", "local/plain", externalRuntime: ExternalRuntimeState.ClaudeCode));
+    }
+
+    [Fact]
     public async Task The_operator_layer_follows_simple_mode_and_precedes_installation_and_Agent_text()
     {
         using var temp = new TempDirectory();
@@ -136,6 +160,9 @@ public sealed class FrameworkPromptProfileTests
             template, simpleMode: () => true, operatorPrompt: addition);
         var snapshot = await memory.BuildAsync("main", "main", "local/model", topLevel: true);
         Assert.Contains("<memory_file agent=framework; ownership=inherited>\nDEPLOYMENT\nLOCAL-MODEL", snapshot);
+        Assert.Contains("<memory_file agent=framework; ownership=inherited; path=" + AgentMemory.InstallationPromptPath + ">\nINSTALLATION", snapshot);
+        Assert.Contains("<memory_file agent=main; ownership=self; path=MEMORY.md>\nOWN", snapshot);
+        Assert.DoesNotContain("path=" + template, snapshot);
         Assert.DoesNotContain("EXTERNAL", snapshot);
         var previous = -1;
         foreach (var layer in new[] { "BUNDLED", "SIMPLE", "DEPLOYMENT", "INSTALLATION", "OWN" })
@@ -158,7 +185,202 @@ public sealed class FrameworkPromptProfileTests
     }
 
     [Fact]
-    public async Task Without_a_master_Node_the_prompt_names_no_Main_local_paths()
+    public async Task Memory_blocks_carry_relative_paths_for_inherited_subdirectory_and_installation_files()
+    {
+        using var temp = new TempDirectory();
+        var work = Path.Combine(temp.Path, "work");
+        var agents = new AgentCatalog(Path.Combine(temp.Path, "data"), work);
+        Directory.CreateDirectory(agents.MemoryDirectory("main"));
+        await File.WriteAllTextAsync(
+            Path.Combine(agents.MemoryDirectory("main"), "MEMORY.md"),
+            "MAIN MEMORY"
+        );
+        await agents.CreateAsync(
+            "helper",
+            initialMemory: "HELPER MEMORY\n",
+            inherit: "main"
+        );
+        var notes = Path.Combine(agents.MemoryDirectory("helper"), "notes");
+        Directory.CreateDirectory(notes);
+        await File.WriteAllTextAsync(Path.Combine(notes, "project.md"), "SUBDIRECTORY");
+        var docs = Path.Combine(agents.AgentDirectory("helper"), "docs");
+        Directory.CreateDirectory(docs);
+        await File.WriteAllTextAsync(Path.Combine(docs, "p.md"), "DOC P");
+        var nested = Path.Combine(agents.MemoryDirectory("helper"), "memory");
+        Directory.CreateDirectory(nested);
+        await File.WriteAllTextAsync(Path.Combine(nested, "item.md"), "INNER ITEM");
+        if (!OperatingSystem.IsWindows())
+            File.CreateSymbolicLink(Path.Combine(notes, "alias.md"), Path.Combine(docs, "p.md"));
+        await File.WriteAllTextAsync(agents.FrameworkLocalPath, "INSTALLATION");
+        var template = Path.Combine(temp.Path, "base.md");
+        await File.WriteAllTextAsync(template, "BUNDLED");
+        var skills = new Skills(agents, Path.Combine(temp.Path, "skills"));
+
+        foreach (var masterNode in new[] { true, false })
+        {
+            var prompt = await new AgentMemory(agents, skills, template, masterNode: masterNode)
+                .BuildAsync("helper", "helper/main", "local/model");
+            Assert.Contains(
+                "<memory_file agent=main; ownership=inherited; path=MEMORY.md>\nMAIN MEMORY\n",
+                prompt
+            );
+            Assert.Contains(
+                "<memory_file agent=helper; ownership=self; path=MEMORY.md>\nHELPER MEMORY\n",
+                prompt
+            );
+            Assert.Contains(
+                "<memory_file agent=framework; ownership=inherited; path="
+                    + AgentMemory.InstallationPromptPath
+                    + ">\nINSTALLATION\n",
+                prompt
+            );
+            // The bundled base has no path.
+            Assert.Contains(
+                "<memory_file agent=framework; ownership=inherited>\nBUNDLED\n",
+                prompt
+            );
+            Assert.DoesNotContain("path=" + template, prompt);
+            Assert.Equal(masterNode, prompt.Contains("--- DIRECTORIES ---", StringComparison.Ordinal));
+
+            // A selected prompt file under memory/ is shown relative to the memory directory.
+            var selected = await new AgentMemory(
+                agents,
+                skills,
+                template,
+                masterNode: masterNode
+            ).BuildAsync(
+                "helper",
+                "helper/main",
+                "local/model",
+                selection: ["memory/notes/project.md"]
+            );
+            Assert.Contains(
+                "<memory_file agent=helper; ownership=self; path=notes/project.md>\nSUBDIRECTORY\n",
+                selected
+            );
+
+            // A memory file whose relative name still looks like the memory/ prefix keeps `./`.
+            var doublePrefix = await new AgentMemory(
+                agents,
+                skills,
+                template,
+                masterNode: masterNode
+            ).BuildAsync(
+                "helper",
+                "helper/main",
+                "local/model",
+                selection: ["memory/memory/item.md"]
+            );
+            Assert.Contains(
+                "<memory_file agent=helper; ownership=self; path=./memory/item.md>\nINNER ITEM\n",
+                doublePrefix
+            );
+
+            // A selected non-memory file names the Agent folder in file mode; hosted has no path.
+            var folder = await new AgentMemory(
+                agents,
+                skills,
+                template,
+                masterNode: masterNode
+            ).BuildAsync(
+                "helper",
+                "helper/main",
+                "local/model",
+                selection: ["docs/p.md"]
+            );
+            if (masterNode)
+                Assert.Contains(
+                    "<memory_file agent=helper; ownership=self; path=$fw_agentdir/docs/p.md>\nDOC P\n",
+                    folder
+                );
+            else
+            {
+                Assert.Contains("<memory_file agent=helper; ownership=self>\nDOC P\n", folder);
+                Assert.DoesNotContain("$fw_agentdir", folder);
+                Assert.DoesNotContain("path=docs", folder);
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                // A selected symlink is not readable through ctl memory, so it gets no path.
+                var linkedSelected = await new AgentMemory(
+                    agents,
+                    skills,
+                    template,
+                    masterNode: masterNode
+                ).BuildAsync(
+                    "helper",
+                    "helper/main",
+                    "local/model",
+                    selection: ["memory/notes/alias.md"]
+                );
+                Assert.Contains(
+                    "<memory_file agent=helper; ownership=self>\nDOC P\n",
+                    linkedSelected
+                );
+                Assert.DoesNotContain("path=", linkedSelected);
+            }
+        }
+
+        // Without the installation file there is no block and no path; a non-regular file
+        // (a symlink) is not editable and gets no path either.
+        File.Delete(agents.FrameworkLocalPath);
+        var withoutLocal = await new AgentMemory(agents, skills, template, masterNode: false)
+            .BuildAsync("helper", "helper/main", "local/model");
+        Assert.DoesNotContain(AgentMemory.InstallationPromptPath, withoutLocal);
+        if (!OperatingSystem.IsWindows())
+        {
+            var target = Path.Combine(temp.Path, "local-target.md");
+            await File.WriteAllTextAsync(target, "LINKED");
+            File.CreateSymbolicLink(agents.FrameworkLocalPath, target);
+            var linked = await new AgentMemory(agents, skills, template, masterNode: false)
+                .BuildAsync("helper", "helper/main", "local/model");
+            Assert.Contains("LINKED", linked);
+            Assert.DoesNotContain(AgentMemory.InstallationPromptPath, linked);
+        }
+    }
+
+    [Fact]
+    public async Task Retained_editable_framework_copies_show_their_relative_paths()
+    {
+        using var temp = new TempDirectory();
+        var work = Path.Combine(temp.Path, "work");
+        var agents = new AgentCatalog(Path.Combine(temp.Path, "data"), work);
+        Directory.CreateDirectory(agents.MemoryDirectory("main"));
+        await File.WriteAllTextAsync(
+            Path.Combine(agents.MemoryDirectory("main"), FrameworkPrompt.FileName),
+            "MAIN COPY"
+        );
+        var template = Path.Combine(temp.Path, "base.md");
+        await File.WriteAllTextAsync(template, "BUNDLED");
+        var skills = new Skills(agents, Path.Combine(temp.Path, "skills"));
+
+        var mainCopy = await new AgentMemory(agents, skills, template).BuildAsync(
+            "main",
+            "main/main",
+            "local/model"
+        );
+        Assert.Contains(
+            "<memory_file agent=main; ownership=self; path=00_SYSTEM.md>\nMAIN COPY\n",
+            mainCopy
+        );
+        Assert.DoesNotContain("BUNDLED", mainCopy);
+
+        await File.WriteAllTextAsync(agents.FrameworkSystemPath, "ROOT COPY");
+        foreach (var masterNode in new[] { true, false })
+        {
+            var rootCopy = await new AgentMemory(agents, skills, template, masterNode: masterNode)
+                .BuildAsync("main", "main/main", "local/model");
+            Assert.Contains(
+                "<memory_file agent=framework; ownership=inherited; path=agents/00_SYSTEM.md>\nROOT COPY\n",
+                rootCopy
+            );
+            Assert.DoesNotContain("BUNDLED", rootCopy);
+        }
+    }
+
+    [Fact]
+    public async Task Without_a_master_Node_the_prompt_keeps_relative_paths_and_names_no_Main_local_folders()
     {
         using var temp = new TempDirectory();
         var work = Path.Combine(temp.Path, "work");
@@ -178,7 +400,14 @@ public sealed class FrameworkPromptProfileTests
             "main/main",
             "local/model"
         );
-        Assert.Contains("; path=" + template + ">", file);
+        Assert.Contains(
+            "<memory_file agent=framework; ownership=inherited>\nBUNDLED-BASE\n",
+            file
+        );
+        Assert.Contains(
+            "<memory_file agent=main; ownership=self; path=MEMORY.md>\nAGENT-MEMORY\n",
+            file
+        );
         Assert.Contains("--- DIRECTORIES ---\n- agent_folder: " + agents.AgentDirectory("main"), file);
         Assert.DoesNotContain("HOSTED-ONLY", file);
 
@@ -187,9 +416,15 @@ public sealed class FrameworkPromptProfileTests
             "main/main",
             "local/model"
         );
-        Assert.Contains("<memory_file agent=framework; ownership=inherited>\nBUNDLED-BASE\n", hosted);
-        Assert.Contains("<memory_file agent=main; ownership=self>\nAGENT-MEMORY\nHOSTED-ONLY\n", hosted);
-        Assert.DoesNotContain("path=", hosted);
+        Assert.Contains(
+            "<memory_file agent=framework; ownership=inherited>\nBUNDLED-BASE\n",
+            hosted
+        );
+        Assert.Contains(
+            "<memory_file agent=main; ownership=self; path=MEMORY.md>\nAGENT-MEMORY\nHOSTED-ONLY\n",
+            hosted
+        );
+        Assert.DoesNotContain("agent_folder", hosted);
         Assert.DoesNotContain("DIRECTORIES", hosted);
         Assert.DoesNotContain(temp.Path, hosted);
         Assert.EndsWith("</memory_file>", hosted);

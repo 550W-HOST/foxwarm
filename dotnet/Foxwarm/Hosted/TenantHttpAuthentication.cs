@@ -15,6 +15,7 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
 {
     private readonly PgInstanceCredentials? credentials;
     private readonly TenantAccounts? accounts;
+    private readonly TenantConnections? connections;
     private readonly string? reservedOperatorHost;
 
     // Every tenant serving the WebUI answers the sign-in page's methods request, with or without
@@ -39,7 +40,10 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
         signInMethods = webUiEnabled;
         if (webUiEnabled && storage is PostgresStorageContext tenant
             && server is { AccountsOrigin: { } origin, Slug: { } slug })
+        {
             accounts = new(tenant.Database, origin, slug, server.PublicUrl.Port);
+            connections = tenant.Connections;
+        }
     }
 
     public HttpCredential? Credential { get; }
@@ -55,14 +59,15 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
                 await next();
         });
 
-    public void Register(WebApplication app)
+    public void Register(WebApplication app, WebUiAccess access)
     {
         if (signInMethods)
             app.MapGet(
                 "/api/auth/methods",
                 () => AccountServer.Json(accounts?.Methods() ?? new JsonObject { ["hosted"] = true })
             );
-        accounts?.Register(app);
+        accounts?.Register(app, access);
+        connections?.Register(app);
     }
 
     public bool IsPublicAuthRoute(HttpRequest request) =>
@@ -77,7 +82,7 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
     public async ValueTask<HttpLogin?> TryLoginAsync(HttpContext context)
     {
         if (accounts is not null && await accounts.AuthenticateAsync(context) is { } login)
-            return new(BrowserPrincipal.Account(login.Account), login.FromCookie, login);
+            return new(login.Principal, login.FromCookie, login, login.Digest, () => !login.Revoked);
         return null;
     }
 
@@ -127,6 +132,9 @@ internal sealed class TenantHttpAuthentication : IHttpAuthentication
     }
 
     public byte[]? LoginDigest(HttpContext context) => context.Features.Get<TenantAccounts.Login>()?.Digest;
+
+    public Task<JsonObject?> SignedInAccountAsync(HttpContext context) =>
+        accounts?.SignedInAccountAsync(context) ?? Task.FromResult<JsonObject?>(null);
 
     public Task<IDisposable?> TrackPreviewAsync(HttpContext context, byte[] digest) =>
         accounts?.TrackPreviewAsync(context, digest) ?? Task.FromResult<IDisposable?>(null);

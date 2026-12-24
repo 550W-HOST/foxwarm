@@ -23,24 +23,15 @@ public sealed record ArchiveBlockRecord(
     int? FrictionScore = null
 )
 {
-    public static string LocalTimestamp(double stamp)
-    {
-        var time = DateTimeOffset.FromUnixTimeMilliseconds(checked((long)stamp)).ToLocalTime();
-        return time.ToString(
-                "yyyy-MM-dd HH:mm:ss",
-                System.Globalization.CultureInfo.InvariantCulture
-            )
-            + " "
-            + time.ToString("zzz", System.Globalization.CultureInfo.InvariantCulture)
-                .Replace(":", "", StringComparison.Ordinal);
-    }
+    public static string LocalTimestamp(double stamp, TimeZoneInfo? zone = null) =>
+        RuntimeTimeZone.Timestamp(zone, DateTimeOffset.FromUnixTimeMilliseconds(checked((long)stamp)));
 
-    private string TimeRange()
+    private string TimeRange(TimeZoneInfo? zone)
     {
         if (RawStartTimestamp is null && RawEndTimestamp is null)
             return "";
-        var first = LocalTimestamp(RawStartTimestamp ?? RawEndTimestamp!.Value);
-        var last = LocalTimestamp(RawEndTimestamp ?? RawStartTimestamp!.Value);
+        var first = LocalTimestamp(RawStartTimestamp ?? RawEndTimestamp!.Value, zone);
+        var last = LocalTimestamp(RawEndTimestamp ?? RawStartTimestamp!.Value, zone);
         return " time " + (first == last ? first : first + " -> " + last);
     }
 
@@ -73,7 +64,7 @@ public sealed record ArchiveBlockRecord(
         return result;
     }
 
-    public JsonObject ToMessage() =>
+    public JsonObject ToMessage(TimeZoneInfo? zone = null) =>
         new()
         {
             ["role"] = "model",
@@ -81,7 +72,7 @@ public sealed record ArchiveBlockRecord(
                 new JsonObject
                 {
                     ["text"] =
-                        $"[CTX-BLOCK L{Level} B#{Id} raw#{RawStartSeq}{(RawStartSeq == RawEndSeq ? "" : $"-#{RawEndSeq}")}{TimeRange()}{(FrictionScore is int score ? $" frictionScore={score}" : "")}] {Summary}",
+                        $"[CTX-BLOCK L{Level} B#{Id} raw#{RawStartSeq}{(RawStartSeq == RawEndSeq ? "" : $"-#{RawEndSeq}")}{TimeRange(zone)}{(FrictionScore is int score ? $" frictionScore={score}" : "")}] {Summary}",
                 }
             ),
             ["__meta"] = new JsonObject

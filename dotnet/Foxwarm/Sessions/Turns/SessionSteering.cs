@@ -57,6 +57,7 @@ public sealed partial class LocalSessionTurnHost
                 parent.AssistantMessage,
                 parent.Usage
             );
+            entry.Foreground.Answer(parent);
             if (output.Count > 0 && entry.AssistantCommitted is { } present)
                 await present(output[^1]);
         }
@@ -74,6 +75,7 @@ public sealed partial class LocalSessionTurnHost
         NoteInitiator(rows);
         entry.WithState(state => state.RequestToken = new object());
         entry.InvokeQueuedCommitted(entry.Snapshot(), rows);
+        entry.Foreground.Inputs(batch.Items, ForegroundEventKind.Committed, rows);
     }
 }
 
@@ -144,6 +146,7 @@ public sealed partial class SessionSaveLane
                     item.SentToModel = true;
             });
             sent = batch;
+            entry.Foreground.Inputs(batch.Items, ForegroundEventKind.SentToModel);
             entry.InvokeQueuedCommitted(entry.Snapshot());
         });
         return sent;

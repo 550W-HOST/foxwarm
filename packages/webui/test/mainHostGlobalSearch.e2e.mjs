@@ -4,7 +4,7 @@
 // Go to row, and message hits open their Session at the message in Conversation and Detailed
 // views, with the Search tab as the Detailed view's fallback. Message search results come from a
 // page-level stand-in for /api/history/search (the route itself has backend tests); everything
-// else is the real server. Screenshots go to GLOBAL_SEARCH_SCREENSHOT_DIR when it is set.
+// else is the real server. Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHostFixture, until } from './mainHostFixture.mjs'
@@ -12,8 +12,9 @@ import {
   INPUT, chatOpen, chord, closed, ctrlK, delay, highlighted, historySearchCount, openPalette, revealed, route, rowIds,
   searchShows, seedSessions, shot as capture, standIn, typeQuery,
 } from './globalSearchHelpers.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.GLOBAL_SEARCH_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const shot = (page, name) => capture(page, shots, name)
 
 test('global search opens Sessions, references and message hits from one box', async () => {
@@ -50,6 +51,8 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.keyboard.type('i')
     await page.waitForSelector(INPUT)
     assert.equal(await page.$eval(INPUT, input => input.value), 'i')
+    // The bare input has no padding, so rounded corners would cut off its text.
+    assert.equal(await page.$eval(INPUT, input => getComputedStyle(input).borderTopLeftRadius), '0px')
     await page.keyboard.type('nvoice')
     await page.waitForFunction(() => document.querySelectorAll('[data-global-search-row="session"]').length === 3)
     assert.deepEqual(await rowIds(page), [pdf, fix, digest])
@@ -278,7 +281,7 @@ test('global search opens Sessions, references and message hits from one box', a
     await chatOpen(page, fix)
     assert.match(await page.$eval('[data-global-search-field]', field => field.textContent), /搜索/)
     await openPalette(page)
-    assert.equal(await page.$eval(INPUT, input => input.placeholder), '搜索会话和消息')
+    assert.equal(await page.$eval(INPUT, input => input.placeholder), '搜索会话、消息和页面')
     await typeQuery(page, 'invoice')
     await page.waitForFunction(() => document.querySelectorAll('[data-global-search-row="session"]').length === 3)
     assert.match(await page.$eval('[data-global-search-group="sessions"]', group => group.textContent), /会话3 个匹配/)
@@ -312,6 +315,20 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.click(`[data-global-search-row="message"][data-session-id="${long}"][data-anchor-seq="30"]`)
     await closed(page)
     await searchShows(page, `sessionId=${long} msg#30`, 'ORIGINAL-030:')
+    // Opening the same reference again returns to its tab; another reference gets its own.
+    const searchTabs = () => page.$$eval('[data-history-search-view]', views => views.length)
+    const opened = await searchTabs()
+    for (const [seq, tabs] of [[30, opened], [31, opened + 1], [30, opened + 1]]) {
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), long)
+      await chatOpen(page, long)
+      await openPalette(page)
+      await typeQuery(page, `sessionId=${long} msg#${seq}`)
+      await page.waitForSelector('[data-global-search-row="reference"]')
+      await page.keyboard.press('Enter')
+      await closed(page)
+      await searchShows(page, `sessionId=${long} msg#${seq}`, `ORIGINAL-0${seq}:`)
+      assert.equal(await searchTabs(), tabs)
+    }
     assert.equal((await fixture.api('DELETE', route(fork))).status < 300, true)
     await openPalette(page)
     await typeQuery(page, 'persisted conversation')

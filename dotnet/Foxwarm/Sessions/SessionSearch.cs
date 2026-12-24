@@ -15,7 +15,9 @@ internal sealed record SessionSearchRow(
     string? ChildModelKey,
     string? ParentSessionId,
     bool Archived,
-    double Activity
+    double Activity,
+    string? AgentDisplayName = null,
+    bool Pinned = false, bool Busy = false, bool Queued = false, bool Waiting = false, bool Empty = false
 );
 
 /// <summary>A matching row, its score and the field that explains the match best.</summary>
@@ -30,7 +32,7 @@ internal sealed record SessionSearchMatch(
 /// Ranked Session metadata search for the WebUI (global search and the Session pickers). The
 /// query splits on whitespace; every term must match some field as a literal substring, ignoring
 /// case (ordinal case-insensitive comparison, so no per-row lowercasing). A row's score adds each term's best field match, ordered name before
-/// ID and aliases before Agent, Node, working directory and model; the whole query found in
+/// ID and aliases before Agent (its ID or display name), Node, working directory and model; the whole query found in
 /// the name adds a phrase bonus, and an archived row ranks lower. Ties go to recent activity.
 /// The model-facing session tool keeps its single-substring matcher
 /// (<see cref="SessionListQueries.MetadataMatcher"/>).
@@ -145,6 +147,7 @@ internal static class SessionSearch
         if (best.Score > 0)
             return best;
         Field(row.Agent, 350, 300, "agent");
+        Field(row.AgentDisplayName, 350, 300, "agent");
         Field(row.Node, 250, 200, "node");
         Field(row.Cwd, 180, 150, "cwd");
         Field(row.ModelKey, 120, 100, "model");

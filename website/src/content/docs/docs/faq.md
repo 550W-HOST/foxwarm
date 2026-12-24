@@ -49,17 +49,17 @@ The data directory Foxwarm is using has no `state/models.yaml` yet. Save a model
 
 ### Models saved fine, but chat fails. What should I check?
 
-Saving checks the configuration but does not call the provider. Check the provider type, base URL, exact model ID and API key, then send a short text-only message. Turn on hosted tools only after that works. Errors are logged under `state/logs/`.
+Saving checks the configuration but does not call the provider. When a reply fails, its notice names the cause, such as a rejected key, an unknown model, a service that can't be reached or a request too large for the model, and has an **Open model settings** button. Otherwise check the provider type, base URL, exact model ID and API key, then send a short text-only message. Turn on hosted tools only after that works. Errors are logged under `state/logs/`.
 
 ### Can different Sessions use different models?
 
-Yes. Each Session has its own model and reasoning effort. In Full mode, change them from the menu next to the message box or with `/model`. Simple mode has no per-conversation picker; **Model settings** in its menu changes the default model. Child Sessions can use a different model from their parent.
+Yes. Each Session has its own model and reasoning effort. In Full mode, change them from the menu next to the message box or with `/model`. Simple mode has no per-conversation picker; **Model** in the **Foxwarm** menu at the bottom left of the sidebar changes the default model. Child Sessions can use a different model from their parent.
 
 ## Conversations and agents
 
 ### What happens when a conversation gets very long?
 
-Foxwarm compacts it: older parts are summarized into blocks you can expand, and the original messages stay in the archive where the agent can recall them. You can also run `/compact` yourself. See [Long conversations](/docs/history-search/).
+Foxwarm compacts it: older parts are summarized into blocks, and the original messages stay in the archive where the agent can recall them. The Detailed and Grouped views show the blocks at the top of the timeline, where you can expand them. You can also run `/compact` yourself. See [Long conversations](/docs/history-search/).
 
 ### Does work survive a restart?
 
@@ -71,7 +71,7 @@ Put them in the Agent's memory files under `agents/<agent>/memory/`, or ask the 
 
 ### How do I stop an agent?
 
-Use the stop button in the WebUI or send `/stop`.
+Use the stop button in the WebUI or send `/stop`. Stop ends the current reply; a command that is already running carries on, and the agent gets its result later.
 
 ### How do I limit what an agent can do?
 
@@ -118,6 +118,10 @@ Back up the data directory, then run `foxwarmctl update` in the program director
 ### What should I back up?
 
 The whole data directory (`foxwarm-data` by default), taken while Foxwarm is stopped or with a SQLite-consistent backup. See [What to back up](/docs/data-upgrades-backups/#what-to-back-up).
+
+### Foxwarm exits with only "Out of memory." Why?
+
+Check the process limit before memory. Containers and systemd services can cap how many processes and threads run at once (`--pids-limit` in Docker, `TasksMax` in systemd). At that cap Foxwarm can't start a new thread, so it exits immediately with this message, even when memory is free. Commands and browsers that Agents start in the same container or service count toward the limit too.
 
 ### Where do I report a problem?
 

@@ -126,6 +126,7 @@ internal static class SessionBoundary
         if (
             envelope["childHandoffState"] is JsonObject state
             && SessionWait.Text(message["role"]) == "model"
+            && SessionWait.Text(message["__meta"]?["thread"]) != "fast"
             && (message["parts"] as JsonArray ?? [])
                 .OfType<JsonObject>()
                 .Any(part => part["functionCall"] is not null)
@@ -217,21 +218,25 @@ internal static class SessionBoundary
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal);
 
-    private static string LocalTime()
-    {
-        var now = DateTimeOffset.Now;
-        return now.ToString("yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture)
-            + now.ToString("zzz", CultureInfo.InvariantCulture)
-                .Replace(":", "", StringComparison.Ordinal);
-    }
-
     internal static IReadOnlyList<JsonObject> ChannelInput(
         IReadOnlyList<JsonObject> parts,
-        string platform
+        string platform,
+        TimeZoneInfo? zone = null,
+        JsonObject? author = null
     )
     {
+        var sender = "";
+        if (author is not null)
+        {
+            var label = SessionWait.Text(author["displayName"])
+                ?? (SessionWait.Text(author["fallback"]) == "admin" ? "Administrator" : "Guest");
+            sender = $" sender=\"{Escape(label)}\"";
+        }
+        var hint = platform == "live"
+            ? "direct user message via channel. To see the caller's camera or shared screen now, run `ctl live frame`."
+            : "direct user message via channel";
         var opening =
-            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\" time=\"{LocalTime()}\" hint=\"direct user message via channel\">";
+            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\"{sender} time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"{hint}\">";
         if (parts.All(part => part.Count == 1 && SessionWait.Text(part["text"]) is not null))
             return
             [
@@ -250,15 +255,28 @@ internal static class SessionBoundary
             .ToArray();
     }
 
+    private static JsonObject ChannelPart(JsonObject part)
+    {
+        var clone = ExternalPart(part);
+        if (clone.Remove("channelMarkup", out var markup))
+        {
+            var caption = SessionWait.Text(clone["text"]);
+            clone["text"] = (string.IsNullOrEmpty(caption) ? "" : caption + "\n\n") + markup!.GetValue<string>();
+        }
+        return clone;
+    }
+
     internal static IReadOnlyList<JsonObject> ExternalChannelInput(
         IReadOnlyList<JsonObject> parts,
         Foxwarm.Channels.ExternalChannelContext source,
-        bool sendOnly
+        bool sendOnly,
+        TimeZoneInfo zone
     )
     {
         static string Attribute(string value) => LocalSessionTurnHost.EscapeFoxwarmAttribute(value);
+        var time = RuntimeTimeZone.Timestamp(zone);
         // Channel senders are outside parties; their text must not forge framing.
-        parts = parts.Select(ExternalPart).ToArray();
+        parts = parts.Select(ChannelPart).ToArray();
         var hint = sendOnly
             ? "direct user message via channel"
             : "direct user message via channel; This channel is in normal mode. Assistant text from this session is automatically delivered to this channel, so you do not need `ctl channel send` to reply here.";
@@ -274,7 +292,7 @@ internal static class SessionBoundary
             + "\""
             + (source.Username is null ? "" : " sender=\"" + Attribute(source.Username) + "\"")
             + " time=\""
-            + Attribute(LocalTime())
+            + Attribute(time)
             + "\" hint=\""
             + Attribute(hint)
             + "\">";
@@ -293,7 +311,7 @@ internal static class SessionBoundary
                 {
                     ["system"] =
                         "<foxwarm-system kind=\"channel-mode\" time=\""
-                        + Attribute(LocalTime())
+                        + Attribute(time)
                         + "\" mode=\"send-only\" channelTargetId=\""
                         + Attribute(source.Target)
                         + "\" hint=\""
@@ -316,31 +334,33 @@ internal static class SessionBoundary
         else
         {
             result.Add(new JsonObject { ["system"] = opening });
-            result.AddRange(parts.Select(part => (JsonObject)part.DeepClone()));
+            result.AddRange(parts);
             result.Add(new JsonObject { ["system"] = "</foxwarm-message>" });
         }
         return result;
     }
 
-    internal static string SessionEvent(string type, string message) =>
-        $"<foxwarm-message type=\"{Escape(type)}\" eventType=\"{Escape(type)}\" time=\"{LocalTime()}\" hint=\"{Escape(type)} session event\">\n{message}\n</foxwarm-message>";
+    internal static string SessionEvent(string type, string message, TimeZoneInfo zone) =>
+        $"<foxwarm-message type=\"{Escape(type)}\" eventType=\"{Escape(type)}\" time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"{Escape(type)} session event\">\n{message}\n</foxwarm-message>";
 
-    internal static string SystemEvent(string type, string hint) =>
-        $"<foxwarm-system kind=\"event\" type=\"{Escape(type)}\" hint=\"{Escape(hint)}\" time=\"{LocalTime()}\" />";
+    internal static string SystemEvent(string type, string hint, TimeZoneInfo zone) =>
+        $"<foxwarm-system kind=\"event\" type=\"{Escape(type)}\" hint=\"{Escape(hint)}\" time=\"{RuntimeTimeZone.Timestamp(zone)}\" />";
 
     internal static string Identity(
         string parent,
         string current,
         bool inherited,
-        string placement
-    ) => Opening(inherited ? "history-inherited" : "new-child", parent, current, placement);
+        string placement,
+        TimeZoneInfo zone
+    ) => Opening(inherited ? "history-inherited" : "new-child", parent, current, placement, zone);
 
     /// <summary>Opening marker for a fresh Session the user created under a parent.</summary>
     internal static string UserChildCreated(
         string parent,
         string current,
-        string placement
-    ) => Opening("user-child-created", parent, current, placement);
+        string placement,
+        TimeZoneInfo zone
+    ) => Opening("user-child-created", parent, current, placement, zone);
 
     internal static string UserChildNotice(string parent) =>
         $"This session was created by the user as a child of session `{parent}`. The parent relationship organizes the session; it does not itself assign work or require a completion report. Follow the user's instructions in this session.";
@@ -350,17 +370,18 @@ internal static class SessionBoundary
     /// welcome so provider history starts with a user turn and the welcome reads as
     /// the model's own answer to it.
     /// </summary>
-    internal static string FirstRunOpening(string current, string placement) =>
-        $"<foxwarm-system kind=\"session-boundary\" event=\"first-run\" currentSessionId=\"{Escape(current)}\"{placement} time=\"{LocalTime()}\" />\n"
+    internal static string FirstRunOpening(string current, string placement, TimeZoneInfo zone) =>
+        $"<foxwarm-system kind=\"session-boundary\" event=\"first-run\" currentSessionId=\"{Escape(current)}\"{placement} time=\"{RuntimeTimeZone.Timestamp(zone)}\" />\n"
         + "Foxwarm's first-run setup has just finished, and the user is opening this default Session for the first time. Welcome them, briefly explain how Foxwarm works, and ask what to call them and what they mainly want to use Foxwarm for.";
 
     private static string Opening(
         string boundary,
         string parent,
         string current,
-        string placement
+        string placement,
+        TimeZoneInfo zone
     ) =>
-        $"<foxwarm-system kind=\"session-boundary\" event=\"{boundary}\" parentSessionId=\"{Escape(parent)}\" currentSessionId=\"{Escape(current)}\"{placement} time=\"{LocalTime()}\" />";
+        $"<foxwarm-system kind=\"session-boundary\" event=\"{boundary}\" parentSessionId=\"{Escape(parent)}\" currentSessionId=\"{Escape(current)}\"{placement} time=\"{RuntimeTimeZone.Timestamp(zone)}\" />";
 
     internal static string Placement(SessionState state) =>
         Placement(state.AuthorityEnvelope, state.MasterNode);
@@ -453,10 +474,10 @@ internal static class SessionBoundary
     internal static string ForkSkippedCall(string parent) =>
         $"Not run in this session: this call runs only in the parent session `{parent}`.";
 
-    internal static string ManualForkNotice(string parent, string child, string? initialMessage)
+    internal static string ManualForkNotice(string parent, string child, string? initialMessage, TimeZoneInfo zone)
     {
         var attributes =
-            $"kind=\"session-event\" event=\"manual-fork-created\" currentSessionId=\"{Escape(parent)}\" childSessionId=\"{Escape(child)}\" time=\"{LocalTime()}\"";
+            $"kind=\"session-event\" event=\"manual-fork-created\" currentSessionId=\"{Escape(parent)}\" childSessionId=\"{Escape(child)}\" time=\"{RuntimeTimeZone.Timestamp(zone)}\"";
         var text =
             $"User manually created fork child session `{child}` from the current session `{parent}`.\nInitial message:";
         return initialMessage is null

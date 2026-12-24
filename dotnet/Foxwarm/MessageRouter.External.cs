@@ -17,6 +17,7 @@ internal sealed partial class MessageRouter
         ExternalChannelMessage message
     )
     {
+        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (!runtime.Manager.Accepting)
         {
             if (source.Polled) throw new OperationCanceledException();
@@ -75,7 +76,7 @@ internal sealed partial class MessageRouter
         var sendOnly = runtime.Manager.IsChannelSendOnly(source.Target);
         var item = new QueueItem(
             QueueItemType.User,
-            SessionBoundary.ExternalChannelInput(parts, source, sendOnly),
+            SessionBoundary.ExternalChannelInput(parts, source, sendOnly, runtime.Manager.Clock.Zone),
             Source: new QueueSource(
                 source.Type,
                 source.Conversation,
@@ -85,7 +86,7 @@ internal sealed partial class MessageRouter
                 source.Username,
                 source.Sender
             ),
-            OpenFields: new JsonObject { ["userInput"] = true }
+            OpenFields: new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }
         );
         // Ordinary channel input uses the existing best-effort queue lane; external identity is not Session authority.
         try

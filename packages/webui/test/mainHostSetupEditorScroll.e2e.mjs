@@ -9,9 +9,10 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence: each editor scrolled to its end, at a normal and a short window height.
-const shots = process.env.FOXWARM_SETUP_SCROLL_SHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'light' })
 const SECTIONS = {
   models: { label: 'Models YAML editor', save: 'Save models' },

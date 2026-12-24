@@ -7,7 +7,8 @@ import { getContextBlockMetaFromMessage, getContextBlockSummaryText } from './Co
 import { getGroupedToolEntries, getToolCallSearchText, getToolResponseSearchText } from './ToolTimelineItems'
 import { buildTimelineRows } from './timelineRows'
 import { splitCommitMarkers } from '../commitMarker'
-import { parsePastedTextSegments } from '../pastedText'
+import { parseUserTextSegments } from '../messageQuote'
+import { qqGroupContextText } from './userMessageSource'
 import { findAttachmentCorrelations, getConversationUserPartText, getPartDisplayText, stripGeneratedDescriptorLines } from './ChatTimeline'
 import { getReasoningText, isReasoningPart } from './reasoningParts'
 
@@ -101,15 +102,18 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
     if (msg.role === 'user') {
       const attachmentCorrelations = findAttachmentCorrelations(msg.parts)
       msg.parts.forEach((part, index) => {
+        const context = qqGroupContextText(msg.parts, part.text)
+        if (context !== null) { add('user', index, context); return }
         const conversationText = row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)
         const text = stripGeneratedDescriptorLines(conversationText?.text ?? getPartDisplayText(part), attachmentCorrelations)
         // Pasted content is opaque: metadata-looking tags inside it are literal visible text.
-        const segments = parsePastedTextSegments(text).map(segment => segment.kind === 'text' && !conversationText?.literalText
+        const segments = parseUserTextSegments(text).map(segment => segment.kind === 'text' && !conversationText?.literalText
           ? { kind: 'text' as const, text: segment.text.replace(/<\/?(?:foxwarm-system|foxwarm-message)\b[^>]*>/gi, '') }
           : segment)
         add('user', index, segments.map(segment => segment.kind === 'text'
           ? segment.text.replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (tag, ref: string) => attachmentCorrelations.has(ref) ? '\u0000' : tag)
-          : '\u0000').join('\u0000'))
+          // A quote's excerpt is on screen at its place in the message.
+          : segment.kind === 'quote' ? segment.text : '\u0000').join('\u0000'))
         let pastedIndex = 0
         for (const segment of segments) {
           if (segment.kind === 'pasted-text') add('pasted', index, segment.text, undefined, undefined, pastedIndex++)

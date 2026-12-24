@@ -119,7 +119,7 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
     </button>
     {anchor && horizontal && createPortal(
       <dialog open id={id} ref={panel} aria-label={title} tabIndex={-1} data-acp-panel
-        className="fixed z-[1000] m-0 overflow-y-auto overscroll-contain rounded-xl border border-fw-border bg-fw-surface p-0 text-sm text-fw-text shadow-2xl outline-none dark:bg-fw-canvas"
+        className="fw-popover fixed z-[1000] m-0 overflow-y-auto overscroll-contain p-0 text-sm text-fw-text outline-none"
         style={{ left: horizontal.left, width: Math.min(344, horizontal.maxWidth), top: above ? 'auto' : anchor.bottom + 6, bottom: above ? window.innerHeight - anchor.top + 6 : 'auto', maxHeight: Math.max(0, (above ? anchor.top : window.innerHeight - anchor.bottom) - 14) }}>
         <div className="border-b border-fw-border bg-fw-surface-sunken px-3 py-2">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-fw-text-strong"><ModelFamilyMark modelId={runtime?.model} />{title}</div>

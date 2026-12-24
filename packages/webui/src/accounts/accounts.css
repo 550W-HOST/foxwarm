@@ -1,8 +1,5 @@
-/* Account pages: the sign-in page's layout and palette (login.css precedes this file) plus the
-   account, space list and application form. */
-/* Before the script applies the Foxwarm brand theme, the same colors keep the first paint on brand. */
-:root { --foxwarm-color-canvas: #f6f3ef; --foxwarm-color-surface: #fffefd; --foxwarm-color-text: #4e4137; --foxwarm-color-text-strong: #2f251f; --foxwarm-color-text-muted: #756253; --foxwarm-color-accent: #b85324; --foxwarm-color-accent-text: #fff; --foxwarm-color-border: #e3dad0; --foxwarm-color-danger: #ba4541; }
-@media (prefers-color-scheme: dark) { :root { --foxwarm-color-canvas: #24262a; --foxwarm-color-surface: #2e3035; --foxwarm-color-text: #d4d5d9; --foxwarm-color-text-strong: #f0f1f3; --foxwarm-color-text-muted: #aaadb5; --foxwarm-color-accent: #e9a56d; --foxwarm-color-accent-text: #252321; --foxwarm-color-border: #41444b; --foxwarm-color-danger: #d99593; } }
+/* Account pages: the sign-in page's layout and first-paint palette (login.css precedes this file) plus
+   the account, space list and application form. */
 [hidden] { display: none !important; }
 .accounts-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .accounts-bar { position: relative; z-index: 1; display: flex; justify-content: flex-end; }
@@ -17,6 +14,29 @@
 .accounts-notice-line + .accounts-notice-line { margin-top: 6px; }
 .accounts-notice strong, .accounts-form strong { overflow-wrap: anywhere; }
 body[data-view=loading] .login-panel h1 { display: none; }
+
+/* Signed out: what the product is, three examples and the Beta terms, then sign-in. One screen on a
+   desktop, a short scroll on a phone. */
+body[data-view=signedOut] .accounts-shell { grid-template-columns: 240px minmax(0, 440px); gap: 64px; max-width: 760px; padding: 8px 0; }
+body[data-view=signedOut] .login-art { width: 240px; height: 240px; }
+body[data-view=signedOut] .login-art > svg { width: 196px; height: 196px; }
+body[data-view=signedOut] .login-panel h1 { font-size: 26px; letter-spacing: -.6px; text-wrap: balance; }
+body[data-view=signedOut] .accounts-lead { margin-bottom: 18px; color: var(--foxwarm-color-text); font-size: 15px; }
+.accounts-eyebrow { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--foxwarm-color-text-strong); font-size: 13px; font-weight: 550; }
+.accounts-beta { padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--foxwarm-color-accent) 45%, var(--foxwarm-color-border)); border-radius: 999px; color: var(--foxwarm-color-accent); font-size: 11px; font-weight: 550; line-height: 16px; }
+.accounts-examples { display: grid; gap: 9px; margin: 0 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.45; }
+.accounts-examples li { display: flex; align-items: flex-start; gap: 10px; color: var(--foxwarm-color-text-strong); }
+.accounts-examples svg { flex: none; margin-top: 1px; color: var(--foxwarm-color-accent); }
+.accounts-terms { margin: 0 0 22px; padding: 12px 16px 13px; border: 1px solid var(--foxwarm-color-border); border-radius: 10px; background: var(--foxwarm-color-surface); }
+.accounts-terms h2 { margin: 0 0 6px; color: var(--foxwarm-color-text-strong); font-size: 13px; font-weight: 550; }
+.accounts-terms ul { display: grid; gap: 4px; margin: 0; padding: 0 0 0 16px; color: var(--foxwarm-color-text); font-size: 13px; line-height: 1.5; }
+.accounts-terms li::marker { color: var(--foxwarm-color-text-muted); }
+.accounts-why { margin: 2px 0 0; color: var(--foxwarm-color-text-muted); font-size: 12px; line-height: 1.5; }
+.accounts-why.accounts-need { margin: 0 0 2px; font-size: 13px; color: var(--foxwarm-color-text); }
+.accounts-links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--foxwarm-color-border); font-size: 13px; }
+.accounts-links a { display: inline-flex; align-items: center; min-height: 28px; color: var(--foxwarm-color-accent); text-decoration: none; }
+.accounts-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.accounts-links a:focus-visible { outline: 2px solid var(--foxwarm-color-accent); outline-offset: 2px; border-radius: 4px; }
 
 .accounts-identity { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; padding-bottom: 16px; border-bottom: 1px solid var(--foxwarm-color-border); }
 .accounts-identity img { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--foxwarm-color-border); }
@@ -57,5 +77,10 @@ body[data-view=loading] .login-panel h1 { display: none; }
   .accounts-shell { max-width: 380px; gap: 28px; }
   .accounts-shell .login-art { width: 132px; height: 132px; }
   .accounts-shell .login-art > svg { width: 112px; height: 112px; }
+  body[data-view=signedOut] .accounts-shell { max-width: 400px; gap: 12px; padding-top: 0; }
+  body[data-view=signedOut] .accounts-shell .login-art { width: 84px; height: 84px; }
+  body[data-view=signedOut] .accounts-shell .login-art > svg { width: 76px; height: 76px; }
+  body[data-view=signedOut] .login-panel h1 { font-size: 23px; margin-bottom: 8px; }
+  body[data-view=signedOut] .accounts-lead { font-size: 14px; }
 }
 @media (forced-colors: active) { .accounts-space, .accounts-card, .accounts-form input, .accounts-form textarea { border-color: ButtonText; } }

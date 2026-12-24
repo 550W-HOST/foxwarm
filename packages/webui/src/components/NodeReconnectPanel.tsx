@@ -5,6 +5,8 @@ import { Check, Copy, RefreshCw } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import NodeAppPairing from './NodeAppPairing'
+import NodeAddressNotice from './NodeAddressNotice'
+import type { NodeSetupListener } from '../nodeSetupAddress'
 import type { NodePairing } from '../nodeAppPairing'
 import { t, type PlainMessageKey } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -42,7 +44,7 @@ function launchFields(method: string): string[] {
 /** The commands a method's own launcher would use on a new machine. */
 function defaultInstallDir(method: NodeSetupMethod, defaults: Record<string, string>): string {
   if (method.kind === 'windows') return 'C:\\foxwarm-node'
-  if (method.kind === 'bareMetal') return defaults[method.command] || (method.command === 'macos' ? '~/foxwarm-node' : '/opt/foxwarm-node')
+  if (method.kind === 'bareMetal') return defaults[method.command] || '~/foxwarm-node'
   return ''
 }
 
@@ -66,7 +68,7 @@ function PreviousSetup({ previous, nodeId }: { previous: NodeLaunchCommand; node
   </div>
 }
 
-export default function NodeReconnectPanel({ nodeId, method, options, onOptionsChange, previous, defaultInstallDirs, install, onLockChange, onNodesChanged }: {
+export default function NodeReconnectPanel({ nodeId, method, options, onOptionsChange, previous, defaultInstallDirs, install, onLockChange, onNodesChanged, listener, onOpenConfig }: {
   nodeId: string
   /** The selected setup method; the panel is keyed by it. */
   method: NodeSetupMethod
@@ -80,6 +82,9 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
   /** While a request runs or after the replacement is shown, the platform and method stay fixed. */
   onLockChange: (locked: boolean) => void
   onNodesChanged: () => Promise<void>
+  /** Main's listener, for the address notice New nodes shows too. */
+  listener?: NodeSetupListener
+  onOpenConfig?: () => void
 }) {
   useI18n()
   const launchMethod = nodeLaunchMethod(method, options)!
@@ -186,6 +191,7 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
         <label className="text-xs font-medium">{t('nodeSetup.mainAddress')}<input aria-label={t('nodeSetup.mainAddress')} value={address} onChange={event => { setAddress(event.target.value); setSaved(''); setConfirm(false) }} className={fieldClass} /></label>
         {cli ? <label className="text-xs font-medium">{optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')}<input aria-label={optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')} value={fields.installDir || ''} placeholder={optionalDirectory ? t('nodeSetup.reconnect.currentDir') : undefined} onChange={event => edit('installDir', event.target.value)} className={fieldClass} /></label> : null}
       </div>
+      <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { setAddress(next); setSaved(''); setConfirm(false) }} onOpenConfig={onOpenConfig} />
       {systemd ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.systemd} onChange={event => setOption('systemd', event.target.checked)} />{t('nodeSetup.systemd')}</label> : null}
       {background ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.background} onChange={event => setOption('background', event.target.checked)} />{t('nodeSetup.background')}</label> : null}
       {launchMethod === 'bareMetalInstall' ? <label className="block text-xs font-medium">{t('nodeSetup.actions.serviceScope')}<Select aria-label={t('nodeSetup.actions.serviceScope')} className={fieldClass} value={fields.serviceScope || 'user'} onChange={value => edit('serviceScope', value)} options={SERVICE_SCOPES.map(([value, label]) => ({ value, label: t(label) }))} /></label> : null}

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Storage;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 
 namespace Foxwarm.Models;
@@ -306,14 +307,44 @@ internal sealed partial class ModelConfiguration
         return next;
     }
 
-    private HostModels Validate(string raw, bool install = false)
+    private HostModels Validate(string raw, bool install = false, bool requireKnownDefault = false)
     {
-        var document = ConfigurationYaml.Parse(raw, "models config");
+        var document = ConfigurationYaml.Parse(raw, "models config", out var source);
         Platform?.RemoveCollisions(document, install);
-        var next = HostModels.Parse(document, app, platform: Platform?.Catalog, lookupSecret: LookupModelSecret);
+        var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
+        // Only a Setup save edits the user's selection. Imports and key migrations may carry
+        // an existing file whose default has since retired.
+        if (requireKnownDefault && next.IgnoredDefaultModel is { } missing)
+        {
+            var mark = DefaultField(source)!.Start;
+            throw new InvalidDataException(
+                $"Unknown default model or alias '{missing}' at line {mark.Line}. Choose a configured model or alias."
+            ) { Data = { ["unknownDefaultModel"] = (missing, mark) } };
+        }
+        if (Platform?.IgnoredContextLimits(document) is { Length: > 0 } ignored)
+            Console.Error.WriteLine($"Warning: ignoring platformContextLimits for unlisted models: {string.Join(", ", ignored)}.".ReplaceLineEndings(" "));
         next.LogPricingWarnings();
         next.PlatformBudget = PlatformBudget;
         return next;
+    }
+
+    // The parser has already validated merges and rejected duplicate keys. Follow only root
+    // merges to find the field, never a nested default (such as an effort setting).
+    private static YamlNode? DefaultField(YamlNode? source)
+    {
+        if (source is YamlMappingNode map)
+            foreach (var (key, value) in map.Children)
+            {
+                if (key is YamlScalarNode { Value: "default" })
+                    return key;
+                if (key is YamlScalarNode { Value: "<<" } && DefaultField(value) is { } merged)
+                    return merged;
+            }
+        if (source is YamlSequenceNode sequence)
+            foreach (var item in sequence.Children)
+                if (DefaultField(item) is { } field)
+                    return field;
+        return null;
     }
 
     /// <summary>
@@ -330,19 +361,26 @@ internal sealed partial class ModelConfiguration
             var savedLocked = resolvedWhileLocked;
             try
             {
-                catalog = HostModels.Parse(rawRoot, app, platform: Platform?.Catalog, lookupSecret: LookupModelSecret);
+                catalog = HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true);
             }
             finally
             {
                 resolvedWhileLocked = savedLocked;
             }
         }
-        return ModelEffectivePreview.Build(
+        var preview = ModelEffectivePreview.Build(
             rawRoot,
             catalog,
             app: app,
             includeRedundant: includeRedundant
         );
+        if (catalog.IgnoredDefaultModel is { } ignoredDefault)
+            preview["ignoredDefaultModel"] = ignoredDefault;
+        if (catalog.DefaultChildModel is null && HostModels.Text(rawRoot, "defaultChildModel") is { } missing)
+            preview["ignoredDefaultChildModel"] = missing;
+        if (Platform?.IgnoredContextLimits(rawRoot) is { Length: > 0 } ignored)
+            preview["ignoredPlatformContextLimits"] = Strings(ignored);
+        return preview;
     }
 
     private static object? JsonNodeToObject(JsonNode? node)
@@ -551,7 +589,11 @@ internal sealed partial class ModelConfiguration
             ["oobe"] = !exists && Platform is null,
         };
         if (Platform is not null)
+        {
             diagnostics["platformNameCollisions"] = Strings(Platform.RemoveCollisions(parsed, install: false));
+            if (Platform.IgnoredContextLimits(parsed) is { Length: > 0 } ignored)
+                diagnostics["ignoredPlatformContextLimits"] = Strings(ignored);
+        }
         return diagnostics;
     }
 
@@ -568,6 +610,22 @@ internal sealed partial class ModelConfiguration
         catch { return "Models configuration validation failed."; }
     }
 
+    internal JsonObject SetupErrorBody(Exception error, JsonObject? input)
+    {
+        var message = SafeError(error, input);
+        var body = YamlSyntaxError.ErrorBody(message, error);
+        if (error.Data["advisorTargetMissing"] is true)
+            body["code"] = "UNKNOWN_ADVISOR_MODEL";
+        if (error.Data["unknownDefaultModel"] is (string model, YamlDotNet.Core.Mark mark) && message == error.Message)
+        {
+            body["code"] = "UNKNOWN_DEFAULT_MODEL";
+            body["model"] = model;
+            body["line"] = (int)mark.Line;
+            body["column"] = (int)mark.Column;
+        }
+        return body;
+    }
+
     internal string SafeError(Exception error, JsonObject? incoming = null, HostModels? models = null)
     {
         var message = error is InvalidDataException or AuthorityCommittedException
@@ -577,14 +635,16 @@ internal sealed partial class ModelConfiguration
             return message;
         try
         {
-            var secrets = (models ?? Capture())
+            var catalog = models ?? Capture();
+            var secrets = catalog
                 .All.SelectMany(model =>
                     new[] { model.Token }.Concat(
                         (
                             model.Configuration["extraHeaders"] as JsonObject ?? new JsonObject()
                         ).Select(pair => SessionWait.Text(pair.Value) ?? "")
                     )
-                );
+                )
+                .Concat(LiveSecrets(catalog.Live));
             var incomingSecrets = new List<string>();
             void Collect(JsonNode? node)
             {
@@ -625,6 +685,18 @@ internal sealed partial class ModelConfiguration
             return "Models configuration validation failed.";
         }
         return message;
+    }
+
+    private static IEnumerable<string> LiveSecrets(LiveConnection? live)
+    {
+        if (live is null)
+            yield break;
+        yield return live.ApiKey;
+        if (live.IceServers is null)
+            yield break;
+        foreach (var server in live.IceServers.OfType<JsonObject>())
+            if (SessionWait.Text(server["credential"]) is { Length: > 0 } credential)
+                yield return credential;
     }
 
     private static string JsString(JsonNode? value) =>

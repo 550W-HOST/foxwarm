@@ -26,7 +26,10 @@ type ContextScrollbarProps = {
   contextMessages?: Message[]
   persistentMemorySnapshot?: Message | null
   memorySize?: MemorySize | null
-  contextLimit: number | null | undefined
+  /** Native Sessions: the automatic compaction threshold, the capacity usage is measured against. */
+  compactThreshold: number | null | undefined
+  /** Native Sessions: the model's context window, shown in the legend. */
+  contextWindow?: number | null
   reportedContext?: ContextScrollbarContextUsage | null
   historyComplete?: boolean
   containerId: string
@@ -67,7 +70,7 @@ const getBoundaryToken = (segments: ContextScrollbarSegment[], timeline: HTMLEle
  * Desktop context overview.  It deliberately reads the native scroll geometry
  * and asks Chat to perform scrolling; it never becomes a scroll container.
  */
-const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, contextMessages = messages, persistentMemorySnapshot, memorySize, contextLimit, reportedContext, historyComplete = true, containerId, containerRef, timelineRef, onNavigate }: ContextScrollbarProps) {
+const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, contextMessages = messages, persistentMemorySnapshot, memorySize, compactThreshold, contextWindow, reportedContext, historyComplete = true, containerId, containerRef, timelineRef, onNavigate }: ContextScrollbarProps) {
   const { t } = useI18n()
   const rawSegments = useMemo(() => buildContextScrollbarSegments(messages, persistentMemorySnapshot), [messages, persistentMemorySnapshot])
   const [verticalScale, setVerticalScale] = useState<ContextScrollbarVerticalScale>(() => {
@@ -80,7 +83,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
   const legendStats = useMemo(() => getContextScrollbarLegendStats(rawSegments), [rawSegments])
   // Context usage is shown in the usage label and legend; the track always maps
   // committed history onto its full height in every vertical scale.
-  const contextUsage = useMemo(() => getContextScrollbarContextUsage(contextMessages, contextLimit), [contextLimit, contextMessages])
+  const contextUsage = useMemo(() => getContextScrollbarContextUsage(contextMessages, compactThreshold), [compactThreshold, contextMessages])
   const totalEstimatedTokens = segments[segments.length - 1]?.endTokens || 0
   const [viewportRange, setViewportRange] = useState<ViewportRange>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -332,7 +335,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         )}
       </div>
       <ContextMenu open={scaleMenu !== null} point={scaleMenu} entries={scaleMenuEntries} onClose={() => setScaleMenu(null)} />
-      <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} reportedContext={reportedContext} memorySize={memorySize} />
+      <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} compaction={!!compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />
     </div>
   )
 })

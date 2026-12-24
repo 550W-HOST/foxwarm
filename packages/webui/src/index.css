@@ -11,6 +11,17 @@
   }
 }
 
+@layer base {
+  /*
+   * The keyboard focus ring for controls that don't draw their own: drawn inside the control so
+   * scrolling lists don't clip it. Zero specificity, so a component's own focus style wins.
+   */
+  :where(a[href], button, select, summary, [tabindex]:not([tabindex="-1"]), [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="tab"], [role="treeitem"]):focus-visible {
+    outline: 2px solid var(--foxwarm-color-focus-ring);
+    outline-offset: -2px;
+  }
+}
+
 :root {
   /*
    * Runtime visual-viewport height used on iOS when the keyboard opens.
@@ -44,6 +55,211 @@
   --foxwarm-safe-area-right: 0px;
   --foxwarm-safe-area-bottom: 0px;
   --foxwarm-safe-area-left: 0px;
+}
+
+/*
+ * Values the token utilities (tailwind.config.js) derive from the active theme's variables:
+ * `text-fw-title`, `text-fw-caption`, `h-fw-control-compact` and `min-h-fw-menu-item`.
+ * They resolve against the document theme. A coarse primary pointer gets touch-sized rows and
+ * no compact controls.
+ */
+:root {
+  --foxwarm-title-font-size: calc(var(--foxwarm-ui-font-size-px) + 1px);
+  --foxwarm-caption-font-size: max(10px, calc(var(--foxwarm-small-font-size-px) - 1px));
+  --foxwarm-control-compact-height: calc(var(--foxwarm-control-height-px) - 4px);
+  --foxwarm-menu-item-height: 32px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --foxwarm-control-compact-height: var(--foxwarm-control-height-px);
+    --foxwarm-menu-item-height: 44px;
+  }
+}
+
+/*
+ * Shared buttons. `fw-button` alone is the bordered secondary button; a variant class changes its
+ * role and a size class its height. One primary per page header, dialog or form.
+ */
+@layer components {
+  .fw-button {
+    @apply inline-flex h-fw-control shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-fw-control border border-fw-border bg-fw-surface px-3 text-fw-control font-medium text-fw-text-strong transition-colors duration-fw;
+  }
+  .fw-button:hover:not(:disabled) { @apply bg-fw-hover; }
+  .fw-button:focus-visible { @apply outline-none ring-2 ring-fw-focus-ring; }
+  .fw-button:disabled { @apply cursor-not-allowed opacity-50; }
+  .fw-button-primary { @apply border-transparent bg-fw-accent text-fw-accent-text; }
+  .fw-button-primary:hover:not(:disabled) { @apply bg-fw-accent/90; }
+  .fw-button-ghost { @apply border-transparent bg-transparent text-fw-text-muted; }
+  .fw-button-ghost:hover:not(:disabled) { @apply text-fw-text-strong; }
+  .fw-button-danger { @apply border-fw-danger-border text-fw-danger; }
+  .fw-button-danger:hover:not(:disabled) { @apply bg-fw-danger-surface; }
+  .fw-button-compact { @apply h-fw-control-compact px-2.5; }
+  .fw-button-icon { @apply aspect-square px-0; }
+  /* An action in the bar beside selected text: menu-row height, on the bar's raised surface. */
+  .fw-selection-action { @apply h-auto min-h-fw-menu-item px-2.5 text-fw-text-strong; border-radius: var(--foxwarm-menu-item-radius); }
+  .fw-selection-action:hover:not(:disabled) { background: var(--foxwarm-menu-highlight); }
+}
+
+/*
+ * Popovers, menu rows and form fields. ContextMenu, Select, MultiSelect and the other popovers draw
+ * their surface with `fw-popover`, their rows with `fw-menu-item` and their headings, notes and
+ * separators with the `fw-menu-*` parts; text inputs, Select triggers and MultiSelect fields use
+ * `fw-field`. The values are derived from the active theme's colors and shape, so imported themes
+ * need nothing new; the console treatment keeps its own flat, edge-to-edge look (below).
+ *
+ * - popover: one step above the surface it opens over. In dark variants the surface is lifted
+ *   toward the strong text color, so a menu stands apart from the dialog under it; an outline and a
+ *   two-layer shadow separate it in light variants.
+ * - menu inset: rows sit 4px inside the popover's edge, with corners of the popover radius minus
+ *   the inset, so the nested corners stay concentric.
+ * - menu highlight: the row under the pointer or the keyboard, one highlight as in native menus:
+ *   the popover mixed with the strong text color (light 10%, dark 12%; about 1.2:1 and 1.4:1).
+ * - menu selected: the chosen row of a Select keeps no fill; its label is in the accent color,
+ *   moved toward the strong text color so it stays at least 4.5:1, also on the highlight, and a
+ *   check mark marks it as well.
+ */
+:root {
+  --foxwarm-popover-surface: var(--foxwarm-color-surface-raised);
+  --foxwarm-popover-border: color-mix(in srgb, var(--foxwarm-color-text-strong) 12%, var(--foxwarm-popover-surface));
+  --foxwarm-popover-shadow: 0 1px 2px color-mix(in srgb, var(--foxwarm-shadow-color) 6%, transparent), 0 8px 24px -4px color-mix(in srgb, var(--foxwarm-shadow-color) 16%, transparent);
+  --foxwarm-popover-radius: var(--foxwarm-radius-medium-px);
+  --foxwarm-menu-inset: 4px;
+  --foxwarm-menu-padding-block: 4px;
+  --foxwarm-menu-item-radius: max(2px, calc(var(--foxwarm-radius-medium-px) - 4px));
+  --foxwarm-menu-item-padding-x: 8px;
+  --foxwarm-menu-highlight: color-mix(in srgb, var(--foxwarm-color-text-strong) 10%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-highlight-text: var(--foxwarm-color-text-strong);
+  --foxwarm-menu-danger-highlight: color-mix(in srgb, var(--foxwarm-color-danger) 10%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-selected-surface: transparent;
+  --foxwarm-menu-selected-text: color-mix(in srgb, var(--foxwarm-color-accent) 80%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-selected-highlight-text: color-mix(in srgb, var(--foxwarm-color-accent) 70%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-search-surface: color-mix(in srgb, var(--foxwarm-color-text-strong) 5%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-search-margin: 4px 4px 2px;
+  --foxwarm-menu-search-divider: transparent;
+  --foxwarm-field-radius: var(--foxwarm-control-radius-px);
+  --foxwarm-field-surface: var(--foxwarm-color-surface);
+  --foxwarm-field-border: var(--foxwarm-color-border-strong);
+  --foxwarm-field-hover-border: color-mix(in srgb, var(--foxwarm-color-text-strong) 32%, var(--foxwarm-field-surface));
+  --foxwarm-field-focus-border: var(--foxwarm-color-accent);
+  --foxwarm-field-focus-shadow: 0 0 0 3px color-mix(in srgb, var(--foxwarm-color-accent) 22%, transparent);
+  --foxwarm-chip-radius: var(--foxwarm-radius-small-px);
+}
+
+html.dark {
+  --foxwarm-popover-surface: color-mix(in srgb, var(--foxwarm-color-text-strong) 6%, var(--foxwarm-color-surface-raised));
+  --foxwarm-popover-border: color-mix(in srgb, var(--foxwarm-color-text-strong) 14%, var(--foxwarm-popover-surface));
+  --foxwarm-popover-shadow: 0 1px 2px color-mix(in srgb, var(--foxwarm-shadow-color) 30%, transparent), 0 12px 32px -4px color-mix(in srgb, var(--foxwarm-shadow-color) 55%, transparent);
+  --foxwarm-menu-highlight: color-mix(in srgb, var(--foxwarm-color-text-strong) 12%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-danger-highlight: color-mix(in srgb, var(--foxwarm-color-danger) 18%, var(--foxwarm-popover-surface));
+  --foxwarm-menu-selected-text: color-mix(in srgb, var(--foxwarm-color-accent) 65%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-selected-highlight-text: color-mix(in srgb, var(--foxwarm-color-accent) 30%, var(--foxwarm-color-text-strong));
+  --foxwarm-menu-search-surface: color-mix(in srgb, var(--foxwarm-color-text-strong) 7%, var(--foxwarm-popover-surface));
+  --foxwarm-field-focus-shadow: 0 0 0 3px color-mix(in srgb, var(--foxwarm-color-accent) 30%, transparent);
+}
+
+/* Console themes keep flat edge-to-edge rows, their own panel shadow and an inset focus edge. Their
+   highlight is the derived one: `hover` equals the raised surface in the dark console themes. */
+html[data-foxwarm-component-treatment="console"] {
+  --foxwarm-popover-surface: var(--foxwarm-color-surface-raised);
+  --foxwarm-popover-border: var(--foxwarm-color-border);
+  --foxwarm-popover-shadow: var(--foxwarm-panel-shadow);
+  --foxwarm-menu-inset: 0px;
+  --foxwarm-menu-item-radius: 0px;
+  --foxwarm-menu-item-padding-x: 12px;
+  --foxwarm-menu-selected-text: var(--foxwarm-color-accent);
+  --foxwarm-menu-search-surface: transparent;
+  --foxwarm-menu-search-margin: 0px;
+  --foxwarm-menu-search-divider: var(--foxwarm-color-border);
+  --foxwarm-field-hover-border: var(--foxwarm-color-border-strong);
+  --foxwarm-field-focus-border: var(--foxwarm-color-accent-border);
+  --foxwarm-field-focus-shadow: none;
+}
+
+@layer components {
+  .fw-popover {
+    background: var(--foxwarm-popover-surface);
+    border: 1px solid var(--foxwarm-popover-border);
+    border-radius: var(--foxwarm-popover-radius);
+    box-shadow: var(--foxwarm-popover-shadow);
+    color: var(--foxwarm-color-text-strong);
+  }
+  .fw-menu-list { padding-block: var(--foxwarm-menu-padding-block); }
+  .fw-menu-item {
+    display: flex;
+    min-width: 0;
+    width: calc(100% - 2 * var(--foxwarm-menu-inset));
+    min-height: var(--foxwarm-menu-item-height);
+    margin-inline: var(--foxwarm-menu-inset);
+    align-items: center;
+    gap: 10px;
+    padding: 6px var(--foxwarm-menu-item-padding-x);
+    border-radius: var(--foxwarm-menu-item-radius);
+    color: var(--foxwarm-color-text-strong);
+    font-size: var(--foxwarm-control-font-size-px);
+    line-height: 1.4;
+    text-align: left;
+    cursor: default;
+    user-select: none;
+    transition: background-color var(--foxwarm-transition-ms), color var(--foxwarm-transition-ms);
+  }
+  .fw-menu-item:focus, .fw-menu-item:focus-visible { outline: none; }
+  /* Listbox rows (Select, MultiSelect) follow the pointer through `data-active`, so only one row is lit. */
+  .fw-menu-item:is(button:hover, :focus-visible, [data-active="true"], [data-open="true"]):not(:disabled):not([aria-disabled="true"]) {
+    background: var(--foxwarm-menu-highlight);
+    color: var(--foxwarm-menu-highlight-text);
+  }
+  .fw-menu-item[data-selected="true"]:not(:focus-visible):not([data-active="true"]) { background: var(--foxwarm-menu-selected-surface); }
+  .fw-menu-item [data-menu-label][data-selected="true"] { color: var(--foxwarm-menu-selected-text); font-weight: 500; }
+  .fw-menu-item:is(button:hover, :focus-visible, [data-active="true"]) [data-menu-label][data-selected="true"] { color: var(--foxwarm-menu-selected-highlight-text); }
+  .fw-menu-item[data-danger] { color: var(--foxwarm-color-danger); }
+  .fw-menu-item[data-danger]:is(button:hover, :focus-visible, [data-active="true"]):not(:disabled) { background: var(--foxwarm-menu-danger-highlight); color: var(--foxwarm-color-danger); }
+  .fw-menu-item:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; opacity: 0.5; }
+  /* Rows of resident panels (settings menu, Session options, Nodes menu) that keep their own layout. */
+  .fw-panel-row { border-radius: var(--foxwarm-menu-item-radius); transition: background-color var(--foxwarm-transition-ms), color var(--foxwarm-transition-ms); }
+  .fw-panel-row:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { outline: none; background: var(--foxwarm-menu-highlight); color: var(--foxwarm-menu-highlight-text); }
+  .fw-menu-header {
+    padding: 8px calc(var(--foxwarm-menu-inset) + var(--foxwarm-menu-item-padding-x)) 4px;
+    color: var(--foxwarm-color-text-muted);
+    font-size: var(--foxwarm-small-font-size-px);
+    font-weight: 500;
+  }
+  .fw-menu-header:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--foxwarm-color-border); }
+  .fw-menu-note {
+    padding: 6px calc(var(--foxwarm-menu-inset) + var(--foxwarm-menu-item-padding-x));
+    color: var(--foxwarm-color-text-muted);
+    font-size: var(--foxwarm-small-font-size-px);
+    line-height: 1.45;
+  }
+  .fw-menu-separator { margin: 4px var(--foxwarm-menu-inset); border-top: 1px solid var(--foxwarm-color-border); }
+  .fw-menu-search {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    margin: var(--foxwarm-menu-search-margin);
+    padding-inline: var(--foxwarm-menu-item-padding-x);
+    border-bottom: 1px solid var(--foxwarm-menu-search-divider);
+    border-radius: var(--foxwarm-menu-item-radius);
+    background: var(--foxwarm-menu-search-surface);
+  }
+  .fw-field {
+    display: block;
+    width: 100%;
+    min-height: var(--foxwarm-control-height-px);
+    padding-inline: 12px;
+    border: 1px solid var(--foxwarm-field-border);
+    border-radius: var(--foxwarm-field-radius);
+    background: var(--foxwarm-field-surface);
+    color: var(--foxwarm-color-text-strong);
+    font-size: var(--foxwarm-control-font-size-px);
+    transition: border-color var(--foxwarm-transition-ms), box-shadow var(--foxwarm-transition-ms);
+  }
+  .fw-field:not(.foxwarm-select):not([data-multi-select-field]) { height: var(--foxwarm-control-height-px); }
+  .fw-field:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--foxwarm-field-hover-border); }
+  .fw-field:is(:focus, :focus-within, [aria-expanded="true"]) { outline: none; border-color: var(--foxwarm-field-focus-border); box-shadow: var(--foxwarm-field-focus-shadow); }
+  .fw-field[aria-invalid="true"] { border-color: var(--foxwarm-color-danger); }
+  .fw-field:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; opacity: 0.6; }
 }
 
 @supports (padding: env(safe-area-inset-top, 0px)) {
@@ -221,17 +437,19 @@ html.dark {
   pointer-events: none;
 }
 
-.foxwarm-chat-sm-label,
 .foxwarm-chat-md-label,
-.foxwarm-chat-lg-label { display: none; }
+.foxwarm-chat-lg-label,
+.foxwarm-chat-sm-up { display: none; }
 
 .foxwarm-chat-root[data-compact-composer="true"] .foxwarm-inline-composer-editor .cm-content {
   min-height: 35px;
 }
 
+/* From the sm band a header control shows in the header (`sm-up`); below it the Session options
+ * panel shows its stand-in (`below-sm`), so exactly one of the two is present at any width. */
 @container foxwarm-chat (min-width: 640px) {
-  .foxwarm-chat-sm-label { display: inline; }
-  .foxwarm-chat-code-button { padding-inline: 0.75rem; }
+  .foxwarm-chat-sm-up { display: contents; }
+  .foxwarm-chat-below-sm { display: none; }
 }
 @container foxwarm-chat (min-width: 768px) {
   .foxwarm-chat-md-label { display: inline; }
@@ -324,6 +542,19 @@ html[data-foxwarm-display-effect="crt"] .foxwarm-display-effect-overlay::after {
   background-size: var(--foxwarm-background-size);
 }
 
+/* Under a coarse pointer an icon row in a menu panel (the settings menu's color mode, the Session
+ * options panel's timeline view) is touch-sized, and so is a segmented row of its own (`fill`).
+ * Groups beside other controls, such as the Chat header's view switch or a toolbar filter, keep
+ * the height of the controls next to them. */
+@media (pointer: coarse) {
+  :is([data-global-ui-settings-menu], [data-session-ui-settings-menu]) [data-segmented-display="icon"] {
+    --foxwarm-segmented-height: 48px !important;
+  }
+  [data-segmented-fill] {
+    --foxwarm-segmented-height: 44px !important;
+  }
+}
+
 /* Size the whole control, including a segmented group's padding and border. */
 .appearance-control {
   min-height: var(--foxwarm-control-height-px);
@@ -364,6 +595,41 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
   --tw-prose-code: var(--foxwarm-color-inline-code-text);
   --tw-prose-pre-code: var(--foxwarm-color-assistant-code-text);
   --tw-prose-pre-bg: var(--foxwarm-color-assistant-code-surface);
+}
+
+/* A theme that asks for themed Markdown replaces the typography plugin's grays, in both color modes
+ * (the selector outranks `dark:prose-invert`). Utilities such as `prose-p:text-fw-*` still apply. */
+html[data-foxwarm-markdown-colors="themed"] .foxwarm-markdown.prose {
+  --tw-prose-body: var(--foxwarm-color-text);
+  --tw-prose-lead: var(--foxwarm-color-text);
+  --tw-prose-headings: var(--foxwarm-color-text-strong);
+  --tw-prose-bold: var(--foxwarm-color-text-strong);
+  --tw-prose-links: var(--foxwarm-color-accent);
+  --tw-prose-kbd: var(--foxwarm-color-text-strong);
+  --tw-prose-quotes: var(--foxwarm-color-text-strong);
+  --tw-prose-counters: var(--foxwarm-color-text-muted);
+  --tw-prose-captions: var(--foxwarm-color-text-muted);
+  --tw-prose-bullets: var(--foxwarm-color-text-subtle);
+  --tw-prose-hr: var(--foxwarm-color-border);
+  --tw-prose-quote-borders: var(--foxwarm-color-border-strong);
+  --tw-prose-th-borders: var(--foxwarm-color-border-strong);
+  --tw-prose-td-borders: var(--foxwarm-color-border);
+}
+
+/* Inside a user bubble everything keeps the bubble's foreground. */
+html[data-foxwarm-markdown-colors="themed"] .foxwarm-markdown.prose.foxwarm-question-user-content {
+  --tw-prose-body: var(--foxwarm-color-user-text);
+  --tw-prose-headings: var(--foxwarm-color-user-text);
+  --tw-prose-bold: var(--foxwarm-color-user-text);
+  --tw-prose-counters: var(--foxwarm-color-user-text);
+  --tw-prose-bullets: var(--foxwarm-color-user-text);
+  --tw-prose-quotes: var(--foxwarm-color-user-text);
+  --tw-prose-hr: color-mix(in srgb, var(--foxwarm-color-user-text) 45%, transparent);
+  --tw-prose-pre-code: var(--foxwarm-color-user-text);
+  --tw-prose-pre-bg: rgb(0 0 0 / 0.18);
+  --tw-prose-quote-borders: color-mix(in srgb, var(--foxwarm-color-user-text) 45%, transparent);
+  --tw-prose-th-borders: color-mix(in srgb, var(--foxwarm-color-user-text) 45%, transparent);
+  --tw-prose-td-borders: color-mix(in srgb, var(--foxwarm-color-user-text) 30%, transparent);
 }
 
 /* Inline code is marked by its own fill, not by quote characters (Typography's backticks are
@@ -526,10 +792,7 @@ html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:wher
   }
 
   .foxwarm-context-scrollbar-turn[data-turn-kind="incoming"] {
-    height: 3px;
-    margin-top: -1px;
-    background: transparent;
-    box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.45);
+    background: repeating-linear-gradient(to right, rgb(var(--foxwarm-color-text-muted-rgb) / 0.55) 0 2px, transparent 2px 3.5px);
   }
 
   .foxwarm-context-scrollbar-compaction {
@@ -624,6 +887,14 @@ html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:wher
   }
 
   .foxwarm-context-scrollbar-usage-bar > span { height: 100%; }
+
+  .foxwarm-context-scrollbar-usage-note {
+    margin: -3px 0 4px;
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--foxwarm-color-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
 
   .foxwarm-context-scrollbar-tooltip {
     position: absolute;
@@ -805,6 +1076,120 @@ input, textarea, select { touch-action: manipulation; }
     word-break: inherit;
   }
 
+  /* Content styled for the filled user bubble (answer text, Markdown) stays readable on the
+     unfilled ones. */
+  .foxwarm-user-message-bubble:is([data-queued], [data-other-author]) {
+    --foxwarm-color-user-text: var(--foxwarm-color-text-strong);
+  }
+
+  /* A queued message isn't sent yet: an outlined bubble instead of a filled one. */
+  .foxwarm-user-message-bubble[data-queued] {
+    background-color: color-mix(in srgb, var(--foxwarm-color-user-surface) 12%, transparent);
+    color: var(--foxwarm-color-text-strong);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foxwarm-color-user-surface) 70%, transparent);
+  }
+
+  /* Markdown code blocks (markdownCodeBlocks.ts): the language and Copy bar sits on the block. */
+  .foxwarm-markdown .foxwarm-code-block {
+    margin: 0.5rem 0;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    border-radius: var(--foxwarm-radius-medium-px);
+    background-color: var(--foxwarm-color-assistant-code-surface);
+    color: var(--foxwarm-color-assistant-code-text);
+  }
+
+  .foxwarm-markdown .foxwarm-code-block > pre {
+    margin: 0;
+    border-radius: 0;
+    padding-top: 0.25rem;
+  }
+
+  .foxwarm-code-block-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.25rem 0.375rem 0 0.75rem;
+    font-family: var(--foxwarm-ui-font-family);
+    font-size: var(--foxwarm-caption-font-size);
+    line-height: 1.3;
+    color: color-mix(in srgb, var(--foxwarm-color-assistant-code-text) 62%, transparent);
+  }
+
+  .foxwarm-code-block-language {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .foxwarm-code-block-copy {
+    flex-shrink: 0;
+    border-radius: var(--foxwarm-radius-small-px);
+    padding: 0.125rem 0.375rem;
+    color: inherit;
+  }
+
+  .foxwarm-code-block-copy:hover,
+  .foxwarm-code-block-copy[data-copied] {
+    color: var(--foxwarm-color-assistant-code-text);
+    background-color: color-mix(in srgb, var(--foxwarm-color-assistant-code-text) 10%, transparent);
+  }
+
+  /* Task list items: a box in place of the bullet. */
+  .foxwarm-markdown li.foxwarm-task-item {
+    list-style: none;
+  }
+
+  .foxwarm-markdown .foxwarm-task-checkbox {
+    position: relative;
+    display: inline-block;
+    width: 0.875em;
+    height: 0.875em;
+    margin-left: -1.375em;
+    margin-right: 0.25em;
+    vertical-align: -0.1em;
+    border: 1.5px solid var(--foxwarm-color-border-strong);
+    border-radius: var(--foxwarm-radius-small-px);
+  }
+
+  .foxwarm-markdown .foxwarm-task-checkbox-checked {
+    border-color: var(--foxwarm-color-accent);
+    background-color: var(--foxwarm-color-accent);
+  }
+
+  .foxwarm-markdown .foxwarm-task-checkbox-checked::after {
+    content: '';
+    position: absolute;
+    left: 28%;
+    top: 8%;
+    width: 35%;
+    height: 60%;
+    border: solid var(--foxwarm-color-accent-text);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+
+  .foxwarm-markdown img.foxwarm-markdown-image {
+    display: inline-block;
+    max-width: 100%;
+    max-height: 24rem;
+    margin: 0.25rem 0;
+    border-radius: var(--foxwarm-radius-medium-px);
+  }
+
+  .foxwarm-markdown .fw-syntax-comment { color: var(--foxwarm-color-syntax-comment); }
+  .foxwarm-markdown .fw-syntax-string { color: var(--foxwarm-color-syntax-string); }
+  .foxwarm-markdown .fw-syntax-number { color: var(--foxwarm-color-syntax-number); }
+  .foxwarm-markdown .fw-syntax-keyword { color: var(--foxwarm-color-syntax-keyword); }
+  .foxwarm-markdown .fw-syntax-literal { color: var(--foxwarm-color-syntax-literal); }
+  .foxwarm-markdown .fw-syntax-heading { color: var(--foxwarm-color-syntax-heading); font-weight: 600; }
+  .foxwarm-markdown .fw-syntax-tag { color: var(--foxwarm-color-syntax-tag); }
+  .foxwarm-markdown .fw-syntax-attribute { color: var(--foxwarm-color-syntax-attribute); }
+  .foxwarm-markdown .fw-syntax-property { color: var(--foxwarm-color-syntax-property); }
+
   .foxwarm-special-block :where([data-special-block-rendered], [data-special-block-raw]) {
     padding: 0.5rem;
   }
@@ -902,6 +1287,11 @@ input, textarea, select { touch-action: manipulation; }
 
   a.foxwarm-code-link:hover {
     text-decoration-style: solid;
+  }
+
+  /* Inline code that names a file keeps its code box and takes the link color. */
+  a.foxwarm-code-link > code {
+    color: inherit;
   }
 
   a.foxwarm-code-link:focus-visible {
@@ -1228,13 +1618,17 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   pointer-events: auto;
 }
 
+/* A quote belongs to the reply under it: more room above it than below. */
+.foxwarm-message-quote { margin-block: 4px; }
+:not(.foxwarm-message-quote) + .foxwarm-message-quote { margin-top: 14px; }
+
 @media (hover: none) {
   .foxwarm-user-action-buttons {
     opacity: 1;
   }
 
-  /* Sent version stays visible on touch; the message reference appears with a tap on the row. */
-  [data-search-row]:not(:hover, :focus-within) .foxwarm-user-action-buttons [data-message-reference-copy] {
+  /* Sent version stays visible on touch; the message reference and Quote appear with a tap on the row. */
+  [data-search-row]:not(:hover, :focus-within) .foxwarm-user-action-buttons :is([data-message-reference-copy], [data-message-quote]) {
     visibility: hidden;
   }
 }
@@ -1463,14 +1857,17 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-composer-send-button:n
   background: color-mix(in srgb, var(--foxwarm-color-accent) 84%, white) !important;
 }
 
-.foxwarm-context-menu-split-row:hover,
-.foxwarm-context-menu-split-row:focus-within {
-  background-color: var(--foxwarm-color-hover);
-}
 
-.foxwarm-context-menu-split-row-danger:hover,
-.foxwarm-context-menu-split-row-danger:focus-within {
-  background-color: var(--foxwarm-color-danger-surface);
+/* The phone layout's menu sheet (ContextMenu): it rises from the bottom edge above the home indicator. */
+.foxwarm-menu-sheet {
+  padding-bottom: var(--foxwarm-safe-area-bottom, 0px);
+  animation: foxwarm-menu-sheet-in 160ms ease-out;
+}
+.foxwarm-menu-sheet-backdrop { animation: foxwarm-menu-sheet-fade 160ms ease-out; }
+@keyframes foxwarm-menu-sheet-in { from { transform: translateY(24px); opacity: 0.6; } }
+@keyframes foxwarm-menu-sheet-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .foxwarm-menu-sheet, .foxwarm-menu-sheet-backdrop { animation: none; }
 }
 
 html[data-foxwarm-component-treatment="console"] .foxwarm-markdown {
@@ -2131,6 +2528,7 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-diff-preview .foxwarm-
 }
 
 html .foxwarm-composer-pasted-text-chip[data-composer-block-selected],
+html .foxwarm-composer-quote-chip[data-composer-block-selected],
 html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   background-color: var(--foxwarm-color-accent-surface-strong) !important;
   border-color: var(--foxwarm-color-accent-border) !important;
@@ -2151,6 +2549,23 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   align-items: center;
   flex-shrink: 0;
 }
+/* Sessions waterfall: a running bar moves; a folded idle stretch is hatched. */
+.foxwarm-waterfall-live {
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--foxwarm-color-surface) 65%, transparent), transparent);
+  background-size: 160px 100%;
+  background-repeat: repeat-x;
+  animation: foxwarm-waterfall-live 1.6s linear infinite;
+}
+@keyframes foxwarm-waterfall-live {
+  to { background-position-x: 160px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .foxwarm-waterfall-live { animation: none; }
+}
+.foxwarm-waterfall-fold {
+  background-color: var(--foxwarm-color-surface);
+  background-image: repeating-linear-gradient(135deg, var(--foxwarm-color-border-muted) 0 1px, transparent 1px 7px);
+}
 .runtime-busy-spinner {
   animation: runtime-busy-spin 1s steps(20, end) infinite;
 }
@@ -2160,11 +2575,34 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 @media (prefers-reduced-motion: reduce) {
   .runtime-busy-spinner { animation: none; }
 }
-/* Row menus open by right-click or keyboard on fine pointers; touch devices and the mobile list keep the button. */
-@media not all and (pointer: coarse) {
-  .session-menu-trigger { display: none; }
-  [data-session-list-mobile] .session-menu-trigger { display: inline-flex; }
+/* With a mouse the row's ⋯ covers the row's end, over its trailing indicators, while the row is
+ * hovered, focused, current or its menu is open; the row's own fill (inherited, also on hover)
+ * fades in under it. Touch devices and the mobile list keep the ⋮ button in the row. */
+.session-menu-trigger-overlay {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  z-index: 20;
+  transform: translateY(-50%);
+  visibility: hidden;
+  background-color: inherit;
 }
+.session-menu-trigger-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0 100% 0 auto;
+  width: 12px;
+  background: inherit;
+  -webkit-mask-image: linear-gradient(to right, transparent, black);
+  mask-image: linear-gradient(to right, transparent, black);
+  pointer-events: none;
+}
+.session-row:not(.session-row-compact) > .session-menu-trigger-overlay { top: 4px; transform: none; }
+.session-row:is(:hover, :focus-within, [data-session-current], [data-session-menu-target]) > .session-menu-trigger-overlay { visibility: visible; }
+/* The current row keeps its ⋯ in the flow, so its own indicators stay visible beside it. */
+.session-row[data-session-current] > .session-menu-trigger-overlay { position: relative; top: auto; right: auto; transform: none; margin-right: 4px; align-self: center; }
+.session-row:not(.session-row-compact)[data-session-current] > .session-menu-trigger-overlay { align-self: flex-start; margin-top: 4px; }
+.session-row[data-session-current] > .session-menu-trigger-overlay::before { display: none; }
 /* Coarse pointers: a 32px hit area centred on the Detailed children chevron, without changing
  * layout. The overlay keeps its static position at the chevron (vertically centred by the control's
  * flex alignment, offset by the chevron's half-width), and the row is its containing block, so the
@@ -2455,6 +2893,13 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+/* A field can already be inside the scrollport but behind the sticky save bar. Inset
+   the scrollport itself so nearest-edge scrolling and keyboard focus reveal it. */
+[data-system-split="agents"] [data-system-pane-scroll="detail"],
+[data-system-scroll]:has([data-system-split="agents"][data-system-split-layout="detail"]) {
+  scroll-padding-bottom: calc(var(--agent-settings-bar-height) + var(--mobile-management-bottom, 0px) + 0.5rem);
+}
+
 /* Keep the section picker inside a split pane, including short horizontal splits. */
 [data-management-center] { container: management / size; }
 [data-management-switcher-menu] { max-width: calc(100cqw - 112px); max-height: min(640px, calc(100cqh - 52px)); }
@@ -2462,13 +2907,21 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   [data-management-header] { padding-inline: 6px; gap: 4px; }
   [data-management-actions] { gap: 4px; }
   [data-management-actions] .management-action-label { display: none; }
+  [data-management-actions] .fw-button:has(> .management-action-label) { aspect-ratio: 1; padding-inline: 0; }
   [data-management-actions] [data-models-view] { padding-inline: 6px; font-size: 12px; }
+}
+
+/* A borderless input inside a container that draws the frame. It has no padding of its own, so
+   rounded corners would cut off the ends of its text. */
+:is(input, textarea)[data-bare-field] {
+  --foxwarm-field-radius: 0px;
+  --foxwarm-effective-control-radius: 0px;
 }
 
 /* Text-entry controls and the Select trigger share compact, legible workbench typography. The code
  * editor and its fallback retain their independent code-font contract. */
 html[data-foxwarm-theme] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea, .foxwarm-select):not(.foxwarm-code-editor *):not([data-editor-fallback] *) {
-  border-radius: min(4px, var(--foxwarm-control-radius-px)) !important;
+  border-radius: var(--foxwarm-field-radius) !important;
   font-size: var(--foxwarm-control-font-size-px) !important;
   font-weight: 400;
   color: var(--foxwarm-color-text) !important;
@@ -2622,7 +3075,35 @@ html[data-foxwarm-theme] .collapsed-session-tile {
 .theme-thumb-assistant { position: absolute; left: 11%; top: 61%; width: 61%; height: 2px; border-radius: 1px; background: var(--foxwarm-color-assistant-text); opacity: .32; }
 .theme-thumb-tool { position: absolute; left: 11%; bottom: 10%; width: 32%; height: 13%; border-radius: min(3px, var(--foxwarm-card-radius-px)); background: var(--foxwarm-color-tool-surface); border: 1px solid var(--foxwarm-color-tool-border); }
 .theme-thumb-composer { margin: 0 9% 9%; border: 1px solid var(--foxwarm-color-border); border-radius: min(4px, var(--foxwarm-composer-radius-px)); background: var(--foxwarm-color-input); }
-@container foxwarm-theme-manager (max-width: 420px) { .theme-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* A single set of cards: three to a row, two on phones. */
+.theme-choice-columns:not(.theme-choice-paired) .theme-card-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+@container foxwarm-theme-manager (max-width: 420px) {
+  .theme-choice-columns .theme-card-grid.theme-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* One theme's light and dark halves, cut along a diagonal from (62%, 0) to (38%, 100%). Each half
+ * draws its own sidebar, bubble and text inside its side of the cut; the dark sidebar follows it. */
+.theme-split { position: relative; }
+.theme-half { position: absolute; inset: 0; background: var(--foxwarm-color-canvas); }
+/* Light ends just under the cut, so no light edge shows around the dark half. */
+.theme-half-light { clip-path: polygon(0 0, calc(62% + 1px) 0, calc(38% + 1px) 100%, 0 100%); }
+.theme-half-dark { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
+.theme-half > * { position: absolute; }
+.theme-half-tabs { inset: 0 0 auto; height: 13%; background: var(--foxwarm-color-tab-bar-surface); }
+.theme-half-sidebar { inset: 0 auto 0 0; width: 15%; background: var(--foxwarm-color-sidebar-surface); }
+.theme-half-accent { left: 4%; top: 24%; width: 7px; height: 7px; border-radius: 2px; background: var(--foxwarm-color-accent); }
+.theme-half-selected { left: 3.5%; top: 43%; width: 8%; height: 9%; border-radius: 3px; background: var(--foxwarm-color-selected); }
+.theme-half-user { left: 27%; top: 24%; width: 23%; height: 19%; border-radius: min(5px, var(--foxwarm-message-radius-px)); background: var(--foxwarm-color-user-surface); }
+.theme-half-assistant { left: 20%; top: 54%; width: 24%; height: 2px; border-radius: 1px; background: var(--foxwarm-color-assistant-text); opacity: .4; }
+.theme-half-tool { left: 20%; top: 65%; width: 15%; height: 10%; border: 1px solid var(--foxwarm-color-tool-border); border-radius: min(3px, var(--foxwarm-card-radius-px)); background: var(--foxwarm-color-tool-surface); }
+.theme-half-composer { left: 20%; top: 83%; width: 17%; height: 9%; border: 1px solid var(--foxwarm-color-border); border-radius: min(4px, var(--foxwarm-composer-radius-px)); background: var(--foxwarm-color-input); }
+.theme-half-dark .theme-half-sidebar { inset: 0; width: auto; clip-path: polygon(62% 0, 77% 0, 53% 100%, 38% 100%); }
+.theme-half-dark .theme-half-accent { left: 60.5%; }
+.theme-half-dark .theme-half-selected { left: 55%; }
+.theme-half-dark .theme-half-user { left: 74%; width: 20%; }
+.theme-half-dark .theme-half-assistant { left: 68%; width: 26%; }
+.theme-half-dark .theme-half-tool { left: 65.5%; width: 17%; }
+.theme-half-dark .theme-half-composer { left: 61%; width: 33%; }
 
 /* Conversation replies are prose, not another thread card. Other timeline modes keep their chrome. */
 .foxwarm-assistant-message-card.foxwarm-conversation-reply {
@@ -2732,13 +3213,29 @@ html .foxwarm-conversation-process .foxwarm-reasoning-card .foxwarm-reasoning-pr
 .composer-attachment-preview img { width: 100%; height: 100%; object-fit: cover; }
 .composer-attachment-number { position: absolute; left: 5px; top: 5px; display: inline-flex; width: 20px; height: 20px; justify-content: center; align-items: center; border-radius: 50%; background: var(--foxwarm-color-accent); color: var(--foxwarm-color-accent-text); font-size: 11px; line-height: 1; }
 .composer-attachment-filename { position: absolute; left: 0; bottom: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: color-mix(in srgb, var(--foxwarm-color-surface) 92%, transparent); padding: 3px 5px; font-size: 11px; line-height: 16px; color: var(--foxwarm-color-text); }
-.composer-attachment-missing { position: absolute; bottom: 25px; color: var(--foxwarm-color-warning); font-size: 10px; }
+/* A file to reattach stacks its icon and the notice above the name. */
+.composer-attachment-preview[data-missing] { flex-direction: column; gap: 2px; padding-bottom: 20px; }
+.composer-attachment-missing { color: var(--foxwarm-color-warning); font-size: 11px; line-height: 14px; }
 .composer-attachment-remove { position: absolute; right: 2px; top: 2px; display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border: 1px solid var(--foxwarm-color-border); border-radius: 50%; background: var(--foxwarm-color-surface); color: var(--foxwarm-color-text); }
 .composer-attachment-remove:hover { color: var(--foxwarm-color-danger); }
 html .foxwarm-composer-attachment-chip[data-composer-attachment-ref] { display: inline-flex; width: auto; height: 1.15em; margin: 0 0.25em; padding: 0 4px; vertical-align: baseline; border: 1px solid var(--foxwarm-color-border) !important; border-radius: 4px !important; background: var(--foxwarm-color-neutral-surface) !important; color: var(--foxwarm-color-text) !important; }
 html .foxwarm-composer-attachment-chip[data-composer-attachment-ref] > button { display: inline-flex; width: 100%; height: 100%; align-items: center; justify-content: center; border: 0; border-radius: 50%; padding: 0; font-size: max(11px, 0.75em) !important; line-height: 1; color: inherit !important; background: transparent; }
 .foxwarm-composer-attachment-chip > button:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: 2px; }
 @media (pointer: coarse) { .composer-attachment-remove { width: 32px; height: 32px; } }
+/* On touch screens a small control takes taps from at least 44px around its center, at its drawn
+   size: at least 44px tall, and as wide as its reach on each side (a size class below). The same
+   margin keeps the neighbors that far away, so no tap area covers another control. */
+@media (pointer: coarse) {
+  .foxwarm-touch-target { position: relative; margin-inline: var(--foxwarm-touch-reach, 0px); }
+  .foxwarm-touch-target::after { content: ''; position: absolute; left: 50%; top: 50%; width: calc(100% + 2 * var(--foxwarm-touch-reach, 0px)); height: max(100%, 44px); transform: translate(-50%, -50%); }
+  .foxwarm-touch-target-28 { --foxwarm-touch-reach: 8px; }
+  .foxwarm-touch-target-32 { --foxwarm-touch-reach: 6px; }
+  .foxwarm-touch-target-40 { --foxwarm-touch-reach: 2px; }
+  /* A text link between other controls (Add a note between the answer field and the form's
+     buttons) can't borrow taps from around it without reaching them, so it takes its 44px in
+     the layout instead. */
+  .foxwarm-touch-link { display: inline-flex; align-items: center; min-height: 44px; }
+}
 
 [data-mobile-chat-ui] > [data-chat-connection-status] { margin-top: calc(var(--chat-mobile-header-height, 60px) + 12px); }
 [data-mobile-chat-ui]:not([data-chat-connection-state="connected"]) .foxwarm-chat-messages { padding-top: 1rem; }
@@ -2782,9 +3279,15 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 @media (forced-colors: active) { .mobile-top-fade::before, .mobile-top-fade::after { display: none; } .mobile-page-header { background: Canvas; } .mobile-header-circle { border: 1px solid ButtonText; background: ButtonFace; } }
 
 .mobile-history-page > [data-history-search-view], .mobile-management-section :is([data-system-scroll], [data-setup-section]) { padding-top: calc(var(--mobile-page-header-height, 64px) + 8px); }
-.mobile-management-section :is([data-system-scroll], [data-setup-section]) { padding-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 24px); }
+.mobile-management-section :is([data-system-scroll], [data-setup-section]) {
+  --mobile-management-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 24px);
+  padding-bottom: var(--mobile-management-bottom);
+}
 .mobile-management-section :is([data-tasks-view], [data-proposals-view], [data-logs-view]) { padding-top: var(--mobile-page-header-height, 64px); }
-.mobile-primary-panel .mobile-management-section :is([data-system-scroll], [data-setup-section], [data-logs-text]) { padding-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 100px); }
+.mobile-primary-panel .mobile-management-section :is([data-system-scroll], [data-setup-section], [data-logs-text]) {
+  --mobile-management-bottom: calc(var(--foxwarm-app-safe-area-bottom) + 100px);
+  padding-bottom: var(--mobile-management-bottom);
+}
 .mobile-history-page form { border: 0; background: transparent; padding: 0; }
 .mobile-header-circle[data-filtered]::after { content: ""; width: 5px; height: 5px; position: absolute; top: 6px; right: 6px; border-radius: 50%; background: var(--foxwarm-color-accent); }
 
@@ -3291,10 +3794,7 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
 }
 
 .foxwarm-turn-rail-tick[data-turn-kind="incoming"] {
-  height: 4px;
-  margin-top: -2px;
-  background: transparent;
-  box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.5);
+  background: repeating-linear-gradient(to right, rgb(var(--foxwarm-color-text-muted-rgb) / 0.4) 0 2px, transparent 2px 3.5px);
 }
 
 .foxwarm-turn-rail-groove {
@@ -3315,10 +3815,7 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
 }
 
 .foxwarm-turn-rail-current[data-turn-kind="incoming"] {
-  height: 5px;
-  margin-top: -2.5px;
-  background: var(--foxwarm-color-surface);
-  box-shadow: inset 0 0 0 1.5px var(--foxwarm-color-accent);
+  background: repeating-linear-gradient(to right, var(--foxwarm-color-accent) 0 3px, transparent 3px 4.5px);
 }
 
 .foxwarm-turn-rail-hover {

@@ -425,11 +425,16 @@ internal sealed partial class SessionSequenceProjection
                 );
         }
         var text = Preview(Str(row.Data["text"]));
-        // Text-only rows without request timing (for example external runtime output) still show.
+        // Rows without request timing (for example external runtime output) still show for their
+        // text or recorded usage.
         var timing = row.Data["timing"] as JsonObject;
         if (
             timing is null
-            && (text.Length == 0 || IsHidden(row) || Str(row.Data["notice"]) is not null)
+            && (
+                text.Length == 0 && row.Data["usage"] is null
+                || IsHidden(row)
+                || Str(row.Data["notice"]) is not null
+            )
         )
             return;
         var end = Num(timing?["completedAt"]) ?? row.Timestamp;
@@ -446,6 +451,21 @@ internal sealed partial class SessionSequenceProjection
         };
         if (Str(row.Data["phase"]) is "commentary" or "final_answer" && text.Length > 0)
             item["phase"] = Str(row.Data["phase"]);
+        if (Str(row.Data["modelId"]) is { Length: > 0 } modelId)
+            item["modelId"] = modelId;
+        if (row.Data["usage"] is JsonObject recorded)
+        {
+            // Only recorded parts: an absent count or cost is unknown, not zero.
+            var usage = new JsonObject();
+            foreach (var key in new[] { "cachedTokens", "inputTokens", "outputTokens", "cost" })
+                if (Num(recorded[key]) is { } amount && amount >= 0)
+                    usage[key] = amount;
+            if (usage.Count > 0)
+                item["usage"] = usage;
+        }
+        // Text committed while its request goes on; the row that completes it has the usage.
+        if (Num(row.Data["segmentComplete"]) is 0)
+            item["partial"] = true;
         lane.Events.Add(item);
     }
 

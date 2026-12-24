@@ -2,6 +2,8 @@
 
 For developers and Agents changing history, working instructions, or Chat. This page owns the observable distinction between the current conversation, model context, historical originals, and durable Agent memory, including when instruction changes reach the model. It is not a transcript format specification. [Sessions and Agents](./sessions-and-agents.md) owns choosing, creating, and reorganizing the lifetime that uses this context.
 
+Product atlas journeys that show this behavior: [J04 session-list](../units/product-atlas.md#j04-session-list), [J07 memory](../units/product-atlas.md#j07-memory), [J15 tool-activity](../units/product-atlas.md#j15-tool-activity).
+
 ## Four things that are not interchangeable
 
 **Governing requirements; directly requested.** Keep historical originals retrievable after clear/deletion, let active context evolve independently, and distinguish reusable Agent instructions from conversation state. The storage, compaction and display designs linked below implement those separate lifetimes; their current file or cache layout is not the requirement.
@@ -44,11 +46,13 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 
 - The bundled `templates/agents/00_SYSTEM.md` is the live base, read at snapshot build and never copied into the installation.
 - [2026-12-09] While the WebUI mode is simple, the default Agent's top-level Sessions also get the bundled `templates/agents/simple-mode.md` right after the base, as part of the stable snapshot ([D-webui-simple-mode](../units/webui-simple-mode.md#d-webui-simple-mode)).
-- [2026-12-17, user decision] A hosted deployment can add [operator instructions](../units/hosted-config.md#operator-prompt) after the base and applicable simple-mode section. They precede tenant additions for every Agent on either hosted profile. Each source is filtered independently. The operator block has no file path, even with a master Node.
+- [2026-12-17, user decision] A hosted deployment can add [operator instructions](../units/hosted-config.md#operator-prompt) after the base and applicable simple-mode section. They precede tenant additions for every Agent on either hosted profile. Each source is filtered independently. The operator block has no file path, even with a master Node; the installation addition's block carries `path=agents/00_SYSTEM.local.md` when it is a regular editable file.
 - Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after those framework layers for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
 
 [2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.
+
+[2026-12-19, user decision] A model-conditioned block in the bundled template addresses Claude models (`model-id="*claude*"`): it asks them to batch independent tool calls in one response, because each extra response is a separate request that re-reads the whole context. The block serves fewer request steps and the same fixed-prefix rules as other template text.
 
 ### When do changed instructions reach the model?
 

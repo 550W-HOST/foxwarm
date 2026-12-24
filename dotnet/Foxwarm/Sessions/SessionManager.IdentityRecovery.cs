@@ -102,6 +102,8 @@ internal sealed partial class SessionManager
                 if (raw.ContainsKey("id"))
                     raw["id"] = to;
                 raw["agent"] = agent;
+                if (!backward && record.OldAgent != record.TargetAgent)
+                    raw.Remove("acpBinding");
                 raw["aliases"] = new JsonArray(
                     aliases.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
                 );

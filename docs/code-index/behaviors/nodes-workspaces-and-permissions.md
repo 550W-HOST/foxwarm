@@ -2,6 +2,8 @@
 
 For developers and Agents changing execution placement, filesystem access, or Node lifecycle. A Node names an execution environment; a Session selects one, and a Provider exposes or manages it. None of these facts alone grants permission, creates an exclusive workspace, or establishes an operating-system sandbox.
 
+Product atlas journeys that show this behavior: [J08 agents](../units/product-atlas.md#j08-agents), [J13 nodes](../units/product-atlas.md#j13-nodes), [J14 files-code](../units/product-atlas.md#j14-files-code).
+
 ## Selection routes operations, not the whole Session
 
 **Governing placement constraint; directly selected.** A Node is an execution environment for supported capabilities, not a replacement Session owner or a permission identity. Provider composition and authenticated transports implement that distinction while Session history/control stay with their exact owner.
@@ -20,10 +22,10 @@ Session conversation and [turn ownership](./messages-and-turns.md#which-boundary
 
 The canonical Node-capability set is deliberately narrow. A builtin cannot become a Node tool just because it touches files or has a parameter named `node`. An unavailable Node or unsupported capability fails at that target; it never silently executes on Main. See [placement and compound operations](../threads/tool-dispatch-node-execution.md) and [canonical target resolution](../threads/tool-dispatch-authorization.md#d-dispatch-resolved-target).
 
-### Two selection paths have different cwd behavior
+### Selecting another Node clears the cwd
 
 - Model-tool `node({ action: "select", nodeId })` validates the target, commits it to the current Session, and **clears the previous cwd**. Subsequent environment calls use the new Node's default until a cwd is established. Failed selection in an ordinary model batch skips unstarted later calls; completed effects remain. ToolScript has its ordinary explicit control flow instead of that model-batch skip rule.
-- The user `/node` command and administrator Chat Node picker retain the Session cwd. The picker commits only a confirmed exact-owner response, does not send a chat message or start a model turn, and keeps an unavailable current ID visible rather than substituting `master`.
+- [2026-12-21, user decision, replacing cwd retention] The user `/node` command and administrator Chat Node picker clear the cwd the same way when the Node really changes, so later calls start in the new Node's default directory; a path from one machine rarely means anything on another. Selecting the current Node again leaves the cwd alone (`SelectNodeAsync(keepCwdWhenUnchanged)`). (user, 2026-12-21) The picker commits only a confirmed exact-owner response, does not send a chat message or start a model turn, and keeps an unavailable current ID visible rather than substituting `master`. Editor workspace Sessions keep their own rule: load selects the project Node and project root again.
 
 [2026-11-10] Legacy isolation no longer restricts selection; a migrated Agent's generated layer denies `node` selection. The model cannot use selection to escape the binding; administrator/user controls retain their existing validation. These differences are owned by [selection prerequisites](../threads/tool-dispatch-authorization.md#d-dispatch-node-selection-batch-prerequisite) and the [Chat Node picker](../units/webui-chat-composer.md#d-composer-session-node-picker).
 
@@ -54,6 +56,7 @@ Updating an existing native file through overwrite, exact edit, or patch Update 
 | Node environment | Available filesystem/process/browser capabilities and their actual effects. | Agent identity, tool authorization, or OS/network containment merely from its Node label. |
 | Generic tool policy | Whether this caller may perform this resolved capability with these arguments, paths, and actual Node effects: allow, deny, or ask for an approver's decision first. | Bypass of structural checks, service availability, or the environment's own restrictions. |
 | Entry identity | Authority granted to an authenticated inbound MCP or scoped WebUI caller. | A fabricated internal Agent or automatic permission for the runtime Agent in an accessible Session. |
+| Member WebUI | [Session-based Code and PTY access](../threads/code-integration.md#d-member-node-access) on a work Session’s current Node with free execution and the requested service. | Node management, a grant carried to another Node, or OS-level separation between users. |
 | Administrator WebUI | Existing full-access instance administration and its fixed Code/Terminal routes. | A model tool-policy decision on behalf of a selected Session. |
 
 Legacy isolation is retired: formerly isolated Agents are migrated at startup to a generated local layer. Generic policy can restrict any Agent; an allow passes that layer only. Path checks cover existing static symlink prefixes but are not a race-proof OS sandbox. Actual container, filesystem, process, or network isolation depends on the environment supplied by its operator/Provider. See [permissions](../modules/dotnet-tools.md), [policy evaluation](../threads/tool-dispatch-authorization.md#d-dispatch-generic-tool-authorization), and [entry identities](../units/dotnet-access-identities.md).

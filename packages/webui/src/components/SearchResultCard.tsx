@@ -5,6 +5,7 @@ import type { Message } from './chatShared'
 import { formatTimelineTimeMarker } from './timelineTime'
 import { makeFoxwarmPopupUrl } from '../popupWebUi'
 import { t } from '../i18n'
+import { sessionDisplayTitle } from '../sessionTitle'
 import { useI18n } from '../i18n/react'
 
 /**
@@ -94,7 +95,9 @@ export default function SearchResultCard({ result, session, agentName, isMobile,
 }) {
   useI18n()
   const sessionId = session?.sessionId || result.sessionId
-  const name = session?.displayName?.trim()
+  // The ID follows as secondary text whenever the title isn't the ID itself.
+  const title = sessionDisplayTitle({ id: result.sessionId, displayName: session?.displayName })
+  const name = title !== result.sessionId ? title : undefined
   return (
     <section data-history-result={result.key} data-session-id={result.sessionId} className="min-w-0 rounded-lg border border-fw-border bg-fw-surface p-3 sm:p-4">
       <header className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-fw-border pb-2.5 text-xs text-fw-text-muted">

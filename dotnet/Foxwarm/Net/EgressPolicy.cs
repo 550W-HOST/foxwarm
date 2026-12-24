@@ -13,6 +13,9 @@ internal enum EgressPurpose
     /// <summary>Outbound MCP servers over HTTP or SSE, and their OAuth discovery and tokens.</summary>
     Mcp,
 
+    /// <summary>Tenant-authorized connections to external services.</summary>
+    Connection,
+
     /// <summary>Managed channels (Telegram, Matrix, QQ Bot, WeWork, Weixin).</summary>
     Channel,
 

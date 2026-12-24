@@ -31,6 +31,11 @@ internal sealed record ExternalChannelMessage(
     Func<SessionOwner, Task<IReadOnlyList<JsonObject>>>? BindReceivedFiles = null
 )
 {
+    // Only the adapter builds markup. Keep the sender's caption separate for command
+    // detection and framing; neither this field nor a trust flag enters the queue.
+    internal static JsonObject Markup(string markup, string caption = "") =>
+        new() { ["channelMarkup"] = markup, ["text"] = caption };
+
     internal string Text =>
         string.Join(
             "\n",

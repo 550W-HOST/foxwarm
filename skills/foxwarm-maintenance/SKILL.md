@@ -27,11 +27,12 @@ working directory. A shell's environment may differ from the running service.
 - `<data-root>/state/` contains configuration, credentials, Session authority,
   databases, blobs, and logs. `<data-root>/agents/` contains user-owned Agent
   files and the installation's framework prompt additions.
-- `<program-repo>/skills/` supplies global skills unless `paths.skillsDir`
-  selects another directory. Source builds also copy skills into their payload
-  for standalone publication. Templates and native resources come from the
-  running binary's resource directory; templates initialize defaults and do not
-  replace initialized user data.
+- Global skills come from the running release's `skills/` directory (under
+  `runtime/<version>/` for installed server packages). A Git checkout reads
+  `<program-repo>/skills/` directly, so skill edits need no rebuild. In file
+  mode `paths.skillsDir` can select another directory. Templates and native
+  resources come from the running binary's resource directory; templates
+  initialize defaults and do not replace initialized user data.
 - `state/` and `agents/` may be separate repositories or worktrees. A source
   commit, pull, or push does not necessarily include either one. Inspect each
   repository boundary before updating or backing up; do not sweep user data into

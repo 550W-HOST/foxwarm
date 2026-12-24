@@ -1,5 +1,5 @@
 import { useMemo, useState, type MouseEvent } from 'react'
-import { Bookmark, Copy, ExternalLink, X } from 'lucide-react'
+import { Bookmark, Copy, ExternalLink, ListX, SquareX, X } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import { useI18n } from '../i18n/react'
@@ -104,28 +104,26 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
       onSelect: () => onMoveTabToNewWindow(contextMenuTab.id),
     })
 
+    // Closing a tab loses nothing (the Session or file stays), so it isn't a danger action. The
+    // three closes form one group; with one tab in the pane, Close already says it all.
     entries.push({ key: 'separator-close', type: 'separator' })
     entries.push({
       key: 'close',
       label: t('common.close'),
       icon: <X className="h-4 w-4" />,
-      danger: true,
       onSelect: () => onCloseTab(contextMenuTab.id),
     })
-
-    // With one tab in the pane, Close already says it all.
     if (tabs.length > 1) {
-      entries.push({ key: 'separator-bulk-close', type: 'separator' })
       entries.push({
         key: 'close-others',
         label: t('workbench.menu.closeOthers'),
-        icon: <X className="h-4 w-4" />,
+        icon: <SquareX className="h-4 w-4" />,
         onSelect: () => onCloseOtherTabs(contextMenuTab.id),
       })
       entries.push({
         key: 'close-all',
         label: t('workbench.menu.closeAll'),
-        icon: <X className="h-4 w-4" />,
+        icon: <ListX className="h-4 w-4" />,
         onSelect: onCloseAllTabs,
       })
     }

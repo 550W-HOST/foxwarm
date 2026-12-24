@@ -13,6 +13,7 @@ public sealed partial class LocalSessionTurnHost
     private readonly ISessionAuthorityStore store;
     private readonly IChatService chat;
     private readonly ITurnToolExecutor tools;
+    private FastThreadTurn? Fast => entry.FastThread;
     private readonly int maxToolIterations;
     private readonly Func<long> clock;
     private readonly Func<string?>? parentSessionResolver;
@@ -96,6 +97,7 @@ public sealed partial class LocalSessionTurnHost
             return false;
         foreach (var item in items)
             SessionIngress.EnsureSupportedForRunner(item);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Selected);
         var appended = await entry
             .SaveLane.CommitCanonicalAppendWithResultAsync(
                 state => PrepareQueuedAppend(state, items, finalizing: false, clock),
@@ -104,6 +106,9 @@ public sealed partial class LocalSessionTurnHost
             .ConfigureAwait(false);
         NoteInitiator(appended);
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
+        if (appended.Count > 0)
+            entry.QueuedInputsAppended?.Invoke(appended);
         return appended.Count > 0;
     }
 
@@ -128,6 +133,9 @@ public sealed partial class LocalSessionTurnHost
                 && entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
             )
                 return await external(this, registered.Token).ConfigureAwait(false);
+            if (tools is SessionToolExecutor && chat is RequestChatService { SessionChat: { } service })
+                entry.FastThread = new(entry, service,
+                    (run, token) => RunFastAsync(run, token, providerShutdown), registered.Token, providerShutdown);
             for (var iteration = 0; iteration < maxToolIterations; iteration++)
             {
                 AssertCanContinue();
@@ -139,7 +147,11 @@ public sealed partial class LocalSessionTurnHost
                 // No-wake input arriving from here on is read by this request's successor.
                 entry.WithState(state => state.RequestToken = new object());
                 entry.StructuredProgress?.Invoke(new("llm-start"));
-                var history = entry.WithState(state => state.History.Snapshot());
+                var history = entry.WithState(state =>
+                {
+                    Fast?.BeginRequest(state);
+                    return state.History.Snapshot();
+                });
                 var steering = new SessionSteering(this, entry, maxToolIterations - iteration - 1);
                 entry.Steering = steering;
                 // Shutdown interrupts the provider and its retry delay, never the tool batch
@@ -202,14 +214,36 @@ public sealed partial class LocalSessionTurnHost
                         throw new InvalidOperationException(
                             "Chat result assistant message must be a canonical model message."
                         );
-                    var appended = await AppendHistoryMessageStrictAsync(
-                            assistant,
-                            result.Usage ?? assistant["__meta"]?["usage"] as JsonObject
-                        )
-                        .ConfigureAwait(false);
-                    result.FinalizeHistory(appended, entry.RecordBestEffortFailure);
-                    if (entry.AssistantCommitted is { } present)
-                        await present(appended[^1]);
+                    var calls = ExtractFunctionCalls(assistant);
+                    if (Fast?.Parallel == true && (calls.Count == 0 || calls.Any(NeedsForegroundAnchor)))
+                    {
+                        if (tools is SessionToolExecutor compactExecutor && calls.Any(call => ForegroundTarget(call).Name == "compact_session"))
+                            await Fast.DrainForCompactionAsync(compactExecutor.Hosted.Compactor);
+                        else
+                            await Fast.StopAsync();
+                    }
+                    // Before the new calls are published, and after the previous results were: a
+                    // provider may reuse an earlier batch's call IDs.
+                    if (calls.Count > 0 && tools is SessionToolExecutor publishing)
+                        publishing.Hosted.ResetFinishedToolCalls();
+                    var paired = Fast?.Parallel == true;
+                    var usage = result.Usage ?? assistant["__meta"]?["usage"] as JsonObject;
+                    JsonObject batchAssistant;
+                    if (paired)
+                    {
+                        await BeginParallelAsync("ordinary", assistant, usage, history, null);
+                        batchAssistant = assistant;
+                    }
+                    else
+                    {
+                        var appended = await AppendHistoryMessageStrictAsync(assistant, usage);
+                        result.FinalizeHistory(appended, entry.RecordBestEffortFailure);
+                        batchAssistant = appended[^1];
+                        if (calls.Count == 0)
+                            entry.Foreground.Answer(result);
+                        if (entry.AssistantCommitted is { } present)
+                            await present(batchAssistant);
+                    }
                     if (result.TruncatedStopReason is string stopReason)
                     {
                         try
@@ -243,7 +277,6 @@ public sealed partial class LocalSessionTurnHost
                         }
                     }
 
-                    var calls = ExtractFunctionCalls(assistant);
                     if (calls.Count == 0)
                     {
                         if (result.ContinueTurn)
@@ -290,7 +323,7 @@ public sealed partial class LocalSessionTurnHost
                         )
                     );
                     if (tools is SessionToolExecutor batchTools)
-                        batchTools.BeginBatch(appended[^1], result);
+                        batchTools.BeginBatch(batchAssistant, result);
                     var toolParts = await ExecuteToolBatchAsync(
                             ToolCallControls.Plan(calls),
                             registered.Token
@@ -323,13 +356,16 @@ public sealed partial class LocalSessionTurnHost
                     )
                         firstResponse["previousLlmRequest"] = new JsonObject
                         {
-                            ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt),
+                            ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt, entry.State.Clock.Zone),
                             ["durationMs"] = duration,
                         };
                     StampInitiator(toolParts);
+                    if (paired && tools is SessionToolExecutor { EndingRequested: true })
+                        await Fast!.StopAsync();
                     var toolMessage = new JsonObject { ["role"] = "tool", ["parts"] = toolParts };
-                    var canonicalTools = await AppendHistoryMessageStrictAsync(toolMessage)
-                        .ConfigureAwait(false);
+                    var canonicalTools = paired
+                        ? await FinishParallelAsync("ordinary", assistant, toolMessage, result)
+                        : await AppendHistoryMessageStrictAsync(toolMessage);
                     entry.StructuredProgress?.Invoke(
                         new(
                             "tool-calls-finish",
@@ -374,6 +410,8 @@ public sealed partial class LocalSessionTurnHost
                                 && compactTools.BatchCompacted,
                         };
                     AssertCanContinue();
+                    if (Fast is not null)
+                        await Fast.AfterCommitAsync();
                     // Only the committed batch can tell us whether a wait or end-turn took
                     // effect. Once it continues, the input and maintenance safe points are
                     // already preparation for the next request.
@@ -406,10 +444,19 @@ public sealed partial class LocalSessionTurnHost
         {
             entry.Steering = null;
             entry.ProviderContinuationPending = false;
-            if (handle is not null)
-                entry.ClearCancellation(handle);
-            else
-                requestCts.Dispose();
+            try
+            {
+                if (Fast is not null)
+                    await Fast.StopAsync();
+            }
+            finally
+            {
+                entry.FastThread = null;
+                if (handle is not null)
+                    entry.ClearCancellation(handle);
+                else
+                    requestCts.Dispose();
+            }
         }
     }
 
@@ -572,6 +619,9 @@ public sealed partial class LocalSessionTurnHost
             return;
         if (beforeContinuation is not null)
         {
+            if (Fast?.Parallel == true && tools is SessionToolExecutor executor
+                && executor.Hosted.Compactor.NeedsThresholdMaintenance(result))
+                await Fast.DrainForCompactionAsync(executor.Hosted.Compactor);
             await beforeContinuation(
                     result,
                     safe => AppendQueuedInputsAtSafePointAsync(safe),
@@ -693,6 +743,8 @@ public sealed partial class LocalSessionTurnHost
 
     public async Task FinalizeStoppedAsync()
     {
+        if (entry.Foreground.ScopedStop)
+            await entry.SaveLane.ClearWaitAsync().ConfigureAwait(false);
         await SafePointAsync().ConfigureAwait(false);
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var items = entry.WithState(state =>
@@ -700,7 +752,10 @@ public sealed partial class LocalSessionTurnHost
             DeferredQueueInput.Mark(state.Queue);
             // Stopped input is not read by the request that was running.
             state.RequestToken = null;
-            return state.Queue.ToArray();
+            // A call may stop its segment, but cannot consume unrelated waiting work.
+            return entry.Foreground.StoppingDelegatedWork
+                ? state.Queue.Where(item => item.SentToModel).ToArray()
+                : state.Queue.ToArray();
         });
         foreach (var item in items.Where(item => item.Type != QueueItemType.CompactCommit))
             SessionIngress.EnsureSupportedForRunner(item);
@@ -712,9 +767,14 @@ public sealed partial class LocalSessionTurnHost
             .ConfigureAwait(false);
         NoteInitiator(appended);
         releaseForeground?.Invoke();
+        if (entry.Foreground.StoppingDelegatedWork && entry.WithState(state => state.Queue.Any(i => i.Held)))
+            await entry.SaveLane.ReleaseHeldAsync().ConfigureAwait(false);
         if (entry.TurnStopped is { } stopped)
             await stopped();
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
+        if (appended.Count > 0)
+            entry.QueuedInputsAppended?.Invoke(appended);
     }
 
     private static CanonicalAppendPreparation PrepareQueuedAppend(
@@ -779,59 +839,55 @@ public sealed partial class LocalSessionTurnHost
                     throw new UnsupportedSessionTurnException("compact");
                 continue;
             }
-            if (item.Message is not null)
-            {
-                rawMessages.Add(
-                    DeferredQueueInput.Message(
-                        item,
-                        (JsonObject)item.Message.DeepClone(),
-                        state.RequestToken
-                    )
-                );
-                committedAnyInput = true;
+            if (QueuedInputMessage(item) is not { } message)
                 continue;
-            }
-            if (item.Parts is null || item.Parts.Count == 0)
-                continue;
-            var parts = item.Parts.Select(part => (JsonObject)part.DeepClone()).ToArray();
-            if (!committedAnyInput)
+            if (item.Message is null && !committedAnyInput)
             {
                 updateLastMessageTime = true;
                 if (historyEmpty)
-                    parts = new[] { SessionTag(state) }.Concat(parts).ToArray();
-            }
-            var message = new JsonObject
-            {
-                ["role"] = "user",
-                ["parts"] = new JsonArray(parts.Select(part => (JsonNode)part).ToArray()),
-            };
-            if (item.ClientMessageId is not null)
-                message["__meta"] = new JsonObject { ["clientMessageId"] = item.ClientMessageId };
-            // Display-only answer metadata; the model reads the rendered parts.
-            if (item.OpenFields?["questionAnswer"] is JsonObject answer)
-            {
-                if (message["__meta"] is not JsonObject meta)
-                    message["__meta"] = meta = new JsonObject();
-                meta["questionAnswer"] = answer.DeepClone();
-            }
-            // Display-only deliveries a background run made after its hand-off.
-            if (item.OpenFields?["sessionMessages"] is JsonArray deliveries)
-            {
-                if (message["__meta"] is not JsonObject meta)
-                    message["__meta"] = meta = new JsonObject();
-                meta["sessionMessages"] = deliveries.DeepClone();
-            }
-            // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
-            if (item.OpenFields?["sender"] is JsonObject sender)
-            {
-                if (message["__meta"] is not JsonObject meta)
-                    message["__meta"] = meta = new JsonObject();
-                meta["sender"] = sender.DeepClone();
+                    ((JsonArray)message["parts"]!).Insert(0, SessionTag(state));
             }
             rawMessages.Add(DeferredQueueInput.Message(item, message, state.RequestToken));
             committedAnyInput = true;
         }
         return rawMessages;
+    }
+
+    /// <summary>
+    /// The message one queued input becomes, before commit adds the delivery note, sequence and
+    /// time. Canonical append and the WebUI queued preview share it, so a row looks the same
+    /// while it waits; put new display metadata here. Null when the item carries no content.
+    /// </summary>
+    internal static JsonObject? QueuedInputMessage(QueueItem item)
+    {
+        if (item.Message is not null)
+            return (JsonObject)item.Message.DeepClone();
+        if (item.Parts is null || item.Parts.Count == 0)
+            return null;
+        var message = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(item.Parts.Select(part => part.DeepClone()).ToArray()),
+        };
+        var meta = new JsonObject();
+        if (item.ClientMessageId is not null)
+            meta["clientMessageId"] = item.ClientMessageId;
+        // Display-only answer metadata; the model reads the rendered parts.
+        if (item.OpenFields?["questionAnswer"] is JsonObject answer)
+            meta["questionAnswer"] = answer.DeepClone();
+        // Display-only deliveries a background run made after its hand-off.
+        if (item.OpenFields?["sessionMessages"] is JsonArray deliveries)
+            meta["sessionMessages"] = deliveries.DeepClone();
+        // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
+        if (item.OpenFields?["sender"] is JsonObject sender)
+        {
+            meta["sender"] = sender.DeepClone();
+            if (item.OpenFields["author"] is JsonObject author)
+                meta["author"] = author.DeepClone();
+        }
+        if (meta.Count > 0)
+            message["__meta"] = meta;
+        return message;
     }
 
     internal static CanonicalAppendPreparation PrepareCanonicalAppend(
@@ -988,6 +1044,16 @@ public sealed partial class LocalSessionTurnHost
                         "Selected queue items disappeared before publish."
                     );
                 live.Queue.RemoveAll(item => selected.Contains(item));
+                // Save the exact committed position even if the store reports a post-commit error.
+                var inputSeq = capturedNextSeq;
+                foreach (var item in selectedItems)
+                {
+                    if (item.ForegroundInput is { } input)
+                        input.Seq = inputSeq;
+                    if (item.Type != QueueItemType.CompactCommit
+                        && (item.Message is not null || item.Parts is { Count: > 0 }))
+                        inputSeq++;
+                }
                 foreach (var (index, marked) in budgetMarks)
                     live.History.Replace(index, marked);
                 live.History.AddRange(appended);

@@ -2,6 +2,9 @@ using System.Text.Json.Nodes;
 
 namespace Foxwarm.Sessions;
 
+/// <summary>A root's busy descendants and those waiting for the user.</summary>
+internal readonly record struct DescendantActivity(int Busy, int Waiting);
+
 /// <summary>
 /// Main's Session catalog: the queryable projection of every Session's authority and Main-owned
 /// fields (name, parent, pins, archive state, last channel), identity aliases, and the topology,
@@ -36,8 +39,11 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject? Get(string id);
     JsonObject[] GetMany(IEnumerable<string> requested);
     JsonObject[] List(int limit = int.MaxValue, int offset = 0);
+    JsonObject[] BriefRows();
     JsonObject[] QuestionRows(int limit);
-    JsonObject[] AgentRoots(string agent, int limit);
+    // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
+    // busy, nothing queued), false for all others.
+    JsonObject[] AgentRoots(string agent, int limit, bool? empty = null);
     string[] SubtreeQuestionSessions(string root, int limit);
     JsonObject Resolve(string requested);
     JsonObject? Presentation(string id);
@@ -45,7 +51,8 @@ internal interface ISessionCatalogStore : IDisposable
     void PublishAuthority(JsonObject authority, bool allowInsert = false);
     Task PublishFinalAuthoritiesAsync(JsonObject[] authorities);
     void Rename(string id, string? name);
-    bool RenameIfUnnamed(string id, string name);
+    // Sets a label while none is present, or while it is still the given provisional name.
+    bool RenameIfUnnamed(string id, string name, string? provisional = null);
     Dictionary<string, double> SubtreeTimes(string[] ids);
     Dictionary<string, int> RecentChildCounts(string[] parents, double since, int cap);
     string[] RestartIds();
@@ -90,7 +97,17 @@ internal interface ISessionCatalogStore : IDisposable
         int offset = 0
     );
     HashSet<string> FilterDescendants(string id, string[] candidates);
-    Dictionary<string, int> BusyDescendants(string[] roots, string[] busy);
+    /// <summary>
+    /// Per root, its busy descendants and those with an open question or pending approval.
+    /// <paramref name="busy"/> and <paramref name="waiting"/> come from the Main-local overlay
+    /// rows <paramref name="local"/>; persisted requests count for the other Sessions.
+    /// </summary>
+    Dictionary<string, DescendantActivity> DescendantActivity(
+        string[] roots,
+        string[] busy,
+        string[] waiting,
+        string[] local
+    );
     Dictionary<string, long> GroupCounts(string by, bool tree);
     CatalogPage GroupPage(
         string by,
@@ -136,6 +153,8 @@ internal interface ISessionCatalogStore : IDisposable
             PublishAuthority(authority, allowInsert);
             return true;
         });
+
+    Task<PresentationChange> SetBriefAsync(string id, string path, JsonObject stamp);
 
     Task<PresentationChange> SetLastChannelAsync(string id, JsonObject channel) =>
         Completed(() => SetLastChannel(id, channel));

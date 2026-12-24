@@ -5,12 +5,13 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat over a scripted history: Conversation reasoning badges follow their Activity's
 // disclosure, the message hover actions copy a message reference, usage triggers and panels
 // use coherent cursors, and usage panels open over the timeline without moving it.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_TIMELINE_CONTROLS_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 

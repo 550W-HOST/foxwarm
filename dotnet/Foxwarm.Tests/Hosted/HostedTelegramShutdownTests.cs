@@ -24,7 +24,14 @@ public sealed class HostedTelegramShutdownTests
             f.Manager.AttachChannel("alpha:42", f.Owner);
             await f.Manager.ManagedChannels!.ReloadAsync();
             peer.Push("a", TelegramPeer.Text("42", "11", "before teardown"));
-            await TelegramChannelTests.Until(() => f.Owner.Entry.Snapshot().Queue.Count == 1);
+            // Queue admission precedes the checkpoint. The next long poll proves it committed
+            // before disposal closes the cursor store.
+            await TelegramChannelTests.Until(() =>
+                peer.Sent("a", "getUpdates").Any(call =>
+                    call.Body["limit"] is null && SessionWait.Number(call.Body["offset"]) == 2
+                )
+            );
+            Assert.Single(f.Owner.Entry.Snapshot().Queue);
             peer.Respond = async call =>
             {
                 if (call.Method == "getUpdates" && call.Body["limit"] is not null)

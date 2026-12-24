@@ -47,6 +47,23 @@ __export(extension_exports, {
 });
 module.exports = __toCommonJS(extension_exports);
 
+// ../workSession.ts
+var work = null;
+async function bindWorkSession(commands2) {
+  work = await commands2.executeCommand("foxwarm.workSession") ?? null;
+  return work;
+}
+function sessionUrl(url) {
+  if (!work) return url;
+  const target = new URL(url);
+  target.searchParams.set("sessionId", work.sessionId);
+  if (!target.searchParams.has("nodeId")) target.searchParams.set("nodeId", work.nodeId);
+  return target.toString();
+}
+function isWorkSession() {
+  return work !== null;
+}
+
 // ../../shared/src/nodeIdentity.ts
 var MAX_CORE_NODE_ID_LENGTH = 193;
 function isCoreNodeId(value) {
@@ -411,7 +428,8 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     if (codeWorkspaceKey(oldTarget) !== codeWorkspaceKey(newTarget)) {
       throw vscode.FileSystemError.NoPermissions(newUri);
     }
-    const response = await fetch(`${this.apiBase}/rename${oldTarget.agentFiles ? `?${queryString({ agentFiles: oldTarget.realPath })}` : ""}`, {
+    const target = oldTarget.agentFiles ? { agentFiles: oldTarget.realPath } : { nodeId: oldTarget.nodeId };
+    const response = await fetch(sessionUrl(`${this.apiBase}/rename?${queryString(target)}`), {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -468,7 +486,7 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
       return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
     })();
     const query = queryString({ ...location, ...init?.query });
-    const url = `${this.apiBase}/${operation}?${query}`;
+    const url = sessionUrl(`${this.apiBase}/${operation}?${query}`);
     const response = init ? await fetch(url, { ...init, credentials: "include" }) : await fetchRead(url);
     await this.ensureOk(uri, response);
     return response;
@@ -533,6 +551,7 @@ var TOOL_AUTHORIZATION_OPERATIONS = [
   "secret.use",
   "secret.manage",
   "secret.list",
+  "connection.list",
   "mcp.call",
   "mcp.list",
   "mcp.manage",
@@ -1170,6 +1189,8 @@ var modelDefaultProperties = {
   },
   maxOutput: { ...positiveInteger, description: "Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value." },
   providerImageOutputFormat: { enum: ["webp", "jpeg"], description: "Format used for optimized input images: webp, or jpeg with PNG for transparent images." },
+  maxRequestImageBytes: { type: "integer", minimum: 1, maximum: 2147483647, description: "Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority." },
+  maxRequestImages: { type: "integer", minimum: 1, maximum: 2147483647, description: "Maximum number of distinct input images from Session history in a Responses or Chat Completions request." },
   imageInput: { type: "boolean", default: true, description: "Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead." },
   audioInput: { type: "boolean", default: false, description: "Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio." }
 };
@@ -1229,6 +1250,7 @@ var modelOverrideProperties = {
   ...modelDefaultProperties,
   pricing,
   asyncCompact: { type: "boolean", description: "Whether background compaction may use this provider or model. Model entries override the provider default." },
+  compactPrewarm: { enum: ["off", "busy", "always"], description: "Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default." },
   disallowEmptyResponse: { type: "boolean", description: "Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default." },
   streamContentInactivityTimeoutMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 6e4, description: "Streaming output inactivity timeout in milliseconds. Model overrides provider; default 60000. First-output timeout and explicit caller deadline remain independent. Safety buffering uses at least 600000." },
   effort: modelEffortConfig,
@@ -1325,6 +1347,7 @@ var providerObjectEntry = {
     effort: modelEffortConfig,
     historyReasoningField: modelOverrideProperties.historyReasoningField,
     asyncCompact: modelOverrideProperties.asyncCompact,
+    compactPrewarm: modelOverrideProperties.compactPrewarm,
     idleCompactMinutes: modelOverrideProperties.idleCompactMinutes,
     idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
     requestCompression: { enum: ["gzip", "br"], description: "Optional request-body compression." },
@@ -1351,7 +1374,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "compactPrewarm", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1359,7 +1382,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "compactPrewarm", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1400,6 +1423,40 @@ var MODELS_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     default: { type: "string", minLength: 1, description: "Default concrete or virtual model key." },
+    defaultEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for sessions without an override. Unsupported levels use the model default." },
+    defaultChildModel: { type: "string", minLength: 1, description: "Model key for new child sessions when the parent has no child model override." },
+    defaultChildEffort: { enum: modelEffortConfig.properties.default.enum, description: "Reasoning effort for new child sessions when the parent has no child effort override." },
+    live: {
+      type: "object",
+      additionalProperties: false,
+      required: ["baseUrl"],
+      description: "Optional independent GPT-Live WebRTC connection. It does not inherit a conversation provider, chat fallback or routing settings; a missing API key makes Live unavailable.",
+      properties: {
+        baseUrl: { type: "string", pattern: "^https?://", description: "Absolute API root URL, without /live/sessions. Must use https except for a loopback address." },
+        apiKey: { type: "string", description: "Live API key. Keep this file private or use a ${secret:NAME} reference." },
+        model: { enum: ["gpt-live-1.2"], default: "gpt-live-1.2", description: "Supported Live model; defaults to gpt-live-1.2." },
+        iceServers: {
+          type: "array",
+          description: "Optional WebRTC ICE servers. Each entry accepts only urls, username and credential.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["urls"],
+            properties: {
+              urls: {
+                anyOf: [
+                  { type: "string", minLength: 1 },
+                  { type: "array", minItems: 1, items: { type: "string", minLength: 1 } }
+                ],
+                description: "STUN or TURN URL, or a list of them."
+              },
+              username: { type: "string", description: "Optional TURN username." },
+              credential: { type: "string", description: "Optional TURN credential. Accepts a ${secret:NAME} reference." }
+            }
+          }
+        }
+      }
+    },
     defaults: {
       type: "object",
       additionalProperties: false,
@@ -1593,7 +1650,7 @@ var APP_CONFIG_SCHEMA = {
                 type: "object",
                 additionalProperties: false,
                 minProperties: 1,
-                if: { required: ["webhook"] },
+                if: { anyOf: [{ required: ["webhook"] }, { required: ["acp"] }] },
                 then: { maxProperties: 1 },
                 properties: {
                   webui: {
@@ -1605,6 +1662,17 @@ var APP_CONFIG_SCHEMA = {
                     }
                   },
                   mcp: { type: "object", additionalProperties: false, maxProperties: 0 },
+                  acp: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["grantId", "agents"],
+                    properties: {
+                      grantId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" },
+                      agents: { type: "array", minItems: 1, maxItems: 256, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" } },
+                      modelSelection: { const: false },
+                      usage: { const: false }
+                    }
+                  },
                   webhook: {
                     type: "object",
                     additionalProperties: false,
@@ -1653,7 +1721,7 @@ var APP_CONFIG_SCHEMA = {
           }
         }
       },
-      description: "Shared WebUI, inbound MCP and webhook identities. Declare each surface explicitly; a webhook identity declares only the webhook surface. Saved identities apply while the HTTP server is running."
+      description: "Declare each access surface explicitly. ACP and webhook identities each require a dedicated token and cannot be combined with other surfaces. Saved identities apply while the HTTP server is running."
     },
     agentTree: {
       type: "object",
@@ -1779,7 +1847,7 @@ var APP_CONFIG_SCHEMA = {
     sessionAutoTitle: {
       type: "boolean",
       default: false,
-      description: "Name an unnamed Session automatically after its first reply, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center."
+      description: "Name an unnamed Session automatically from its first message as soon as it is sent, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center."
     },
     agentDefaultNode: {
       type: "string",
@@ -2035,6 +2103,10 @@ async function openFoxwarmFolder() {
   if (!value) {
     return;
   }
+  if (isWorkSession()) {
+    await vscode3.commands.executeCommand("vscode.openFolder", vscode3.Uri.parse(codeFileUri({ ...owner, path: value })), false);
+    return;
+  }
   await addFoxwarmFolder({ kind: "addFolder", ...owner, path: value });
 }
 async function addExplorerFolderToWorkspace(uri) {
@@ -2098,7 +2170,7 @@ async function openFoxwarmFile(request, provider) {
       );
     }
   }
-  await vscode3.commands.executeCommand("foxwarm-webui.waitForEditorRestore");
+  if (!isWorkSession()) await vscode3.commands.executeCommand("foxwarm-webui.waitForEditorRestore");
   await vscode3.window.showTextDocument(document, { preview: true, selection });
   await revealWorkspaceRoot(uri);
   if (existing?.isDirty) {
@@ -2113,7 +2185,8 @@ async function handleOpenRequest(request, provider) {
   }
   return openFoxwarmFile(normalized, provider);
 }
-function activate(context) {
+async function activate(context) {
+  const work2 = await bindWorkSession(vscode3.commands);
   const provider = FoxwarmFileSystemProvider.fromExtensionContext(context);
   context.subscriptions.push(
     vscode3.workspace.registerFileSystemProvider("foxwarm", provider, {
@@ -2126,6 +2199,10 @@ function activate(context) {
     vscode3.commands.registerCommand("foxwarm-fs.addFolderToWorkspace", addExplorerFolderToWorkspace),
     vscode3.commands.registerCommand("foxwarm-fs.handleOpenRequest", (request) => handleOpenRequest(request, provider))
   );
+  if (work2) {
+    await vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
+    return;
+  }
   void provider.getWorkspaceRoots().then((roots) => {
     if (!roots) void vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
   }).catch(() => void 0);

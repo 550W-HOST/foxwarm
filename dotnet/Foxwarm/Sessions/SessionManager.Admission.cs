@@ -274,7 +274,9 @@ internal sealed partial class SessionManager
             var owner = MakeSession(id, agent, store);
             owner.Registry.Add(id, snapshot);
             BindMutations(owner);
-            if (recoveringBusy || expired.Length > 0)
+            if (snapshot.AuthorityEnvelope.ContainsKey(SessionSaveLane.PendingTools))
+                await owner.Entry.SaveLane.RecoverThreadToolsAsync();
+            else if (recoveringBusy || expired.Length > 0)
                 await owner.Entry.SaveLane.SaveStrictAsync(token);
             else if (
                 SessionCatalog.Text(row["lastReplyExcerpt"]) is null
@@ -301,7 +303,7 @@ internal sealed partial class SessionManager
         }
     }
 
-    private static SessionSnapshot RecoverBusySnapshot(
+    private SessionSnapshot RecoverBusySnapshot(
         SessionSnapshot snapshot,
         string? expiredApprovals = null
     )
@@ -335,7 +337,8 @@ internal sealed partial class SessionManager
                             ["system"] = SessionBoundary.SystemEvent(
                                 "session-resumed",
                                 "The Foxwarm process restarted while this session was busy. Foxwarm is resuming session processing."
-                                    + (expiredApprovals is null ? "" : " " + expiredApprovals)
+                                    + (expiredApprovals is null ? "" : " " + expiredApprovals),
+                                Clock.Zone
                             ),
                         },
                     ]

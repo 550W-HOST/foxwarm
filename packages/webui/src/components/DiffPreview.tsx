@@ -5,13 +5,24 @@ import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { useI18n } from '../i18n/react'
 
 /** The unified renderer shows unchanged context once, not once per input side. */
-export const getUnifiedDiffSearchText = (oldText: string, newText: string): string => (
-  Diff.diffLines(oldText, newText).map(change => change.value).join('\u0000')
+export const getUnifiedDiffSearchText = (oldText: string, newText: string, oldTextEnd?: string): string => (
+  typeof oldTextEnd === 'string' ? [oldText, oldTextEnd, newText].join('\u0000')
+    : Diff.diffLines(oldText, newText).map(change => change.value).join('\u0000')
 )
 
-const DiffPreview = memo(function DiffPreview({ oldText, newText, diffViewMode, filePath }: { oldText: string; newText: string; diffViewMode: 'unified' | 'split'; filePath?: string }) {
+interface DiffPreviewProps {
+  oldText: string
+  oldTextEnd?: string
+  replacedLineCount?: number
+  newText: string
+  diffViewMode: 'unified' | 'split'
+  filePath?: string
+}
+
+const DiffPreview = memo(function DiffPreview({ oldText, oldTextEnd, replacedLineCount, newText, diffViewMode, filePath }: DiffPreviewProps) {
   const { t } = useI18n()
-  const lineChanges = useMemo(() => Diff.diffLines(oldText, newText), [oldText, newText])
+  const span = typeof oldTextEnd === 'string'
+  const lineChanges = useMemo(() => span ? [] : Diff.diffLines(oldText, newText), [span, oldText, newText])
   const diffOldScrollRefs = useRef<HTMLDivElement | null>(null)
   const diffNewScrollRefs = useRef<HTMLDivElement | null>(null)
   const diffLastScrollSide = useRef<'old' | 'new' | null>(null)
@@ -44,8 +55,31 @@ const DiffPreview = memo(function DiffPreview({ oldText, newText, diffViewMode, 
     }, 50)
   }, [])
 
+  // A span supplies only the two anchors, so a diff against the start would invent context.
+  const oldElements: ReactNode[] = []
+  const newElements: ReactNode[] = []
+  if (span) {
+    const removed = (text: string, key: string) => (
+      <div key={key} className="foxwarm-diff-removed-line bg-fw-diff-removed-surface text-fw-text-strong pl-2">
+        <SyntaxHighlightedText text={text} filePath={filePath} />
+      </div>
+    )
+    oldElements.push(
+      removed(oldText, 'start'),
+      <div key="gap" data-search-exclude className="foxwarm-diff-span text-fw-text-muted text-center select-none">
+        {replacedLineCount === undefined ? '⋯' : t('tools.editSpan', { count: replacedLineCount })}
+      </div>,
+      removed(oldTextEnd, 'end'),
+    )
+    if (newText) newElements.push(
+      <div key="new" className="foxwarm-diff-added-line bg-fw-diff-added-surface text-fw-text-strong pl-2">
+        <SyntaxHighlightedText text={newText} filePath={filePath} />
+      </div>,
+    )
+  }
+
   if (diffViewMode === 'unified') {
-    const elements: ReactNode[] = []
+    const elements: ReactNode[] = [...oldElements, ...newElements]
     let i = 0
 
     while (i < lineChanges.length) {
@@ -83,8 +117,6 @@ const DiffPreview = memo(function DiffPreview({ oldText, newText, diffViewMode, 
     return <div className="foxwarm-diff-preview font-mono text-xs bg-fw-surface-sunken dark:bg-fw-canvas p-2 rounded border border-fw-border-strong whitespace-pre-wrap break-all cursor-text">{elements}</div>
   }
 
-  const oldElements: ReactNode[] = []
-  const newElements: ReactNode[] = []
   let i = 0
 
   while (i < lineChanges.length) {

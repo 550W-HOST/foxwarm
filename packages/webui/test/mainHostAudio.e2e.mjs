@@ -10,9 +10,10 @@ import { join } from 'node:path'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence directory for screenshots.
-const shots = process.env.FOXWARM_AUDIO_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const fixture = await createHostFixture('audio', {
   onPage: page => page.evaluateOnNewDocument(light => {
@@ -128,7 +129,7 @@ try {
 
   // Composer: the attached clip is an audio tile; this model hears audio, so there is no hint.
   const memoPath = join(fixture.root, 'memo.wav'); await writeFile(memoPath, memo)
-  await (await page.$('#file-upload')).uploadFile(memoPath)
+  await (await page.$('[data-composer-file-input]')).uploadFile(memoPath)
   await page.waitForSelector('[data-attachment-preview-ref][data-attachment-audio]')
   assert.equal(await page.$('[data-audio-input-hint]'), null)
   if (shots) await clip(page, 'audio-composer-light', [await page.$('.composer-attachment-grid')])
@@ -169,7 +170,7 @@ try {
   const sendClip = async name => {
     const clipPath = join(fixture.root, name); await writeFile(clipPath, wav(11 * 60, 4000))
     const before = requests.length
-    await (await page.$('#file-upload')).uploadFile(clipPath)
+    await (await page.$('[data-composer-file-input]')).uploadFile(clipPath)
     await page.waitForSelector('[data-attachment-preview-ref][data-attachment-audio]')
     await page.click('button[data-composer-action="send"]')
     await until(async () => requests.length > before && !(await fixture.api('GET', route + '/history')).body.session?.busy, name + ' turn')
@@ -187,7 +188,7 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
   await page.waitForSelector('[data-chat-timeline="committed"]')
-  await (await page.$('#file-upload')).uploadFile(memoPath)
+  await (await page.$('[data-composer-file-input]')).uploadFile(memoPath)
   await page.waitForSelector('[data-audio-input-hint]')
   assert.match(await page.$eval('[data-audio-input-hint]', element => element.textContent), /does not support audio input/)
   if (shots) {

@@ -24,6 +24,7 @@ internal sealed partial class SessionCompactor
 
     internal void AttachIdleScheduling()
     {
+        hosted.Entry.CancelPrewarm = CancelPrewarm;
         hosted.Entry.ProcessorReleased = () => RefreshIdleSchedule(allowArm: true);
         hosted.Entry.IdentityLossToken.Register(StopIdleScheduling);
     }

@@ -92,9 +92,10 @@ export function modalUiActive(doc: Document = document): boolean {
 export const isHistoryButton = (button: number) => button === 3 || button === 4
 
 /** A shortcut as the platform names its keys, for tooltips and menus. */
-export function workbenchShortcutLabel(shortcut: 'toggle-sidebar' | 'toggle-session-panel' | 'open-search', platform: ShortcutPlatform = shortcutPlatform()): string {
+export function workbenchShortcutLabel(shortcut: 'toggle-sidebar' | 'toggle-session-panel' | 'open-search' | 'find-in-chat', platform: ShortcutPlatform = shortcutPlatform()): string {
   if (shortcut === 'toggle-sidebar') return platform.apple ? 'Cmd+B' : 'Ctrl+B'
   if (shortcut === 'open-search') return platform.apple ? 'Cmd+K' : 'Ctrl+K'
+  if (shortcut === 'find-in-chat') return platform.apple ? 'Cmd+F' : 'Ctrl+F'
   if (!platform.apple) return 'Ctrl+Alt+B'
   // In a browser Cmd+Option+B may open Chrome's Bookmark Manager; the Desktop app has no such key.
   return platform.desktopHost ? 'Cmd+Option+B' : 'Ctrl+Option+B'

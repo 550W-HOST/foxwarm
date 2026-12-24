@@ -234,6 +234,10 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
                     : filter.OwnedOnly ? $" AND ownerSessionId IN ({placeholders})"
                     : $" AND (createdBySessionId IN ({placeholders}) OR ownerSessionId IN ({placeholders}))";
             }
+            if (filter.Work is not null)
+                where += " AND (createdBySessionId IS NOT NULL OR ownerSessionId IS NOT NULL)"
+                    + " AND (createdBySessionId IS NULL OR createdBySessionId IN (SELECT value FROM json_each($work)))"
+                    + " AND (ownerSessionId IS NULL OR ownerSessionId IN (SELECT value FROM json_each($work)))";
             return where;
         }
 
@@ -273,6 +277,8 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
                 Add(cmd, "$status", status);
             if (id is not null)
                 Add(cmd, "$id", id);
+            if (filter?.Work is { } work)
+                Add(cmd, "$work", JsonData.Serialize(work));
             if (filter?.ScopeIds is { } scopeIds)
                 for (var i = 0; i < scopeIds.Count; i++)
                     Add(cmd, "$scope" + i, scopeIds[i]);

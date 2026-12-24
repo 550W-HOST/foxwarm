@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Vector;
 
 namespace Foxwarm.Tests;
 
@@ -62,6 +63,83 @@ public sealed class HistorySearchSnippetTests
             "Running echo now.",
             HistorySearchSnippet.For(mixed, "echo")["text"]!.GetValue<string>()
         );
+    }
+
+    [Fact]
+    public void Event_reports_never_reach_a_snippet_but_messages_do()
+    {
+        JsonObject Wrapped(string system) =>
+            new()
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(new JsonObject { ["system"] = system }),
+            };
+        var finished = Wrapped(
+            "<foxwarm-system kind=\"event\" type=\"background-process-finished\">\n"
+                + "[solar-bell] Finished: exit code 0, 18.5s\ncommand: `python3 fetch.py` HTTPError 403\n</foxwarm-system>"
+        );
+        Assert.Equal("", HistorySearchSnippet.For(finished, "python3")["text"]!.GetValue<string>());
+        var message = Wrapped(
+            "<foxwarm-message type=\"inter-agent\" sourceSessionId=\"main/a\">\nThe report is ready.\n</foxwarm-message>"
+        );
+        Assert.Equal(
+            "The report is ready.",
+            HistorySearchSnippet.For(message, "report")["text"]!.GetValue<string>()
+        );
+        // Older history kept the whole wrapper as an input's text.
+        var legacy = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(
+                new JsonObject { ["text"] = finished["parts"]![0]!["system"]!.GetValue<string>() }
+            ),
+        };
+        Assert.Equal("", HistorySearchSnippet.For(legacy, "python3")["text"]!.GetValue<string>());
+        Assert.False(HistorySearchSnippet.Readable(legacy, 3));
+        // Text that only mentions a wrapper is what someone wrote.
+        var quoted = new JsonObject
+        {
+            ["role"] = "model",
+            ["parts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["text"] = "The report said <foxwarm-system kind=\"event\"> python3 failed.",
+                }
+            ),
+        };
+        Assert.True(HistorySearchSnippet.Readable(quoted, 4));
+    }
+
+    [Fact]
+    public void An_unavailable_source_shows_no_event_report_from_its_indexed_text()
+    {
+        var indexed = string.Join(
+            "\n",
+            VectorText.Message(VectorFixture.Message("Please fetch the violet prices")),
+            VectorText.Message(
+                new JsonObject
+                {
+                    ["role"] = "user",
+                    ["parts"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["system"] =
+                                "<foxwarm-system kind=\"event\" type=\"background-process-finished\">\n"
+                                + "[solar-bell] Finished: exit code 0\nviolet-private-stdout\n</foxwarm-system>",
+                        }
+                    ),
+                }
+            ),
+            VectorText.Message(VectorFixture.Message("The violet prices are in.", "model"))
+        );
+        var text = HistorySearchSnippet.ForIndexedText(indexed, "violet")[
+            "text"
+        ]!.GetValue<string>();
+        Assert.Contains("Please fetch the violet prices", text);
+        Assert.Contains("The violet prices are in.", text);
+        Assert.DoesNotContain("violet-private-stdout", text);
+        Assert.DoesNotContain("background-process-finished", text);
+        Assert.DoesNotContain("Finished", text);
     }
 
     [Fact]

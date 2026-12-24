@@ -118,14 +118,6 @@ internal sealed partial class MessageRouter
             : null;
         var effort = EffortValue(command.Text("effort"));
         var parentSettings = current?.Entry.Snapshot().AuthorityEnvelope;
-        var inheritedModel =
-            model
-            ?? SessionWait.Text(parentSettings?["childModelDefault"])
-            ?? SessionWait.Text(parentSettings?["model"]);
-        var inheritedEffort =
-            effort
-            ?? SessionWait.Text(parentSettings?["childEffortDefault"])
-            ?? SessionWait.Text(parentSettings?["effort"]);
         var force = new JsonObject();
         if (model is not null)
             force["modelId"] = model;
@@ -137,7 +129,9 @@ internal sealed partial class MessageRouter
             command.Text("sessionName")!,
             command.Text("displayName"),
             force,
-            inherited: (inheritedModel, inheritedEffort),
+            inherited: parentSettings is null
+                ? null
+                : manager.PlanCreationModel(parentSettings, force, null).Inherited,
             selectedFiles: files.Length == 0 ? null : files,
             parentSessionId: command.Text("parentSessionId"),
             initialNode: command.Text("node")
@@ -145,7 +139,9 @@ internal sealed partial class MessageRouter
         command.Attach(created);
         var createdDto = created.BuildDto();
         await command.Reply(
-            $"✅ Created session `{created.Id}` under agent `{created.Agent}` and attached current channel.\nModel: `{createdDto["modelKey"]}`\nEffort: {created.Metadata().Effort ?? "unset/default"}"
+            $"✅ Created session `{created.Id}` under agent `{created.Agent}`"
+                + (command.Opens ? "." : " and attached current channel.")
+                + $"\nModel: `{createdDto["modelKey"]}`\nEffort: {created.Metadata().Effort ?? "unset/default"}"
         );
     }
 
@@ -153,7 +149,11 @@ internal sealed partial class MessageRouter
     {
         var fresh = await runtime.Manager.CreateAsync();
         command.Attach(fresh);
-        await command.Reply($"✅ Created and attached to new session `{fresh.Id}`");
+        await command.Reply(
+            command.Opens
+                ? $"✅ Created session `{fresh.Id}`."
+                : $"✅ Created and attached to new session `{fresh.Id}`"
+        );
     }
 
     private async Task SessionMoveAsync(UserCommand command)
@@ -344,7 +344,7 @@ internal sealed partial class MessageRouter
             ? new List<string>
             {
                 "🧒 *Child model / effort defaults*",
-                $"- model override: {(SessionWait.Text(dto["childModelDefault"]) is { } model ? "`" + model + "`" : "follow current")}",
+                $"- model override: {(SessionWait.Text(dto["childModelDefault"]) is { } model ? "`" + model + "`" : "unset")}",
                 $"- policy source: {dto["childModelPolicySource"]}",
                 $"- effective model: `{dto["effectiveChildModelKey"]}`",
                 $"- effort override: {SessionWait.Text(dto["childEffortDefault"]) ?? "unset"}",
@@ -398,7 +398,11 @@ internal sealed partial class MessageRouter
             await command.Reply(
                 $"✅ Forked session `{owner.Id}` → `{child.Id}`"
                     + (message is null ? "" : "\nInitial message sent.")
-                    + (command.Flag("attach") ? "\nThis conversation is now attached to the fork." : "")
+                    + (
+                        command.Flag("attach") && !command.Opens
+                            ? "\nThis conversation is now attached to the fork."
+                            : ""
+                    )
             );
         }
         catch (UserCommandException)
@@ -443,7 +447,7 @@ internal sealed partial class MessageRouter
             await command.Reply($"No messages found in session `{owner.Id}` (total: {total} messages).");
             return;
         }
-        await command.Reply(ContextPreviewRenderer.CommandMessages(owner.Id, total, start, selected));
+        await command.Reply(ContextPreviewRenderer.CommandMessages(owner.Id, total, start, selected, runtime.Manager.Clock.Zone));
     }
 
     private async Task SessionDeleteMessagesAsync(UserCommand command)
@@ -527,6 +531,21 @@ internal sealed partial class MessageRouter
         {
             throw new UserCommandException("❌ Snapshot refresh failed: " + error.Message);
         }
+    }
+
+    private async Task SessionBriefAsync(UserCommand command)
+    {
+        var owner = await command.TargetAsync();
+        if (command.Flag("clear"))
+        {
+            await runtime.Manager.ClearBriefAsync(owner);
+            await command.Reply("Brief binding cleared.");
+            return;
+        }
+        var brief = await runtime.Manager.ReadBriefAsync(owner.Id, CancellationToken.None);
+        await command.Reply(SessionWait.Text(brief["path"]) is { } path
+            ? $"Brief: `{path}` ({brief["state"]})"
+            : "This session has no brief.");
     }
 
     private async Task SessionCompactThresholdAsync(UserCommand command)

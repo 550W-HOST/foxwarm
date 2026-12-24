@@ -7,9 +7,10 @@ export type WorkbenchTabBase = {
 }
 
 export type WorkbenchTab =
+  | (WorkbenchTabBase & { type: 'brief'; sessionId: string })
   | (WorkbenchTabBase & { type: 'chat'; sessionId: string; preview?: boolean })
-  | (WorkbenchTabBase & { type: 'terminal'; terminalId?: string; nodeId?: string; cwd?: string; createMode?: 'new' | 'reuse' })
-  | (WorkbenchTabBase & { type: 'vscode' } & CodeFolderTarget)
+  | (WorkbenchTabBase & { type: 'terminal'; workSessionId?: string; terminalId?: string; nodeId?: string; cwd?: string; createMode?: 'new' | 'reuse' })
+  | (WorkbenchTabBase & { type: 'vscode'; workSessionId?: string } & CodeFolderTarget)
   /** The Management center and its shown section; its ID and type are the earlier System page's. */
   | (WorkbenchTabBase & { type: 'agents'; section?: ManagementSection })
   /** One Management section in its own tab (`manage:<section>`). */

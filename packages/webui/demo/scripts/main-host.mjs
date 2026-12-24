@@ -26,12 +26,13 @@ export function mainDll() {
 }
 
 // The data root receives its own app/model configuration and token; the caller owns the directory.
-export async function startMain({ dataRoot, providerUrl, model = 'demo-model', extraConfig = '', log = () => {} }) {
+// `models: false` leaves Models unconfigured, as on a new installation.
+export async function startMain({ dataRoot, providerUrl, model = 'demo-model', models = true, extraConfig = '', log = () => {} }) {
   const port = await openPort()
   await mkdir(join(dataRoot, 'state'), { recursive: true })
   await writeFile(join(dataRoot, 'state/config.yaml'), `bot: {httpPort: ${port}, name: Foxwarm}\nvector: false\nvectorMaintenance: false\nllm: {memoryWarningThresholdPercent: 0.05}\n${extraConfig}`)
   await writeFile(join(dataRoot, 'state/token'), demoToken, { mode: 0o600 })
-  await writeFile(join(dataRoot, 'state/models.yaml'), JSON.stringify({
+  if (models) await writeFile(join(dataRoot, 'state/models.yaml'), JSON.stringify({
     default: `demo/${model}`,
     providers: {
       demo: {

@@ -32,12 +32,30 @@
         <div class="accounts-identity-text"><strong id="accountName"></strong><span id="accountHandle"></span></div>
         <button class="accounts-link-button" id="signout" type="button"></button>
       </section>
+      <p class="accounts-eyebrow" id="eyebrow" hidden><span id="eyebrowName"></span><span class="accounts-beta" id="eyebrowBeta"></span></p>
       <h1 id="title"></h1>
       <p class="accounts-lead" id="lead"></p>
       <p class="accounts-notice" id="notice" role="alert"></p>
+      <div class="accounts-intro" id="intro" hidden>
+        <ul class="accounts-examples">
+          <li><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9s1.2-6.4 3.6-9Z"/></svg><span id="exampleWeb"></span></li>
+          <li><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg><span id="exampleReceipt"></span></li>
+          <li><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></svg><span id="exampleAway"></span></li>
+        </ul>
+        <section class="accounts-terms" aria-labelledby="termsTitle">
+          <h2 id="termsTitle"></h2>
+          <ul>
+            <li id="termsApply"></li>
+            <li id="termsReview"></li>
+            <li id="termsAllowance"></li>
+          </ul>
+        </section>
+      </div>
       <div class="login-providers" id="signin" hidden>
+        <p class="accounts-why accounts-need" id="signinNeed"></p>
         <a class="login-provider" id="providerGithub" href="/signin?provider=github"><!-- foxwarm-accounts-github --><span id="providerGithubLabel"></span></a>
         <a class="login-provider" id="providerGoogle" href="/signin?provider=google"><!-- foxwarm-accounts-google --><span id="providerGoogleLabel"></span></a>
+        <p class="accounts-why" id="signinWhy"></p>
       </div>
       <ul class="accounts-spaces" id="spaces" hidden></ul>
       <section class="accounts-card" id="pending" aria-labelledby="pendingHeading" hidden>
@@ -61,6 +79,10 @@
         </button>
       </form>
       <button class="accounts-secondary" id="retry" type="button" hidden></button>
+      <nav class="accounts-links" id="links" hidden>
+        <a id="helpLink" href="https://foxwarm.net/docs/"></a>
+        <a id="selfHostLink" href="https://foxwarm.net/"></a>
+      </nav>
     </section>
   </main>
 </body>

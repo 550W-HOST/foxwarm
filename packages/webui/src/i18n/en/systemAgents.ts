@@ -6,7 +6,6 @@ export default {
   'systemAgents.select': 'Select an agent',
   'systemAgents.newSession': 'New session',
   'systemAgents.newSessionFor': 'New session for {agent}',
-  'systemAgents.saving': 'Saving…',
   'systemAgents.names.separator': ', ',
   'systemAgents.names.last': '{names} and {last}',
 
@@ -141,10 +140,10 @@ export default {
   'systemAgents.rules.previewing': 'Previewing…',
   'systemAgents.rules.save': 'Save rules',
 
-  'systemAgents.settings.reset': 'Reset',
   'systemAgents.settings.save': 'Save agent settings',
   'systemAgents.settings.mainCannotDelete': 'The main agent cannot be deleted.',
-  'systemAgents.settings.delete': 'Delete agent',
+  'systemAgents.settings.delete': 'Delete agent…',
+  'systemAgents.settings.deleteTitle': 'Delete agent?',
   'systemAgents.settings.deleteConfirm': 'Deletes {count} session(s), this workspace, and self-owned memory. Durable session archives remain reserved. Type {agent} to confirm.',
   'systemAgents.settings.agentName': 'Agent name',
   'systemAgents.settings.deleteConfirmButton': 'Delete',

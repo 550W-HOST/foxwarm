@@ -451,6 +451,8 @@ public sealed class SessionAuthorityDocument
             throw SessionAuthorityErrors.Invalid(
                 "Named Agent Session authority requires an explicit agent binding."
             );
+        if (root.ContainsKey("compactPrewarm") && !Models.SessionModelSettings.IsPrewarmMode(root["compactPrewarm"]))
+            throw SessionAuthorityErrors.Invalid("Session authority compactPrewarm is invalid.");
         foreach (var field in new[] { "effort", "childEffortDefault" })
         {
             if (!root.ContainsKey(field))

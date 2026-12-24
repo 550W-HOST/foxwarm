@@ -52,7 +52,7 @@ export function SentVersionButton({ targets, size = 12 }: { targets: SentVersion
 function SlotText({ slot }: { slot: SentVersionSlot }) {
   const { t } = useI18n()
   return (
-    <pre className="max-w-full whitespace-pre-wrap break-words rounded-lg bg-fw-section px-3 py-2 font-mono text-xs leading-relaxed text-fw-text-strong" data-sent-version-text>
+    <pre className="max-w-full whitespace-pre-wrap break-words rounded-lg bg-fw-surface-sunken px-3 py-2 font-mono text-xs leading-relaxed text-fw-text-strong" data-sent-version-text>
       {sentVersionSegments(slot.text, slot.ranges).map((segment, index) => {
         if (!segment.range) return <span key={index}>{segment.text}</span>
         const label = formatRedactionLabel(segment.range.label)
@@ -113,7 +113,8 @@ export function SentVersionDialog({ sessionId, targets, onClose }: { sessionId: 
         event.stopPropagation()
         onClose()
       }}
-      onKeyDown={(event) => event.stopPropagation()}>
+      // Keys stay out of the Chat behind, except Tab, which the modal focus trap keeps inside.
+      onKeyDown={(event) => { if (event.key !== 'Tab') event.stopPropagation() }}>
       <div role="dialog" aria-modal="true" aria-labelledby={titleId} data-sent-version-dialog data-sent-version-state={status}
         className="flex max-h-[85vh] min-h-0 w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:bg-fw-canvas"
         onClick={(event) => event.stopPropagation()}>

@@ -6,7 +6,6 @@ const zh: Translation<typeof en> = {
   'systemAgents.select': '选择一个 Agent',
   'systemAgents.newSession': '新建会话',
   'systemAgents.newSessionFor': '为 {agent} 新建会话',
-  'systemAgents.saving': '正在保存…',
   'systemAgents.names.separator': '、',
   'systemAgents.names.last': '{names} 和 {last}',
 
@@ -141,10 +140,10 @@ const zh: Translation<typeof en> = {
   'systemAgents.rules.previewing': '正在预览…',
   'systemAgents.rules.save': '保存规则',
 
-  'systemAgents.settings.reset': '重置',
   'systemAgents.settings.save': '保存 Agent 设置',
   'systemAgents.settings.mainCannotDelete': '不能删除 main Agent。',
-  'systemAgents.settings.delete': '删除 Agent',
+  'systemAgents.settings.delete': '删除 Agent…',
+  'systemAgents.settings.deleteTitle': '删除 Agent？',
   'systemAgents.settings.deleteConfirm': '将删除 {count} 个会话、此工作区和它自己的记忆。持久会话归档会保留。输入 {agent} 以确认。',
   'systemAgents.settings.agentName': 'Agent 名称',
   'systemAgents.settings.deleteConfirmButton': '删除',

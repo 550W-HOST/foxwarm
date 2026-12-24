@@ -275,21 +275,29 @@ internal static class AnthropicSseCollector
         CancellationToken token,
         ResponsesStreamCallbacks? callbacks = null,
         Action<bool>? reasoningPhase = null,
-        Action<double>? inputContext = null
+        Action<double>? inputContext = null,
+        bool stopAfterStart = false
     )
     {
         var accumulator = new AnthropicEventAccumulator(callbacks, reasoningPhase, inputContext);
+        JsonObject? start = null;
         await OpenAISseReader
             .ReadAsync(
                 stream,
                 token,
-                accumulator.Consume,
+                item =>
+                {
+                    if (stopAfterStart && SessionWait.Text(item["type"]) == "message_start")
+                        start = item["message"] as JsonObject;
+                    else
+                        accumulator.Consume(item);
+                },
                 callbacks,
                 StreamOwnership.Dispose,
-                () => accumulator.Stopped,
+                () => start is not null || accumulator.Stopped,
                 flushFinalEvent: true
             )
             .ConfigureAwait(false);
-        return accumulator.Complete();
+        return start ?? accumulator.Complete();
     }
 }

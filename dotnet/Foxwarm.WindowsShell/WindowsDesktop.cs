@@ -8,7 +8,7 @@ namespace Foxwarm.WindowsShell;
 // WIC scaling and encoding, and SendInput. The app is PerMonitorV2-aware (app.manifest), so
 // monitor rectangles, the cursor and absolute input are all physical pixels of the virtual
 // screen, including negative origins.
-internal sealed unsafe class WindowsDesktop : IDesktopDriver
+internal sealed unsafe class WindowsDesktop(Action<Action> post) : IDesktopDriver
 {
     private const int WTSSessionInfoEx = 25;
     private const uint WtsCurrentSession = 0xFFFFFFFF;
@@ -61,6 +61,8 @@ internal sealed unsafe class WindowsDesktop : IDesktopDriver
     private static readonly Dictionary<string, (ushort Key, bool Extended)> Named = NamedKeys();
 
     public string Platform => "windows";
+
+    public DesktopOverlay Overlay { get; } = new(post, WindowsAnnotations.Show);
 
     public DesktopUnavailable Check()
     {
@@ -155,10 +157,10 @@ internal sealed unsafe class WindowsDesktop : IDesktopDriver
 
     public bool CanPress(string key) => Named.ContainsKey(key) || Character(key) is not null;
 
-    public DesktopImage Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
+    public Task<DesktopImage> Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
     {
         var (pixels, stride) = Grab(monitor);
-        return WindowsImageEncoder.Encode(pixels, monitor.Width, monitor.Height, stride, width, height, maxBytes);
+        return Task.FromResult(WindowsImageEncoder.Encode(pixels, monitor.Width, monitor.Height, stride, width, height, maxBytes));
     }
 
     // The monitor's pixels as top-down 24-bit BGR rows.

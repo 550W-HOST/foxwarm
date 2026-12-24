@@ -4,16 +4,16 @@ namespace Foxwarm.Tools;
 
 internal static class UnifiedToolDefinitions
 {
-    internal static JsonArray All() =>
+    internal static JsonArray All(bool connections = false) =>
         JsonNode
             .Parse(
-                """
+                $$$"""
 [
   {
     "type": "function",
     "strict": false,
     "name": "ctl",
-    "description": "Run one Foxwarm command with this Session's permissions (no shell): `<noun> <verb> [arguments]`. Nouns: session, history, agent, node, memory, skill, file, image, artifact, channel, timer, script, exec, config, secret, mcp, tool, proposals. Use `--help` on a noun or command. Examples: `node copy <source-node> <source-path> <target-node> <target-path>`, `node select <node-id>`, `skill load <name>`, `session view <session-id> --count <n>`, `tool search <query>`, `history recall B#<id>`. Literal search in one Session: `history recall --text-query <text> [--session-id <id>]`. For semantic search use `--vector-query` instead. Limit search results with `--limit <n>`. Pass long text or JSON as `@name` in `values`.",
+    "description": "Run one Foxwarm command with this Session's permissions (no shell): `<noun> <verb> [arguments]`. Nouns: session, history, agent, node, memory, skill, file, image, artifact, channel, timer, script, exec, config, secret, {{{(connections ? "connection, " : "")}}}mcp, tool, proposals, live, fast. Use `--help` on a noun or command. Examples: `node copy <source-node> <source-path> <target-node> <target-path>`, `node select <node-id>`, `skill load <name>`, `session view <session-id> --count <n>`, `tool search <query>`, `history recall B#<id>`. Literal search in one Session: `history recall --text-query <text> [--session-id <id>]`. For semantic search use `--vector-query` instead. Limit search results with `--limit <n>`. Pass long text or JSON as `@name` in `values`.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -32,7 +32,7 @@ internal static class UnifiedToolDefinitions
         },
         "summary": {
           "type": "string",
-          "description": "Briefly describe what this call is for; shown to the user while it runs. State its purpose, not an expected result. Omit it when the called tool takes its own summary."
+          "description": "Briefly describe what this call is for, in the user's language; shown to the user while it runs. State its purpose, not an expected result. Omit it when the called tool takes its own summary."
         }
       },
       "required": ["command"],

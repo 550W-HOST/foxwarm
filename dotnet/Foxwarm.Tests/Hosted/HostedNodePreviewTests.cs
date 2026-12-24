@@ -174,8 +174,29 @@ public sealed class HostedNodePreviewTests
         await Expect(sibling, HttpStatusCode.OK);
         await secondSocket.SendAsync("still-live"u8.ToArray(), WebSocketMessageType.Text, true, default);
         Assert.Equal("echo:still-live", await Foxwarm.Tests.NodePreviewTests.Receive(secondSocket));
+        async Task ChangeRole(string role)
+        {
+            using var change = new HttpRequestMessage(HttpMethod.Patch, "api/setup/members/" + member);
+            change.Headers.Add("Cookie", "foxwarm_token=" + instance);
+            change.Headers.Add("Origin", $"https://{Slug}.test");
+            change.Content = JsonContent.Create(new { role, sessions = role == "admin" ? Array.Empty<string>() : ["main/*"] });
+            using var response = await browser.SendAsync(change);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+        using (var sse = await browser.SendAsync(Get($"http://{host}/sse", sibling), HttpCompletionOption.ResponseHeadersRead))
+        {
+            using var reader = new StreamReader(await sse.Content.ReadAsStreamAsync());
+            Assert.Equal("data: one", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)));
+            await ChangeRole("guest");
+            await Closed(secondSocket);
+            try { await reader.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (IOException) { }
+        }
+        await Expect(sibling, HttpStatusCode.Unauthorized);
+        await ChangeRole("admin");
+        using var restored = await Connect(await Enter(second));
         await Api(instance, "setup/members/" + member, delete: true);
-        await Closed(secondSocket);
+        await Closed(restored);
         await Expect(sibling, HttpStatusCode.Unauthorized);
 
         var idle = await SignIn(other);

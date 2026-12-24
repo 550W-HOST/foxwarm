@@ -82,6 +82,7 @@ internal sealed partial class ModelConfiguration
                     foreach (var (key, provider) in providers)
                         Add(provider, "provider", key);
                 Add(root["defaults"], "setting", "models.defaults.textRedaction.apiKey");
+                Add(root["live"], "setting", "models.live");
             }
         }
         catch (Exception error) when (error is IOException or InvalidDataException) { }

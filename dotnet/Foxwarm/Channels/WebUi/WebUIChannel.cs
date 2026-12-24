@@ -27,7 +27,7 @@ internal sealed partial class WebUIChannel(
     private readonly Foxwarm.Terminal.TerminalRouter? terminalRouter = sessions
         .Capabilities
         .CodeWorkbench
-        ? new(terminals, sessions.NodeProviders)
+        ? new(terminals, sessions.NodeProviders, sessions.Storage.Documents)
         : null;
 
     private static IResult FrozenConflict(AgentFrozenException error, IReadOnlyList<JsonObject>? saved = null)
@@ -82,7 +82,7 @@ internal sealed partial class WebUIChannel(
                         .Json(
                             new JsonObject
                             {
-                                ["error"] = "WebUI identity session binding changed.",
+                                ["error"] = "Session access denied.",
                                 ["code"] = "WEBUI_SESSION_NOT_ALLOWED",
                             },
                             statusCode: 403
@@ -199,14 +199,7 @@ internal sealed partial class WebUIChannel(
                     if (use is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                     hosted = use.Owner;
-                    return Results.Ok(
-                        JsonData.WebNode(
-                            await runtime.UpdateSettingsAsync(
-                                hosted.Id,
-                                NormalizeHttpModelSettings(body, child: false)
-                            )
-                        )
-                    );
+                    return await ChangeModelAsync(request, hosted, body, child: false);
                 }
                 catch (Exception error)
                     when (error
@@ -237,7 +230,8 @@ internal sealed partial class WebUIChannel(
                         new JsonObject { ["acpSelection"] = body },
                         models
                     );
-                    return Results.Ok(new JsonObject { ["session"] = use.Owner.BuildDto() });
+                    var dto = use.Owner.BuildDto();
+                    return Results.Ok(new JsonObject { ["session"] = WebUiAccess.Request(request)?.Session(dto) ?? dto });
                 }
                 catch (Exception error)
                     when (error is JsonException or InvalidDataException or InvalidOperationException)
@@ -264,14 +258,7 @@ internal sealed partial class WebUIChannel(
                     if (use is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                     hosted = use.Owner;
-                    return Results.Ok(
-                        JsonData.WebNode(
-                            await hosted.UpdateSettingsAsync(
-                                NormalizeHttpModelSettings(body, child: true),
-                                child: true
-                            )
-                        )
-                    );
+                    return await ChangeModelAsync(request, hosted, body, child: true);
                 }
                 catch (Exception error)
                     when (error
@@ -313,6 +300,7 @@ internal sealed partial class WebUIChannel(
         RegisterTaskRoutes(app);
         RegisterTimerRoutes(app);
         RegisterProposalRoutes(app);
+        RegisterLiveRoutes(app);
         RegisterUsageRoutes(app);
         RegisterRedactionRoutes(app);
         RegisterActivityRoutes(app);
@@ -326,6 +314,7 @@ internal sealed partial class WebUIChannel(
             "/api/sessions/{id}/message",
             async (string id, HttpRequest request) =>
             {
+                var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var canonical = await CatalogRouteAsync(request);
                 if (!sessions.Accepting)
                     return Results.StatusCode(503);
@@ -425,7 +414,7 @@ internal sealed partial class WebUIChannel(
                         new JsonObject { ["error"] = "Invalid controlRequestId" }
                     );
                 var scoped = WebUiAccess.Request(request);
-                if (scoped is not null && delivery != QueueDelivery.Now)
+                if (scoped is not null && delivery != QueueDelivery.Now && !scoped.CanWork(canonical!))
                     return Results.Json(
                         new JsonObject
                         {
@@ -539,7 +528,9 @@ internal sealed partial class WebUIChannel(
                             clientId,
                             prepared.Parts,
                             controlId,
-                            WebUiAccess.Sender(request)
+                            WebUiAccess.Sender(request),
+                            receivedAt,
+                            WebUiAccess.Author(request)
                         ),
                         hasUploads || scoped is not null ? ingressOwner : null,
                         scoped is null ? null : () => scoped.Require(ingressOwner!.Id),
@@ -552,8 +543,9 @@ internal sealed partial class WebUIChannel(
                     return Results.Json(
                         new JsonObject
                         {
-                            ["error"] = "WebUI identity session binding changed.",
+                            ["error"] = "Session access denied.",
                             ["savedFiles"] = JsonData.WebNode(savedFiles),
+                            ["code"] = "WEBUI_SESSION_NOT_ALLOWED",
                         },
                         statusCode: 403
                     );
@@ -613,7 +605,7 @@ internal sealed partial class WebUIChannel(
                     context.RequestAborted,
                     app.Lifetime.ApplicationStopping
                 );
-                await realtime.RunAsync(socket, lifetime.Token, WebUiAccess.Request(context));
+                await realtime.RunAsync(socket, lifetime.Token, WebUiAccess.Request(context), context.Features.Get<BrowserPrincipal>());
             }
         );
         app.MapPost(
@@ -645,6 +637,28 @@ internal sealed partial class WebUIChannel(
                 catch (Exception error)
                 {
                     return Results.Problem(error.Message, statusCode: 500);
+                }
+            }
+        );
+        app.MapPost(
+            "/api/sessions/{id}/continue",
+            async (string id, HttpRequest request) =>
+            {
+                using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                if (use is null) return Results.NotFound();
+                try
+                {
+                    return await MessageRouter.TryContinueAsync(use.Owner) is { } refusal
+                        ? Results.Conflict(new JsonObject { ["error"] = refusal.Message })
+                        : Results.NoContent();
+                }
+                catch (AgentFrozenException error)
+                {
+                    return FrozenConflict(error);
+                }
+                catch (InvalidOperationException error)
+                {
+                    return Results.Conflict(new JsonObject { ["error"] = error.Message });
                 }
             }
         );
@@ -706,7 +720,9 @@ internal sealed partial class WebUIChannel(
             var hosted = await FindRouteAsync(request, id);
             if (hosted is null)
                 return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
-            var result = await runtime.ChangeQueuedInputAsync(hosted.Id, clientMessageId, delivery);
+            var scoped = WebUiAccess.Request(request);
+            var result = await runtime.ChangeQueuedInputAsync(hosted.Id, clientMessageId, delivery,
+                scoped is null ? null : scoped.Owns);
             if (result == QueuedInputChange.Dispatched)
                 return Results.Json(
                     new JsonObject
@@ -825,7 +841,7 @@ internal sealed partial class WebUIChannel(
                                     payload["session"] = scoped.Session(session);
                                 await SendSse(
                                     context,
-                                    scoped is null ? payload : InputSender.Without(payload)!, lifetime.Token
+                                    scoped is null ? payload : scoped.ForViewer(payload), lifetime.Token
                                 );
                             }
                             if (item.Kind == SessionEventKind.Deleted)
@@ -897,6 +913,7 @@ internal sealed partial class WebUIChannel(
         var owner = await runtime.GetOwnerAsync(id, request.HttpContext.RequestAborted);
         if (scoped is not null)
             await runtime.Catalog.QueryAsync(() => { scoped.Require(id); return true; });
+        if (scoped is not null && WebUiAccess.WorkRoute(request.HttpContext)) scoped.RequireWork(id);
         if (scoped is not null && owner?.Id != canonical)
             throw new WebUiAccessException();
         return owner;
@@ -959,14 +976,32 @@ internal sealed partial class WebUIChannel(
         return true;
     }
 
+    private async Task<IResult> ChangeModelAsync(HttpRequest request, SessionOwner owner, JsonObject body, bool child)
+    {
+        var patch = NormalizeHttpModelSettings(body, child);
+        var scoped = WebUiAccess.Request(request);
+        if (scoped is not null && SessionWait.Text(patch["model"]) is { } key
+            && !sessions.Models.Options.Any(option => option.Key == key))
+            throw new InvalidDataException("Model is not offered.");
+        var dto = await owner.UpdateSettingsAsync(patch, child);
+        if (scoped is null) return Results.Ok(JsonData.WebNode(dto));
+        scoped.RequireWork(owner.Id);
+        var result = scoped.Session(dto);
+        result["success"] = true;
+        result["sessionId"] = owner.Id;
+        return Results.Ok(JsonData.WebNode(result));
+    }
+
     private JsonObject NormalizeHttpModelSettings(JsonObject body, bool child)
     {
         var allowed = child
             ? new[] { "model", "childModelDefault", "clear", "effort", "childEffortDefault" }
-            : ["model", "clear", "effort"];
+            : ["model", "clear", "effort", "compactPrewarm"];
         if (body.Any(pair => !allowed.Contains(pair.Key)))
             throw new InvalidDataException("Unsupported model settings.");
         var patch = new JsonObject();
+        if (body.TryGetPropertyValue("compactPrewarm", out var prewarm))
+            patch["compactPrewarm"] = prewarm?.DeepClone();
         var modelKey =
             child && body.ContainsKey("childModelDefault") ? "childModelDefault" : "model";
         if (body.ContainsKey(modelKey))

@@ -537,7 +537,7 @@ internal static partial class CtlParser
 
     internal static string Unknown(string typed) => $"Unknown command `{typed}`.";
 
-    // Options close to an unknown one: those it begins (`--old` for `--old-text`) or nearly
+    // Options close to an unknown one: those it begins (`--file` for `--file-path`) or nearly
     // spells. A suggestion only; abbreviations are not accepted, so adding an option never
     // changes what an existing command means.
     private static string OptionSuggestion(CtlCommand command, string flag)

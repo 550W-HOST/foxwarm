@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted.Accounts;
 using Foxwarm.Hosted.Operator;
+using Foxwarm.Hosted.Postgres;
 using Foxwarm.Secrets;
 using Xunit;
 
@@ -16,6 +17,34 @@ public sealed class AccountProcessTests
     private const string Apex = "cloud.example.test";
     private const string Tenant = "alpha." + Apex;
     private const string Alias = "alias.example.test";
+
+    // A previously sealed record in the original storage format. The replica, which can be
+    // the native executable, must be able to open it and persist an administrator's edit.
+    private static async Task SeedConnectionAsync(HostedTestDatabase db, string key, Guid creator)
+    {
+        var tenant = await db.TenantIdAsync("alpha");
+        var context = new TenantDb(db.OpenApp(), tenant, await db.TakeLeaseAsync(tenant));
+        var keys = new HostedKeyRing(context, KeyEncryptionKey.Load(key)).OpenOrCreate();
+        var id = Guid.NewGuid();
+        var account = new string('a', 32);
+        var registration = new CloudflareRegistration(new("https://" + Apex), "cf-client",
+            ["account-settings.read", "workers-scripts.write"], null, false);
+        context.Write(tx =>
+        {
+            var authority = (Guid)tx.Scalar("SELECT foxwarm_connection_admin($1)", creator)!;
+            var original = $$"""
+                {"Creator":"{{creator}}","Authority":"{{authority}}","Registration":"{{registration.Identity}}",
+                 "Accounts":[{"Id":"{{account}}","Name":"Sample"}],
+                 "Grant":{"Access":"synthetic-bearer","Refresh":null,"Expires":"{{DateTimeOffset.UtcNow.AddHours(1):O}}",
+                          "Scopes":["account-settings.read","workers-scripts.write"]},
+                 "Pending":null,"Account":"{{account}}","Agents":{},"Version":"{{Guid.NewGuid()}}","Paused":false,"Refreshing":false}
+                """;
+            var data = DekRotationCipher.Wrap(keys, $"connections/{tenant}/cloudflare/{id}", Encoding.UTF8.GetBytes(original));
+            return tx.Execute("INSERT INTO tenant_connections(id,provider,key_id,data) VALUES ($1,'cloudflare',$2,$3)", id, keys.KeyId, data);
+        });
+        await db.ScalarAsync("UPDATE tenant_leases SET state='released' WHERE tenant_id=$1", tenant);
+    }
+
     private sealed record Reply(int Status, string Text, Uri? Location, string[] Cookies)
     {
         internal JsonNode Json => JsonNode.Parse(Text)!;
@@ -84,6 +113,7 @@ public sealed class AccountProcessTests
         InstanceKeys.OpenOrCreate(key);
         var secret = Path.Combine(root.Path, "secret");
         await File.WriteAllTextAsync(secret, "client-secret");
+        var connectionSecret = Path.Combine(root.Path, "cloudflare-secret");
         var accountsPort = ChildListenerPorts.Sample();
         var opPort = ChildListenerPorts.Sample();
         while (accountsPort == opPort) opPort = ChildListenerPorts.Sample();
@@ -96,6 +126,7 @@ public sealed class AccountProcessTests
               trustedProxies: ['127.0.0.0/8', '192.0.2.0/24']
               github: {clientId: github-client, clientSecretFile: '{{secret}}'}
               google: {clientId: google-client, clientSecretFile: '{{secret}}'}
+              cloudflare: {clientId: cf-client, scopes: [workers-scripts.write, account-settings.read], clientSecretFile: '{{connectionSecret}}'}
             operator:
               url: 'https://ops.{{Apex}}'
               port: {{opPort}}
@@ -195,7 +226,9 @@ public sealed class AccountProcessTests
         Assert.Equal("alpha", (string?)(await Account("/api/me", alice)).Json["spaces"]![0]!["slug"]);
         Assert.Equal("/?error=not_a_member", (await Account("/signin?provider=github&tenant=alpha&host=evil.test", alice)).Location!.OriginalString);
         await db.ExecuteOwnerAsync($"INSERT INTO tenant_hostnames(hostname,tenant_id,kind) SELECT '{Alias}',tenant_id,'custom' FROM tenants WHERE name='alpha'");
-        File.Delete(secret); // Replicas require only accounts.url.
+        File.Delete(secret); // Only the account site needs the sign-in secrets.
+        await File.WriteAllTextAsync(connectionSecret, "synthetic-connection-secret");
+        await SeedConnectionAsync(db, key, Guid.Parse(aliceId!));
         var replica = await harness.StartAsync("replica", new Dictionary<string, string> { ["FOXWARM_KEK_FILE"] = key }, extraConfig: config);
         Task<Reply> Exchange(string grant, string host = Tenant) => Call(replica.FrontPort, host, "POST", "/base/api/auth", json: new JsonObject { ["grant"] = grant }.ToJsonString());
         Task<Reply> Api(string login, string path = "/auth/session", string method = "GET", string? json = null) =>
@@ -221,21 +254,106 @@ public sealed class AccountProcessTests
         Assert.Equal("/base/hello?ref=1", (string?)exchange.Json["return"]);
         var first = (string)exchange.Json["loginToken"]!;
         Assert.Equal(aliceId, (string?)(await Api(first)).Json["accountId"]);
+        const string connections = "/setup/connections/cloudflare";
+        var initial = (await Api(first, connections)).Json;
+        Assert.True((bool)initial["canConnect"]!);
+        var saved = Assert.Single(initial["connections"]!.AsArray())!;
+        Assert.Equal("active", (string?)saved["status"]);
+        var patch = new JsonObject { ["id"] = (string)saved["id"]!, ["version"] = (string)saved["version"]!, ["paused"] = true };
+        Assert.Equal(200, (await Api(first, connections + "/update", "POST", patch.ToJsonString())).Status);
+        Assert.Equal("paused", (string?)(await Api(first, connections)).Json["connections"]![0]!["status"]);
+        Assert.DoesNotContain("synthetic-bearer", replica.Output);
+        var startConnection = await Api(first, connections + "/authorize", "POST", "{}");
+        var ticket = new Uri((string)startConnection.Json["url"]!).Fragment["#ticket=".Length..];
+        var consent = await Call(accountsPort, Apex, "POST", "/connections/cloudflare/start", alice,
+            new JsonObject { ["ticket"] = ticket }.ToJsonString(), "https://" + Apex);
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri((string)consent.Json["url"]!).Query)["state"].ToString();
+        var callbackPage = await Account("/connections/cloudflare/callback?state=" + state + "&code=private-code");
+        Assert.Equal(200, callbackPage.Status);
+        Assert.DoesNotContain("private-code", callbackPage.Text);
+        var declined = await Call(accountsPort, Apex, "POST", "/connections/cloudflare/callback",
+            alice + "; " + consent.Cookie("__Host-foxwarm_connection"), new JsonObject { ["state"] = state, ["error"] = "access_denied" }.ToJsonString(), "https://" + Apex);
+        var back = new Uri((string)declined.Json["url"]!);
+        Assert.Equal("https://" + Tenant + "/base/", back.GetLeftPart(UriPartial.Path));
+        var deniedConnection = await Call(replica.FrontPort, Tenant, "POST", "/base/api" + connections + "/complete",
+            "foxwarm_token=" + first + "; " + startConnection.Cookie("__Host-foxwarm_cloudflare"),
+            new JsonObject { ["ticket"] = back.Fragment["#connection=".Length..] }.ToJsonString(), "https://" + Tenant);
+        Assert.Equal("authorization_denied", (string?)deniedConnection.Json["code"]);
+        Assert.DoesNotContain("synthetic-connection-secret", replica.Output);
+        Assert.DoesNotContain(ticket, replica.Output);
         Assert.Equal(409, (await Api(first, members + "/" + aliceId, "DELETE")).Status);
         Assert.Equal(403, (await Call(replica.FrontPort, Tenant, "POST", "/base/api/auth/signout", "foxwarm_token=" + first, origin: "https://" + Apex)).Status);
         Task<Reply> Invite(string source, string value) => Api(first, members + "/invites", "POST", new JsonObject { ["provider"] = source, ["value"] = value }.ToJsonString());
         var pendingInvite = (await Invite("github", "dev")).Json["id"];
         Assert.Equal(409, (await Invite("github", "DEV")).Status);
         Assert.Equal(204, (await Api(first, members + "/invites/" + pendingInvite, "DELETE")).Status);
-        Assert.Equal(201, (await Invite("github", "DEV")).Status);
-        Assert.Equal(201, (await Invite("google", "guest@EXAMPLE.test")).Status);
+        const string chat = "shared-chat";
+        const string other = "other-chat";
+        foreach (var name in new[] { chat, other })
+        {
+            var created = await Api(first, "/sessions", "POST", new JsonObject { ["agentId"] = "main", ["sessionId"] = name }.ToJsonString());
+            Assert.True(created.Status is 200 or 201, created.Text);
+        }
+        const string guestScope = """{"role":"guest","sessions":["shared-chat"]}""";
+        Assert.Equal(409, (await Api(first, members + "/" + aliceId, "PATCH", guestScope)).Status);
+        Assert.Equal(400, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["*"]}""")).Status);
+        Assert.Equal(201, (await Api(first, members + "/invites", "POST", """{"provider":"github","value":"DEV","role":"guest","sessions":["shared-chat"]}""")).Status);
+        Assert.Equal(chat, (string?)(await Api(first, members)).Json["invites"]![0]!["sessions"]![0]);
+        Assert.Equal(201, (await Api(first, "/agents", "POST", """{"agentId":"personal-assistant"}""")).Status);
+        var template = await Api(first, "/agents", "POST", """
+            {"agentId":"assistant-base","rules":[{"id":"rest","action":"deny"}]}
+            """);
+        Assert.True(template.Status == 201, template.Text);
+        Assert.Equal(200, (await Api(first, "/agents/assistant-base", "PUT", """{"inheritable":true}""")).Status);
+        Assert.Equal(204, (await Api(first, members + "/template", "PUT", """{"template":"assistant-base"}""")).Status);
+        var invite = await Api(first, members + "/invites", "POST", """
+            {"provider":"google","value":"guest@EXAMPLE.test","role":"member","agents":["main"],"personalAssistant":true}
+            """);
+        Assert.True(invite.Status == 201, invite.Text);
         var (wrong, preauth) = await Start("google", "wrongnonce");
         Assert.Equal(502, (await Account(wrong, preauth)).Status);
         var refused = await SignIn("google", "unverified", target);
         Assert.Equal("/?error=not_a_member", refused.Location!.OriginalString);
         var visitor = await SignIn("google", "verified", target);
         var second = (string)(await Exchange(visitor.Grant)).Json["loginToken"]!;
-        var visitorId = (string)(await Api(second)).Json["accountId"]!;
+        var entries = await Task.WhenAll(Api(second), Api(second), Api(second));
+        var visitorId = (string)entries[0].Json["accountId"]!;
+        var assistant = (string)entries[0].Json["agents"]![0]!;
+        Assert.Equal("personal-assistant-2", assistant);
+        foreach (var entry in entries)
+        {
+            Assert.Equal("member", (string?)entry.Json["role"]);
+            Assert.Equal(assistant, (string?)entry.Json["personalAgent"]);
+            Assert.Equal(new[] { assistant, "main" }, entry.Json["agents"]!.AsArray().Select(item => (string)item!));
+        }
+        Assert.Equal(403, (await Api(second, connections)).Status);
+        Assert.Equal(403, (await Api(second, "/agents")).Status);
+        Assert.Equal(200, (await Api(second, "/sessions", "POST", new JsonObject { ["agentId"] = assistant }.ToJsonString())).Status);
+        Assert.Equal(200, (await Api(first, "/agents/assistant-base", "PUT", """{"rules":[]}""")).Status);
+        async Task<JsonObject> PersonalAgent() => Assert.Single((await Api(first, "/agents")).Json["agents"]!.AsArray()
+            .OfType<JsonObject>(), agent => (string?)agent["inherit"] == "assistant-base");
+        var personal = await PersonalAgent();
+        Assert.Equal(assistant, (string?)personal["id"]);
+        Assert.Equal("Personal assistant", (string?)personal["displayName"]);
+        Assert.Null(personal["createdBy"]);
+        Assert.Equal("assistant-base", (string?)personal["inherit"]);
+        Assert.Equal("rest", (string?)personal["rules"]![0]!["id"]);
+        var visitorAccess = members + "/" + visitorId;
+        const string stale = """{"role":"member","agents":["main"],"sessions":[]}""";
+        foreach (var change in new[] { stale, guestScope, stale, """{"role":"admin"}""", stale })
+        {
+            Assert.Equal(204, (await Api(first, visitorAccess, "PATCH", change)).Status);
+            var view = (await Api(second)).Json;
+            if (change == stale)
+            {
+                Assert.Equal(assistant, (string?)view["personalAgent"]);
+                Assert.Equal(new[] { assistant, "main" }, view["agents"]!.AsArray().Select(item => (string)item!));
+            }
+            else Assert.Null(view["agents"]);
+        }
+        var assignment = await Api(second, "/tasks", "POST", $$"""{"title":"Plan","ownerSessionId":"{{chat}}","notifySession":false}""");
+        Assert.True(assignment.Status == 201, assignment.Text);
+        Assert.Equal(1, (int)(await Api(second, "/tasks")).Json["total"]!);
         var google = visitor.Cookie("__Host-foxwarm_account");
         var another = (string)(await Exchange((await Account("/api/spaces/alpha/enter", google)).Grant)).Json["loginToken"]!;
         Assert.Equal(204, (await Api(another, "/auth/signout", "POST")).Status);
@@ -245,7 +363,69 @@ public sealed class AccountProcessTests
         Assert.Equal(204, (await Call(accountsPort, Apex, "POST", "/api/signout", google, origin: "https://" + Apex)).Status);
         Assert.Equal(401, (await Account("/api/me", google)).Status);
         var developer = await SignIn("github", "dev", target);
-        Assert.Equal(200, (await Exchange(developer.Grant)).Status);
+        var guest = (string)(await Exchange(developer.Grant)).Json["loginToken"]!;
+        var auth = (await Api(guest)).Json;
+        Assert.Equal("guest", (string?)auth["role"]);
+        Assert.False((bool)auth["features"]!["setup"]!);
+        Assert.Equal(chat, (string?)Assert.Single(auth["sessionIds"]!.AsArray()));
+        Assert.Equal(chat, (string?)Assert.Single(auth["sessions"]!.AsArray()));
+        var guestId = (string)auth["accountId"]!;
+        Assert.Equal(chat, (string?)Assert.Single((await Api(guest, "/sessions")).Json["sessions"]!.AsArray())!["id"]);
+        Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/history")).Status);
+        Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/questions")).Status);
+        foreach (var denied in new[] { members, connections, "/setup/status", "/setup/secrets", "/setup/authorization", "/agents", "/agent-transfers",
+            "/models", "/commands", "/tasks", "/timers", "/webhooks", "/proposals", "/usage", "/platform-usage", "/nodes",
+            "/previews", "/vscode-web/fs/workspace-roots", "/vscode-web/fs/read-file", "/terminals", "/terminals/stream", "/asr/stream",
+            "/webui/logs", "/webui/settings", "/history/search", "/session-list/sidebar", $"/sessions/{other}/history",
+            $"/sessions/{other}/stream", $"/sessions/{chat}/state", $"/sessions/{chat}/approvals/example" })
+            Assert.True((await Api(guest, denied)).Status == 403, denied);
+        foreach (var denied in new[] { "/sessions", "/upload?sessionId=" + other, "/previews/grant", "/download/sign", members + "/invites",
+            $"/sessions/{chat}/model", $"/sessions/{chat}/stop", $"/sessions/{chat}/approvals/example", $"/sessions/{other}/message" })
+            Assert.True((await Api(guest, denied, "POST", "{}")).Status == 403, denied);
+        Assert.Equal(403, (await Api(guest, $"/sessions/{chat}/message", "POST", """{"text":"/stop"}""")).Status);
+        Assert.Equal(202, (await Api(guest, $"/sessions/{chat}/message", "POST", """{"text":"From Dev"}""")).Status);
+        using (var live = new ClientWebSocket())
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        {
+            live.Options.SetRequestHeader("Host", Tenant);
+            live.Options.SetRequestHeader("Cookie", "foxwarm_token=" + guest);
+            await live.ConnectAsync(new Uri($"ws://127.0.0.1:{replica.FrontPort}/base/api/webui/stream"), timeout.Token);
+            var subscribe = """{"type":"set-subscriptions","revision":1,"sessionListActive":false,"sessionListIds":[],"sessionIds":["shared-chat"]}""";
+            await live.SendAsync(Encoding.UTF8.GetBytes(subscribe), WebSocketMessageType.Text, true, timeout.Token);
+            var frames = new byte[32768];
+            var data = "";
+            while (!data.Contains("subscriptions-applied"))
+            {
+                var frame = await live.ReceiveAsync(new ArraySegment<byte>(frames), timeout.Token);
+                Assert.Equal(WebSocketMessageType.Text, frame.MessageType);
+                data += Encoding.UTF8.GetString(frames, 0, frame.Count);
+            }
+            Assert.DoesNotContain(other, data);
+            Assert.Equal(204, (await Api(first, members + "/" + guestId, "PATCH", """{"role":"guest","sessions":["main/*"]}""")).Status);
+            try
+            {
+                while ((await live.ReceiveAsync(new ArraySegment<byte>(frames), timeout.Token)).MessageType != WebSocketMessageType.Close) { }
+            }
+            catch (WebSocketException) { }
+        }
+        Assert.Equal("main/*", (string?)Assert.Single((await Api(guest)).Json["sessions"]!.AsArray()));
+        Assert.Equal(200, (await Api(guest, $"/sessions/{other}/history")).Status);
+        var devCookie = developer.Cookie("__Host-foxwarm_account");
+        var renewed = (string)(await Exchange((await Account("/api/spaces/alpha/enter", devCookie)).Grant)).Json["loginToken"]!;
+        Assert.Equal(200, (await Api(renewed, $"/sessions/{other}/history")).Status);
+        Assert.Equal(204, (await Api(first, members + "/" + guestId, "PATCH", """{"role":"admin"}""")).Status);
+        Assert.Equal("admin", (string?)(await Api(renewed)).Json["role"]);
+        Assert.Equal(200, (await Api(guest, members)).Status);
+        Assert.Equal(204, (await Api(first, members + "/" + guestId, "PATCH", guestScope)).Status);
+        Assert.Equal(403, (await Api(renewed, members)).Status);
+        Assert.Equal(403, (await Api(guest, $"/sessions/{other}/history")).Status);
+        Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/history")).Status);
+        foreach (var (source, handle) in new[] { ("github", "DEV"), ("google", "Guest@example.test") })
+        {
+            var duplicate = await Invite(source, handle);
+            Assert.Equal(409, duplicate.Status);
+            Assert.Equal("already_member", (string?)duplicate.Json["code"]);
+        }
         var listed = (await Api(first, members)).Json;
         Assert.Equal(3, listed["members"]!.AsArray().Count);
         Assert.Empty(listed["invites"]!.AsArray());
@@ -262,6 +442,7 @@ public sealed class AccountProcessTests
         catch (WebSocketException) { }
         Assert.Equal(401, (await Api(second)).Status);
         Assert.Equal(401, (await Exchange(outstanding.Grant)).Status);
+        Assert.Equal(assistant, (string?)(await PersonalAgent())["id"]);
         Assert.Equal(200, (await Api(first)).Status);
     }
 }

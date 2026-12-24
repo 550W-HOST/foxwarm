@@ -31,26 +31,31 @@ internal sealed partial class SessionCompactor
         var promptSnapshot =
             snapshot.AuthorityEnvelope["persistentMemorySnapshot"]?.GetValue<string>() ?? "";
         var routeKey = SessionWait.Text(snapshot.AuthorityEnvelope["model"]) ?? capturedDefault;
-        var rawEffort = SessionWait.Text(snapshot.AuthorityEnvelope["effort"]);
+        var requestedEffort = run.Catalog.Select(snapshot).RequestedEffort;
         var turnId = Guid.NewGuid().ToString();
         CompactPlanRepairFile? repairFile = null;
         var promptProfileCurrent = memory.ProfileCurrent(snapshot.AuthorityEnvelope);
+        var promptWebSearch = AgentMemory.RecordedWebSearch(snapshot.AuthorityEnvelope);
         async Task<string> ResolvePrompt(ConcreteHostModel leaf, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            var webSearch = AgentMemory.WebSearch(leaf);
             if (
                 !promptProfileCurrent
                 || ConditionalMemory.ReadCurrentModelSnapshotId(promptSnapshot) != leaf.Key
+                || promptWebSearch is { } built && built != webSearch
             )
             {
                 promptProfileCurrent = true;
+                promptWebSearch = webSearch;
                 promptSnapshot = await memory.BuildAsync(
                     hosted.Agent,
                     hosted.Id,
                     leaf.Key,
                     token,
                     AgentMemory.Selection(snapshot.AuthorityEnvelope),
-                    topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
+                    topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope),
+                    webSearch: webSearch
                 );
             }
             return baseOptions.Instructions.Length == 0
@@ -92,7 +97,7 @@ internal sealed partial class SessionCompactor
                     requestStep = "waiting-for-model";
                     result = await requests.RequestAsync(
                         hosted.Id,
-                        requests.Capture(catalog, routeKey, rawEffort),
+                        requests.Capture(catalog, routeKey, requestedEffort),
                         cacheKey,
                         turnId,
                         history.ForRequest(),

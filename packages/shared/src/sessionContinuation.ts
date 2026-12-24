@@ -109,11 +109,26 @@ export function isTaskReminderMessage(message: ContinuationMessage): boolean {
   return /^<foxwarm-system kind="task-reminder"[ >]/.test(part.system) && part.system.endsWith('</foxwarm-system>');
 }
 
+/**
+ * The notice `/session fork` leaves in the Session it forked: the result of a user command, told
+ * to the model for its next turn, not input waiting for a reply.
+ */
+function isManualForkNotice(message: ContinuationMessage): boolean {
+  if (message.role !== 'user' || message.parts.length !== 1) return false;
+  const part = message.parts[0];
+  if (Object.keys(part).length !== 1 || typeof part.system !== 'string') return false;
+  const text = part.system.trim();
+  return /^<foxwarm-system kind="session-event" event="manual-fork-created"[\s>]/.test(text)
+    && text.endsWith('</foxwarm-system>');
+}
+
 function isTransparentMessage(message: ContinuationMessage): boolean {
   if (isTransientClientMessage(message)) return true;
   if (isLlmRetryNotice(message)) return false;
-  // A Task reminder is appended immediately before a provider request; the history before it decides.
-  return message.modelVisible === false || isCompactCompletedMessage(message) || isTaskReminderMessage(message);
+  // A Task reminder is appended immediately before a provider request, and a fork notice records a
+  // finished user command; the history before either decides.
+  return message.modelVisible === false || isCompactCompletedMessage(message) || isTaskReminderMessage(message)
+    || isManualForkNotice(message);
 }
 
 function hasSuccessfulResponse(response: ContinuationFunctionResponse): boolean {
@@ -205,6 +220,38 @@ function isTerminalToolCompletion(messages: readonly ContinuationMessage[], mess
     && responsesById.get(call.id!)?.response?.canceled !== true);
 }
 
+// The marker alone, or (a model-created child) the marker and its note in one string.
+const SESSION_OPENING_MARKER = /^<foxwarm-system kind="session-boundary"[^>]*\bevent="(?:new-child|history-inherited|user-child-created)"[^>]*\/>(?:\n([\s\S]*))?$/;
+
+function systemOnlyUserText(message: ContinuationMessage): string[] | null {
+  if (message.role !== 'user' || message.parts.length === 0) return null;
+  const texts: string[] = [];
+  for (const part of message.parts) {
+    if (Object.keys(part).length !== 1 || typeof part.system !== 'string') return null;
+    texts.push(part.system.trim());
+  }
+  return texts;
+}
+
+/**
+ * Whether the history ends with a new Session's opening rows and nothing after them: the
+ * session-boundary marker a child or fork starts with, followed only by the plain system note
+ * explaining its origin. A Session the user just created or forked has no input waiting yet.
+ * A fork a tool call created is different: its instructions are the inherited call, whose
+ * child-side result sits right before the marker, so it still has a turn to run.
+ */
+function endsWithSessionOpening(messages: readonly ContinuationMessage[], lastIndex: number): boolean {
+  for (let index = lastIndex; index >= 0; index -= 1) {
+    const texts = systemOnlyUserText(messages[index]);
+    if (!texts) return false;
+    const opening = texts.length === 1 ? SESSION_OPENING_MARKER.exec(texts[0]) : null;
+    if (opening) return !(opening[1] ?? '').trimStart().startsWith('<foxwarm-') && messages[index - 1]?.role !== 'tool';
+    // Input, events and other wrapped rows are work for the model; only plain notes may follow the marker.
+    if (texts.some(text => text.startsWith('<foxwarm-'))) return false;
+  }
+  return false;
+}
+
 /**
  * Derives whether committed history ends inside an unfinished turn. Runtime
  * idle/waiting/active admission is intentionally checked by the caller.
@@ -216,7 +263,7 @@ export function isSessionTurnIncomplete(messages: readonly ContinuationMessage[]
 
   const lastMessage = messages[lastIndex];
   if (isLlmRetryNotice(lastMessage)) return true;
-  if (lastMessage.role === 'user') return true;
+  if (lastMessage.role === 'user') return !endsWithSessionOpening(messages, lastIndex);
 
   if (lastMessage.role === 'model') {
     const hasOrdinaryText = lastMessage.parts.some(part => typeof part.text === 'string' && part.text.trim().length > 0);

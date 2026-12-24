@@ -131,12 +131,20 @@ internal sealed partial class SessionCatalog
         }
     }
 
+    internal static string EmptyFilter(bool? empty) =>
+        empty switch
+        {
+            true => " AND message_count=0 AND busy=0 AND queue_length=0",
+            false => " AND (message_count>0 OR busy=1 OR queue_length>0)",
+            null => "",
+        };
+
     /// <summary>Unarchived top-level Sessions of one Agent, most recent first.</summary>
-    public JsonObject[] AgentRoots(string agent, int limit)
+    public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
     {
         lock (gate)
             return Rows(
-                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $p1",
+                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0{EmptyFilter(empty)} ORDER BY recent_rank,session_id LIMIT $p1",
                     agent,
                     limit
                 )
@@ -687,30 +695,48 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         }
     }
 
-    public Dictionary<string, int> BusyDescendants(string[] roots, string[] busy)
+    public Dictionary<string, DescendantActivity> DescendantActivity(
+        string[] roots,
+        string[] busy,
+        string[] waiting,
+        string[] local
+    )
     {
-        var result = roots.ToDictionary(id => id, _ => 0, StringComparer.Ordinal);
-        if (roots.Length == 0 || busy.Length == 0)
+        var result = roots.ToDictionary(id => id, _ => default(DescendantActivity), StringComparer.Ordinal);
+        if (roots.Length == 0)
             return result;
         lock (gate)
         {
             EnsureInitialized();
+            var busyList = Parameters(busy.Length);
+            var waitingList = Parameters(waiting.Length, busy.Length);
+            var localList = Parameters(local.Length, busy.Length + waiting.Length);
+            var rootList = Parameters(roots.Length, busy.Length + waiting.Length + local.Length);
+            // Local owners report their own state; persisted open requests count for the others.
+            // The local rows are found by ID through one list of both groups: an OR of two lists,
+            // one of them empty, makes SQLite read the whole catalog.
+            var localStart =
+                busy.Length + waiting.Length == 0
+                    ? ""
+                    : $"SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}) FROM session_catalog WHERE session_id IN ({Parameters(busy.Length + waiting.Length)})\nUNION ALL ";
             var sql = $"""
-WITH RECURSIVE ancestors(busy_id,session_id,parent_session_id,trail) AS (
-SELECT session_id,session_id,parent_session_id,'|'||hex(session_id)||'|' FROM session_catalog WHERE session_id IN ({Parameters(
-                    busy.Length
-                )})
-UNION ALL SELECT a.busy_id,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
+WITH RECURSIVE start(id,parent,is_busy,is_waiting) AS (
+{localStart}SELECT session_id,parent_session_id,0,1 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})),
+ancestors(start_id,is_busy,is_waiting,session_id,parent_session_id,trail) AS (
+SELECT id,is_busy,is_waiting,id,parent,'|'||hex(id)||'|' FROM start
+UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
 WHERE instr(a.trail,'|'||hex(p.session_id)||'|')=0)
-SELECT session_id,count(DISTINCT busy_id) FROM ancestors WHERE session_id<>busy_id AND session_id IN ({Parameters(
-                    roots.Length,
-                    busy.Length
-                )}) GROUP BY session_id
+SELECT session_id,count(DISTINCT CASE WHEN is_busy THEN start_id END),count(DISTINCT CASE WHEN is_waiting THEN start_id END) FROM ancestors
+WHERE session_id<>start_id AND session_id IN ({rootList}) GROUP BY session_id
 """;
-            using var command = Command(db!, sql, busy.Cast<object?>().Concat(roots).ToArray());
+            using var command = Command(
+                db!,
+                sql,
+                busy.Concat(waiting).Concat(local).Concat(roots).Cast<object?>().ToArray()
+            );
             using var reader = command.ExecuteReader();
             while (reader.Read())
-                result[reader.GetString(0)] = reader.GetInt32(1);
+                result[reader.GetString(0)] = new DescendantActivity(reader.GetInt32(1), reader.GetInt32(2));
             QueryObserved?.Invoke(sql, result.Count);
             return result;
         }

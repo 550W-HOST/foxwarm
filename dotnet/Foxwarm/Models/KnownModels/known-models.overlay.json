@@ -44,7 +44,8 @@
       "keyUrl": "https://platform.claude.com/settings/keys",
       "listModels": true,
       "supports": [
-        "perMessageEffort"
+        "perMessageEffort",
+        "dropMismatchedThinking"
       ],
       "sourceProvider": "anthropic"
     },
@@ -411,9 +412,9 @@
       "gpt-6-luna"
     ],
     "anthropic": [
-      "claude-opus-5-5",
+      "claude-opus-5-6",
       "claude-fable-5-2",
-      "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
       "claude-haiku-5-5"
     ],
     "google": [
@@ -442,6 +443,12 @@
     ]
   },
   "aliases": {
+    "claude-opus-5-6": [
+      "claude-opus-5.6"
+    ],
+    "claude-sonnet-5-6": [
+      "claude-sonnet-5.6"
+    ],
     "claude-opus-5-5": [
       "claude-opus-5.5"
     ],
@@ -459,19 +466,47 @@
     ]
   },
   "modelOverrides": {
+    "claude-opus-5-6": {
+      "settings": {
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "medium"
+        },
+        "perMessageEffort": true,
+        "dropMismatchedThinking": true
+      }
+    },
+    "claude-sonnet-5-6": {
+      "settings": {
+        "effort": {
+          "allowed": ["low", "medium", "high", "xhigh", "max"],
+          "default": "medium"
+        },
+        "perMessageEffort": true,
+        "dropMismatchedThinking": true
+      }
+    },
     "claude-fable-5-2": {
       "settings": {
-        "perMessageEffort": true
+        "perMessageEffort": true,
+        "dropMismatchedThinking": true
       }
     },
     "claude-fable-5-1": {
       "settings": {
-        "perMessageEffort": true
+        "perMessageEffort": true,
+        "dropMismatchedThinking": true
       }
     },
     "claude-opus-5-5": {
       "settings": {
-        "perMessageEffort": true
+        "perMessageEffort": true,
+        "dropMismatchedThinking": true
+      }
+    },
+    "claude-haiku-5-5": {
+      "settings": {
+        "dropMismatchedThinking": true
       }
     },
     "claude-opus-5": {
@@ -481,7 +516,8 @@
     },
     "claude-sonnet-5-5": {
       "settings": {
-        "perMessageEffort": true
+        "perMessageEffort": true,
+        "dropMismatchedThinking": true
       }
     }
   }

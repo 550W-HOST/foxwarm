@@ -35,6 +35,51 @@ public sealed class ModelConfigurationFormTests
     }
 
     [Fact]
+    public async Task Unknown_default_falls_back_on_load_but_cannot_be_installed()
+    {
+        using var temp = new TempDirectory();
+        var config = KeyedConfiguration(temp);
+        const string yaml = """
+            # The first local model survives retirement of the configured default.
+            providers:
+              local: {models: [chat]}
+              quick: local/chat
+            default: retired/chat
+            """;
+        File.WriteAllText(config.ActivePath, yaml);
+        Assert.Equal("local/chat", config.Capture().DefaultKey);
+        var preview = config.PreviewEffective(yaml);
+        Assert.Equal("local/chat", (string?)preview["defaultKey"]);
+        Assert.Equal("retired/chat", (string?)preview["ignoredDefaultModel"]);
+
+        var input = new JsonObject { ["yaml"] = yaml.Replace("retired/chat", "wrong/chat") };
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => config.SaveAsync(input));
+        Assert.Contains("wrong/chat", error.Message);
+        Assert.Contains("line 5", error.Message);
+        var body = config.SetupErrorBody(error, input);
+        Assert.Equal("UNKNOWN_DEFAULT_MODEL", (string?)body["code"]);
+        Assert.Equal(5, (int?)body["line"]);
+
+        var form = config.Diagnostics();
+        form["defaultModel"] = "absent";
+        error = await Assert.ThrowsAsync<InvalidDataException>(() => config.SaveAsync(form));
+        Assert.Contains("absent", error.Message);
+        Assert.Equal(yaml, File.ReadAllText(config.ActivePath));
+        Assert.Equal("local/chat", config.Capture().DefaultKey);
+
+        // A string alias may be the first entry in the structured provider list.
+        var providers = form["providers"]!.AsArray();
+        var alias = providers[1];
+        providers.RemoveAt(1);
+        providers.Insert(0, alias);
+        form["defaultModel"] = "quick";
+        await config.SaveAsync(form);
+        Assert.Equal("quick", config.Capture().DefaultKey);
+        await config.SaveAsync(new JsonObject { ["yaml"] = yaml.Replace("retired/chat", "local") });
+        Assert.Equal("local/chat", config.Capture().DefaultKey);
+    }
+
+    [Fact]
     public async Task Leaf_connections_survive_structured_save_and_resolve_only_effective_credentials()
     {
         using var temp = new TempDirectory();
@@ -129,7 +174,7 @@ public sealed class ModelConfigurationFormTests
                 {"default":"b/m","providers":{
                   "a":{"idleCompactSessions":["*/main"],"models":[{"id":"m","idleCompactSessions":[]},"n"]},
                   "b":{"providerType":"openai-ws","sameProviderAs":"a","models":["m"],
-                       "idleCompactSessions":["team/*"],
+                       "idleCompactSessions":["team/*"],"maxRequestImages":32,"maxRequestImageBytes":65536,
                        "wsKeepAliveMs":0,"wsIdleTimeoutMs":5000,"wsMaxAgeMs":6000,"wsMaxIdleConnections":2},
                   "c":{"providerType":"anthropic","baseUrl":"http://localhost","messageThreads":true,"models":["m"]}
                 }}
@@ -160,6 +205,8 @@ public sealed class ModelConfigurationFormTests
         );
         Assert.Null(saved["providers"]!["b"]!["sameProviderAs"]);
         Assert.False(saved["providers"]!["b"]!.AsObject().ContainsKey("idleCompactSessions"));
+        Assert.Null(saved["providers"]!["b"]!["maxRequestImages"]);
+        Assert.Null(saved["providers"]!["b"]!["maxRequestImageBytes"]);
         Assert.False(saved["providers"]!["c"]!.AsObject().ContainsKey("messageThreads"));
         Assert.True(configuration.Capture().Resolve("c").IsVirtual);
         Assert.Null(saved["providers"]!["b"]!["models"]);
@@ -333,7 +380,7 @@ public sealed class ModelConfigurationFormTests
         );
 
         var raw =
-            "# exact raw bytes\r\ndefault: raw/wire\r\nproviders:\r\n  raw: {providerType: openai-responses, asyncCompact: false, disallowEmptyResponse: true, models: [{id: wire, upstreamModelId: raw-external, asyncCompact: true, disallowEmptyResponse: false}]}\r\n";
+            "# exact raw bytes\r\ndefault: raw/wire\r\nproviders:\r\n  raw: {providerType: openai-responses, asyncCompact: false, disallowEmptyResponse: true, compactPrewarm: always, models: [{id: wire, upstreamModelId: raw-external, asyncCompact: true, disallowEmptyResponse: false, compactPrewarm: busy}]}\r\n";
         var rawResponse = await client.PostAsJsonAsync(
             "/api/setup/models",
             new
@@ -354,6 +401,8 @@ public sealed class ModelConfigurationFormTests
         Assert.Equal("wire", rawModel.ModelId);
         Assert.True(rawModel.Configuration["asyncCompact"]!.GetValue<bool>());
         Assert.False(rawModel.Configuration["disallowEmptyResponse"]!.GetValue<bool>());
+        Assert.Equal("busy", rawModel.CompactPrewarm);
+        Assert.Equal("busy", rawModel.Configuration["compactPrewarm"]!.GetValue<string>());
         var rawCatalog = (await client.GetFromJsonAsync<JsonObject>("/api/models"))!;
         Assert.Equal("raw/wire", rawCatalog["defaultKey"]!.GetValue<string>());
         Assert.Equal("raw/wire", rawCatalog["models"]![0]!["key"]!.GetValue<string>());

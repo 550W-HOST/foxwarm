@@ -7,8 +7,9 @@ import { catalog } from './i18nCatalog.mjs'
 import { createHostFixture, chooseManagementSection, sleep, until } from './mainHostFixture.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const yaml = '#setup-panel-config [role="textbox"]'
 const channel = id => `[data-setup-channel="${id}"]`
 const action = (id, name) => `${channel(id)} [data-channel-action="${name}"]`
@@ -90,7 +91,7 @@ test('a later Models reload cannot manufacture a Config draft after saving a cha
       else if (saveModels && !channelReload && request.url().endsWith('/api/setup/status')) channelReload = request
       else void request.continue()
     })
-    const save = '[data-models-save-bar] button:enabled'
+    const save = '[data-models-save-bar] [data-save-bar-save]:enabled'
     await click(save)
     await until(() => saveModels, 'pending Models save')
     await click(action('office', 'more'))
@@ -98,7 +99,7 @@ test('a later Models reload cannot manufacture a Config draft after saving a cha
     await click('[data-channel-confirm]')
     await until(() => channelReload, 'channel installed, status pending')
     await saveModels.continue()
-    await page.waitForSelector(save)
+    await page.waitForSelector('[data-models-save-bar] [data-save-feedback][role="status"]')
     await channelReload.continue()
     await page.waitForSelector('[data-channel-saved="office"]')
     await page.waitForSelector(action('office', 'toggle'))

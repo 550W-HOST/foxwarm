@@ -13,9 +13,11 @@ namespace Foxwarm.Tests;
 
 public sealed class WeWorkCallbackTests
 {
-    internal static string Encrypt(string text, string key = WeWorkPeer.AesKey, bool framed = true)
+    internal static string Encrypt(string text, string key = WeWorkPeer.AesKey, bool framed = true) =>
+        Convert.ToBase64String(EncryptBytes(Encoding.UTF8.GetBytes(text), key, framed));
+
+    internal static byte[] EncryptBytes(byte[] bytes, string key, bool framed)
     {
-        var bytes = Encoding.UTF8.GetBytes(text);
         var raw = framed ? new byte[20 + bytes.Length + 7] : bytes.ToArray();
         if (framed)
         {
@@ -30,9 +32,7 @@ public sealed class WeWorkCallbackTests
         padded.AsSpan(raw.Length).Fill((byte)pad);
         using var aes = Aes.Create();
         aes.Key = Convert.FromBase64String(key + "=");
-        return Convert.ToBase64String(
-            aes.EncryptCbc(padded, aes.Key.AsSpan(0, 16), PaddingMode.None)
-        );
+        return aes.EncryptCbc(padded, aes.Key.AsSpan(0, 16), PaddingMode.None);
     }
 
     internal static string Sign(

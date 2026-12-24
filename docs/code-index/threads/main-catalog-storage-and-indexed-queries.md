@@ -178,13 +178,14 @@ is introduced. Catalog invalidation
 refetches the current root/expanded windows through the existing fixed
 1-second-visible/10-second-hidden non-overlap scheduler. Independent request
 generations prevent stale root, child, exact, or search responses from replacing
-newer windows. Legacy `GET /api/sessions` remains an external compatibility API.
+newer windows. Legacy `GET /api/sessions` retains the full administrator response without a limit; `limit=1..100` selects a bounded flat page. Restricted chat pickers project only authorized IDs and recheck access before returning names.
 
-Root and expanded-branch windows are replayed atomically through backend page
-caps (100 roots; 20 children and 20 parents per child request). A cursor reset
-or any presentation-revision mismatch across root pages, child batches, or the
-root-to-branch boundary restarts the whole bounded replay from page one, including requested depths
-beyond one page, before any structural publish. Per-row in-memory stream epochs and
+The [Sidebar](../units/webui-session-list.md) publishes structural refreshes atomically,
+without requiring unrelated complete windows to have the same revision. Cursor resets
+restart the affected pagination. Page caps are 100 roots and 20 parents by 20 children;
+a single Sidebar parent can use the full 400-row budget for one ordered prefix.
+`Show more` replaces that parent’s window independently. Architecture still binds
+its roots, focus and branches to one revision. Per-row in-memory stream epochs and
 tombstones prevent older HTTP responses from overwriting or reviving newer
 deltas. Exact current/open/watch sets are chunked rather than truncated, for
 both by-ID HTTP queries and multiplexed WebSocket list subscriptions. Ordinary busy-descendant badges
@@ -243,7 +244,7 @@ legacy catalog retirement or make migration fail; they may not survive as a
 generic catalog compatibility bag.
 
 [2026-08-10] Bounded WebUI navigation uses fixed product-neutral APIs rather
-than a generic catalog query DSL. Sidebar pages preserve Time/Flat
+than a generic catalog query DSL. Sidebar pages preserve Tree/Flat
 presentation, pinned elevation, forced focus paths, and stateless cursor reset;
 Architecture and destructive-confirmation previews remain read-only catalog
 projections. Explicit search preserves the current JavaScript field matching

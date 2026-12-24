@@ -16,7 +16,8 @@ public sealed class SessionSearchTests
         string? node = null,
         string? cwd = null,
         string? model = null,
-        string? parent = null
+        string? parent = null,
+        string? agentName = null
     ) =>
         new(
             id,
@@ -29,7 +30,8 @@ public sealed class SessionSearchTests
             null,
             parent,
             archived,
-            activity
+            activity,
+            agentName
         );
 
     private static string[] Ids(IEnumerable<SessionSearchMatch> matches) =>
@@ -72,6 +74,19 @@ public sealed class SessionSearchTests
         // The Agent prefix of an ID is its Agent: the ID match outranks the Agent field.
         Assert.Equal(("id", "invoice/agent-match"), (ranked[5].Field, ranked[5].Value));
         Assert.Equal(("cwd", "/srv/tidepool/invoices"), (ranked[6].Field, ranked[6].Value));
+    }
+
+    [Fact]
+    public void An_Agent_display_name_matches_like_its_ID()
+    {
+        var ranked = SessionSearch.Rank(
+            [
+                Row("writer/draft", "Chapter outline", agentName: "写作助手"),
+                Row("ops/deploy", "Deploy notes", agentName: "Operations"),
+            ],
+            "写作"
+        );
+        Assert.Equal(("writer/draft", "agent", "写作助手"), (ranked.Single().Row.Id, ranked.Single().Field, ranked.Single().Value));
     }
 
     [Fact]

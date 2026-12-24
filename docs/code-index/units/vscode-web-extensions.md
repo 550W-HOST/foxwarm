@@ -1,6 +1,6 @@
 # Unit: VS Code Web package and extensions
 
-Files: packages/vscode-web/README.md, packages/vscode-web/package.json, packages/vscode-web/code-oss-version.json, packages/vscode-web/yaml-extension-version.json, packages/vscode-web/Dockerfile.code-oss, packages/vscode-web/scripts/build-code-docker.mjs, packages/vscode-web/scripts/build-code-oss.mjs, packages/vscode-web/scripts/prepare-assets.mjs, packages/vscode-web/scripts/prepare-yaml-extension.mjs, packages/vscode-web/scripts/yaml-extension-assets.mjs, packages/vscode-web/foxwarm-fs/, packages/vscode-web/foxwarm-terminal/, packages/vscode-web/foxwarm-scm/, packages/vscode-web/foxwarm-webui/, skills/webui-markers/SKILL.md
+Files: packages/vscode-web/workSession.ts, packages/vscode-web/README.md, packages/vscode-web/package.json, packages/vscode-web/code-oss-version.json, packages/vscode-web/yaml-extension-version.json, packages/vscode-web/Dockerfile.code-oss, packages/vscode-web/scripts/build-code-docker.mjs, packages/vscode-web/scripts/build-code-oss.mjs, packages/vscode-web/scripts/prepare-assets.mjs, packages/vscode-web/scripts/prepare-yaml-extension.mjs, packages/vscode-web/scripts/yaml-extension-assets.mjs, packages/vscode-web/foxwarm-fs/, packages/vscode-web/foxwarm-terminal/, packages/vscode-web/foxwarm-scm/, packages/vscode-web/foxwarm-webui/, skills/webui-markers/SKILL.md
 Secondary files: package.json, .gitignore, Dockerfile
 
 ## Purpose
@@ -20,6 +20,10 @@ Cross-module contract: [Code integration](../threads/code-integration.md).
 - Package-local `prepare:assets` remains an alias of pinned download.
 - Workbench assets and source/dependency caches are intentionally absent from Git and ordinary `npm run build`. The source producer includes upstream LICENSE.txt and ThirdPartyNotices.txt in its complete output; [release packaging](./release-packages.md) bundles that output in Desktop and publishes a standalone Code asset for servers.
 - Both workbench preparation paths also download, SHA-256 verify, license-check, and extract the pinned stable `redhat.vscode-yaml` Web extension from Open VSX. The reviewed MIT license and notices are tracked; the artifact remains in ignored optional assets. Preparation applies only a fail-closed exact bundle patch so the telemetry library recognizes the effective disabled default; all other vendor files remain byte-for-byte unchanged.
+
+## Member workspaces
+
+`workSession.ts` reads the launching Session and Node through the workbench’s `foxwarm.workSession` command at activation. The file, terminal and SCM extensions attach them to service requests and terminal WebSocket URLs. An administrator workbench returns null. A [member workbench](../threads/code-integration.md#d-member-node-access) omits the nested WebUI extension, managed roots and configuration discovery. Its folder command opens a new single folder on that same Node, retaining the launching Session. The server decides access on each request.
 
 ## `foxwarm-fs`
 

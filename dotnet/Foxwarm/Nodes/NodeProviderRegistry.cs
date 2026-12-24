@@ -19,16 +19,22 @@ internal sealed partial class NodeProviderRegistry
     );
     private readonly PendingWriteRefs pending;
     private readonly bool grantFiltered;
+    private readonly int? connectionTenant;
+    private readonly RuntimeTimeZone? clock;
 
     internal NodeProviderRegistry(
         NodeConnectionHub native,
         JsonObject? configuration = null,
         PendingWriteRefs? pending = null,
-        TenantProviders? tenant = null
+        TenantProviders? tenant = null,
+        RuntimeTimeZone? clock = null,
+        int? connectionTenant = null
     )
     {
         this.native = native;
+        this.clock = clock;
         grantFiltered = tenant is not null;
+        this.connectionTenant = connectionTenant;
         this.pending = pending ?? new();
         forwardEvent = value => ServiceReceived?.Invoke(value);
         forwardDisconnect = (generation, reason) =>
@@ -64,7 +70,9 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidDataException("Invalid Node identity.");
     }
 
-    internal bool IsProviderNode(string id) => id.Contains('/');
+    internal bool IsWorkspace(string id) => AcpBinding.IsWorkspace(id) && !HasProvider(AcpBinding.Provider);
+
+    internal bool IsProviderNode(string id) => id.Contains('/') && !IsWorkspace(id);
 
     internal bool HasProvider(string providerId) => providers.ContainsKey(providerId);
 
@@ -322,7 +330,7 @@ internal sealed partial class NodeProviderRegistry
     {
         if (!IsProviderNode(id))
             return native.DiscoveredDefinitions(id);
-        if (!Online(id) || !discovered.TryGetValue(id, out var descriptor))
+        if (!discovered.TryGetValue(id, out var descriptor))
             return [];
         return DefinitionsFor(descriptor);
     }
@@ -349,7 +357,7 @@ internal sealed partial class NodeProviderRegistry
     {
         var id = descriptor["id"]!.GetValue<string>();
         var ready = SessionWait.Text(descriptor["availability"]) == "ready";
-        return new JsonObject
+        var summary = new JsonObject
         {
             ["id"] = id,
             ["nodeId"] = id,
@@ -367,9 +375,25 @@ internal sealed partial class NodeProviderRegistry
                 : new JsonObject(),
             ["tools"] = DefinitionsFor(descriptor),
         };
+        if (SupportsPortPublishing(id))
+            summary["portPublishing"] = true;
+        return summary;
     }
 
-    private static JsonArray DefinitionsFor(JsonObject descriptor)
+    private JsonArray DefinitionsFor(JsonObject descriptor)
+    {
+        var definitions = PrimitiveDefinitions(descriptor);
+        if (SupportsPortPublishing(descriptor["id"]!.GetValue<string>()))
+            foreach (var definition in PublishedPortTools.Definitions())
+                definitions.Add(definition);
+        return definitions;
+    }
+
+    internal bool ConnectionTarget(string node) => grantFiltered && connectionTenant is int tenantId
+        && IsProviderNode(node) && providers.TryGetValue(node.Split('/')[0], out var driver)
+        && driver.TenantId == tenantId && driver.ResourceNamespace is not null;
+
+    private JsonArray PrimitiveDefinitions(JsonObject descriptor)
     {
         if (SessionWait.Text(descriptor["availability"]) != "ready")
             return [];
@@ -383,7 +407,8 @@ internal sealed partial class NodeProviderRegistry
             );
         if (descriptor["exec"]?.GetValue<bool>() == true)
         {
-            var exec = LocalExecManager.Definitions()[0]!.DeepClone();
+            var exec = LocalExecManager.Definitions(descriptor["execEnv"]?.GetValue<bool>() == true
+                && ConnectionTarget(descriptor["id"]!.GetValue<string>()))[0]!.DeepClone();
             if (descriptor["execEnv"]?.GetValue<bool>() != true)
                 exec["parameters"]!["properties"]!.AsObject().Remove("secretEnv");
             definitions.Add(exec);
@@ -506,6 +531,8 @@ internal sealed partial class NodeProviderRegistry
             );
         if (owner is null)
             throw new InvalidOperationException("Primitive file tools require a Session owner.");
+        if (PublishedPortTools.Owns(name))
+            return await PublishedPortTools.ExecuteAsync(this, node, name, args, token);
         if (name is not ("read" or "write" or "edit"))
             throw new InvalidOperationException("Tool is unavailable on this Node: " + name);
         var operations = await FileOperationsAsync(

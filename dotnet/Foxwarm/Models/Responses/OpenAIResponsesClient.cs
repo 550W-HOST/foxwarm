@@ -40,11 +40,14 @@ public sealed record ResponsesClientOptions(
     internal double? HardTimeoutMs { get; init; }
     internal TimeProvider? Clock { get; init; }
     internal bool KeepReasoningOnError { get; init; }
+    internal bool CompactPrewarm { get; init; }
     internal SteeringRequest? Steering { get; init; }
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal AnthropicMessageThreads.Attempt? MessageThread { get; init; }
     internal bool PerMessageEffort { get; init; }
+    internal bool DropMismatchedThinking { get; init; }
     internal string? HistoryBaseEffort { get; init; }
+    internal string? FastThreadEffort { get; init; }
     internal ModelInteractionDiagnostics.Interaction.Attempt? Diagnostics { get; init; }
     internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
     internal string? ProviderPromptCacheKey { get; init; }
@@ -55,6 +58,7 @@ public sealed record ResponsesClientOptions(
     internal JsonObject? ImageGeneration { get; init; }
     internal bool ImageGenerationOnly { get; init; }
     internal Foxwarm.Images.ImageBlobStore? Images { get; init; }
+    internal RequestSizeDiagnostics.WireSize? WireSize { get; init; }
     public Uri ResponsesUri =>
         new($"{BaseUri.ToString().TrimEnd('/')}/responses", UriKind.Absolute);
 }
@@ -195,6 +199,7 @@ public static partial class ResponsesRequestSerializer
                 if (
                     role == "assistant"
                     && outputItem is not null
+                    && !ProviderImageParts.IsBudgetOmitted(part)
                     && (compatibility ?? ModelHistoryCompatibility.Exact).Matches(
                         sourceModelId,
                         concreteModelId

@@ -38,6 +38,22 @@ __export(extension_exports, {
   parseFoxwarmUri: () => parseFoxwarmUri
 });
 module.exports = __toCommonJS(extension_exports);
+
+// ../workSession.ts
+var work = null;
+async function bindWorkSession(commands3) {
+  work = await commands3.executeCommand("foxwarm.workSession") ?? null;
+  return work;
+}
+function sessionUrl(url) {
+  if (!work) return url;
+  const target = new URL(url);
+  target.searchParams.set("sessionId", work.sessionId);
+  if (!target.searchParams.has("nodeId")) target.searchParams.set("nodeId", work.nodeId);
+  return target.toString();
+}
+
+// src/extension.ts
 var vscode2 = __toESM(require("vscode"));
 
 // ../../shared/src/nodeIdentity.ts
@@ -142,7 +158,7 @@ function queryString(params) {
   return search.toString();
 }
 async function fetchCommitDetails(gitApiBase2, request) {
-  const response = await fetch(`${gitApiBase2}/commit?${queryString({ nodeId: request.nodeId, workspace: request.path, id: request.commitId })}`, { credentials: "include" });
+  const response = await fetch(sessionUrl(`${gitApiBase2}/commit?${queryString({ nodeId: request.nodeId, workspace: request.path, id: request.commitId })}`), { credentials: "include" });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof payload?.error === "string" ? payload.error : `HTTP ${response.status}`);
   const details = payload;
@@ -391,7 +407,7 @@ function isPathWithin(parentPath, childPath) {
   return child === parent || parent === "/" || child.startsWith(`${parent}/`);
 }
 async function fetchJson(url) {
-  const response = await fetch(url, { credentials: "include" });
+  const response = await fetch(sessionUrl(url), { credentials: "include" });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = typeof payload?.error === "string" ? payload.error : `HTTP ${response.status}`;
@@ -576,7 +592,7 @@ var FoxwarmGitContentProvider = class {
       return `Subproject commit ${submoduleOid}${dirty}
 `;
     }
-    const response = await fetch(`${gitApiBase}/content?${uri.query}`, { credentials: "include" });
+    const response = await fetch(sessionUrl(`${gitApiBase}/content?${uri.query}`), { credentials: "include" });
     if (response.status === 404) {
       return "";
     }
@@ -587,7 +603,8 @@ var FoxwarmGitContentProvider = class {
     return response.text();
   }
 };
-function activate(context) {
+async function activate(context) {
+  await bindWorkSession(vscode2.commands);
   gitApiBase = deriveGitApiBase(context.extensionUri);
   const pendingCommitKey = (nodeId) => `foxwarm.pendingCommitOpen.v2.${nodeId}`;
   const commitDetailsView = new CommitDetailsViewProvider();

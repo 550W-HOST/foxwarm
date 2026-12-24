@@ -5,7 +5,7 @@
 // the overview topic; shown again, it starts from a fresh snapshot, and a request that began
 // meanwhile shows from its Session's row in the trace. Inspect selects the Session in System ›
 // Sessions. The page also renders in zh-CN.
-// FOXWARM_OVERVIEW_SHOTS=<dir> also writes light and dark screenshots and the frames of a
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark screenshots and the frames of a
 // recording of one turn (request out and back, an ask and a denial) there.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -14,6 +14,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const socketFrames = []
 const options = {
@@ -41,7 +42,8 @@ const peer = createServer(async (request, response) => {
     const key = [...user.matchAll(/OV:([a-z0-9-]+)/g)].at(-1)?.[1] || 'none'
     const outputs = new Set(body.input.filter(item => item.type === 'function_call_output').map(item => item.call_id))
     const attempt = requests.filter(item => item.key === key).length + 1
-    requests.push({ key, attempt, outputs: [...outputs] })
+    const record = { key, attempt, outputs: [...outputs] }
+    requests.push(record)
     if (key.startsWith('turn') && attempt === 1) {
       await sleep(700)
       response.writeHead(503, { 'content-type': 'application/json' })
@@ -72,6 +74,7 @@ const peer = createServer(async (request, response) => {
     }
     event(response, { type: 'response.completed', response: { id, status: 'completed', output: [message, ...calls], usage: { input_tokens: 10, output_tokens: 3 } } })
     response.end()
+    record.calls = calls.map(call => call.name)
   } catch (error) { errors.push(error.stack); response.destroy() }
 })
 peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
@@ -86,7 +89,7 @@ await writeFile(host.modelPath, JSON.stringify({
 }))
 await writeFile(join(host.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n- id: confirm-write\n  action: ask\n  match: {tool: {source: node, name: write}}\n- id: no-edit\n  action: deny\n  match: {tool: {source: node, name: edit}}\n')
 await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
-const shots = process.env.FOXWARM_OVERVIEW_SHOTS
+const shots = screenshotDir(import.meta.url)
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const history = async id => (await host.api('GET', route(id) + '/history')).body
 const idle = id => until(async () => !(await history(id)).session.busy, id + ' idle', 30000)
@@ -119,8 +122,8 @@ try {
   assert.match(await page.$eval('.ov-quiet', node => node.textContent), /main.*ops/)
   assert.equal(await page.$eval('[data-overview-policy]', node => node.textContent), 'Installation rules2 rules · else allow')
   // Idle targets share their group's line and have no wires, standby or otherwise.
-  assert.equal(await page.$eval('[data-ov-anchor="node:more"]', node => node.textContent), 'Idle: master')
-  assert.match(await page.$eval('[data-ov-anchor="api:more"]', node => node.textContent), /^Idle: (local · backup|backup · local)$/)
+  assert.equal(await page.$eval('[data-ov-idle="node"]', node => node.textContent), 'Idle: master')
+  assert.match(await page.$eval('[data-ov-idle="api"]', node => node.textContent), /^Idle: (local · backup|backup · local)$/)
   assert.equal(await page.$$eval('[data-wire]', nodes => nodes.length), 0)
 
   // One turn: input, a 503 and its retry, a streamed answer, an asked write, a denied edit.
@@ -138,11 +141,17 @@ try {
   }
   await send(main, 'OV:turn')
   const row = `[data-overview-session="${main}"]`
+  // Start each activity timeout after the scripted response, excluding queueing and retries.
+  const waitForCall = (key, tool) => until(() => requests.some(request => request.key === key && request.calls?.includes(tool)), `${key} ${tool} response`)
+  const waitForAsk = async key => {
+    await waitForCall(key, 'write')
+    await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  }
   await page.waitForSelector(`${row}[data-overview-activity="input"], ${row}[data-overview-activity="model"]`, { timeout: 10000 })
   await page.waitForSelector('[data-overview-provider="local"] .ov-pill.ov-tone-err', { timeout: 10000 })
   await page.waitForSelector(`${row}[data-overview-activity="model"]`, { timeout: 10000 })
   await page.waitForSelector(`[data-wire^="sm|${main}|"][data-state="flow"]`, { timeout: 10000 })
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 15000 })
+  await waitForAsk('turn')
   await page.waitForSelector('.ov-mark-ask')
   await page.waitForSelector(`[data-wire="sr|${main}"][data-state="lit"]`)
   await sleep(1600)
@@ -162,17 +171,26 @@ try {
   assert.ok(latest.includes('deny'), latest.join(' '))
 
   // Three Sessions at once: an approval pending, a held request in another Agent, a command running.
-  await send(helper, 'OV:helper')
-  await send(watch, 'OV:hold-watch')
+  // Start the short-lived command last so a slow retry or approval save cannot outlast it.
   await send(main, 'OV:turn-two')
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await waitForAsk('turn-two')
+  await send(watch, 'OV:hold-watch')
+  await until(() => holds.has('hold-watch'), 'the held request')
   await page.waitForSelector(`[data-overview-session="${watch}"][data-overview-activity="model"]`, { timeout: 10000 })
+  await send(helper, 'OV:helper')
+  await waitForCall('helper', 'exec')
   await page.waitForSelector(`[data-overview-session="${helper}"][data-overview-activity="tool"]`, { timeout: 10000 })
   // The exec gives master a card with its kind and what runs there.
-  await page.waitForSelector('[data-ov-anchor="node:master"]')
-  assert.equal(await page.$eval('[data-ov-anchor="node:master"] .ov-type', node => node.textContent), 'Main server')
-  assert.match(await page.$eval('[data-ov-anchor="node:master"] .ov-right', node => node.textContent), /^1 running · \d active$/)
+  await page.waitForSelector('[data-ov-target="node:master"]')
+  assert.equal(await page.$eval('[data-ov-target="node:master"] .ov-type', node => node.textContent), 'Main server')
+  assert.match(await page.$eval('[data-ov-target="node:master"] .ov-right', node => node.textContent), /^1 running · \d active$/)
   await page.waitForSelector('[data-overview-provider="backup"] .ov-pill.ov-tone-model')
+  // No wire leaves the Main server; pointing at the other Agent's row highlights its key's API instead.
+  assert.deepEqual(await page.$$eval('[data-wire]', nodes => nodes.map(node => node.dataset.wire.split('|')[0]).filter(kind => !['sm', 'sr', 'rb', 'in', 'ss'].includes(kind))), [])
+  await page.hover(`[data-overview-session="${watch}"]`)
+  await page.waitForSelector('[data-overview-provider="backup"][data-related="true"]')
+  assert.equal(await page.$eval('[data-ov-target="node:master"]', node => node.dataset.related), 'true', 'a Session without a Node runs on master')
+  await page.mouse.move(2, 2)
   await page.click(row)
   await page.waitForSelector(`[data-overview-trace="${main}"]`)
   assert.match(await page.$eval(`[data-overview-trace="${main}"]`, node => node.textContent), /write.*confirm-write/)
@@ -192,17 +210,18 @@ try {
   holds.get('hold-watch')?.()
   await Promise.all([idle(main), idle(watch), idle(helper)])
 
-  // Idle, the page asks for no animation frames.
-  await sleep(4000)
-  const frameRequests = await page.evaluate(async () => {
-    let count = 0
+  // Idle rows linger before leaving the diagram. Once they leave, a workbench layout pass
+  // can still request a frame, but there must be a full 1.5 s without any animation frames.
+  await page.waitForFunction(() => !document.querySelector('[data-overview-session]'), { polling: 'mutation', timeout: 30000 })
+  await until(() => page.evaluate(async () => {
+    let requested = false
     const original = window.requestAnimationFrame
-    window.requestAnimationFrame = callback => { count++; return original.call(window, callback) }
-    await new Promise(done => setTimeout(done, 1500))
-    window.requestAnimationFrame = original
-    return count
-  })
-  assert.equal(frameRequests, 0)
+    window.requestAnimationFrame = callback => { requested = true; return original.call(window, callback) }
+    try {
+      await new Promise(done => setTimeout(done, 1500))
+      return !requested
+    } finally { window.requestAnimationFrame = original }
+  }), '1.5 seconds without frame requests on idle Overview', 10000)
 
   // Hidden, the page drops the topic; shown again, it starts from a fresh snapshot.
   const snapshots = received('overview-snapshot')
@@ -241,11 +260,11 @@ try {
   await send(main, 'OV:turn-three')
   await page.waitForSelector('[data-status-running]')
   await page.click('[data-status-running]')
-  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await waitForAsk('turn-three')
   await page.click(row)
   await page.waitForSelector(`[data-overview-trace="${main}"]`)
   assert.match(await page.$eval('.ov-rules header', node => node.textContent), /1 个等待审批|等待审批/)
-  assert.equal(await page.$eval('[data-ov-anchor="node:more"]', node => node.textContent), '空闲：master')
+  assert.equal(await page.$eval('[data-ov-idle="node"]', node => node.textContent), '空闲：master')
   if (shots) {
     await page.setViewport({ width: 1440, height: 940, deviceScaleFactor: 2 })
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }])

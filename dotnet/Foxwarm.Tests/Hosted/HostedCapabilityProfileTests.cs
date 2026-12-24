@@ -821,8 +821,8 @@ public sealed class HostedCapabilityProfileTests
         var prompt = SessionWait.Text(owner.Entry.Snapshot().AuthorityEnvelope["persistentMemorySnapshot"])!;
         Assert.Contains("When a Session has no Node, select one first", prompt);
         Assert.DoesNotContain("installation-wide additions go in", prompt);
-        Assert.Contains("<memory_file agent=main; ownership=self>\nAGENT-RULE\n", prompt);
-        Assert.DoesNotContain("path=", prompt);
+        Assert.Contains("<memory_file agent=main; ownership=self; path=MEMORY.md>\nAGENT-RULE\n", prompt);
+        Assert.DoesNotContain("path=" + f.Temp.Path, prompt);
         Assert.DoesNotContain("agent_folder", prompt);
         Assert.DoesNotContain(f.Temp.Path, prompt);
         Assert.DoesNotContain("master-node", prompt);

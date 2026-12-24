@@ -37,7 +37,7 @@ internal static partial class OperationDeclarations
                 Sub(
                     "legacy-source-read",
                     "node:read",
-                    "full read of the file for a batch or replace-all edit on a Node without patch support",
+                    "full read for a batch, replaceAll or oldTextEnd edit the Node cannot apply directly",
                     "legacy-node"
                 ),
             ]
@@ -51,6 +51,9 @@ internal static partial class OperationDeclarations
         // Node tools of their target Node, so Node-scoped policy governs them like its other tools.
         Declare("node:port_list", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
         Declare("node:port_preview", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
+        Declare("node:port_publish", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
+        Declare("node:port_unpublish", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
+        Declare("node:port_list_published", [Call(Op("env.tool", "node=exec-node", "nodeTool=tool"))], [Primary()]),
         Declare("node:browser_", [Call(Op("env.browser", "node=exec-node"))], [Primary()]) with
         {
             Prefix = true,
@@ -173,6 +176,11 @@ internal static partial class OperationDeclarations
             [Primary()]
         ),
         Declare(
+            "builtin:live_frame",
+            [SelfBranch("call", null, "captures a frame of the caller's own live call")],
+            [Primary()]
+        ),
+        Declare(
             "builtin:image_crop",
             [SelfBranch("call", null, "crops an image of the caller's own history")],
             [Primary()]
@@ -203,6 +211,15 @@ internal static partial class OperationDeclarations
             ]
         ),
         Declare("builtin:ctl", [], []) with { FrontEnd = "resolves to the target capability" },
+        Declare(
+            "builtin:fast_thread",
+            [
+                SelfBranch("start", "start", "starts a fast thread beside the caller's own turn"),
+                SelfBranch("update", "update", "updates the fast thread of the caller's own turn"),
+                SelfBranch("stop", "stop", "stops the fast thread of the caller's own turn"),
+            ],
+            [Primary(), Nested("each fast thread tool call under its own gate")]
+        ),
         // Communication and Sessions.
         Declare(
             "builtin:ask_user",
@@ -343,6 +360,11 @@ internal static partial class OperationDeclarations
         Control("refresh_session_snapshot", "snapshot"),
         Control("set_session_model", "settings"),
         Control("set_session_child_model", "settings"),
+        Declare(
+            "builtin:set_session_brief",
+            [Call(Op("session.control", "targetSession=target-session", "with.change==settings"))],
+            [Primary(), Sub("brief-read", "node:read", "read of the file being bound", "arg:path")]
+        ),
         Control("set_session_compact_threshold", "settings"),
         // A review reads the Session's history in a detached job of that Session; reviewing
         // another Session needs the caller's view of it.
@@ -817,6 +839,7 @@ internal static partial class OperationDeclarations
             [Call(Op("secret.list"))],
             [Primary()]
         ),
+        Simple("builtin:list_connections", Op("connection.list")),
         Simple("builtin:list_mcp_servers", Op("mcp.list")),
         Declare(
             "builtin:mcp_config",

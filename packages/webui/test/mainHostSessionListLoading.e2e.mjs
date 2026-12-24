@@ -158,7 +158,7 @@ test('the desktop Sidebar and collapsed rail: loading, real empty, failed first 
     gate.mode = 'pass'
     await page.click('[data-session-list-display-options]')
     await page.waitForSelector('[role="menuitemradio"]')
-    await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent.includes('按时间')).click())
+    await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent.includes('树形')).click())
     await page.waitForFunction(rows => document.querySelectorAll(rows).length >= 2, { timeout: 15_000 }, ROWS)
     for (const request of stale) await request.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic outage' }) })
     await sleep(300)
@@ -203,7 +203,7 @@ test('the desktop Sidebar and collapsed rail: loading, real empty, failed first 
 async function chooseDisplay(page, label) {
   await page.click(`[data-session-list-display-options]`)
   await page.waitForSelector('[role="menuitemradio"]')
-  await page.evaluate(label => [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent.trim() === label).click(), label)
+  await page.evaluate(label => [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.querySelector('[data-context-menu-label]').textContent.trim() === label).click(), label)
 }
 const noRows = page => page.$$eval(ROWS, rows => rows.length).then(count => assert.equal(count, 0))
 
@@ -247,7 +247,7 @@ test('a changed view: grouped Flat mode and ungrouping load in place, and a fail
     assert.equal(await page.$(`${LIST} [data-session-group]`), null)
 
     // A successful change just replaces the rows.
-    await chooseDisplay(page, '按时间')
+    await chooseDisplay(page, '树形')
     await page.waitForFunction((rows, count) => document.querySelectorAll(rows).length >= count, { timeout: 15_000 }, ROWS, 2)
     assert.equal(await page.$(FAILED), null)
     assert.deepEqual(errors, [])
@@ -269,6 +269,14 @@ test('the embedded Sidebar filter: a new query shows its own results, failure or
     const FILTER = 'input[type="search"]'
     const setFilter = async text => { await page.$eval(FILTER, input => { input.focus(); input.select() }); if (text) await page.keyboard.type(text); else await page.keyboard.press('Backspace') }
     gate.path = '/api/session-list/search'
+    const retrySearch = async () => {
+      // A successful background refresh also dismisses Retry. Hold all responses until
+      // the click itself leaves the error state, then let the search complete.
+      gate.mode = 'hold'
+      await page.click(`${FAILED} [data-session-list-retry]`)
+      await page.waitForSelector(FAILED, { hidden: true })
+      await gate.release()
+    }
 
     await setFilter('alpha')
     await page.waitForFunction((rows, id) => { const ids = [...document.querySelectorAll(rows)].map(row => row.dataset.sessionId); return ids.length === 1 && ids[0] === id }, { timeout: 15_000 }, ROWS, alpha)
@@ -278,8 +286,7 @@ test('the embedded Sidebar filter: a new query shows its own results, failure or
     await page.type(FILTER, 'z')
     await page.waitForSelector(FAILED, { visible: true })
     await noRows(page); assert.doesNotMatch(await listText(page), /没有匹配/)
-    gate.mode = 'pass'
-    await page.click(`${FAILED} [data-session-list-retry]`)
+    await retrySearch()
     await page.waitForFunction(list => document.querySelector(list).textContent.includes('没有匹配的会话。'), { timeout: 15_000 }, LIST)
     assert.equal(await page.$(FAILED), null)
 
@@ -290,8 +297,7 @@ test('the embedded Sidebar filter: a new query shows its own results, failure or
     await setFilter('nomatch')
     await page.waitForSelector(FAILED, { visible: true })
     await noRows(page)
-    gate.mode = 'pass'
-    await page.click(`${FAILED} [data-session-list-retry]`)
+    await retrySearch()
     await page.waitForFunction(list => document.querySelector(list).textContent.includes('没有匹配的会话。'), { timeout: 15_000 }, LIST)
 
     // The same query typed again after clearing is a new search: its failure shows, not no-match.
@@ -301,8 +307,7 @@ test('the embedded Sidebar filter: a new query shows its own results, failure or
     await setFilter('nomatch')
     await page.waitForSelector(FAILED, { visible: true })
     await noRows(page); assert.doesNotMatch(await listText(page), /没有匹配/)
-    gate.mode = 'pass'
-    await page.click(`${FAILED} [data-session-list-retry]`)
+    await retrySearch()
     await page.waitForFunction(list => document.querySelector(list).textContent.includes('没有匹配的会话。'), { timeout: 15_000 }, LIST)
 
     // A loaded query keeps its rows when its background refresh fails.

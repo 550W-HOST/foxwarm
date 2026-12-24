@@ -45,6 +45,7 @@ export const TOOL_AUTHORIZATION_OPERATIONS = [
   'secret.use',
   'secret.manage',
   'secret.list',
+  'connection.list',
   'mcp.call',
   'mcp.list',
   'mcp.manage',

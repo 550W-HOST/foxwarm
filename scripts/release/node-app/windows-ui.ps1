@@ -60,9 +60,12 @@ public static class FoxwarmNodeUi {
       var text = new StringBuilder(512);
       GetMenuString(menu, index, text, 512, 0x400);
       var name = text.ToString().Replace("&&", "&");
-      if ((state & 0x800) != 0) items[index] = "-";
-      else if ((state & 0x3) != 0) items[index] = "[" + name + "]";
-      else if ((state & 0x10) != 0) items[index] = name + " >"; // MF_POPUP
+      // For a submenu (MF_POPUP) the high byte holds its item count, not flags.
+      var popup = (state & 0x10) != 0;
+      var flags = popup ? state & 0xFF : state;
+      if ((flags & 0x800) != 0) items[index] = "-";
+      else if ((flags & 0x3) != 0) items[index] = "[" + name + "]";
+      else if (popup) items[index] = name + " >";
       else items[index] = name;
     }
     return items;

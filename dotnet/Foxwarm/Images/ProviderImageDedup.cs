@@ -7,7 +7,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Images;
 
-internal static class ProviderImageDedup
+internal sealed class ProviderImageDedup(string protocol, ImageRequestBudget? budget)
 {
     private sealed class Marker { }
 
@@ -15,92 +15,100 @@ internal static class ProviderImageDedup
 
     internal static bool IsDeduplicated(JsonObject part) => Duplicates.TryGetValue(part, out _);
 
-    internal static void Apply(IReadOnlyList<JsonObject> history, string protocol)
+    private readonly HashSet<string> seen = new(StringComparer.Ordinal);
+
+    internal void Apply(JsonObject message)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var message in history)
+        if (!CompactCandidateBuilder.Visible(message))
+            return;
+        var parts = (message["parts"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
+        foreach (var index in Order(parts, SessionWait.Text(message["role"])))
         {
-            var parts = (message["parts"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
-            if (!CompactCandidateBuilder.Visible(message))
-                continue;
-            IEnumerable<int> order;
-            var role = SessionWait.Text(message["role"]);
-            if (role == "tool" && protocol == "anthropic")
-            {
-                var emitted = new HashSet<string>(StringComparer.Ordinal);
-                var indexes = new List<int>();
-                for (var i = 0; i < parts.Length; i++)
-                    if (parts[i]["functionResponse"] is JsonObject response)
-                    {
-                        var id =
-                            SessionWait.Text(response["tool_use_id"])
-                            ?? SessionWait.Text(parts[i]["toolUseId"])
-                            ?? "unknown";
-                        if (emitted.Add(id))
-                            indexes.AddRange(
-                                Enumerable
-                                    .Range(0, parts.Length)
-                                    .Where(j =>
-                                        parts[j]["inlineData"] is not null
-                                        && SessionWait.Text(parts[j]["toolUseId"]) == id
-                                    )
-                            );
-                    }
-                    else if (
-                        parts[i]["inlineData"] is not null
-                        && string.IsNullOrEmpty(SessionWait.Text(parts[i]["toolUseId"]))
-                    )
-                        indexes.Add(i);
-                order = indexes;
-            }
-            else if (role == "tool")
-            {
-                var groups = ProviderImageParts.ToolGroups(parts);
-                order = groups
-                    .SelectMany(group => group.Parts)
-                    .Where(part => part["inlineData"] is not null)
-                    .Select(part => Array.IndexOf(parts, part));
-            }
-            else
-                order = Enumerable
-                    .Range(0, parts.Length)
-                    .Where(index =>
-                        parts[index]["inlineData"] is not null
-                        && !(
-                            role == "model"
-                            && (
-                                protocol == "responses"
-                                || SessionWait.Text(parts[index]["imageMeta"]?["origin"])
-                                    == "generated"
-                            )
-                        )
-                    );
-            foreach (var index in order)
-            {
-                var part = parts[index];
-                var inline = part["inlineData"]!.AsObject();
-                byte[] bytes;
-                try
-                {
-                    bytes = ImageBlobStore.InlineBytes(inline);
-                }
-                catch (ImageInputException)
-                {
-                    continue;
-                } // Legacy unvalidated inline data remains serializer-owned.
-                if (bytes.Length > 32 * 1024 * 1024)
-                    continue;
-                var identity =
-                    ImageBlobStore.Mime(inline)
-                    + "\0"
-                    + Convert.ToHexStringLower(SHA256.HashData(bytes));
-                if (seen.Add(identity))
-                    continue;
-                part.Remove("inlineData");
-                Duplicates.GetValue(part, _ => new Marker());
-                _ = MarkDescriptor(parts, index);
-            }
+            var identity = Identity(parts[index]["inlineData"]!.AsObject());
+            if (budget is not null)
+                budget.Add(parts, index, identity);
+            else if (identity is not null && !seen.Add(identity))
+                MarkDuplicate(parts, index);
         }
+        budget?.EndMessage();
+    }
+
+    private IEnumerable<int> Order(JsonObject[] parts, string? role)
+    {
+        if (role == "tool" && protocol == "anthropic")
+        {
+            var emitted = new HashSet<string>(StringComparer.Ordinal);
+            var indexes = new List<int>();
+            for (var i = 0; i < parts.Length; i++)
+                if (parts[i]["functionResponse"] is JsonObject response)
+                {
+                    var id =
+                        SessionWait.Text(response["tool_use_id"])
+                        ?? SessionWait.Text(parts[i]["toolUseId"])
+                        ?? "unknown";
+                    if (emitted.Add(id))
+                        indexes.AddRange(
+                            Enumerable
+                                .Range(0, parts.Length)
+                                .Where(j =>
+                                    parts[j]["inlineData"] is not null
+                                    && SessionWait.Text(parts[j]["toolUseId"]) == id
+                                )
+                        );
+                }
+                else if (
+                    parts[i]["inlineData"] is not null
+                    && string.IsNullOrEmpty(SessionWait.Text(parts[i]["toolUseId"]))
+                )
+                    indexes.Add(i);
+            return indexes;
+        }
+        else if (role == "tool")
+        {
+            var groups = ProviderImageParts.ToolGroups(parts);
+            return groups
+                .SelectMany(group => group.Parts)
+                .Where(part => part["inlineData"] is not null)
+                .Select(part => Array.IndexOf(parts, part));
+        }
+        else
+            return Enumerable
+                .Range(0, parts.Length)
+                .Where(index =>
+                    parts[index]["inlineData"] is not null
+                    && !(
+                        role == "model"
+                        && (
+                            protocol == "responses"
+                            || SessionWait.Text(parts[index]["imageMeta"]?["origin"])
+                                == "generated"
+                        )
+                    )
+                );
+    }
+
+    private static string? Identity(JsonObject inline)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = ImageBlobStore.InlineBytes(inline);
+        }
+        catch (ImageInputException)
+        {
+            return null;
+        } // Legacy unvalidated inline data remains serializer-owned.
+        if (bytes.Length > 32 * 1024 * 1024)
+            return null;
+        return ImageBlobStore.Mime(inline) + "\0" + Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
+
+    internal static void MarkDuplicate(JsonObject[] parts, int index)
+    {
+        var part = parts[index];
+        part.Remove("inlineData");
+        Duplicates.GetValue(part, _ => new Marker());
+        _ = MarkDescriptor(parts, index);
     }
 
     private static bool MarkDescriptor(JsonObject[] parts, int index)

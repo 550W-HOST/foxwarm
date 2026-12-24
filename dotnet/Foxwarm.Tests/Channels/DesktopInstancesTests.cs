@@ -5,6 +5,20 @@ public sealed class DesktopInstancesTests
     private static readonly Uri Lab = new("https://lab.example/foxwarm/");
 
     [Fact]
+    public void A_permission_origin_does_not_need_the_instance_path_but_the_page_does()
+    {
+        Assert.True(DesktopNavigation.SameOrigin(Lab, "https://LAB.example:443"));
+        Assert.False(DesktopNavigation.SameOrigin(Lab, "http://lab.example"));
+        Assert.False(DesktopNavigation.SameOrigin(Lab, "https://lab.example:444"));
+        Assert.False(DesktopNavigation.SameOrigin(Lab, "https://other.example"));
+        Assert.False(DesktopNavigation.SameOrigin(Lab, "null"));
+        Assert.False(DesktopNavigation.IsApp(Lab, "https://lab.example/"));
+        Assert.False(DesktopNavigation.IsApp(Lab, "https://lab.example/foxwarm-other/"));
+        Assert.True(DesktopNavigation.IsApp(Lab, "https://lab.example/foxwarm"));
+        Assert.True(DesktopNavigation.IsApp(Lab, "https://lab.example/foxwarm/chat"));
+    }
+
+    [Fact]
     public void A_settings_file_without_windows_opens_its_selected_instance_in_one_window()
     {
         var remote = DesktopInstances.Parse(
@@ -92,11 +106,11 @@ public sealed class DesktopInstancesTests
         {
             var instances = DesktopInstances.Load(root);
             Assert.True(instances.DesktopControl);
-            Assert.True(instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver())!.Enabled);
+            Assert.True(instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver()).Enabled);
             instances.SetDesktopControl(false);
             var loaded = DesktopInstances.Load(root);
             Assert.False(loaded.DesktopControl);
-            Assert.False(loaded.CreateDesktopTools(new DesktopToolsTests.FakeDriver())!.Enabled);
+            Assert.False(loaded.CreateDesktopTools(new DesktopToolsTests.FakeDriver()).Enabled);
             // Other changes keep it.
             loaded.Add(Lab);
             Assert.False(DesktopInstances.Load(root).DesktopControl);

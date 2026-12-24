@@ -1,13 +1,20 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronRight } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { MENU_VIEWPORT_GUTTER, placeAnchoredMenuVertically, useAnchorBox, useMenuDismissal } from './menuPositioning'
+import { useMobileChatViewport } from '../chatPreferences'
+import { useI18n } from '../i18n/react'
+import BottomSheet from './BottomSheet'
 
 export type ContextMenuItem = {
   key: string
   label: ReactNode
   icon?: ReactNode
   title?: string
+  /** A short muted second line under the label. */
+  detail?: ReactNode
+  /** A submenu's current choice, muted before its arrow. */
+  value?: ReactNode
   onSelect?: () => void
   disabled?: boolean
   danger?: boolean
@@ -17,14 +24,8 @@ export type ContextMenuItem = {
   selection?: 'radio' | 'toggle'
   /** Keeps the menu open after selecting this item. */
   keepOpen?: boolean
-  /** Child entries rendered in an attached submenu. */
+  /** Child entries rendered in an attached submenu (a second level of the sheet on a phone). */
   submenu?: ContextMenuEntry[]
-  trailingControl?: {
-    label: ReactNode
-    checked: boolean
-    onSelect: () => void
-    disabled?: boolean
-  }
 }
 
 export type ContextMenuEntry =
@@ -48,15 +49,21 @@ interface ContextMenuProps {
   focusOnOpen?: boolean
   /** The button that opens and closes this menu: a press on it doesn't dismiss the menu, its click toggles it. */
   trigger?: Element | null
+  /** What the menu acts on; the phone sheet shows it as its title. */
+  title?: ReactNode
+  /** `auto` (default) shows a bottom sheet in the phone layout and a popover elsewhere. */
+  presentation?: 'auto' | 'popover'
   onClose: () => void
 }
 
 const MENU_ITEM_SELECTOR = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)'
 
 const VIEWPORT_PADDING = MENU_VIEWPORT_GUTTER
+// A menu taller than the viewport (a phone held sideways) scrolls inside it.
+const MENU_MAX_HEIGHT = `calc(100dvh - ${2 * VIEWPORT_PADDING}px)`
 
-/** Popup surface shared by context menus and the Select list. */
-export const MENU_SURFACE_CLASS = 'rounded-xl border border-fw-border/90 bg-fw-surface/95 shadow-2xl ring-1 ring-fw-focus-ring/5 backdrop-blur dark:border-fw-border/90 dark:bg-fw-surface/95'
+/** Popup surface shared by context menus, the Select list and the Nodes menu: the theme's radius, fill and floating shadow. */
+export const MENU_SURFACE_CLASS = 'fw-popover'
 
 export default function ContextMenu({
   open,
@@ -66,14 +73,19 @@ export default function ContextMenu({
   preferredPlacement = 'point',
   focusOnOpen = false,
   trigger,
+  title,
+  presentation = 'auto',
   onClose,
 }: ContextMenuProps) {
+  const { t } = useI18n()
+  const phone = useMobileChatViewport()
+  const sheet = presentation === 'auto' && phone
   const menuRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
+  const backdropRef = useRef<HTMLDivElement>(null)
   const submenuTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
   const openedByHoverRef = useRef<string | null>(null)
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
-  const [hoveredSplitKey, setHoveredSplitKey] = useState<string | null>(null)
   const [openSubmenuKey, setOpenSubmenuKey] = useState<string | null>(null)
   const [submenuPosition, setSubmenuPosition] = useState<{ left: number; top: number } | null>(null)
 
@@ -108,19 +120,22 @@ export default function ContextMenu({
   }, [activeSubmenuEntry, openSubmenuKey])
 
   // Scrolling and updates underneath never close the menu: an anchored menu
-  // follows its trigger, a point menu stays where it opened.
+  // follows its trigger, a point menu stays where it opened. The sheet's backdrop
+  // closes it on its own click, so the tap can't reach what lies under it.
   const triggerRef = useRef<Element | null>(null)
   triggerRef.current = trigger ?? null
   useMenuDismissal({
     open,
     menuRef,
-    insideRefs: [submenuRef, triggerRef],
+    insideRefs: [submenuRef, triggerRef, backdropRef],
     onDismiss: onClose,
+    // A phone's on-screen keyboard resizes the viewport; the sheet doesn't depend on its size.
+    resize: !sheet,
   })
-  const anchorRect = useAnchorBox(anchor, open)
+  const anchorRect = useAnchorBox(sheet ? null : anchor, open)
 
   useLayoutEffect(() => {
-    if (!open || !menuRef.current) {
+    if (!open || !menuRef.current || sheet) {
       setPosition(null)
       return
     }
@@ -147,16 +162,32 @@ export default function ContextMenu({
     top = Math.min(Math.max(VIEWPORT_PADDING, top), Math.max(VIEWPORT_PADDING, viewportHeight - rect.height - VIEWPORT_PADDING))
 
     setPosition({ left, top })
-  }, [anchor, anchorRect, open, point, preferredPlacement, visibleEntries.length])
+  }, [anchor, anchorRect, open, point, preferredPlacement, visibleEntries.length, sheet])
 
-  const placed = position !== null
+  const placed = sheet || position !== null
   useEffect(() => {
     if (!open || !focusOnOpen || !placed) return
     menuRef.current?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus({ preventScroll: true })
   }, [open, focusOnOpen, placed])
 
+  // The sheet shows one level at a time: moving into or out of a submenu focuses its first item.
+  const sheetLevel = sheet ? activeSubmenuEntry?.key ?? '' : null
+  const sheetLevelRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (sheetLevel === null || !open) { sheetLevelRef.current = null; return }
+    if (sheetLevelRef.current !== null && sheetLevelRef.current !== sheetLevel) {
+      menuRef.current?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus({ preventScroll: true })
+    }
+    sheetLevelRef.current = sheetLevel
+  }, [sheetLevel, open])
+
   // Up/Down, Home and End move between the enabled items of the main menu.
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (sheet && event.key === 'ArrowLeft' && activeSubmenuEntry) {
+      event.preventDefault()
+      setOpenSubmenuKey(null)
+      return
+    }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || !menuRef.current) return
     const items = [...menuRef.current.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR)]
     if (!items.length) return
@@ -167,10 +198,12 @@ export default function ContextMenu({
       : event.key === 'ArrowDown' ? (index + 1) % items.length
       : (index <= 0 ? items.length - 1 : index - 1)
     items[next].focus({ preventScroll: true })
+    // A menu taller than the viewport scrolls; keep the focused item in view.
+    items[next].scrollIntoView({ block: 'nearest' })
   }
 
   useLayoutEffect(() => {
-    if (!open || !activeSubmenuEntry || !submenuRef.current || !menuRef.current) {
+    if (sheet || !open || !activeSubmenuEntry || !submenuRef.current || !menuRef.current) {
       setSubmenuPosition(null)
       return
     }
@@ -190,12 +223,12 @@ export default function ContextMenu({
     let top: number
     if (parentRect.right + gap + subRect.width <= viewportWidth - VIEWPORT_PADDING) {
       left = parentRect.right + gap
-      top = triggerRect.top - 6
+      top = triggerRect.top - 5
     } else if (parentRect.left - gap - subRect.width >= VIEWPORT_PADDING) {
       left = parentRect.left - gap - subRect.width
-      top = triggerRect.top - 6
+      top = triggerRect.top - 5
     } else {
-      // Narrow/phone viewport: overlap neatly inside the viewport bounds below the trigger row.
+      // Narrow viewport: overlap neatly inside the viewport bounds below the trigger row.
       left = Math.min(
         Math.max(VIEWPORT_PADDING, parentRect.right - subRect.width),
         Math.max(VIEWPORT_PADDING, viewportWidth - subRect.width - VIEWPORT_PADDING),
@@ -206,42 +239,40 @@ export default function ContextMenu({
     left = Math.min(Math.max(VIEWPORT_PADDING, left), Math.max(VIEWPORT_PADDING, viewportWidth - subRect.width - VIEWPORT_PADDING))
     top = Math.min(Math.max(VIEWPORT_PADDING, top), Math.max(VIEWPORT_PADDING, viewportHeight - subRect.height - VIEWPORT_PADDING))
     setSubmenuPosition({ left, top })
-  }, [activeSubmenuEntry, open, position])
+  }, [activeSubmenuEntry, open, position, sheet])
 
   if (!open || visibleEntries.length === 0) {
     return null
   }
 
-  const renderEntry = (entry: ContextMenuEntry, index: number, isSubmenu: boolean, showIconSlot: boolean) => {
+  const renderEntry = (entry: ContextMenuEntry, isSubmenu: boolean, showIconSlot: boolean) => {
     if ('type' in entry) {
       if (entry.type === 'header') {
         return (
-          <div key={entry.key} role="presentation" data-context-menu-header className={`px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-fw-text-muted ${index > 0 ? 'mt-1 border-t border-fw-border/80' : ''}`}>
+          <div key={entry.key} role="presentation" data-context-menu-header className="fw-menu-header">
             {entry.label}
           </div>
         )
       }
       if (entry.type === 'note') {
-        return <div key={entry.key} role="presentation" data-context-menu-note className="max-w-[17rem] px-3 py-1.5 text-xs leading-5 text-fw-text-muted">{entry.label}</div>
+        return <div key={entry.key} role="presentation" data-context-menu-note className={`fw-menu-note ${sheet ? '' : 'max-w-[17rem]'}`}>{entry.label}</div>
       }
-      return <div key={entry.key} role="separator" className="my-1 border-t border-fw-border/80 dark:border-fw-border/80" />
+      return <div key={entry.key} role="separator" className="fw-menu-separator" />
     }
 
-    const toneClass = entry.danger
-      ? 'text-fw-danger dark:text-fw-danger hover:bg-fw-danger-surface dark:hover:bg-fw-danger-surface-strong/20'
-      : 'text-fw-text-strong hover:bg-fw-hover dark:hover:bg-fw-hover/70'
-
+    // In the sheet a submenu is a second level of the same panel.
     const hasSubmenu = !isSubmenu && !!entry.submenu?.length
     const submenuOpen = hasSubmenu && openSubmenuKey === entry.key
-    const itemClass = `flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left text-sm transition-colors ${entry.disabled ? 'cursor-not-allowed opacity-50' : toneClass} ${submenuOpen ? 'bg-fw-hover dark:bg-fw-hover/70' : ''}`
-    const splitItemClass = `flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left text-sm ${entry.disabled ? 'cursor-not-allowed opacity-50' : entry.danger ? 'text-fw-danger dark:text-fw-danger' : 'text-fw-text-strong'}`
+    const radio = entry.selection === 'radio'
+    // A chosen radio reads in the accent color; a toggle's box carries its state.
+    const accentLabel = entry.checked && radio && !entry.danger
 
-    const itemButton = (
+    return (
       <button
         key={entry.key}
         ref={hasSubmenu ? (node => { if (node) submenuTriggerRefs.current.set(entry.key, node); else submenuTriggerRefs.current.delete(entry.key) }) : undefined}
         type="button"
-        role={entry.checked === undefined ? 'menuitem' : entry.selection === 'radio' ? 'menuitemradio' : 'menuitemcheckbox'}
+        role={entry.checked === undefined ? 'menuitem' : radio ? 'menuitemradio' : 'menuitemcheckbox'}
         aria-checked={entry.checked}
         aria-haspopup={hasSubmenu ? 'menu' : undefined}
         aria-expanded={hasSubmenu ? submenuOpen : undefined}
@@ -249,8 +280,10 @@ export default function ContextMenu({
         data-context-menu-key={entry.key}
         title={entry.title}
         data-context-menu-checked={entry.checked === undefined ? undefined : entry.checked ? 'true' : 'false'}
+        data-danger={entry.danger || undefined}
+        data-open={submenuOpen && !sheet ? 'true' : undefined}
         disabled={entry.disabled}
-        onMouseEnter={!isSubmenu ? () => {
+        onMouseEnter={!isSubmenu && !sheet ? () => {
           if (hasSubmenu) {
             if (!entry.disabled && openSubmenuKey !== entry.key) {
               openedByHoverRef.current = entry.key
@@ -267,7 +300,7 @@ export default function ContextMenu({
             event.preventDefault()
             openedByHoverRef.current = null
             setOpenSubmenuKey(entry.key)
-            requestAnimationFrame(() => {
+            if (!sheet) requestAnimationFrame(() => {
               submenuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
             })
           } else if (event.key === 'ArrowLeft' && submenuOpen) {
@@ -289,50 +322,53 @@ export default function ContextMenu({
           entry.onSelect?.()
           if (!entry.keepOpen) onClose()
         }}
-        className={entry.trailingControl ? splitItemClass : `${itemClass} w-full`}
+        className="fw-menu-item"
       >
-        {showIconSlot ? <span className="flex h-4 w-4 shrink-0 items-center justify-center">{entry.icon}</span> : null}
-        <span className={`min-w-0 flex-1 truncate ${entry.checked && !entry.danger ? 'font-medium text-fw-accent' : ''}`}>{entry.label}</span>
+        {showIconSlot ? <span className={`flex h-4 w-4 shrink-0 items-center justify-center ${entry.detail ? 'self-start mt-0.5' : ''}`}>{entry.icon}</span> : null}
+        <span className="min-w-0 flex-1">
+          <span data-context-menu-label data-menu-label data-selected={accentLabel || undefined} className="block truncate">{entry.label}</span>
+          {entry.detail ? <span data-context-menu-detail className={`block text-fw-small text-fw-text-muted ${sheet ? '' : 'max-w-[10.5rem]'}`}>{entry.detail}</span> : null}
+        </span>
+        {hasSubmenu && entry.value ? <span data-context-menu-value className="shrink-0 text-fw-small text-fw-text-muted">{entry.value}</span> : null}
         {hasSubmenu ? <ChevronRight size={14} className="shrink-0 text-fw-text-muted" aria-hidden="true" /> : null}
-        {!hasSubmenu && entry.checked !== undefined && !entry.trailingControl ? <SelectionMark checked={entry.checked} kind={entry.selection ?? 'toggle'} /> : null}
+        {!hasSubmenu && entry.checked !== undefined ? <SelectionMark checked={entry.checked} kind={entry.selection ?? 'toggle'} /> : null}
       </button>
     )
+  }
 
-    if (!entry.trailingControl) {
-      return itemButton
-    }
-
-    const control = entry.trailingControl
+  if (sheet) {
+    // Phone layout: one bottom sheet, a submenu replacing the list with a way back.
+    const levelEntries = activeSubmenuEntry?.submenu?.filter(Boolean) ?? visibleEntries
+    const levelHasIcons = activeSubmenuEntry
+      ? levelEntries.some(entry => !('type' in entry) && Boolean(entry.icon))
+      : parentHasIcons
+    const heading = activeSubmenuEntry ? activeSubmenuEntry.label : title
     return (
-      <div
-        key={entry.key}
-        className={`foxwarm-context-menu-split-row flex w-full items-stretch transition-colors ${entry.disabled ? '' : entry.danger ? 'foxwarm-context-menu-split-row-danger' : ''} ${hoveredSplitKey === entry.key ? entry.danger ? 'bg-fw-danger-surface dark:bg-fw-danger-surface-strong/20' : 'bg-fw-neutral-surface dark:bg-fw-surface-raised/70' : ''}`}
-        data-context-menu-split-row="true"
-        data-context-menu-split-row-hovered={hoveredSplitKey === entry.key ? 'true' : 'false'}
-        onMouseEnter={() => {
-          setHoveredSplitKey(entry.key)
-          if (!isSubmenu && openSubmenuKey !== null) setOpenSubmenuKey(null)
-        }}
-        onMouseLeave={() => setHoveredSplitKey(current => current === entry.key ? null : current)}
+      <BottomSheet
+        onClose={onClose}
+        panelRef={menuRef}
+        backdropRef={backdropRef}
+        role="menu"
+        aria-label={typeof heading === 'string' ? heading : undefined}
+        data-context-menu-sheet=""
+        data-context-menu-submenu-panel={activeSubmenuEntry?.key}
+        onKeyDown={handleMenuKeyDown}
+        heading={activeSubmenuEntry ? (
+          <div className="shrink-0 border-b border-fw-border pb-1">
+            <button type="button" data-context-menu-back="" onClick={() => setOpenSubmenuKey(null)} aria-label={t('common.back')}
+              className="fw-menu-item font-medium">
+              <ChevronLeft size={16} aria-hidden="true" className="shrink-0 text-fw-text-muted" />
+              <span className="min-w-0 truncate">{activeSubmenuEntry.label}</span>
+            </button>
+          </div>
+        ) : title ? (
+          <div data-context-menu-title="" className="shrink-0 truncate border-b border-fw-border px-4 pb-2 pt-1 text-fw-control font-medium text-fw-text-muted">{title}</div>
+        ) : null}
       >
-        {itemButton}
-        <button
-          type="button"
-          role="menuitemcheckbox"
-          aria-checked={control.checked}
-          disabled={control.disabled}
-          onClick={(event) => {
-            event.stopPropagation()
-            if (control.disabled) return
-            control.onSelect()
-            if (!entry.keepOpen) onClose()
-          }}
-          className={`mr-3 inline-flex shrink-0 items-center gap-1 text-sm transition-colors ${control.checked ? 'text-fw-accent dark:text-fw-accent' : 'text-fw-text hover:text-fw-accent dark:text-fw-text-strong dark:hover:text-fw-accent'} ${control.disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-        >
-          <SelectionMark checked={control.checked} kind="toggle" />
-          <span>{control.label}</span>
-        </button>
-      </div>
+        <div className="fw-menu-list">
+          {levelEntries.map(entry => renderEntry(entry, !!activeSubmenuEntry, levelHasIcons))}
+        </div>
+      </BottomSheet>
     )
   }
 
@@ -340,12 +376,12 @@ export default function ContextMenu({
     <>
       <div
         ref={menuRef}
-        className={`fixed z-[80] min-w-[220px] overflow-hidden py-1.5 ${MENU_SURFACE_CLASS}`}
-        style={position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: 0, top: 0, visibility: 'hidden' }}
+        className={`fw-menu-list fixed z-[80] min-w-[220px] overflow-y-auto overscroll-contain ${MENU_SURFACE_CLASS}`}
+        style={{ maxHeight: MENU_MAX_HEIGHT, ...(position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: 0, top: 0, visibility: 'hidden' }) }}
         role="menu"
         onKeyDown={handleMenuKeyDown}
       >
-        {visibleEntries.map((entry, index) => renderEntry(entry, index, false, parentHasIcons))}
+        {visibleEntries.map(entry => renderEntry(entry, false, parentHasIcons))}
       </div>
       {activeSubmenuEntry?.submenu ? (() => {
         const subEntries = activeSubmenuEntry.submenu.filter(Boolean)
@@ -354,8 +390,8 @@ export default function ContextMenu({
           <div
             ref={submenuRef}
             data-context-menu-submenu-panel={activeSubmenuEntry.key}
-            className={`fixed z-[85] min-w-[210px] overflow-hidden py-1.5 ${MENU_SURFACE_CLASS}`}
-            style={submenuPosition ? { left: `${submenuPosition.left}px`, top: `${submenuPosition.top}px` } : { left: 0, top: 0, visibility: 'hidden' }}
+            className={`fw-menu-list fixed z-[85] min-w-[200px] overflow-y-auto overscroll-contain ${MENU_SURFACE_CLASS}`}
+            style={{ maxHeight: MENU_MAX_HEIGHT, ...(submenuPosition ? { left: `${submenuPosition.left}px`, top: `${submenuPosition.top}px` } : { left: 0, top: 0, visibility: 'hidden' }) }}
             role="menu"
             aria-label={typeof activeSubmenuEntry.label === 'string' ? activeSubmenuEntry.label : undefined}
             onKeyDown={(event) => {
@@ -367,7 +403,7 @@ export default function ContextMenu({
               }
             }}
           >
-            {subEntries.map((entry, index) => renderEntry(entry, index, true, subHasIcons))}
+            {subEntries.map(entry => renderEntry(entry, true, subHasIcons))}
           </div>
         )
       })() : null}
@@ -382,7 +418,7 @@ export function SelectionMark({ checked, kind }: { checked: boolean; kind: 'radi
     return <span aria-hidden="true" data-context-menu-mark="radio" className="flex h-4 w-4 shrink-0 items-center justify-center text-fw-accent">{checked ? <Check size={15} strokeWidth={2.5} /> : null}</span>
   }
   return (
-    <span aria-hidden="true" data-context-menu-mark="toggle" className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-border-strong'}`}>
+    <span aria-hidden="true" data-context-menu-mark="toggle" className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-text-muted'}`}>
       {checked ? <Check size={12} strokeWidth={3} /> : null}
     </span>
   )

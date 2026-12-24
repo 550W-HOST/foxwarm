@@ -1,3 +1,4 @@
+import { sessionUrl } from '../../workSession';
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity';
 import * as vscode from 'vscode';
 import { parseFoxwarmUri } from '../../foxwarm-fs/src/foxwarmUri';
@@ -70,7 +71,7 @@ function queryString(params: Record<string, string | undefined>): string {
 }
 
 async function fetchCommitDetails(gitApiBase: string, request: CommitOpenRequest): Promise<CommitDetails> {
-  const response = await fetch(`${gitApiBase}/commit?${queryString({ nodeId: request.nodeId, workspace: request.path, id: request.commitId })}`, { credentials: 'include' });
+  const response = await fetch(sessionUrl(`${gitApiBase}/commit?${queryString({ nodeId: request.nodeId, workspace: request.path, id: request.commitId })}`), { credentials: 'include' });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`);
   const details = payload as CommitDetails;

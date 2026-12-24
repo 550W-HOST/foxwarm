@@ -132,4 +132,6 @@ test('labels name the platform keys', () => {
   assert.equal(workbenchShortcutLabel('toggle-session-panel', macBrowser), 'Ctrl+Option+B')
   assert.equal(workbenchShortcutLabel('open-search', windows), 'Ctrl+K')
   assert.equal(workbenchShortcutLabel('open-search', macBrowser), 'Cmd+K')
+  assert.equal(workbenchShortcutLabel('find-in-chat', windows), 'Ctrl+F')
+  assert.equal(workbenchShortcutLabel('find-in-chat', macBrowser), 'Cmd+F')
 })

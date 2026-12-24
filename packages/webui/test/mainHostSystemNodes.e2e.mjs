@@ -58,7 +58,7 @@ test('start Nodes outside the directory stay as rows; the other IDs fold', async
 
 test('New nodes treats only directory Nodes as taken', async () => {
   await page.click('[data-node-onboarding-open]')
-  await page.click('[data-node-platform="windows"]')
+  await page.locator('[data-node-platform="windows"]:enabled').click()
   const name = await page.waitForSelector('input[aria-label="Node name"]')
   const enter = async value => { await name.click({ clickCount: 3 }); await page.keyboard.press('Backspace'); await name.type(value) }
   await enter('master')

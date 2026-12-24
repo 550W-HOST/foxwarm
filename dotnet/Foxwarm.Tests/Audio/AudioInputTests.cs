@@ -177,13 +177,13 @@ public sealed class AudioInputTests
         Assert.Equal("audio/ogg", clip["audioRef"]!["mimeType"]!.GetValue<string>());
         Assert.Equal(voice, await f.Manager.Images.ReadAudioAsync(clip["audioRef"]!.AsObject()));
         Assert.Contains(
-            "foxwarm-audio name=\"telegram-voice-v1.ogg\"",
+            "<foxwarm-audio name=\"telegram-voice-v1.ogg\"",
             string.Join("", queued[0].Parts!.Select(part => SessionWait.Text(part["text"])))
         );
         // Video is saved and named as an ordinary file; nothing of it is heard.
         Assert.DoesNotContain(queued[1].Parts!, part => part["audioRef"] is not null);
         Assert.Contains(
-            "foxwarm-file name=\"telegram-video-note-n1.mp4\"",
+            "<foxwarm-file name=\"telegram-video-note-n1.mp4\"",
             string.Join(
                 "",
                 queued[1].Parts!.Select(part => SessionWait.Text(part["text"] ?? part["system"]))
@@ -197,6 +197,7 @@ public sealed class AudioInputTests
             .SelectMany(item => Blocks(item["content"]))
             .ToArray();
         var audio = Array.FindIndex(blocks, block => Type(block) == "input_audio");
+        Assert.Contains(blocks, block => SessionWait.Text(block["text"])?.Contains("<foxwarm-audio name=\"telegram-voice-v1.ogg\"") == true);
         Assert.True(audio > 0, body.ToJsonString());
         Assert.Equal(
             "data:audio/ogg;base64," + Convert.ToBase64String(voice),

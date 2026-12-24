@@ -53,7 +53,10 @@ internal sealed class ModelRequestOwner(
         string? RawEffort,
         ConcreteHostModel Route,
         ModelRouting.Request? Routing
-    );
+    )
+    {
+        internal bool RequireWebSearch { get; init; }
+    }
 
     internal CapturedRequest Capture(HostModels catalog, string routeKey, string? rawEffort)
     {
@@ -67,9 +70,13 @@ internal sealed class ModelRequestOwner(
         return new(catalog, routeKey, rawEffort, route, request);
     }
 
-    internal ConcreteHostModel ResolveConcrete(HostModels catalog, SessionSnapshot snapshot)
+    internal ConcreteHostModel ResolveConcrete(HostModels catalog, SessionSnapshot snapshot) =>
+        ResolveConcrete(catalog, SessionWait.Text(snapshot.AuthorityEnvelope["model"]),
+            SessionWait.Text(snapshot.AuthorityEnvelope["promptCacheKey"]) ?? snapshot.Id);
+
+    internal ConcreteHostModel ResolveConcrete(HostModels catalog, string? key, string cacheKey)
     {
-        var route = catalog.Resolve(SessionWait.Text(snapshot.AuthorityEnvelope["model"]));
+        var route = catalog.Resolve(key);
         if (!route.IsVirtual)
             return route;
         var request = routing.Preview(route.Key, route);
@@ -77,11 +84,7 @@ internal sealed class ModelRequestOwner(
             request.Strategy == "failover" && Redacts(catalog, request.Targets[0])
                 ? target => Redacts(catalog, target)
                 : null;
-        var selection = routing.Select(
-            request,
-            SessionWait.Text(snapshot.AuthorityEnvelope["promptCacheKey"]) ?? snapshot.Id,
-            eligible
-        );
+        var selection = routing.Select(request, cacheKey, eligible);
         return catalog.Resolve(selection.TargetKey);
     }
 
@@ -205,7 +208,8 @@ internal sealed class ModelRequestOwner(
         SessionSteering? steering = null,
         Func<bool>? steeringSettingsUnchanged = null,
         Func<ChatResult, bool>? steeringNeedsSafePoint = null,
-        RetryBackoffWake? retryWake = null
+        RetryBackoffWake? retryWake = null,
+        Func<ConcreteHostModel, string>? fastThreadEffort = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -219,7 +223,7 @@ internal sealed class ModelRequestOwner(
         Task manifestCompletion = Task.CompletedTask;
         var interaction = diagnostics?.Begin(journalIteration);
         bool? redactionRequired = null;
-        // Targets this request's egress policy refused: never retried, not counted against
+        // Targets this request's local policies refused: never retried, not counted against
         // their route health, passed over like ineligible ones.
         var refused = new HashSet<string>(StringComparer.Ordinal);
         // The latest refusal, which ends the request if no admissible target is left.
@@ -310,7 +314,9 @@ internal sealed class ModelRequestOwner(
                 // target is never tried again, the request ends with its refusal.
                 if (refused.Contains(leaf.Key) && lastRefusal is { } ended)
                     throw new ModelRequestException(
-                        $"API request failed after {ended.Attempt} attempts: {ended.Reason}",
+                        ended.Platform is not null
+                            ? ended.Reason
+                            : $"API request failed after {ended.Attempt} attempts: {ended.Reason}",
                         ended with { NextAttempt = null, DelayMs = null, Final = true },
                         scope
                     );
@@ -323,10 +329,11 @@ internal sealed class ModelRequestOwner(
                         ? threads.Begin(leaf, sessionId, cacheKey)
                         : null;
                 leaf.RequireSecrets();
+                var fastEffort = fastThreadEffort?.Invoke(leaf);
                 var effort =
                     rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
                         ? rawEffort
-                        : leaf.DefaultEffort!;
+                        : fastEffort ?? leaf.DefaultEffort!;
                 if (scope == ModelRequestScope.Canonical && adoptSelection is not null)
                 {
                     var updated = await adoptSelection(
@@ -408,7 +415,7 @@ internal sealed class ModelRequestOwner(
                     };
                 }
                 // Attribution of the finished response, like its model; never request input.
-                var responseEffort = MessageEffort.Response(
+                var responseEffort = fastEffort ?? MessageEffort.Response(
                     options,
                     history.Messages,
                     leaf.ProviderType == "anthropic"
@@ -432,6 +439,7 @@ internal sealed class ModelRequestOwner(
                 }
                 options = options with
                 {
+                    FastThreadEffort = fastEffort,
                     MessageThread = thread,
                     Images = images,
                     TextRedactorSource = secrets is null ? null : secrets.TextRedactor,
@@ -572,6 +580,11 @@ internal sealed class ModelRequestOwner(
                         options.TextRedaction is not null && traces?.NeedsWireResult == true,
                     AttemptPrepared = async payload =>
                     {
+                        // Check the selected attempt's final tools, including extraFields overrides.
+                        if (captured.RequireWebSearch && !DeclaresWebSearch(leaf, payload))
+                            throw new ModelPreparationException(
+                                "Web search is unavailable. In models.yaml, set the web-search alias under providers to a model with native web search enabled (webSearch: true)."
+                            );
                         // Serializers call this only after the complete semantic body exists.
                         // A cancelled plan still records its durable start/abort, without a new notice.
                         if (!cancellationToken.IsCancellationRequested)
@@ -803,6 +816,19 @@ internal sealed class ModelRequestOwner(
                     options.HistoryCompatibility,
                     websocket: leaf.ProviderType == "openai-ws"
                 );
+                var sizeAware = scope != ModelRequestScope.LowLevel && leaf.ProviderType != "anthropic";
+                if (sizeAware)
+                    options = options with { WireSize = new() };
+                var historyOverridden = sizeAware && options.ExtraFields?.ContainsKey(
+                    leaf.ProviderType == "openai-completions" ? "messages" : "input"
+                ) == true;
+                var imageBudget = sizeAware && images is not null && !historyOverridden
+                    ? new Foxwarm.Images.ImageRequestBudget(
+                        leaf.MaxRequestImageBytes,
+                        leaf.MaxRequestImages,
+                        plannerHistory?.OmitImages == true
+                    )
+                    : null;
                 if (images is not null)
                 {
                     try
@@ -818,7 +844,8 @@ internal sealed class ModelRequestOwner(
                             concreteModelId: leaf.Key,
                             compatibility: options.HistoryCompatibility,
                             imageInput: leaf.ImageInput,
-                            audioInput: leaf.AudioInput
+                            audioInput: leaf.AudioInput,
+                            imageBudget: imageBudget
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)
@@ -860,6 +887,8 @@ internal sealed class ModelRequestOwner(
                 cancellationToken.ThrowIfCancellationRequested();
                 ModelAttemptFailure failure;
                 string? sizeDiagnostic = null;
+                string? requestCause = null;
+                var bodyLimit = false;
                 ChatResult? result = null;
                 var succeeded = false;
                 try
@@ -868,11 +897,24 @@ internal sealed class ModelRequestOwner(
                         await (catalog.PlatformBudget ?? throw new ModelPreparationException("Platform model budget is unavailable."))
                             .AdmitAsync(cancellationToken).ConfigureAwait(false);
                     requestStarted ??= Stopwatch.GetTimestamp();
-                    result = await service.ChatAsync(sessionId, prepared, cancellationToken);
+                    try
+                    {
+                        result = await service.ChatAsync(sessionId, prepared, cancellationToken);
+                    }
+                    catch (OpenAiResponsesTerminalException error) when (
+                        options.CompactPrewarm && error.TerminalKind == "response.incomplete"
+                        && error.Details is { } terminal
+                        && SessionWait.Text(terminal["incomplete_details"]?["reason"]) == "max_output_tokens"
+                    )
+                    {
+                        // The short output cap is intentional. Settle usage even for SSE/WS
+                        // terminals that would be retryable failures on an ordinary request.
+                        result = new ChatResult(null, ResponsesCanonicalConverter.ResponseUsage(terminal));
+                    }
                     if (!result.ConfirmedSteeringParent)
                         cancellationToken.ThrowIfCancellationRequested();
                     result = await SettleAsync(result);
-                    if (request is not null)
+                    if (request is not null && !options.CompactPrewarm)
                         routing.Success(request, leaf.Key);
                     OverviewEnded("ok");
                     succeeded = true;
@@ -900,7 +942,7 @@ internal sealed class ModelRequestOwner(
                         false
                     );
                 }
-                catch (ModelAttemptFailure error) when (error.Kind == "platform-budget")
+                catch (ModelAttemptFailure error) when (error.Platform is not null)
                 {
                     failure = error;
                 }
@@ -940,6 +982,16 @@ internal sealed class ModelRequestOwner(
                     failure = error switch
                     {
                         ModelAttemptFailure known => known,
+                        OpenAiResponsesTerminalException { TerminalKind: "response.incomplete" } incomplete =>
+                            new ModelAttemptFailure(error.Message, "request-error", true, true)
+                            {
+                                Stop = SessionWait.Text((incomplete.Details?["incomplete_details"] as JsonObject)?["reason"]) switch
+                                {
+                                    "max_output_tokens" => ModelStop.MaxTokens,
+                                    "content_filter" => ModelStop.Refusal,
+                                    _ => null,
+                                },
+                            },
                         ResponsesHttpException response => ModelAttemptFailure.Http(
                             (int)response.StatusCode!,
                             response.ClassificationBody
@@ -958,10 +1010,20 @@ internal sealed class ModelRequestOwner(
                         _ => new ModelAttemptFailure(error.Message, "request-error", true, true),
                     };
                     FoxwarmTraces.End(attemptSpan, "failed", failure.Kind);
+                    var limitCode = sizeAware ? RequestSizeDiagnostics.LimitCode(error) : null;
+                    bodyLimit = sizeAware && failure.Cause is null
+                        && (failure.Status == "413" || limitCode is not null and not "too_many_images");
+                    requestCause = failure.RequestCause(error, bodyLimit);
+                    if (bodyLimit && (failure.Retryable || failure.Countable))
+                        failure = new ModelAttemptFailure(
+                            failure.Message, failure.Kind, false, false, failure.Status
+                        );
                     if (
                         journalPurpose == "compact-plan"
+                        || limitCode is not null
                         || RequestSizeDiagnostics.IsSizeFailure(failure)
                     )
+                    {
                         sizeDiagnostic = RequestSizeDiagnostics.Breakdown(
                             instructions,
                             requestDefaults.Instructions,
@@ -969,6 +1031,11 @@ internal sealed class ModelRequestOwner(
                             history,
                             ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
+                        if (options.WireSize is { } wire)
+                            sizeDiagnostic += RequestSizeDiagnostics.Details(
+                                wire, imageBudget, plannerHistory, failure.Status, limitCode
+                            );
+                    }
                     await RecordFailedAttemptAsync(
                         "failure",
                         new JsonObject
@@ -989,15 +1056,20 @@ internal sealed class ModelRequestOwner(
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (
-                    plannerHistory?.IncludesTail == true
+                    plannerHistory is not null
+                    && !historyOverridden
                     && failure.Cause is null
                     && failure.Kind != "text-redaction"
-                    && RequestSizeDiagnostics.IsSizeFailure(failure)
+                    && (
+                        plannerHistory.IncludesTail
+                            && (bodyLimit || RequestSizeDiagnostics.IsSizeFailure(failure))
+                        || bodyLimit && imageBudget is { LabelsOnly: false, HasImages: true }
+                    )
                 )
                 {
                     // Preserve the route and redaction requirement. The rejected input is already
-                    // journaled; the next physical attempt needs a manifest for the shorter form.
-                    history = plannerHistory.OmitTail();
+                    // journaled. Dropping the tail alone could bring older images back into view.
+                    history = plannerHistory.OmitTail(omitImages: bodyLimit);
                     journalRequestId = null;
                     journalAttempt = 0;
                     if (attempt == maxAttempts)
@@ -1012,7 +1084,7 @@ internal sealed class ModelRequestOwner(
                         ? "missing-api-key"
                         : failure.Cause;
                 var routed =
-                    failure.Countable && request is not null && selection is not null
+                    !options.CompactPrewarm && failure.Countable && request is not null && selection is not null
                         ? routing.Failed(request, selection, cause is not null)
                         : null;
                 var terminalTarget = routed?.Terminal == true;
@@ -1031,7 +1103,7 @@ internal sealed class ModelRequestOwner(
                 if (failure.PolicyRefusal)
                 {
                     refused.Add(leaf.Key);
-                    if (failure.Kind == "platform-budget" && request is not null)
+                    if (failure.Platform is not null && request is not null)
                         refused.UnionWith(request.Targets.Where(target => catalog.Resolve(target).IsPlatform));
                     // The redaction requirement as this leaf settled it, not as it stood
                     // before selection: an alternative must satisfy both conditions.
@@ -1057,8 +1129,9 @@ internal sealed class ModelRequestOwner(
                     retry: !final,
                     cooldown: routed?.EnteredCooldown == true
                 );
-                var reason =
-                    ModelAttemptFailure.Summary(
+                var reason = failure.Platform is not null
+                    ? failure.Message
+                    : ModelAttemptFailure.Summary(
                         ConfiguredModelRequests.SafeReason(failure.Message, leaf)
                     ) + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic);
                 var explanation = cause is null
@@ -1083,9 +1156,13 @@ internal sealed class ModelRequestOwner(
                     final ? null : attempt + 1,
                     final ? null : retryDelay,
                     final,
-                    cause,
+                    cause ?? requestCause,
                     explanation,
-                    backoff?.Id
+                    backoff?.Id,
+                    failure.Platform is { } platform
+                        ? platform with { HasOwnModels = catalog.All.Any(m => !m.IsVirtual && !m.IsPlatform) }
+                        : null,
+                    Host: requestCause == "connection-failed" && !leaf.IsPlatform ? leaf.BaseUri.Authority : null
                 );
                 if (failure.PolicyRefusal)
                     lastRefusal = value;
@@ -1109,13 +1186,14 @@ internal sealed class ModelRequestOwner(
                 cancellationToken.ThrowIfCancellationRequested();
                 if (final)
                     throw new ModelRequestException(
-                        value.ConfigurationMessage()
+                        value.UserMessage()
                             ?? $"API request failed after {attempt} attempts: {reason}",
                         value,
                         scope
                     )
                     {
                         TerminalNoticeDelivered = delivered,
+                        Stop = failure.Stop,
                     };
                 try
                 {
@@ -1189,6 +1267,14 @@ internal sealed class ModelRequestOwner(
         if (journal is not null && requestId is not null)
             journal.EndRequest(requestId);
     }
+
+    private static bool DeclaresWebSearch(ConcreteHostModel leaf, JsonNode payload) =>
+        payload is JsonObject body && leaf.ProviderType switch
+        {
+            "openai" or "openai-responses" or "openai-ws" => ResponsesRequestPlan.HasSearchTool(body),
+            "anthropic" => AnthropicRequestSerializer.HasSearchTool(body),
+            _ => false,
+        };
 
     private static ChatResult JournalResult(ChatResult result)
     {

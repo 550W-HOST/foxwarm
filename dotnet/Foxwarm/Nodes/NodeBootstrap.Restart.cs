@@ -57,7 +57,8 @@ internal sealed partial class NodeBootstrap
 
     internal JsonObject ExistingLaunch(JsonObject record, JsonObject body)
     {
-        var stored = LaunchInfo(record["launchInfo"]) ?? new JsonObject
+        var reported = LaunchInfo(record["launchInfo"]);
+        var stored = reported ?? new JsonObject
         {
             ["method"] = SessionWait.Text(record["nodeType"]) == "shell-node" ? "shell" : "bareMetal",
         };
@@ -102,7 +103,12 @@ internal sealed partial class NodeBootstrap
         var method = SessionWait.Text(launch["method"]);
         if (IsApp(launch) || method is "shell" or "windowsShell" || OptionalDirectory(method))
             return launch;
-        launch["installDir"] ??= method == "windows" ? @"C:\foxwarm-node" : LinuxInstallDirectory;
+        // A Node that connected without reporting launch facts was installed with the earlier
+        // Linux default; one that has never connected uses the current one.
+        launch["installDir"] ??= method == "windows" ? @"C:\foxwarm-node"
+            : reported is null && !switching && record["lastSeenAt"] is not null
+                ? EarlierLinuxInstallDirectory
+            : LinuxInstallDirectory;
         return launch;
     }
 

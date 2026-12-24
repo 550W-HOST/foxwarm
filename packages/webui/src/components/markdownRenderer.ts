@@ -1,9 +1,11 @@
 import { parseArtifactMarker, type ArtifactReference } from '../../../shared/src/artifacts/marker'
 import DOMPurify from 'dompurify'
 import katex from 'katex'
-import { Marked } from 'marked'
+import { Marked, Tokenizer } from 'marked'
 import type { Token, Tokens, TokenizerAndRendererExtension } from 'marked'
 import { prepareWebSearchCitations, type CitationLexeme, type CitationRenderOptions } from './webSearchCitations'
+import { inlineCodeFileHref } from '../inlineCodePaths'
+import { getLocale, t } from '../i18n/core'
 
 type MathToken = Tokens.Generic & {
   text: string
@@ -272,26 +274,83 @@ const citationExtension: TokenizerAndRendererExtension = {
   renderer(token) { return token.html as string },
 }
 
+// GFM bare URLs have no closing delimiter, so end them at full-width punctuation
+// instead of letting Marked's URL pattern swallow following prose like （…）, 「…」 or 。
+const FULL_WIDTH_PUNCTUATION = /[（）「」『』《》【】，。；：！？、…—～·“”‘’]/
+const autolinkTokenizer = {
+  url(this: Tokenizer, src: string) {
+    const token = Tokenizer.prototype.url.call(this, src)
+    if (!token) return undefined
+    const end = token.raw.search(FULL_WIDTH_PUNCTUATION)
+    return end < 0 ? token : Tokenizer.prototype.url.call(this, token.raw.slice(0, end))
+  },
+}
+
 const markdown = new Marked({
   breaks: true,
   gfm: true,
+  tokenizer: autolinkTokenizer,
   extensions: [citationExtension, artifactReferenceExtension, displayMathBlockExtension, displayMathPrefixExtension, displayMathExtension, inlineMathExtension],
 })
 
-const sanitizeHtml = (html: string, allowTableScrollWrapper = false): string => {
-  return DOMPurify.sanitize(html, {
-    FORBID_TAGS: ['img', 'video', 'audio', 'iframe', 'embed', 'object', 'script', 'style'],
-    FORBID_ATTR: ['src', 'xlink:href', 'action', 'formaction'],
+/**
+ * Where Markdown images may load from: this server's image blobs (`/api/blobs/<id>`) under the
+ * WebUI's own base path. Set by the WebUI at startup; until then every image renders as a link.
+ */
+let markdownImages: { origin: string; blobBase: string } | null = null
+export function configureMarkdownImages(value: { origin: string; blobBase: string } | null) { markdownImages = value }
+
+/** The WebUI URL of a same-origin image blob reference, or null for any other image. */
+export function markdownBlobImageSource(href: string): string | null {
+  if (!markdownImages) return null
+  let url: URL
+  try { url = new URL(href, markdownImages.origin + '/') } catch { return null }
+  if (url.origin !== markdownImages.origin) return null
+  const blob = /(?:^|\/)api\/blobs\/([^/]+)$/.exec(url.pathname)?.[1]
+  return blob ? markdownImages.blobBase + blob : null
+}
+
+// Images load only from this server's blobs: any other `img` the HTML carries loses its source and
+// leaves its alternative text. A private instance, so these hooks apply to Markdown alone.
+const purifier = typeof window === 'undefined' ? DOMPurify : DOMPurify(window)
+if (purifier.isSupported) {
+  purifier.addHook('uponSanitizeAttribute', (node, data) => {
+    if (node.nodeName === 'IMG' && data.attrName === 'src' && !(markdownImages && data.attrValue.startsWith(markdownImages.blobBase))) data.keepAttr = false
+  })
+  purifier.addHook('afterSanitizeAttributes', node => {
+    if (node.nodeName === 'IMG' && !node.hasAttribute('src')) node.replaceWith(node.ownerDocument.createTextNode(node.getAttribute('alt') || ''))
+  })
+}
+
+const sanitizeHtml = (html: string, allowTableScrollWrapper = false, localLinks = false): string => {
+  return purifier.sanitize(html, {
+    FORBID_TAGS: ['video', 'audio', 'iframe', 'embed', 'object', 'script', 'style'],
+    FORBID_ATTR: ['xlink:href', 'action', 'formaction'],
     ALLOWED_TAGS: [
       'p', 'br', 'strong', 'em', 'u', 's', 'code', 'pre', 'blockquote',
-      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'a',
-      ...(allowTableScrollWrapper ? ['div', 'span'] : []),
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'a', 'span', 'img',
+      ...(allowTableScrollWrapper ? ['div'] : []),
       'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ],
-    ALLOWED_ATTR: ['class', 'href', 'target', 'rel', ...(allowTableScrollWrapper ? ['title'] : [])],
+    ALLOWED_ATTR: ['class', 'href', 'target', 'rel', 'src', 'alt', 'loading', 'title', 'role'],
     ALLOW_UNKNOWN_PROTOCOLS: false,
-    ALLOWED_URI_REGEXP: /^(?:https?|mailto|tel):/i,
+    ALLOWED_URI_REGEXP: localLinks ? /^(?:#|(?:https?|mailto|tel):)/i : /^(?:https?|mailto|tel):/i,
   })
+}
+
+// Task list items show a box instead of a bullet; a form control has no place in a reply.
+const renderListItem = function (this: InstanceType<typeof markdown.Renderer>, item: Tokens.ListItem): string {
+  const body = this.parser.parse(item.tokens)
+  return item.task ? `<li class="foxwarm-task-item">${body}</li>\n` : `<li>${body}</li>\n`
+}
+const renderCheckbox = ({ checked }: Tokens.Checkbox): string => (
+  `<span class="foxwarm-task-checkbox${checked ? ' foxwarm-task-checkbox-checked' : ''}" role="img" aria-label="${escapeHtml(t(checked ? 'timeline.markdown.taskDone' : 'timeline.markdown.taskOpen'))}"></span> `
+)
+// This server's image blobs show; any other image is a link to it, so nothing loads unasked.
+const renderImage = ({ href, title, text }: Tokens.Image): string => {
+  const source = markdownBlobImageSource(href)
+  if (source) return `<img src="${escapeHtml(source)}" alt="${escapeHtml(text)}"${title ? ` title="${escapeHtml(title)}"` : ''} class="foxwarm-markdown-image" loading="lazy">`
+  return `<a href="${escapeHtml(href)}" class="foxwarm-markdown-image-link">${escapeHtml(t('timeline.markdown.image', { alt: text.trim() || href }))}</a>`
 }
 
 const addLinkTargetAttrs = (html: string): string => {
@@ -303,37 +362,62 @@ const replaceMathPlaceholders = (html: string, placeholders: MathPlaceholder[]):
   return placeholders.reduce((current, placeholder) => current.split(placeholder.marker).join(placeholder.html), html)
 }
 
-const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTables = false, fileLink?: FileLinkRenderer): string => {
+export type MarkdownDecorator = (renderer: InstanceType<typeof markdown.Renderer>, inLink: () => boolean) => void
+
+const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTables = false, fileLink?: FileLinkRenderer, decorate?: MarkdownDecorator): string => {
   const previousContext = activeMathRenderContext
   const context: MathRenderContext = {
     markerPrefix: createMathMarkerPrefix(),
     placeholders: [],
   }
-  const renderer = wrapTables || fileLink ? new markdown.Renderer(markdown.defaults) : undefined
+  const renderer = new markdown.Renderer(markdown.defaults)
+  renderer.listitem = renderListItem
+  renderer.checkbox = renderCheckbox
+  renderer.image = renderImage
 
-  if (renderer && wrapTables) {
+  if (wrapTables) {
     const renderTable = renderer.table
     renderer.table = function (token) {
       return `<div class="foxwarm-markdown-table-scroll">${renderTable.call(this, token)}</div>`
     }
   }
-  if (renderer && fileLink) {
-    const renderLink = renderer.link
-    renderer.link = function (token) {
-      const resolved = fileLink(token.href)
-      if (resolved === undefined) return renderLink.call(this, token)
-      const inner = this.parser.parseInline(token.tokens)
-      if (resolved === null) return inner
+  let linkDepth = 0
+  if (fileLink || decorate) {
+    const anchor = (resolved: { href: string; attributes: Record<string, string> }, inner: string) => {
       const attributes = Object.entries(resolved.attributes)
         .map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join('')
       return `<a href="${escapeHtml(resolved.href)}" class="foxwarm-code-link"${attributes}>${inner}</a>`
     }
+    // Inline code inside a link keeps that link's target rather than nesting another.
+    const renderLink = renderer.link
+    renderer.link = function (token) {
+      linkDepth++
+      try {
+        const resolved = fileLink?.(token.href)
+        if (resolved === undefined) return renderLink.call(this, token)
+        const inner = this.parser.parseInline(token.tokens)
+        if (resolved === null) return inner
+        return anchor(resolved, inner)
+      } finally {
+        linkDepth--
+      }
+    }
+    // Inline code that names a file (`src/cart.js:18`) links to it when it resolves exactly;
+    // anything else, and fenced code, stays code.
+    const renderCodespan = renderer.codespan
+    renderer.codespan = function (token) {
+      const code = renderCodespan.call(this, token)
+      const href = linkDepth === 0 ? inlineCodeFileHref(token.text) : null
+      const resolved = href ? fileLink?.(href) : null
+      return resolved ? anchor(resolved, code) : code
+    }
   }
 
+  decorate?.(renderer, () => linkDepth > 0)
   activeMathRenderContext = context
   let html = ''
   try {
-    html = markdown.parser(tokens, renderer ? { ...markdown.defaults, renderer } : undefined) as string
+    html = markdown.parser(tokens, { ...markdown.defaults, renderer }) as string
   } finally {
     activeMathRenderContext = previousContext
   }
@@ -411,6 +495,7 @@ export const renderAssistantMarkdownSegmentsWithSanitizer = (
   artifacts?: { enabled: boolean; streaming?: boolean },
   citations: CitationRenderOptions | false = {},
   fileLink?: FileLinkRenderer,
+  decorate?: MarkdownDecorator,
 ): MarkdownRenderSegment[] => {
   const segments: MarkdownRenderSegment[] = []
 
@@ -435,7 +520,8 @@ export const renderAssistantMarkdownSegmentsWithSanitizer = (
       continue
     }
     const wrapTables = tokenContainsTable(token)
-    const html = renderMarkdownTokens([token], sanitizer ?? sanitizeAssistantHtml, wrapTables, fileLink)
+    const clean = sanitizer ?? (decorate ? (value: string) => sanitizeHtml(value, true, true) : sanitizeAssistantHtml)
+    const html = renderMarkdownTokens([token], clean, wrapTables, fileLink, decorate)
     if (html) segments.push({ kind: 'html', tokenIndex, html })
   }
   return segments
@@ -454,7 +540,7 @@ export const renderAssistantMarkdownSegments = (text: string, artifacts?: { enab
  */
 export const ASSISTANT_MARKDOWN_CACHE_LIMITS = Object.freeze({ entries: 400, bytes: 8 * 1024 * 1024, entryBytes: 512 * 1024 })
 // Change with the renderer, its extensions or the assistant sanitizer allowlists.
-const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-1'
+const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-3'
 const assistantMarkdownCache = new Map<string, { segments: readonly MarkdownRenderSegment[]; bytes: number }>()
 const assistantMarkdownCacheStats = { bytes: 0, hits: 0, misses: 0 }
 
@@ -474,7 +560,8 @@ export const renderCachedAssistantMarkdownSegments = (
   const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, undefined, artifacts, citations, fileLinks?.render)
   if (artifacts.streaming || (citations && citations.streaming)) return render()
   const citationKey = citations === false ? false : citations ? [citations.annotations ?? null, citations.sourceText ?? null, citations.sourceOffset ?? null] : null
-  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, text])
+  // The locale names external images ("Image: …").
+  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, getLocale(), artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, text])
   const cached = assistantMarkdownCache.get(key)
   if (cached) {
     assistantMarkdownCacheStats.hits++

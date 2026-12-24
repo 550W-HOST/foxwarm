@@ -96,9 +96,11 @@ internal static class ConfiguredModelRequests
                 model.Configuration["textRedaction"] as JsonObject
             ),
             TextRedactionOmitsOversized = purpose == "compact-plan",
+            CompactPrewarm = purpose == "compact-prewarm",
             KeepReasoningOnError =
                 model.Configuration["keepReasoningOnError"]?.GetValue<bool>() == true,
             PerMessageEffort = MessageEffort.Configured(model),
+            DropMismatchedThinking = model.DropsMismatchedThinking,
             WsSettings = model.WsSettings,
             BaseUri = model.BaseUri,
             RequestModel = model.UpstreamModelId,

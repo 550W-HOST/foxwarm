@@ -64,6 +64,12 @@ internal sealed partial class WebUIChannel
         var rawSeq =
             WebUiDownloadSignatures.Text(request.Query, "archiveSeq")
             ?? (body is null ? null : WebUiDownloadSignatures.Text(body, "archiveSeq"));
+        // Queued images are shown before they reach history.
+        referenced = referenced
+            || snapshot.Queue.Any(item =>
+                LocalSessionTurnHost.QueuedInputMessage(item) is { } queued
+                && WebUiSessionImages.References(queued, blobId)
+            );
         if (
             !referenced
             && rawSeq is not null
@@ -105,9 +111,8 @@ internal static class WebUiSessionImages
     // when a compacted message is no longer present in active history.
     internal static void Project(JsonObject page, string sessionId, bool archive)
     {
-        if (page["messages"] is not JsonArray messages)
-            return;
-        foreach (var message in messages.OfType<JsonObject>())
+        var messages = (page["messages"] as JsonArray ?? []).Concat(page["queuedMessages"] as JsonArray ?? []);
+        foreach (var message in messages.OfType<JsonObject>().ToArray())
         {
             if (message["parts"] is not JsonArray parts)
                 continue;

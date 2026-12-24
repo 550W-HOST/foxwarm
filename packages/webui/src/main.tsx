@@ -1,5 +1,8 @@
-import { renewAuthenticatedBrowserCookie } from './browserAuth'
-import { setAccountLogin } from './accountLogin'
+import { setScopedChatDefault } from './chatPreferences'
+import { enterMember, isMember, sameAccess, ScopedWebUiContext, type MemberAccess } from './memberAccess'
+import { discardSignInLinks, renewAuthenticatedBrowserCookie, watchBrowserLogin } from './browserAuth'
+import { accountLoginId, setAccountLogin } from './accountLogin'
+import { webUiRealtime } from './realtime'
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'katex/dist/katex.min.css'
@@ -11,6 +14,7 @@ import BuildUpdateNotice from './components/BuildUpdateNotice'
 import { isStandaloneWebUi } from './updateReload'
 import { initializeWindowFrame } from './windowFrame'
 import { installWindowShortcuts } from './workbenchShortcuts'
+import { installModalFocusTrap } from './modalFocus'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
@@ -18,11 +22,14 @@ import { isPreviewEnterPath } from './nodePreviews'
 import { useI18n } from './i18n/react'
 import { initializeLocale } from './i18n'
 import { rememberBootRoot } from './bootRoot'
+import { learnHostedSpace, rememberCloudSpace } from './cloudSpace'
+import { setConnectionFlowTopic } from './connectionReturn'
 
 const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
 const PopupWebUiApp = lazy(() => import('./PopupWebUiApp'))
 const PreviewEnterApp = lazy(() => import('./PreviewEnterApp'))
+const ConnectionReturnDialog = lazy(() => import('./components/ConnectionReturnDialog'))
 const EmbeddedSidebarApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedSidebarApp })))
 const EmbeddedChatApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedChatApp })))
 const EmbeddedAgentsApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedAgentsApp })))
@@ -33,6 +40,17 @@ syncViewportHeight()
 initializeThemeRuntime()
 initializeWindowFrame()
 installWindowShortcuts()
+installModalFocusTrap()
+
+// A file dropped where nothing takes it would replace the WebUI with that file.
+const unhandledFileDrag = (event: DragEvent) => !event.defaultPrevented && !!event.dataTransfer?.types.includes('Files')
+  && !(event.target instanceof HTMLInputElement && event.target.type === 'file')
+window.addEventListener('dragover', event => {
+  if (!unhandledFileDrag(event)) return
+  event.preventDefault()
+  event.dataTransfer!.dropEffect = 'none'
+})
+window.addEventListener('drop', event => { if (unhandledFileDrag(event)) event.preventDefault() })
 
 window.visualViewport?.addEventListener('resize', syncViewportHeight)
 window.visualViewport?.addEventListener('scroll', syncViewportHeight)
@@ -40,6 +58,9 @@ window.addEventListener('resize', syncViewportHeight)
 window.addEventListener('orientationchange', syncViewportHeight)
 window.addEventListener('pageshow', syncViewportHeight)
 
+const connectionArrival = window.foxwarmBoot?.connection
+delete window.foxwarmBoot?.connection
+setConnectionFlowTopic(connectionArrival?.topic)
 const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search)
@@ -57,7 +78,7 @@ const content = popupTarget
         ? <EmbeddedSetupApp target={embeddedTarget} />
     : <WebUiModeRoot />
 
-type AuthSession = { role: 'webui'; identityId: string; sessionIds: string[] } | { role: 'admin' }
+type AuthSession = MemberAccess | { role: 'webui' | 'guest'; sessionIds: string[] } | { role: 'admin' }
 
 function AuthenticatedWebUiRoot() {
   const { t } = useI18n()
@@ -70,23 +91,63 @@ function AuthenticatedWebUiRoot() {
       return response.json()
     }).then(data => {
       if (!active) return
-      if (data?.role === 'webui' && Array.isArray(data.sessionIds) && typeof data.identityId === 'string') {
+      discardSignInLinks()
+      if (data?.role !== 'admin') setScopedChatDefault(data?.sendKeyDefault)
+      if (Array.isArray(data?.sessionIds) && (data.role === 'webui' && typeof data.identityId === 'string' || data.role === 'guest' && typeof data.accountId === 'string')) {
         renewAuthenticatedBrowserCookie()
         if (modeRoot) rememberBootRoot('identity')
-        setAuth({ role: 'webui', identityId: data.identityId, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
+        if (data.role === 'guest') {
+          setAccountLogin(data.accountId, data.account)
+          rememberCloudSpace(true)
+        }
+        setAuth({ role: data.role, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
+      } else if (data?.role === 'member' && Array.isArray(data.agents) && Array.isArray(data.sessions)) {
+        renewAuthenticatedBrowserCookie()
+        setAccountLogin(data.accountId ?? null, data.account)
+        if (data.accountId) rememberCloudSpace(true)
+        enterMember(data, data.accountId ?? data.identityId)
+        setAuth(data)
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
-        setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null)
+        setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null, data.account)
+        // Only a Cloud space has account logins; the next start says it is opening the space.
+        if (typeof data.accountId === 'string') rememberCloudSpace(true)
         setAuth({ role: 'admin' })
       } else setFailed(true)
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [])
+  const account = auth && accountLoginId()
+  useEffect(() => {
+    if ((!account && !isMember() && auth?.role !== 'webui') || previewEnter) return
+    const login = watchBrowserLogin(API_BASE_PATH)
+    const stop = webUiRealtime.watchAccountAccess((role, sessionIds, agents) => {
+      if (role === 'member' || isMember()) {
+        if (role !== 'member' || !sameAccess(agents, sessionIds)) location.reload()
+        return
+      }
+      setAuth(previous => {
+        if (role === 'admin') return previous?.role === role ? previous : { role }
+        if (previous?.role === role && previous.sessionIds.join('\0') === sessionIds.join('\0')) return previous
+        return { role, sessionIds }
+      })
+    }, login.check)
+    return () => { stop(); login.stop() }
+  }, [account, auth?.role])
+  useEffect(() => {
+    if (auth?.role === 'admin' || auth?.role === 'member') void learnHostedSpace(`${API_BASE_PATH}/auth/methods`)
+  }, [auth?.role])
   useEffect(() => { if (failed) markBootReady() }, [failed])
   // The preview entry page signs in at its own URL, which keeps the preview to continue to.
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>{t('login.again')}</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}{(previewEnter || auth.role === 'webui' || !modeRoot) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <ScopedWebUiContext.Provider value={auth.role !== 'admin'}>
+    {previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}
+    {(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}
+    {isStandaloneWebUi() && <BuildUpdateNotice />}
+    {/* Its own boundary: it opens over the page the user started from. */}
+    {connectionArrival && auth.role === 'admin' && !previewEnter && <Suspense fallback={null}><ConnectionReturnDialog arrival={connectionArrival} /></Suspense>}
+  </ScopedWebUiContext.Provider>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

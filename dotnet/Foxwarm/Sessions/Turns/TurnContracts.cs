@@ -133,6 +133,12 @@ public static class ToolFailure
 public sealed class ToolLoopLimitException(int limit)
     : InvalidOperationException($"Session turn exceeded the {limit} iteration tool-loop limit.");
 
+internal enum ModelStop
+{
+    MaxTokens,
+    Refusal,
+}
+
 public sealed record ChatResult(
     JsonObject? AssistantMessage,
     JsonObject? Usage = null,
@@ -159,7 +165,12 @@ public sealed record ChatResult(
 
     // Normalized only from an observed provider termination or tool call.
     internal string? FinishReason { get; init; }
+    internal ModelStop? Stop { get; init; }
     internal bool UsedTextRedaction { get; init; }
+
+    // The pre-restoration assistant for Live answers and authorized tool captions.
+    // Never fall back to restored text on a redacting route.
+    internal JsonObject? WireAssistant { get; init; }
 
     // The provider-form result for explicitly traced content on a redacting leaf. Never persisted.
     internal ChatResult? TraceWireResult { get; init; }

@@ -208,9 +208,9 @@ internal static class DesktopActions
                 {
                     if (click > 0)
                         Wait(60);
-                    Add(DesktopInput.Down(action.Button));
+                    Add(DesktopInput.Down(action.Button) with { ClickCount = click + 1 });
                     Wait(30);
-                    Add(DesktopInput.Up(action.Button));
+                    Add(DesktopInput.Up(action.Button) with { ClickCount = click + 1 });
                 }
                 Release();
                 break;
@@ -286,7 +286,7 @@ internal static class DesktopActions
         return steps;
     }
 
-    private static (double X, double Y) Point(JsonObject item, string xName, string yName, DesktopFrame frame, string label)
+    internal static (double X, double Y) Point(JsonObject item, string xName, string yName, DesktopFrame frame, string label)
     {
         if (!Number(item[xName], out var x) || !Number(item[yName], out var y))
             throw new DesktopArgumentException(label + "." + xName + " and ." + yName + " are required numbers in screenshot pixels.");
@@ -300,13 +300,13 @@ internal static class DesktopActions
     private static IReadOnlyList<string> ModifierList(JsonNode? value, string label, Func<string, bool> canPress)
     {
         if (value is not JsonArray list || list.Count > DesktopKeys.Modifiers.Count)
-            throw new DesktopArgumentException(label + ".modifiers must be an array of ctrl, alt, shift or win.");
+            throw new DesktopArgumentException(label + ".modifiers must be an array of modifier keys.");
         var result = new List<string>();
         foreach (var entry in list)
         {
             var name = entry is JsonValue text && text.TryGetValue<string>(out var raw) ? DesktopKeys.Normalize(raw) : null;
             if (name is null || !DesktopKeys.IsModifier(name))
-                throw new DesktopArgumentException(label + ".modifiers must contain only ctrl, alt, shift or win.");
+                throw new DesktopArgumentException(label + ".modifiers must contain only ctrl, alt, shift, win, cmd or option.");
             if (!canPress(name))
                 throw new DesktopArgumentException(label + ": the key '" + name + "' isn't available on this computer.");
             if (result.Contains(name))
@@ -337,7 +337,7 @@ internal static class DesktopActions
         return result;
     }
 
-    private static void CheckText(string text, string label)
+    internal static void CheckText(string text, string label)
     {
         for (var index = 0; index < text.Length; index++)
         {
@@ -353,7 +353,7 @@ internal static class DesktopActions
                 throw new DesktopArgumentException(label + ".text contains an unpaired surrogate at " + index + ".");
             if (char.IsControl(unit))
                 throw new DesktopArgumentException(
-                    label + ".text contains a control character (U+" + ((int)unit).ToString("X4") + "). Type lines separately and press Enter or Tab with keypress."
+                    label + ".text contains a control character (U+" + ((int)unit).ToString("X4") + ")."
                 );
         }
     }

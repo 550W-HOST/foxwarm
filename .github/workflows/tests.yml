@@ -236,13 +236,18 @@ jobs:
             ${{ runner.temp }}/foxwarm-test-artifacts/*/inventory.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/summary.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/logs/**/*.log
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/managed-results/**/Sequence_*.xml
             ${{ runner.temp }}/foxwarm-test-artifacts/*/screenshots/**/*
           if-no-files-found: ignore
           include-hidden-files: false
           retention-days: 7
 
   managed-hosted:
-    name: Managed .NET tests (hosted backends)
+    name: Managed .NET tests (hosted backends ${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -291,24 +296,31 @@ jobs:
       - name: Run hosted-backend managed tests
         env:
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
-        run: npm run test:managed -- '--filter=(Backend=postgres|Backend=s3|Backend=neutral)&FullyQualifiedName!~Foxwarm.Tests.Hosted.HostedRuntimesInProcessTests.'
+        run: |
+          filter=$(node scripts/test/hosted-shards.mjs ${{ matrix.shard }})
+          npm run test:managed -- "--filter=$filter"
+      - name: Verify disjoint and complete hosted test selection
+        if: matrix.shard == 2
+        run: node scripts/test/hosted-shards.mjs check ${{ strategy.job-total }}
       # These tests sample the whole process across retirements; give them a fresh testhost.
       - name: Measure in-process hosted runtime lifetimes
+        if: matrix.shard == 1
         env:
           FOXWARM_REPO_ROOT: ${{ github.workspace }}
-        run: >-
-          dotnet test dotnet/Foxwarm.Tests/Foxwarm.Tests.csproj --no-build
-          --filter 'FullyQualifiedName~Foxwarm.Tests.Hosted.HostedRuntimesInProcessTests.'
-          -- RunConfiguration.TreatNoTestsAsError=true
+        run: |
+          filter=$(node scripts/test/hosted-shards.mjs dedicated)
+          dotnet test dotnet/Foxwarm.Tests/Foxwarm.Tests.csproj --no-build \
+            --filter "$filter" -- RunConfiguration.TreatNoTestsAsError=true
       - name: Upload failure diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: diagnostics-managed-hosted
+          name: diagnostics-managed-hosted-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/foxwarm-test-artifacts/*/inventory.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/summary.json
             ${{ runner.temp }}/foxwarm-test-artifacts/*/logs/**/*.log
+            ${{ runner.temp }}/foxwarm-test-artifacts/*/managed-results/**/Sequence_*.xml
           if-no-files-found: ignore
           include-hidden-files: false
           retention-days: 7
@@ -413,11 +425,11 @@ jobs:
 
   chromium:
     needs: [code-resources, native-test-resources]
-    name: Chromium fixtures (${{ matrix.shard }}/2)
+    name: Chromium fixtures (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ubuntu-24.04
     # Shards reuse pinned resources; managed outputs remain checkout-local.
     timeout-minutes: 120
@@ -494,7 +506,7 @@ jobs:
           LD_LIBRARY_PATH: ${{ runner.temp }}/heif-test/prefix/lib
           FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
-        run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/2 --workers=2
+        run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --workers=2
       # The hosted Code browser path needs the hosted fixtures beside the Chromium preparation
       # above (Code assets installed beside the Main build); one shard runs it.
       - name: Restore hosted fixtures
@@ -507,36 +519,14 @@ jobs:
         id: hosted-fixtures
         if: ${{ matrix.shard == 1 }}
         run: scripts/test/acquire-hosted-fixtures.sh "$RUNNER_TEMP/hosted-fixtures" >> "$GITHUB_OUTPUT"
-      - name: Run hosted Code browser fixture
+      - name: Run hosted browser fixtures
         if: ${{ matrix.shard == 1 }}
-        timeout-minutes: 10
         env:
           FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
           FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
           FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
-          FOXWARM_HOSTED_CODE_E2E_REQUIRED: '1'
-        run: node --test packages/webui/test/hostedCode.e2e.mjs
-      - name: Run hosted accounts browser fixture
-        if: ${{ matrix.shard == 1 }}
-        timeout-minutes: 10
-        env:
-          FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
-          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
-          FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
-          FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
-          FOXWARM_HOSTED_ACCOUNTS_E2E_REQUIRED: '1'
-        run: node --test packages/webui/test/hostedAccounts.e2e.mjs
-      - name: Run hosted terminal browser fixture
-        if: ${{ matrix.shard == 1 }}
-        timeout-minutes: 10
-        env:
-          FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
-          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
-          FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
-          FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
-          FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED: '1'
-        run: node --test packages/webui/test/hostedTerminal.e2e.mjs
+        run: node scripts/test/run-tests.mjs hosted-browser
       - name: Upload failure diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

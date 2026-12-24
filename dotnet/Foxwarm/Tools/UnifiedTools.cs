@@ -145,7 +145,7 @@ internal static partial class UnifiedTools
             {
                 var nodeId = ToolRegistry.TargetNode(ToolRegistry.Text(args, "nodeId"), currentNode);
                 await registry.RefreshNodeAsync(nodeId, token);
-                foreach (var definition in registry.NodeDefinitions(nodeId).OfType<JsonObject>())
+                foreach (var definition in registry.NodeDefinitions(nodeId, owner).OfType<JsonObject>())
                 {
                     var name = SessionWait.Text(definition["name"])!;
                     var declared =
@@ -193,6 +193,8 @@ internal static partial class UnifiedTools
                         .OfType<JsonObject>()
                         .Where(row => row["enabled"]!.GetValue<bool>())
                         .Select(row => SessionWait.Text(row["name"])!)
+                        .Concat(registry.EditorProjects(owner).SelectMany(project => project.Servers))
+                        .Distinct(StringComparer.Ordinal)
                         .ToArray();
             }
             catch (Exception)
@@ -333,12 +335,7 @@ internal static partial class UnifiedTools
                         try
                         {
                             results[index] = (
-                                await registry.Mcp.ListToolsAsync(
-                                    server,
-                                    deadline.Token,
-                                    owner,
-                                    owner?.McpGeneration
-                                ),
+                                await registry.SessionMcpToolsAsync(server, owner, deadline.Token),
                                 null
                             );
                         }

@@ -1,5 +1,7 @@
-import { Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
-import { accountLoginId, signOutAccount } from '../accountLogin'
+import { isMember, workAgents } from '../memberAccess'
+import { CircleHelp, Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
+import { canSignOut, signOutAccount } from '../accountLogin'
+import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
 import { ProposalCount } from './ProposalCount'
@@ -48,7 +50,7 @@ interface SessionListProps {
   /** No listed Node can host a terminal and the runtime offers no master. */
   noTerminalNode?: boolean
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
   unreadSessionIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
@@ -88,7 +90,8 @@ export default function SessionList({
   onToggleIdleNotificationMode,
   bounded,
 }: SessionListProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const cloud = useHostedSpace()
   const defaultNodeId = defaultNodeTarget(nodeTargets, currentSessionRecord?.currentNode, 'vscode-pty')
   const defaultPath = currentSessionRecord?.cwd || '/'
 
@@ -129,7 +132,9 @@ export default function SessionList({
         setMenuFailure(null)
         saveWebUiMode('simple').catch(() => setMenuFailure(t('simple.menu.switchFailed')))
       } }] : []),
-    ...(accountLoginId() !== null ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
+    ...(cloud ? [{ key: 'help', label: t('sidebar.settings.help'), icon: <CircleHelp size={16} />,
+      onSelect: () => { window.open(cloudHelpUrl(locale), '_blank', 'noopener,noreferrer') } }] : []),
+    ...(canSignOut(cloud) ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
       onSelect: () => {
         if (!confirmDiscardModels()) return
         setMenuFailure(null)
@@ -142,7 +147,7 @@ export default function SessionList({
     <div data-mobile-session-home
       className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell fixed inset-x-0 flex flex-col bg-fw-canvas">
       <section id="mobile-panel-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" className="min-h-0 flex-1 flex-col" style={{display: primaryTab === 'sessions' ? 'flex' : 'none'}}>
-      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end"
+      <ContextMenu open={!!moreAnchor} entries={isMember() ? moreEntries.filter(item => item.key !== 'code' && item.key !== 'terminal') : moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end" title={t('sidebar.mobile.tools')}
         onClose={() => { setMoreAnchor(null); if (moreRef.current?.isConnected) moreRef.current.focus() }} />
 
       {menuFailure && <div role="alert" data-mobile-tools-failure className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">
@@ -153,7 +158,7 @@ export default function SessionList({
         <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest} onOpenSearch={() => onSelectTab('search')}
-          onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
+          onStartSession={isMember() && !agents.length ? undefined : () => { void onCreateSession(workAgents()[0] ?? 'main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
           onClick={() => setMoreAnchor(moreRef.current)}
           className="mobile-header-circle">

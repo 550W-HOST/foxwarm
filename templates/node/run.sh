@@ -16,7 +16,7 @@ usage() {
   cat <<'EOF'
 Usage:
   curl -fsSL http(s)://master/node/run.sh | bash -s -- \
-    --dir=/opt/foxwarm-node \
+    --dir='~/foxwarm-node' \
     --pairing=PAIRING_TOKEN \
     --node-id=my-node
 
@@ -129,34 +129,82 @@ if [ -z "$PAIRING" ] && [ -z "$AUTH_TOKEN" ] && [ ! -s "$CREDENTIALS_FILE" ]; th
   exit 1
 fi
 
+# A native client is reused when the channel's SHA-256 sidecar names the archive it was extracted
+# from, as computed from that archive after its download. Without a readable sidecar or a SHA-256
+# tool the archive is downloaded.
+native_sum() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    native_out="$(sha256sum "$1")" || return 1
+  elif command -v shasum >/dev/null 2>&1; then
+    native_out="$(shasum -a 256 "$1")" || return 1
+  else
+    return 1
+  fi
+  printf '%s\n' "${native_out%% *}"
+}
+native_published() {
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || return 0
+  native_out="$(curl -fsSL "$1.sha256" 2>/dev/null)" || return 0
+  native_out="${native_out%% *}"
+  case "$native_out" in
+    *[!0-9a-f]*) return 0 ;;
+  esac
+  if [ "${#native_out}" -eq 64 ]; then
+    printf '%s\n' "$native_out"
+  fi
+}
+native_installed() { [ -n "$1" ] && [ -x "$2" ] && [ -f "$3" ] && [ "$(cat "$3")" = "$1" ]; }
+native_record() {
+  if native_out="$(native_sum "$1")" && [ -n "$native_out" ]; then
+    printf '%s\n' "$native_out" > "$2"
+  else
+    rm -f "$2"
+  fi
+}
+
 NODE_BIN=""
 NODE_CLIENT_ENTRYPOINT=""
 if [ "$(uname -s)/$(uname -m)" = "Darwin/arm64" ]; then
-  echo "Downloading native macOS arm64 node client ..."
-  native_status="$(curl -sSL -w '%{http_code}' "__FOXWARM_NATIVE_CLI_OSX_URL__" -o "$SOURCE_DIR/native-cli-node.tar.gz")"
-  case "$native_status" in
-    200)
-      tar -xzf "$SOURCE_DIR/native-cli-node.tar.gz" -C "$SOURCE_DIR"
-      NODE_BIN="$SOURCE_DIR/native-cli-node-osx-arm64/Foxwarm.CliNode"
-      if [ ! -x "$NODE_BIN" ]; then
-        echo "Error: downloaded native node executable is missing: $NODE_BIN" >&2
-        exit 1
-      fi
-      ;;
-    404) echo "No native package is published; using the JavaScript node client." ;;
-    *) echo "Error: native package download returned HTTP $native_status" >&2; exit 1 ;;
-  esac
-  rm "$SOURCE_DIR/native-cli-node.tar.gz"
+  native_sha="$(native_published "__FOXWARM_NATIVE_CLI_OSX_URL__")"
+  if native_installed "$native_sha" "$SOURCE_DIR/native-cli-node-osx-arm64/Foxwarm.CliNode" "$SOURCE_DIR/native-cli-node.sha256"; then
+    echo "Native macOS arm64 node client is up to date."
+    NODE_BIN="$SOURCE_DIR/native-cli-node-osx-arm64/Foxwarm.CliNode"
+  else
+    echo "Downloading native macOS arm64 node client ..."
+    rm -f "$SOURCE_DIR/native-cli-node.sha256"
+    native_status="$(curl -sSL -w '%{http_code}' "__FOXWARM_NATIVE_CLI_OSX_URL__" -o "$SOURCE_DIR/native-cli-node.tar.gz")"
+    case "$native_status" in
+      200)
+        tar -xzf "$SOURCE_DIR/native-cli-node.tar.gz" -C "$SOURCE_DIR"
+        NODE_BIN="$SOURCE_DIR/native-cli-node-osx-arm64/Foxwarm.CliNode"
+        if [ ! -x "$NODE_BIN" ]; then
+          echo "Error: downloaded native node executable is missing: $NODE_BIN" >&2
+          exit 1
+        fi
+        native_record "$SOURCE_DIR/native-cli-node.tar.gz" "$SOURCE_DIR/native-cli-node.sha256"
+        ;;
+      404) echo "No native package is published; using the JavaScript node client." ;;
+      *) echo "Error: native package download returned HTTP $native_status" >&2; exit 1 ;;
+    esac
+    rm "$SOURCE_DIR/native-cli-node.tar.gz"
+  fi
 fi
 if [ "$(uname -s)/$(uname -m)" = "Linux/x86_64" ]; then
-  echo "Downloading native Linux x64 node client ..."
-  curl -fsSL "__FOXWARM_NATIVE_CLI_URL__" -o "$SOURCE_DIR/native-cli-node.tar.gz"
-  tar -xzf "$SOURCE_DIR/native-cli-node.tar.gz" -C "$SOURCE_DIR"
-  rm "$SOURCE_DIR/native-cli-node.tar.gz"
   NODE_BIN="$SOURCE_DIR/native-cli-node-linux-x64/Foxwarm.CliNode"
-  if [ ! -x "$NODE_BIN" ]; then
-    echo "Error: downloaded native node executable is missing: $NODE_BIN" >&2
-    exit 1
+  native_sha="$(native_published "__FOXWARM_NATIVE_CLI_URL__")"
+  if native_installed "$native_sha" "$NODE_BIN" "$SOURCE_DIR/native-cli-node.sha256"; then
+    echo "Native Linux x64 node client is up to date."
+  else
+    echo "Downloading native Linux x64 node client ..."
+    rm -f "$SOURCE_DIR/native-cli-node.sha256"
+    curl -fsSL "__FOXWARM_NATIVE_CLI_URL__" -o "$SOURCE_DIR/native-cli-node.tar.gz"
+    tar -xzf "$SOURCE_DIR/native-cli-node.tar.gz" -C "$SOURCE_DIR"
+    native_record "$SOURCE_DIR/native-cli-node.tar.gz" "$SOURCE_DIR/native-cli-node.sha256"
+    rm "$SOURCE_DIR/native-cli-node.tar.gz"
+    if [ ! -x "$NODE_BIN" ]; then
+      echo "Error: downloaded native node executable is missing: $NODE_BIN" >&2
+      exit 1
+    fi
   fi
 fi
 if [ -z "$NODE_BIN" ]; then

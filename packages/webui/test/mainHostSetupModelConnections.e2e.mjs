@@ -7,9 +7,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence: Model Sheet and Overview in light and dark, desktop and narrow.
-const shots = process.env.FOXWARM_SETUP_CONNECTION_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 
 async function startUpstream(label) {
   const requests = []

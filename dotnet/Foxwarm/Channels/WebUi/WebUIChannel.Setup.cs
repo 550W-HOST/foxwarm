@@ -12,14 +12,42 @@ internal sealed partial class WebUIChannel
         var configuration = sessions.Models.ConfigurationOwner;
         if (configuration is null)
             return;
-        app.MapGet("/api/platform-usage", () =>
+        app.MapGet("/api/platform-usage", async (CancellationToken token) =>
         {
             if (configuration.PlatformBudget is not { } budget || configuration.Platform is not { } platform)
                 return Results.NotFound();
+            HostModels catalog;
+            try
+            {
+                catalog = await configuration.CaptureAsync(token);
+            }
+            catch (InvalidDataException)
+            {
+                // Keep the platform choices visible while the tenant repairs invalid model references.
+                catalog = platform.Catalog;
+            }
             var status = budget.Status();
-            status["models"] = platform.PublicModels();
+            status["models"] = platform.PublicModels(catalog);
             return Results.Ok(status);
         });
+        JsonObject HistorySearch() => new()
+        {
+            ["platformProvided"] = sessions.Vector.Configuration.Source == "platform",
+            ["available"] =
+                sessions.Vector.Configuration.Enabled
+                && sessions.Vector.Ready,
+            // `starting` still searches one Session (bounded Archive
+            // fallback); `unavailable` is a stopped or restarting owner.
+            ["state"] =
+                !sessions.Vector.Configuration.Enabled ? "off"
+                : sessions.Vector.Ready ? "ready"
+                : sessions.Vector.Initializing ? "starting"
+                : "unavailable",
+        };
+        app.MapGet("/api/history/status", () => Results.Ok(new JsonObject
+        {
+            ["capabilities"] = new JsonObject { ["historySearch"] = HistorySearch() },
+        }));
         app.MapGet(
             "/api/setup/status",
             async (CancellationToken token) =>
@@ -41,26 +69,7 @@ internal sealed partial class WebUIChannel
                             ["capabilities"] = new JsonObject
                             {
                                 ["agentTransfers"] = transfers?.Capabilities(),
-                                ["historySearch"] = new JsonObject
-                                {
-                                    ["platformProvided"] = sessions.Vector.Configuration.Source == "platform",
-                                    ["available"] =
-                                        sessions.Vector.Configuration.Enabled
-                                        && sessions.Vector.Ready,
-                                    ["reason"] =
-                                        !sessions.Vector.Configuration.Enabled
-                                            ? "Conversation search is not enabled on this server."
-                                        : !sessions.Vector.Ready
-                                            ? "Conversation search is temporarily unavailable."
-                                        : null,
-                                    // `starting` still searches one Session (bounded Archive
-                                    // fallback); `unavailable` is a stopped or restarting owner.
-                                    ["state"] =
-                                        !sessions.Vector.Configuration.Enabled ? "off"
-                                        : sessions.Vector.Ready ? "ready"
-                                        : sessions.Vector.Initializing ? "starting"
-                                        : "unavailable",
-                                },
+                                ["historySearch"] = HistorySearch(),
                                 ["claudeCode"] = !localRuntimes ? null : new JsonObject
                                 {
                                     ["available"] = claudeUnavailable is null,
@@ -159,7 +168,7 @@ internal sealed partial class WebUIChannel
                     )
                 {
                     return Results.BadRequest(
-                        new JsonObject { ["error"] = configuration.SafeAppError(error) }
+                        YamlSyntaxError.ErrorBody(configuration.SafeAppError(error), error)
                     );
                 }
             }
@@ -210,9 +219,7 @@ internal sealed partial class WebUIChannel
                                 or IOException
                     )
                 {
-                    return Results.BadRequest(
-                        new JsonObject { ["error"] = configuration.SafeError(error, input) }
-                    );
+                    return Results.BadRequest(configuration.SetupErrorBody(error, input));
                 }
             }
         );
@@ -261,9 +268,7 @@ internal sealed partial class WebUIChannel
                                 or IOException
                     )
                 {
-                    return Results.BadRequest(
-                        new JsonObject { ["error"] = configuration.SafeError(error, input) }
-                    );
+                    return Results.BadRequest(configuration.SetupErrorBody(error, input));
                 }
             }
         );

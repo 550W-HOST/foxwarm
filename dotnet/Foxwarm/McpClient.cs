@@ -566,7 +566,7 @@ internal sealed partial class McpClient : IAsyncDisposable
         return true;
     }
 
-    private static JsonNode? NormalizeResult(JsonNode? value)
+    internal static JsonNode? NormalizeResult(JsonNode? value)
     {
         if (value is not JsonObject obj)
             return value;

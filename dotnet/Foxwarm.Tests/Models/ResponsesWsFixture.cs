@@ -44,6 +44,7 @@ internal sealed class WsPeer : IAsyncDisposable
     private readonly Func<JsonObject, int, JsonObject> response;
     private int connections;
     internal Func<JsonObject, int, Func<JsonObject, Task>, Task>? Exchange;
+    internal WebSocketCloseStatus? CloseFirstRequest;
     internal bool ReplyToClose = true;
     internal WebSocketCloseStatus CloseReplyStatus = WebSocketCloseStatus.NormalClosure;
     internal Uri Uri { get; private set; } = null!;
@@ -123,6 +124,11 @@ internal sealed class WsPeer : IAsyncDisposable
                 {
                     Requests.Add(wire);
                     number = Requests.Count;
+                }
+                if (number == 1 && CloseFirstRequest is { } status)
+                {
+                    await socket.CloseOutputAsync(status, null, stop.Token);
+                    break;
                 }
                 if (Exchange is not null)
                 {

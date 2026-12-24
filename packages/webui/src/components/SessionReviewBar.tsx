@@ -1,6 +1,7 @@
 import { Component, createContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Lightbulb, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
+import { sessionAgent } from '../agentTransfers'
 import {
   openProposals,
   latestReviewRuns,
@@ -36,8 +37,8 @@ type Watch =
  * read once, for the result, after a review this bar showed has finished. It shows nothing while no
  * review runs and none was asked for here.
  */
-export default function SessionReviewBar({ sessionId }: { sessionId: string }) {
-  return <ReviewBarBoundary><ReviewBar sessionId={sessionId} /></ReviewBarBoundary>
+export default function SessionReviewBar({ sessionId, agent }: { sessionId: string; agent?: string | null }) {
+  return <ReviewBarBoundary><ReviewBar sessionId={sessionId} agent={agent || sessionAgent(sessionId)} /></ReviewBarBoundary>
 }
 
 // The bar is secondary to the conversation: if it ever fails to render, it disappears instead of
@@ -49,14 +50,13 @@ class ReviewBarBoundary extends Component<{ children: ReactNode }, { failed: boo
   render() { return this.state.failed ? null : this.props.children }
 }
 
-function ReviewBar({ sessionId }: { sessionId: string }) {
+function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
   const { t } = useI18n()
   const summary = useProposalSummary()
   const listed = summary.reviewing.includes(sessionId)
   const [watch, setWatch] = useState<Watch>({ kind: 'idle' })
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState(false)
-  const agent = sessionId.split('/')[0]
   // Chat keys the bar by Session, so state never carries over; this only drops late answers.
   const mounted = useRef(true)
   useEffect(() => {

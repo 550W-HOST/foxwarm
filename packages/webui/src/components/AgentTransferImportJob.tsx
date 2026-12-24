@@ -6,7 +6,8 @@ import { formatBytes, isWorking, transfersApi, type TransferDetail, type Transfe
 import { describeImportError, describeImportFailure, omittedSecrets, PART_SIZE } from '../agentTransferImport'
 import { canContinue, continueUpload, resumeUpload, stopUpload, uploadHint, uploadState, useUploadState } from '../agentTransferUpload'
 import { useI18n } from '../i18n/react'
-import { formatCount, formatDateTime } from '../i18n/format'
+import { useConfirm } from './ConfirmDialog'
+import { formatCount, formatEventTime } from '../i18n/format'
 import AgentTransferReport, { type ReportExtension } from './AgentTransferReport'
 import AgentTransferPreview from './AgentTransferPreview'
 import { ProgressBar, ServerProgress, SessionIdList, StatePill, primaryButtonClass, secondaryButtonClass, type JobCardProps } from './AgentTransferJob'
@@ -89,8 +90,9 @@ export default function AgentTransferImportJob({ job, agents, capability, reconn
     setError(null)
     try { await action() } catch (failure) { setError(describeImportError(failure)) } finally { setBusy(false) }
   }
-  const cancel = () => {
-    if (!window.confirm(t('agentTransferImport.job.cancelConfirm'))) return
+  const { confirm, dialog } = useConfirm()
+  const cancel = async () => {
+    if (!await confirm({ title: t('agentTransferImport.job.cancelTitle'), body: t('agentTransferImport.job.cancelConfirm'), confirmLabel: t('agentTransferImport.job.cancel'), cancelLabel: t('agentTransferImport.job.keepImporting') })) return
     void act(async () => {
       // Cancel only the attempt and plan this card shows, if it still can be: while the question
       // was open, another page may have planned it again, confirmed it or retried it.
@@ -101,8 +103,8 @@ export default function AgentTransferImportJob({ job, agents, capability, reconn
     })
   }
   // A failed import keeps its upload and the slot until Retry, Discard upload or expiry.
-  const discard = () => {
-    if (!window.confirm(t('agentTransferImport.job.discardUploadConfirm'))) return
+  const discard = async () => {
+    if (!await confirm({ title: t('agentTransferImport.job.discardUploadTitle'), body: t('agentTransferImport.job.discardUploadConfirm'), confirmLabel: t('agentTransferImport.job.discardUpload') })) return
     void act(async () => {
       // Discard only the failed attempt this card shows: a retry elsewhere may have moved it on.
       const current = await transfersApi.get(job.id)
@@ -162,7 +164,7 @@ export default function AgentTransferImportJob({ job, agents, capability, reconn
       <div className="min-w-0 flex-1 basis-56">
         <h3 className="break-words text-sm font-semibold text-fw-text-strong" data-transfer-job-title>{title}</h3>
         <p className="mt-0.5 text-xs text-fw-text-muted">
-          {[t('agentTransfers.job.started', { time: formatDateTime(job.createdAt) }),
+          {[t('agentTransfers.job.started', { time: formatEventTime(job.createdAt) }),
             job.attempt > 1 ? t('agentTransfers.job.attempt', { attempt: job.attempt }) : ''].filter(Boolean).join(' · ')}
         </p>
       </div>
@@ -197,5 +199,6 @@ export default function AgentTransferImportJob({ job, agents, capability, reconn
     {preview && <AgentTransferReport job={job} extension={extension} />}
     {preview && <AgentTransferPreview job={job} agents={agents} onJob={onJob} actions={actions} />}
     {preview && actionRow}
+    {dialog}
   </article>
 }

@@ -27,7 +27,20 @@ public sealed class DesktopToolsTests
         internal int? RefuseAt { get; set; }
         internal Action<DesktopInput>? OnSend { get; set; }
 
-        public string Platform => "windows";
+        internal DesktopAnnotations? Visible { get; private set; }
+        internal Action<Action> Post { get; set; } = run => run();
+        public DesktopOverlay Overlay { get; }
+
+        internal FakeDriver()
+        {
+            Overlay = new DesktopOverlay(run => Post(run), annotations =>
+            {
+                Visible = annotations;
+                return () => Visible = null;
+            });
+        }
+
+        public string Platform { get; init; } = "windows";
 
         public DesktopUnavailable Check() => State;
 
@@ -37,11 +50,11 @@ public sealed class DesktopToolsTests
 
         public bool CanPress(string key) => DesktopKeys.NamedKeys.Contains(key) || key.Length == 1 && key[0] < 0x80;
 
-        public DesktopImage Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
+        public Task<DesktopImage> Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
         {
             lock (gate)
                 Captures.Add((monitor, width, height));
-            return new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height);
+            return Task.FromResult(new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height));
         }
 
         public bool Send(DesktopInput input)
@@ -137,6 +150,8 @@ public sealed class DesktopToolsTests
     [InlineData("/", "/")]
     [InlineData(" ", "space")]
     [InlineData("meta", "win")]
+    [InlineData("cmd", "win")]
+    [InlineData("option", "alt")]
     [InlineData("hyper", null)]
     [InlineData("\n", null)]
     [InlineData("", null)]
@@ -193,6 +208,48 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
+    public async Task Mac_permissions_distinguish_guidance_from_input_and_report_each_missing_grant()
+    {
+        var driver = new FakeDriver { Platform = "macos" };
+        var tools = Tools(driver);
+        foreach (var (state, code) in new[]
+        {
+            (DesktopUnavailable.ScreenRecordingRequired, "screen_recording_required"),
+            (DesktopUnavailable.ScreenRecordingAndAccessibilityRequired, "screen_recording_and_accessibility_required"),
+        })
+        {
+            driver.State = state;
+            var status = await Call(tools, DesktopToolCopy.Status);
+            Assert.False((bool)status["ready"]!);
+            Assert.Equal(code, (string?)status["reason"]);
+            Assert.Equal(code, (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+        }
+        Assert.Empty(driver.Captures);
+        driver.State = DesktopUnavailable.AccessibilityRequired;
+        var unavailable = await Call(tools, DesktopToolCopy.Status);
+        Assert.False((bool)unavailable["ready"]!);
+        Assert.Equal("accessibility_required", (string?)unavailable["reason"]);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        await Call(tools, DesktopToolCopy.Annotate, new JsonObject
+        {
+            ["frame"] = frame,
+            ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 10, ["y"] = 10 }),
+        });
+        Assert.NotNull(driver.Visible);
+        var request = Action(frame,
+            new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("cmd", "s") },
+            new JsonObject { ["type"] = "double_click", ["x"] = 10, ["y"] = 10, ["modifiers"] = new JsonArray("option") });
+        Assert.Equal("accessibility_required", (await Fails(tools, DesktopToolCopy.Action, request)).Code);
+        Assert.Empty(driver.Events);
+        driver.State = DesktopUnavailable.None;
+        await Call(tools, DesktopToolCopy.Action, request);
+        Assert.Equal(DesktopInput.KeyDown("win"), driver.Events[0]);
+        Assert.Contains(DesktopInput.KeyDown("alt"), driver.Events);
+        Assert.Equal([1, 1, 2, 2], driver.Events.Where(input => input.Kind is DesktopInputKind.ButtonDown or DesktopInputKind.ButtonUp).Select(input => input.ClickCount));
+        tools.Enabled = false;
+    }
+
+    [Fact]
     public async Task Screenshot_returns_a_frame_with_the_image_carrier_and_cursor_in_image_pixels()
     {
         var driver = new FakeDriver();
@@ -214,6 +271,83 @@ public sealed class DesktopToolsTests
 
         Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d9" })).Code);
         Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["delayMs"] = 5000 })).Code);
+    }
+
+    [Fact]
+    public async Task Marks_use_the_screenshot_transform_and_share_one_click_through_layer()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var second = tools.Scope();
+        var shot = await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d2" });
+        var request = JsonNode.Parse("""
+            {"marks":[{"type":"circle","x":800.7,"y":450},
+                      {"type":"box","x":0,"y":0,"toX":1599,"toY":899},
+                      {"type":"arrow","x":10,"y":10,"toX":50,"toY":50},
+                      {"type":"text","x":50,"y":50,"text":"Save 🦊"}]}
+            """)!.AsObject();
+        request["frame"] = (string?)shot["frame"];
+        Assert.Equal("frame_expired", (await Fails(second, DesktopToolCopy.Annotate, request)).Code);
+        var receipt = await Call(tools, DesktopToolCopy.Annotate, request);
+        Assert.Equal(4, (int)receipt["shown"]!);
+        var layer = Assert.IsType<DesktopAnnotations>(driver.Visible);
+        Assert.Equal(driver.Displays[1], layer.Monitor);
+        Assert.Equal(new DesktopMark("circle", 960, 540), layer.Marks[0]);
+        Assert.Equal(new DesktopMark("box", 0, 0, 1919, 1079), layer.Marks[1]);
+        Assert.Equal(new DesktopMark("arrow", 12, 12, 60, 60), layer.Marks[2]);
+        Assert.Equal("Save 🦊", layer.Marks[3].Text);
+        Assert.Empty(driver.Sent);
+
+        var invalid = new[]
+        {
+            new JsonObject { ["type"] = "box", ["x"] = 1, ["y"] = 1, ["toX"] = 1, ["toY"] = 2 },
+            new JsonObject { ["type"] = "arrow", ["x"] = 1, ["y"] = 1, ["toX"] = 1.2, ["toY"] = 1 },
+            new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 900 },
+            new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2, ["text"] = "stray" },
+            new JsonObject { ["type"] = "text", ["x"] = 0, ["y"] = 0, ["text"] = "two\nlines" },
+            new JsonObject { ["type"] = "text", ["x"] = 0, ["y"] = 0, ["text"] = new string('x', 49) },
+        };
+        foreach (var item in invalid)
+        {
+            var bad = request.DeepClone().AsObject();
+            bad["marks"]!.AsArray().Add(item);
+            var error = await Fails(tools, DesktopToolCopy.Annotate, bad);
+            Assert.Equal("invalid_arguments", error.Code);
+            Assert.Contains("marks[4]", error.Message);
+            Assert.Same(layer, driver.Visible);
+        }
+        var replacement = request.DeepClone().AsObject();
+        replacement["marks"] = new JsonArray(request["marks"]![0]!.DeepClone());
+        await Call(tools, DesktopToolCopy.Annotate, replacement);
+        Assert.Single(driver.Visible!.Marks);
+        driver.Displays[1] = driver.Displays[1] with { Left = -2000 };
+        Assert.Equal("display_changed", (await Fails(tools, DesktopToolCopy.Annotate, request)).Code);
+        var clear = new JsonObject { ["marks"] = new JsonArray() };
+        Assert.Equal(0, (int)(await Call(second, DesktopToolCopy.Annotate, clear))["shown"]!);
+        Assert.Null(driver.Visible);
+    }
+
+    [Fact]
+    public async Task Turning_off_clears_visible_marks_and_cancels_a_pending_draw_on_the_UI_thread()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var request = new JsonObject
+        {
+            ["frame"] = (string?)(await Call(tools, DesktopToolCopy.Screenshot))["frame"],
+            ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2 }),
+        };
+        await Call(tools, DesktopToolCopy.Annotate, request);
+        Assert.NotNull(driver.Visible);
+        var queue = new Queue<Action>();
+        driver.Post = queue.Enqueue;
+        var pending = Call(tools, DesktopToolCopy.Annotate, request);
+        tools.Enabled = false;
+        queue.Dequeue()();
+        Assert.Equal("desktop_off", (await Assert.ThrowsAsync<HostToolException>(() => pending)).Code);
+        queue.Dequeue()();
+        Assert.Null(driver.Visible);
+        Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Annotate, request)).Code);
     }
 
     [Fact]
@@ -440,6 +574,7 @@ public sealed class DesktopToolsTests
         var names = registration["capabilities"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.ToString()).ToArray();
         Assert.Contains("desktop_status", names);
         Assert.Contains("desktop_action", names);
+        Assert.Contains("desktop_annotate", names);
         Assert.Contains("read", names);
 
         await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c1", ["tool"] = "desktop_screenshot", ["args"] = new JsonObject(), ["agentName"] = "main" });
@@ -476,7 +611,8 @@ public sealed class DesktopToolsTests
         using var log = new NodeAppLog(paths.Logs);
         var options = new NodeAppOptions(
             paths,
-            new NodeCredentialFile(Path.Combine(paths.State, "credential.json")),
+            "credential.json",
+            file => new NodeCredentialFile(file),
             new NoLoginStart(),
             NodeAppPlatform.Windows,
             NodeAppStrings.English,
@@ -490,8 +626,7 @@ public sealed class DesktopToolsTests
             await app.Start();
             Assert.True(app.DesktopControl);
             var settings = NodeAppMenu.Build(
-                NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"),
-                null,
+                [new NodeAppMenuConnection("c0", NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"), null)],
                 new NodeAppMenuOptions("1.0") { DesktopControl = app.DesktopControl },
                 NodeAppStrings.English,
                 DateTimeOffset.UtcNow
@@ -518,8 +653,7 @@ public sealed class DesktopToolsTests
         Assert.Null(plain.DesktopControl);
         Assert.DoesNotContain(
             NodeAppMenu.Build(
-                NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"),
-                null,
+                [new NodeAppMenuConnection("c0", NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"), null)],
                 new NodeAppMenuOptions("1.0"),
                 NodeAppStrings.SimplifiedChinese,
                 DateTimeOffset.UtcNow
@@ -537,12 +671,65 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
-    public void Definitions_are_stable_schemas_for_the_three_tools()
+    public async Task Scopes_share_the_toggle_but_keep_their_own_frames()
+    {
+        var driver = new FakeDriver();
+        var first = Tools(driver);
+        var second = first.Scope();
+        var frame = (await Call(first, "desktop_screenshot"))["frame"]!.ToString();
+        // Another scope's screenshots don't push this scope's frame out, and it can't use it.
+        for (var index = 0; index < DesktopTools.KeptFrames + 1; index++)
+            await Call(second, "desktop_screenshot");
+        Assert.Equal("frame_expired", (await Fails(second, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
+        Assert.Equal(1, (int)(await Call(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 })))["performed"]!);
+        // Turning it off in one scope turns it off for all and forgets every scope's frames.
+        second.Enabled = false;
+        Assert.False(first.Enabled);
+        Assert.Equal("desktop_off", (await Fails(first, "desktop_screenshot", new JsonObject())).Code);
+        first.Enabled = true;
+        Assert.True(second.Enabled);
+        Assert.Equal("frame_expired", (await Fails(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
+    }
+
+    [Fact]
+    public async Task Scopes_share_one_input_lane()
+    {
+        var driver = new FakeDriver();
+        var release = new TaskCompletionSource();
+        var waiting = new TaskCompletionSource();
+        var first = Tools(
+            driver,
+            async (ms, token) =>
+            {
+                if (ms == 500)
+                {
+                    waiting.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                }
+            }
+        );
+        var second = first.Scope();
+        var frame = (await Call(first, "desktop_screenshot"))["frame"]!.ToString();
+        var other = (await Call(second, "desktop_screenshot"))["frame"]!.ToString();
+        var holding = Call(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 500 }));
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var queued = Call(second, "desktop_action", Action(other, new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1 }));
+        await Task.Delay(100);
+        Assert.False(queued.IsCompleted);
+        Assert.Empty(driver.Sent);
+        release.SetResult();
+        await holding;
+        await queued;
+        Assert.NotEmpty(driver.Sent);
+    }
+
+    [Fact]
+    public void Definitions_are_stable_schemas_for_the_desktop_tools()
     {
         var tools = Tools(new FakeDriver());
         var definitions = tools.Definitions();
         Assert.Equal(
-            ["desktop_status", "desktop_screenshot", "desktop_action"],
+            ["desktop_status", "desktop_screenshot", "desktop_action", "desktop_annotate"],
             definitions.Select(definition => definition!["name"]!.ToString())
         );
         Assert.All(definitions, definition => Assert.Equal("object", definition!["parameters"]!["type"]!.ToString()));

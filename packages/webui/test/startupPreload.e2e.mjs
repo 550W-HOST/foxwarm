@@ -8,6 +8,8 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import puppeteer from 'puppeteer-core'
 
 const dist = new URL('../dist/', import.meta.url)
@@ -35,13 +37,39 @@ after(async () => { await browser?.close(); server?.close() })
 const chunk = name => new RegExp(`^\\./assets/${name}-[A-Za-z0-9_-]{8}\\.js$`)
 const has = (hrefs, name) => hrefs.some(href => chunk(name).test(href))
 
-test('the build lists the startup chunks in the inline step, not as static links', () => {
+// Every built chunk reachable from `entry`, with the chunks it imports statically. Read from the
+// emitted code, so it doesn't depend on how the bundler groups and names shared chunks.
+async function staticImports(entry) {
+  const { metafile } = await build({
+    entryPoints: [fileURLToPath(new URL(entry, dist))], absWorkingDir: fileURLToPath(dist),
+    bundle: true, format: 'esm', outdir: 'unused', write: false, metafile: true, logLevel: 'silent',
+  })
+  return new Map(Object.entries(metafile.inputs).map(([file, input]) => [`./${file}`, input.imports.filter(item => item.kind === 'import-statement' && !item.external).map(item => `./${item.path}`)]))
+}
+
+function closure(imports, start, found = new Set()) {
+  if (found.has(start)) return found
+  assert.ok(imports.has(start), `${start} is part of the build`)
+  found.add(start)
+  for (const next of imports.get(start)) closure(imports, next, found)
+  return found
+}
+
+test('the build lists the startup chunks in the inline step, not as static links', async () => {
   const step = html.match(/<script data-foxwarm-startup-preload>([\s\S]*?)<\/script>/)?.[1]
   assert.ok(step, 'inline startup preload step')
   const listed = [...step.matchAll(/"(\.\/assets\/[^"]+\.js)"/g)].map(match => match[1])
   for (const href of listed) assert.match(href, /^\.\/assets\/[^/]+\.js$/, 'deployment-relative chunk URL')
-  for (const name of ['WebUiModeRoot', 'webUiMode', 'App', 'Chat', 'ContextMenu', 'zh-CN']) assert.ok(has(listed, name), `${name} is listed`)
-  for (const name of ['SimpleApp', 'ModeChoiceScreen', 'SetupView', 'TerminalView', 'SystemView', 'LogsView', 'ChartRenderer', 'WebUiIdentityApp', 'PopupWebUiApp', 'EmbeddedWebUiApp'])
+  for (const name of ['WebUiModeRoot', 'App', 'Chat', 'zh-CN']) assert.ok(has(listed, name), `${name} is listed`)
+  // The list is exactly what these lazy modules load statically beyond the entry's own chunks: a
+  // missing one would wait for another round trip, an extra one would slow every start.
+  const entry = html.match(/<script type="module"[^>]*src="([^"]+)"/)[1]
+  const imports = await staticImports(entry)
+  const loaded = closure(imports, entry)
+  const expected = new Set()
+  for (const name of ['WebUiModeRoot', 'App', 'zh-CN']) closure(imports, listed.find(href => chunk(name).test(href)), expected)
+  assert.deepEqual([...new Set(listed)].sort(), [...expected].filter(href => !loaded.has(href)).sort())
+  for (const name of ['SimpleApp', 'ModeChoiceScreen', 'SetupView', 'TerminalView', 'SystemView', 'SessionTimeline', 'LogsView', 'ChartRenderer', 'WebUiIdentityApp', 'PopupWebUiApp', 'EmbeddedWebUiApp'])
     assert.ok(!has(listed, name), `${name} is not listed`)
   // Only the entry's own static dependencies remain static links.
   const links = [...html.matchAll(/<link rel="modulepreload"[^>]*href="([^"]+)"/g)].map(match => match[1])

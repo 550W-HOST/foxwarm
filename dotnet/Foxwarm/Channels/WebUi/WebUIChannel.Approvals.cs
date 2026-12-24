@@ -9,13 +9,17 @@ internal sealed partial class WebUIChannel
     // The administrator decides every approval. A scoped identity decides only records whose
     // asking rules all name it; FindRouteAsync has already checked its Session scope.
     private static bool MayDecide(HttpRequest request, JsonObject record) =>
-        WebUiAccess.Request(request) is not { } scoped
-        || SessionWait.Strings(record["approvers"]).Contains(scoped.IdentityId);
+        request.HttpContext.Features.Get<BrowserPrincipal>() switch
+        {
+            { Administrator: true } => true,
+            { Kind: "identity", Id: { } id } => SessionWait.Strings(record["approvers"]).Contains(id),
+            _ => false,
+        };
 
     private static JsonObject Decider(HttpRequest request) =>
-        WebUiAccess.Request(request) is { } scoped
-            ? new JsonObject { ["kind"] = "identity", ["id"] = scoped.IdentityId }
-            : new JsonObject { ["kind"] = "administrator" };
+        request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "identity", Id: { } id }
+            ? InputSender.Identity(id)
+            : InputSender.Administrator();
 
     // Adds what the requester may do to each approval record of a questions view.
     private static void MarkDecidableApprovals(HttpRequest request, JsonObject view)

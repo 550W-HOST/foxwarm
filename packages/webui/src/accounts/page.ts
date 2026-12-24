@@ -7,8 +7,7 @@ import languageEn from '../i18n/en/language'
 import languageZh from '../i18n/zh-CN/language'
 import { standaloneText, LOCALE_STORAGE_KEY } from '../i18n/standalone'
 import { parseLocalePreference } from '../i18n/locale'
-import { THEME_FOXWARM } from '../theme/builtins/foxwarm'
-import { themeVariantCssVariables } from '../theme/manifest'
+import { wearBrandTheme } from '../theme/brand'
 import type { MessageArgs } from '../i18n/types'
 
 const english = { ...en, ...languageEn }
@@ -43,6 +42,19 @@ const staticText: Array<[string, PlainKey]> = [
   ['loadingText', 'accounts.loading'],
   ['providerGithubLabel', 'accounts.continueGithub'],
   ['providerGoogleLabel', 'accounts.continueGoogle'],
+  ['eyebrowName', 'accounts.title'],
+  ['eyebrowBeta', 'accounts.beta'],
+  ['exampleWeb', 'accounts.landing.web'],
+  ['exampleReceipt', 'accounts.landing.receipt'],
+  ['exampleAway', 'accounts.landing.away'],
+  ['termsTitle', 'accounts.terms.title'],
+  ['termsApply', 'accounts.terms.apply'],
+  ['termsReview', 'accounts.terms.review'],
+  ['termsAllowance', 'accounts.terms.allowance'],
+  ['signinNeed', 'accounts.signIn.existing'],
+  ['signinWhy', 'accounts.signIn.why'],
+  ['helpLink', 'accounts.links.help'],
+  ['selfHostLink', 'accounts.links.selfHost'],
   ['signout', 'accounts.signOut'],
   ['pendingAddressLabel', 'accounts.pending.address'],
   ['pendingNoteLabel', 'accounts.pending.note'],
@@ -57,8 +69,9 @@ let me: Me | null = null
 let applying = false
 let applyError: PlainKey | null = null
 let pageError: PlainKey | null = null
-// The account origin sends a visitor here when the space they tried to enter isn't theirs.
-let notMember = new URLSearchParams(location.search).get('error') === 'not_a_member'
+// Why the visitor was sent here: the space they tried to enter isn't theirs, or a service connection
+// stopped on this origin (signed out here, another account, an expired step).
+let entryError = new URLSearchParams(location.search).get('error')
 
 /** The address a name gets from the deployment's tenant URL template. */
 function spaceUrl(slug: string): string | null {
@@ -179,7 +192,11 @@ function render() {
   else panel.removeAttribute('aria-busy')
   $('loading').hidden = view !== 'loading'
   $('retry').hidden = view !== 'failed'
-  $('signin').hidden = view !== 'signedOut'
+  // Signed out, the page explains the product before asking for an account.
+  for (const id of ['eyebrow', 'intro', 'signin', 'links']) $(id).hidden = view !== 'signedOut'
+  const site = page.locale() === 'zh-CN' ? 'https://foxwarm.net/zh/' : 'https://foxwarm.net/'
+  $<HTMLAnchorElement>('helpLink').href = `${site}docs/cloud/`
+  $<HTMLAnchorElement>('selfHostLink').href = site
   $('spaces').hidden = view !== 'spaces'
   $('apply').hidden = view !== 'apply'
   renderAccount()
@@ -188,13 +205,13 @@ function render() {
   const titles: Record<View, PlainKey | null> = {
     loading: null,
     failed: 'accounts.title',
-    signedOut: 'accounts.signIn.title',
+    signedOut: 'accounts.landing.title',
     spaces: 'accounts.spaces.title',
     pending: 'accounts.pending.title',
     apply: 'accounts.apply.title',
   }
   const leads: Partial<Record<View, PlainKey>> = {
-    signedOut: 'accounts.signIn.lead',
+    signedOut: 'accounts.landing.lead',
     pending: 'accounts.pending.lead',
     apply: 'accounts.apply.lead',
   }
@@ -206,7 +223,9 @@ function render() {
   const rejected = view === 'apply' && me?.application?.state === 'rejected' ? me.application : null
   const lines: Array<Array<string | Node>> = []
   if (pageError) lines.push([text(pageError)])
-  if (notMember && view !== 'loading') lines.push([text('accounts.notMember')])
+  if (entryError === 'not_a_member' && view !== 'loading') lines.push([text('accounts.notMember')])
+  if (entryError === 'connection_signin_required' && view === 'signedOut') lines.push([text('accounts.connectionSignIn')])
+  if (entryError === 'connection_failed' && view !== 'loading') lines.push([text('accounts.connectionFailed')])
   if (rejected) lines.push(withUrl(text('accounts.rejected', { url: '{url}' }), spaceUrl(rejected.slug) ?? rejected.slug))
   $('notice').replaceChildren(...lines.map((parts) => {
     const line = document.createElement('span')
@@ -255,9 +274,8 @@ async function load() {
 }
 
 function forgetError() {
-  // Once shown, the not-a-member notice isn't repeated on reload or after navigation back.
-  if (!notMember) return
-  notMember = false
+  if (!entryError) return
+  entryError = null
   try {
     history.replaceState(null, '', '/')
   } catch {
@@ -367,22 +385,8 @@ window.addEventListener('languagechange', () => {
 // The fox draws itself in with the same timing as the sign-in page; delays are set from script
 // because the page's policy allows no inline styles.
 for (const path of document.querySelectorAll<SVGElement>('[data-fox-delay]')) path.style.setProperty('--fw-fox-delay', `${path.dataset.foxDelay}ms`)
-// The Cloud's front door always wears the Foxwarm brand theme (fox orange on warm neutrals),
-// light or dark with the system. Properties are set through CSSOM: the policy allows no inline styles.
-const darkScheme = window.matchMedia?.('(prefers-color-scheme: dark)')
-function applyBrandTheme() {
-  try {
-    const mode = darkScheme?.matches ? 'dark' : 'light'
-    const root = document.documentElement
-    for (const [name, value] of Object.entries(themeVariantCssVariables(THEME_FOXWARM.variants[mode]))) root.style.setProperty(name, value)
-    root.style.colorScheme = mode
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_FOXWARM.variants[mode].colors.canvas)
-  } catch {
-    /* The stylesheet's fallback colors stay. */
-  }
-}
-darkScheme?.addEventListener?.('change', applyBrandTheme)
-applyBrandTheme()
+// The Cloud's front door always wears the Foxwarm brand theme, light or dark with the system.
+wearBrandTheme()
 page.refresh()
 render()
 void load()

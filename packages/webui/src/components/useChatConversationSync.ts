@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 import type { AcpField, ExternalRuntime, SessionRuntimeKind } from '../agentCreation'
 import { isKnownCommand } from '../commandIngress'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
@@ -19,7 +20,9 @@ import { applyModelStreamEvent, applyModelStreamSnapshot, reconcileCommittedMode
 import { isSessionRuntimeActive, type SessionRuntimeState } from '../sessionRuntimeState'
 import { shouldAppendOptimisticMessage } from '../utils/chatOptimistic'
 import { buildReferencedAttachmentParts } from '../attachmentRefs'
-import { MessageSendError, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { MessageSendError, createPreviewImages, isImageInput, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
+import { findOwnAuthor } from './ownMessage'
+import { classifySendError, type SendResult } from '../sendFailure'
 import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
 import { SESSION_STATE_UNAVAILABLE, webUiRealtime } from '../realtime'
@@ -37,12 +40,14 @@ import {
   reconcileHistoryMessage,
 } from '../chatHistoryState'
 import { t } from '../i18n/core'
+import { forgetSessionSends, newClientMessageId, noteConnectionRestored } from '../composerSubmissions'
 
 const HISTORY_BOOTSTRAP_TAIL_LENGTH = CHAT_BOOTSTRAP_TAIL_LENGTH
 // 'around' replaces the loaded pages with two pages surrounding a chosen seq (a turn jump).
 type ArchivePageDirection = 'initial' | 'earlier' | 'later' | 'latest' | 'around'
 
 type ChatSessionRecord = {
+  brief?: import('../sessionBrief').BriefStamp
   id: string
   agent?: string
   messageCount?: number
@@ -70,17 +75,22 @@ type ChatSessionRecord = {
   modelKey?: string
   defaultModelKey?: string
   childModelDefault?: string | null
-  childModelPolicySource?: 'explicit' | 'follow-parent'
+  childModelPolicySource?: 'explicit' | 'global' | 'follow-parent'
   childPolicyChain?: ChildPolicyChainEntry[]
   effectiveChildModelKey?: string
   effort?: string | null
   effectiveEffort?: string
+  compactPrewarm?: 'off' | 'busy' | 'always' | null
+  effectiveCompactPrewarm?: 'off' | 'busy' | 'always'
+  asyncCompact?: boolean
   effortAllowed?: string[]
   effortDefault?: string | null
   childEffortDefault?: string | null
   effectiveChildEffort?: string
   childEffortAllowed?: string[]
   childModelEffortDefault?: string | null
+  /** Token count at which automatic compaction runs: the Session override or the model-derived default. */
+  effectiveCompactThresholdTokens?: number
   questions?: SessionQuestionsProjection
   /** Requests on the current model replace private text before sending. */
   textRedaction?: boolean
@@ -184,7 +194,9 @@ type ConfirmedSessionSettings = Partial<Pick<ChatSessionRecord,
   | 'model' | 'modelKey' | 'defaultModelKey'
   | 'childModelDefault' | 'childModelPolicySource' | 'childPolicyChain' | 'effectiveChildModelKey'
   | 'effort' | 'effectiveEffort' | 'effortAllowed' | 'effortDefault'
+  | 'compactPrewarm' | 'effectiveCompactPrewarm' | 'asyncCompact'
   | 'childEffortDefault' | 'effectiveChildEffort' | 'childEffortAllowed' | 'childModelEffortDefault'
+  | 'effectiveCompactThresholdTokens'
 >>
 
 /** One mounted Chat's history, queue, draft and send lifetime; viewport and physical transport stay separate. */
@@ -199,9 +211,23 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const windowedHistoryRef = useRef(!!prepared?.windowedHistory)
   const windowed = timelineState.window
   const messages = timelineState.messages
+  const messagesRef = useRef(messages)
+  messagesRef.current = messages
   const queuedMessages = timelineState.queuedMessages
   // Browser-owned rows for sends made while the Session is busy; same pending-ID records as optimistic rows.
   const [localQueuedSends, setLocalQueuedSends] = useState<Message[]>([])
+  // A pending row's object URLs live as long as the row; the server's row has its own image.
+  const previewUrlsRef = useRef(new Set<string>())
+  useEffect(() => {
+    if (!previewUrlsRef.current.size) return
+    const shown = new Set([...messages, ...localQueuedSends].flatMap(message => message.parts.map(part => part.inlineData?.url)))
+    for (const url of previewUrlsRef.current) {
+      if (shown.has(url)) continue
+      URL.revokeObjectURL(url)
+      previewUrlsRef.current.delete(url)
+    }
+  }, [localQueuedSends, messages])
+  useEffect(() => () => { for (const url of previewUrlsRef.current) URL.revokeObjectURL(url) }, [])
   // Queue snapshot current when the server accepted each busy send; any newer snapshot is authoritative for it.
   const acceptedLocalQueueRef = useRef(new Map<string, Message[]>())
   const blockExpansionCache = useMemo(() => new Map<number, Promise<Message[]>>(), [sessionId])
@@ -258,14 +284,14 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   }, [blockExpansionCache, contextDemandKey, contextHistoryRetry, historyMode, loadContextRanges, rememberContextRanges, resolvedContext.cache, resolvedContext.key])
   const [archivePage, setArchivePage] = useState({ loaded: !!preparedArchive, loading: false, error: false, hasEarlier: !!preparedArchive?.hasEarlier, hasLater: !!preparedArchive?.hasLater, direction: 'initial' as ArchivePageDirection })
   const archiveRequestRef = useRef<AbortController | null>(null)
-  const archiveBoundaryRef = useRef<{ firstSeq?: number; lastSeq?: number }>({firstSeq:preparedArchive?.firstSeq,lastSeq:preparedArchive?.lastSeq})
+  const archiveBoundaryRef = useRef<{ firstSeq?: number; lastSeq?: number; hasLater?: boolean }>({firstSeq:preparedArchive?.firstSeq,lastSeq:preparedArchive?.lastSeq,hasLater:!!preparedArchive?.hasLater})
   const [historySnapshotRevision, setHistorySnapshotRevision] = useState(0)
   // A prepared Archive window is only a seed: its read can precede the
   // parallel active snapshot even when that snapshot already matches live state.
   const archiveSnapshotRevisionRef = useRef(-1)
   // The last turn jump's seq, so Retry after a failed 'around' load repeats it.
   const lastAroundSeqRef = useRef<number | undefined>(undefined)
-  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => void, aroundSeq?: number): Promise<Message[]> => {
+  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => boolean | void, aroundSeq?: number): Promise<Message[]> => {
     if (direction === 'around') {
       aroundSeq ??= lastAroundSeqRef.current
       if (aroundSeq === undefined) return []
@@ -293,6 +319,11 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       if (windowed && page.historyVersion !== representedHistoryVersionRef.current) throw new Error(t('chat.history.failedShort'))
       return page
     }
+    // Nobody waits for this page any more: keep the loaded rows, with commits held meanwhile.
+    const dropPage = () => {
+      if (!windowed) dispatchTimeline({ type: 'archive', messages: [] })
+      setArchivePage(previous => ({ ...previous, loading: false, hasLater: !!archiveBoundaryRef.current.hasLater }))
+    }
     try {
       // Two bounded pages surround the saved row, leaving room to restore its pixel offset.
       // No previously loaded pages or whole-Archive scan are needed after a remount.
@@ -308,10 +339,14 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       } else data = await fetchPage(query)
       if (controller.signal.aborted) return []
       const rows = Array.isArray(data.messages) ? data.messages as Message[] : []
-      beforePublish?.(rows)
+      if (beforePublish?.(rows) === false) {
+        dropPage()
+        return []
+      }
       archiveBoundaryRef.current = {
         firstSeq: direction === 'later' ? boundary.firstSeq ?? data.firstSeq : data.firstSeq ?? boundary.firstSeq,
         lastSeq: direction === 'earlier' ? boundary.lastSeq ?? data.lastSeq : data.lastSeq ?? boundary.lastSeq,
+        hasLater: restoringAnchor ? !!data.hasLater : direction === 'earlier' ? archiveBoundaryRef.current.hasLater : direction === 'later' && !!data.hasMore,
       }
       if (windowed) {
         dispatchTimeline({
@@ -331,7 +366,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       return rows
     } catch (error) {
       if (!controller.signal.aborted) {
-        setArchivePage(previous => ({ ...previous, loading: false, error: true }))
+        // A failed page of a dropped jump is dropped the same way.
+        if (direction === 'around' && beforePublish?.([]) === false) dropPage()
+        else setArchivePage(previous => ({ ...previous, loading: false, error: true }))
         controller.abort()
       }
       return []
@@ -950,6 +987,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         setStateUnavailableReason(null)
         if (historyBootstrapStartedRef.current) {
           reconnectAwaitingStateRef.current = true
+          noteConnectionRestored(sessionId)
           return
         }
         historyBootstrapStartedRef.current = true
@@ -1025,6 +1063,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             historyRefreshTimeoutRef.current = null
           }
           setSessionMissing(true)
+          forgetSessionSends(sessionId)
           setToolCallActivity(undefined)
           setSessionBusy(false)
           setSessionQueueLength(0)
@@ -1251,6 +1290,17 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const sendSessionCommand = useCallback(async (command: string): Promise<boolean> => {
     if (sessionMissing) return false
     const action = getSessionControlAction(command)
+    if (isMember()) {
+      if (command !== '/stop' && command !== '/continue') return false
+      try {
+        const result = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}${command}`, { method: 'POST' })
+        if (result.ok) { setControlFeedback(null); return true }
+        throw new Error(t('chat.control.commandFailed', { status: result.status }))
+      } catch (error) {
+        if (action) setControlFeedback({ action, status: 'error', message: t('chat.control.notConfirmed'), details: String(error) })
+        return false
+      }
+    }
     if (pendingControlRef.current && action !== 'stop') return false
     const id = globalThis.crypto?.randomUUID?.() || `control-${Date.now()}-${Math.random().toString(36).slice(2)}`
     if (action) {
@@ -1284,9 +1334,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now' }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => {
-    if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return false
-    if (!webUiIdentityMode && attachments.length === 0 && getSessionControlAction(text)) return sendSessionCommand(text.trim())
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }): Promise<SendResult> => {
+    if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return { accepted: false }
+    if (!webUiIdentityMode && !isMember() && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
 
     setControlFeedback(null)
     setLoading(true)
@@ -1295,20 +1345,19 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     const isSlashCommand = isKnownCommand(userMessage)
     const files = [...attachments]
     const sendTimestamp = Date.now()
-    const clientMessageId = globalThis.crypto?.randomUUID?.()
-      || `webui-${sendTimestamp}-${Math.random().toString(36).slice(2)}`
+    const clientMessageId = givenClientMessageId || newClientMessageId()
 
     const parts: any[] = []
     let messageText = userMessage
     let requestText = userMessage
     let uploadedFiles
     try {
-      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, fetch, webUiIdentityMode ? sessionId : undefined)
+      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, fetch, webUiIdentityMode || isMember() ? sessionId : undefined)
     } catch (err) {
       console.error('File upload failed:', err)
       setLoading(false)
-      setMessages(prev => [...prev, { role: 'model', parts: [{ text: t('chat.error.uploadAttachment', { error: err instanceof Error ? err.message : t('chat.error.uploadAttachmentFallback') }) }], __meta: { temporary: true, timestamp: Date.now() } }])
-      return false
+      // The composer keeps the draft and explains the failure next to it.
+      return { accepted: false, failure: classifySendError(err) }
     }
 
     const attachmentDisplays = uploadedFiles.map(file => ({
@@ -1316,14 +1365,19 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       name: file.filename,
       mimeType: file.mimeType,
       size: file.size,
-      kind: file.mimeType.startsWith('image/') ? 'image' : 'file',
+      kind: isImageInput(file.mimeType, files.find(item => item.ref === file.ref)?.file.size ?? 0) ? 'image' : 'file',
     } as const))
 
     if (requestText) {
       parts.push({ text: requestText })
     }
 
-    const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays)
+    const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays, createPreviewImages(files, uploadedFiles))
+    for (const part of previewParts) {
+      const url = (part as MessagePart).inlineData?.url
+      if (url) previewUrlsRef.current.add(url)
+    }
+    const author = findOwnAuthor(messagesRef.current)
 
     const held = isHeldDelivery(delivery) && !isSlashCommand
     const appendOptimistic = !isSlashCommand && !held
@@ -1334,6 +1388,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         clientMessageId,
         parts: previewParts,
         timestamp: sendTimestamp,
+        author,
       })])
     } else if (!isSlashCommand) {
       pendingSentMessageIdsRef.current.add(clientMessageId)
@@ -1342,17 +1397,25 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         parts: previewParts,
         timestamp: sendTimestamp,
         queued: true,
+        author,
         ...(held ? { delivery } : {}),
       })])
     }
 
+    let opened: { openSessionId: string; openParentSessionId: string | null; openAgentId: string | null } | undefined
     try {
-      await postReferencedMessage(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/message`, {
+      const posted = await postReferencedMessage(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/message`, {
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
           ...(held ? { delivery } : {}),
-      })
+      }) as { openSessionId?: unknown; openParentSessionId?: unknown; openAgentId?: unknown } | null
+      if (isSlashCommand && typeof posted?.openSessionId === 'string')
+        opened = {
+          openSessionId: posted.openSessionId,
+          openParentSessionId: typeof posted.openParentSessionId === 'string' ? posted.openParentSessionId : null,
+          openAgentId: typeof posted.openAgentId === 'string' ? posted.openAgentId : null,
+        }
       if (!appendOptimistic && !isSlashCommand) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
         queueRefreshNeededRef.current = true
@@ -1377,22 +1440,19 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             && getClientMessageId(message) === clientMessageId
           ))
           if (appendOptimistic && (hasReconciledRow || !hasPendingOptimisticRow)) return prev
-          return [
-            ...prev.filter(message => !(
-              message.__meta?.optimistic
-              && getClientMessageId(message) === clientMessageId
-            )),
-            frozen
-              ? createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))
-              : createLocalSessionNotice(t('chat.send.notConfirmed'), t('chat.send.draftKept'), e instanceof Error ? e.message : t('chat.send.failed')),
-          ]
+          const withoutPreview = prev.filter(message => !(
+            message.__meta?.optimistic
+            && getClientMessageId(message) === clientMessageId
+          ))
+          // A frozen Agent explains itself in the timeline; other failures show at the composer.
+          return frozen ? [...withoutPreview, createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))] : withoutPreview
       })
       setLoading(false)
-      return false
+      return { accepted: false, ...(frozen ? {} : { failure: classifySendError(e, isSlashCommand ? undefined : clientMessageId) }) }
     }
 
     setLoading(false)
-    return true
+    return { accepted: true, ...opened }
   }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
 

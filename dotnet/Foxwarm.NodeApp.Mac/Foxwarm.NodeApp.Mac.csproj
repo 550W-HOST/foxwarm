@@ -26,6 +26,7 @@
     <UseNativeHttpHandler>false</UseNativeHttpHandler>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Foxwarm.MacShell/*.cs" LinkBase="MacShell" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Foxwarm.NodeApp.Shared/Foxwarm.NodeApp.Shared.csproj" />
     <ProjectReference Include="../Foxwarm.NodeCore/Foxwarm.NodeCore.csproj" />

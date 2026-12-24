@@ -142,6 +142,51 @@ public sealed class SessionSequenceProjectionTests
         Assert.DoesNotContain(Objects(result["links"]), link => link["state"] is not null);
     }
 
+    [Fact]
+    public async Task Model_events_carry_the_recorded_model_and_usage_and_nothing_else()
+    {
+        await using var f = await ScriptFixture.Create();
+        var t0 = (long)Now - 60_000;
+        JsonObject Model(int offset, string text, JsonObject meta, bool timed = true)
+        {
+            meta["timestamp"] = t0 + offset;
+            if (timed)
+                meta["llmRequestTiming"] = new JsonObject
+                {
+                    ["startedAt"] = t0 + offset - 500,
+                    ["completedAt"] = t0 + offset,
+                    ["durationMs"] = 500,
+                };
+            return new JsonObject
+            {
+                ["role"] = "model",
+                ["parts"] = text.Length == 0 ? new JsonArray() : new JsonArray(new JsonObject { ["text"] = text }),
+                ["__meta"] = meta,
+            };
+        }
+        await Append(
+            f.Owner,
+            Model(1000, "priced", new() { ["modelId"] = "demo/one", ["usage"] = new JsonObject { ["cachedTokens"] = 100, ["inputTokens"] = 20, ["outputTokens"] = 3, ["cost"] = 0.5 } }),
+            Model(2000, "unpriced", new() { ["modelId"] = "demo/two", ["usage"] = new JsonObject { ["inputTokens"] = 7, ["outputTokens"] = 1 } }),
+            Model(3000, "unknown", new()),
+            Model(4000, "prefix", new() { ["modelId"] = "demo/one", ["llmSegment"] = new JsonObject { ["outputStart"] = 0, ["outputEndExclusive"] = 1, ["complete"] = false } }, timed: false),
+            Model(5000, "", new() { ["modelId"] = "demo/one", ["usage"] = new JsonObject { ["cost"] = 0 } }, timed: false)
+        );
+        var page = new SessionSequenceProjection(new SessionRuntime(f.Manager), f.Manager.Storage.Archive).BuildPage(new(), null);
+        var events = Objects(page["events"]).Where(item => Text(item["kind"]) == "llm").ToArray();
+        Assert.Equal(["priced", "unpriced", "unknown", "prefix", ""], events.Select(item => Text(item["preview"])));
+        Assert.Equal("demo/one", Text(events[0]["modelId"]));
+        Assert.Equal(0.5, SessionWait.Number(events[0]["usage"]!["cost"]));
+        Assert.Equal(100, SessionWait.Number(events[0]["usage"]!["cachedTokens"]));
+        Assert.False(events[1]["usage"]!.AsObject().ContainsKey("cost"));
+        Assert.False(events[1]["usage"]!.AsObject().ContainsKey("cachedTokens"));
+        Assert.False(events[2].ContainsKey("modelId") || events[2].ContainsKey("usage"));
+        Assert.True(events[3]["partial"]!.GetValue<bool>());
+        Assert.False(events[0].ContainsKey("partial"));
+        // A recorded zero stays a zero.
+        Assert.Equal(0, SessionWait.Number(events[4]["usage"]!["cost"]));
+    }
+
     internal static Task Append(SessionOwner owner, params JsonObject[] messages) =>
         owner.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
             LocalSessionTurnHost.PrepareCanonicalAppend(

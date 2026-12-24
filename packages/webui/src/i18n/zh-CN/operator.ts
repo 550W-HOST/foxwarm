@@ -153,6 +153,7 @@ const zh: Translation<typeof en> = {
   'operator.grants.nodes': '节点数',
   'operator.grants.execs': '并发执行数',
   'operator.grants.lifecycle': '每小时生命周期操作数',
+  'operator.grants.ports': '已发布端口',
   'operator.grants.default': '默认',
   'operator.grants.save': '保存',
   'operator.grants.saveLabel': '保存 {provider} 授权',

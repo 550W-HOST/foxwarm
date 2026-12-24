@@ -12,7 +12,7 @@ internal static class SessionSettingsDefinitions
   {
     "type": "function",
     "name": "set_session_model",
-    "description": "Inspect or switch the model and effort of this Session or one of its descendant Sessions. Without model or effort, shows the current selection and the configured models. A change applies from the target's next model request, including later requests of a turn already in progress, and starts a new prompt cache. On a model with perMessageEffort, an effort-only change keeps the prompt cache, and the provider may apply it only from the Session's next input rather than within a running tool loop.",
+    "description": "Show or change the model, effort and compaction prewarm for this Session or a descendant. Model and effort changes apply from the next request, even during a turn, and start a new prompt cache. With perMessageEffort, an effort-only change keeps the cache and may apply from the next input. Changing prewarm alone keeps the cache.",
     "strict": false,
     "parameters": {
       "type": "object",
@@ -24,7 +24,12 @@ internal static class SessionSettingsDefinitions
         },
         "model": {
           "type": "string",
-          "description": "Configured model key; default returns to the default model."
+          "description": "Configured model key; default returns to the default model. Omit all settings to inspect the current selection and available models."
+        },
+        "compactPrewarm": {
+          "type": "string",
+          "description": "Prewarm the next request’s prefix after compaction: off, busy (during a turn), always (also when idle), or default (follow the model, at least busy while a fast thread runs). Each prewarm is a billed request.",
+          "enum": ["off", "busy", "always", "default"]
         },
         "effort": {
           "type": "string",
@@ -47,7 +52,7 @@ internal static class SessionSettingsDefinitions
   {
     "type": "function",
     "name": "set_session_child_model",
-    "description": "Inspect or change the default model and effort for future child or related new sessions. Unset settings follow the source session's normal model and effort defaults.",
+    "description": "Inspect or change the default model and effort for future child or related new sessions. Unset settings use the default child model and effort configured for all sessions when set, otherwise the source session's model and effort defaults.",
     "strict": false,
     "parameters": {
       "type": "object",
@@ -78,6 +83,31 @@ internal static class SessionSettingsDefinitions
         "clear": {
           "type": "boolean",
           "description": "Clear only the model override. Do not combine with model."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "type": "function",
+    "name": "set_session_brief",
+    "description": "Show, set or clear the file the WebUI shows as this Session's brief.",
+    "strict": false,
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File in this Agent's folder, relative or $fw_agentdir/..., ending in .md and outside memory/. It may not exist yet. Omit to show the current binding."
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Remove the binding. The file stays."
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "This Session or a descendant. Defaults to this Session."
         }
       },
       "required": []

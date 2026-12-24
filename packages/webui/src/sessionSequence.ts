@@ -45,6 +45,11 @@ export interface SequenceEvent {
   /** Assistant text phase, as in Conversation; absent for unmarked text. */
   phase?: 'commentary' | 'final_answer'
   error?: string
+  /** Model that answered an `llm` event, and its recorded usage; absent parts were not recorded. */
+  modelId?: string
+  usage?: { cachedTokens?: number; inputTokens?: number; outputTokens?: number; cost?: number }
+  /** Text committed while its request goes on; a later event of that request has its usage. */
+  partial?: boolean
   subCalls?: SequenceSubCall[]
   /** Client-only: work still running, ending at the current time. */
   live?: boolean
@@ -183,7 +188,7 @@ export function liveSequenceEvents(sessions: SequenceSession[], now: number): Se
     if (state?.state === 'running-tool' && state.tool?.startedAt) {
       result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool.name, start: state.tool.startedAt, end: Math.max(now, state.tool.startedAt), status: 'ok', live: true, preview: state.tool.argsPreview })
     } else if (state?.state === 'requesting-model' && state.since) {
-      result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'llm', start: state.since, end: Math.max(now, state.since), live: true })
+      result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'llm', start: state.since, end: Math.max(now, state.since), live: true, modelId: state.active?.modelKey })
     }
   }
   return result
@@ -396,6 +401,10 @@ export function sequenceRowSessions(rows: SequenceRow[], start: number, end: num
   }
   return result
 }
+
+/** How far outside the visible rows, in viewport heights, a column joins and leaves. */
+export const SEQUENCE_COLUMN_JOIN = 0.25
+export const SEQUENCE_COLUMN_LEAVE = 0.5
 
 /**
  * Next column set. A Session joins when it has items near the viewport (`near`) and leaves only

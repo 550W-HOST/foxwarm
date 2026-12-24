@@ -47,7 +47,7 @@ public sealed class PlatformModelTests
         await File.WriteAllTextAsync(key, "deployment-test-token");
         var deployment = DeploymentConfiguration.Parse(Definition(key)
             .Replace("https://upstream.example/v1", "https://api.openai.com/v1")
-            .Replace("id: chat,", "id: chat, upstreamModelId: operator-private-id,"));
+            .Replace("id: chat,", "id: chat, upstreamModelId: operator-private-id, maxRequestImages: 35,"));
         var paths = HostPaths.ForDataRoot(temp.Path);
         var docs = new FileConfigDocuments(paths);
         var sources = new ConfigurationSources(docs, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)) { Platform = deployment.Platform };
@@ -58,7 +58,10 @@ public sealed class PlatformModelTests
         Assert.False((bool)config.Diagnostics()["oobe"]!);
         var candidate = """
             default: mixed
-            defaults: {contextLimit: 1234, maxOutput: 123}
+            defaultEffort: low
+            defaultChildModel: shortcut
+            defaultChildEffort: none
+            defaults: {contextLimit: 1234, maxOutput: 123, maxRequestImages: 2}
             providers:
               mine: {providerType: openai-responses, baseUrl: 'https://mine.example', model: own}
               shortcut: shared/chat
@@ -77,7 +80,14 @@ public sealed class PlatformModelTests
         Assert.True(leaf.IsPlatform);
         Assert.Equal("openai", leaf.Resolution?.EndpointService?.Id);
         Assert.Equal("operator-private-id", leaf.UpstreamModelId);
+        Assert.Equal(35, leaf.MaxRequestImages);
+        Assert.Equal(2, catalog.Resolve("mine/own").MaxRequestImages);
         var options = WebUiContract.Models(catalog)["models"]!.AsArray();
+        Assert.True(JsonNode.DeepEquals(options, preview["options"]));
+        Assert.Equal("shortcut", catalog.DefaultChildModel);
+        Assert.Equal("none", catalog.DefaultChildEffort);
+        Assert.Equal("low", catalog.Select(new JsonObject()).RequestedEffort);
+        Assert.Null(deployment.Platform!.Catalog.DefaultEffort);
         Assert.DoesNotContain("operator-private-id", options.ToJsonString());
         Assert.DoesNotContain("deployment-test-token", options.ToJsonString());
         foreach (var name in new[] { "shared/chat", "shortcut", "mixed" })
@@ -101,6 +111,144 @@ public sealed class PlatformModelTests
             Assert.Equal("deployment-test-token", config.Capture().Resolve("shared/chat").Token);
             Assert.Contains(name, config.Diagnostics()["platformNameCollisions"]!.AsArray().Select(n => (string?)n));
         }
+    }
+
+    [Fact]
+    public void PlatformAliasesKeepTheirSelectionKeyAndShareOnePricedLeaf()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "fixture");
+        var yaml = Definition(key).Replace("default: chat", "default: web-search")
+            .Replace("providers:", "providers:\n    web-search: shared/chat");
+        var platform = DeploymentConfiguration.Parse(yaml).Platform!;
+        var root = ConfigurationYaml.Parse("providers: {}\nplatformContextLimits: {shared/chat: 40000, web-search: 50000}", "models");
+        var catalog = HostModels.Parse(root, new(), platform: platform);
+        Assert.Equal("web-search", catalog.DefaultKey);
+        Assert.Equal("web-search", catalog.Canonical("web-search"));
+        Assert.Equal("shared/chat", catalog.Resolve("web-search").Key);
+        Assert.True(catalog.Resolve("web-search").IsPlatform);
+        Assert.Equal(40000, catalog.Resolve("web-search").ContextLimit);
+        Assert.Equal(["web-search"], platform.IgnoredContextLimits(root));
+        Assert.Equal("shared/chat", (string?)Assert.Single(platform.PublicModels(catalog))!["key"]);
+        var alias = Assert.Single(catalog.Options, model => model.ProviderType == "alias");
+        Assert.Equal(["shared/chat"], alias.Targets);
+        var shadow = ConfigurationYaml.Parse("providers: {web-search: shared}", "models");
+        Assert.Throws<InvalidDataException>(() => platform.RemoveCollisions(shadow, install: true));
+        var nested = ConfigurationYaml.Parse("providers: {indirect: web-search}", "models");
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(nested, new(), platform: platform));
+        Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(yaml + "\n    indirect: web-search"));
+    }
+
+    [Fact]
+    public async Task A_retired_platform_default_falls_back_on_load_and_requires_a_new_choice_in_setup()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        await File.WriteAllTextAsync(key, "fixture");
+        var deployment = DeploymentConfiguration.Parse(Definition(key));
+        var paths = HostPaths.ForDataRoot(temp.Path);
+        var documents = new FileConfigDocuments(paths);
+        const string yaml = "default: shared/retired\nproviders: {}\n";
+        await documents.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(yaml), default);
+        var config = new ModelConfiguration(paths, new ConfigurationSources(
+            documents, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)
+        ) { Platform = deployment.Platform });
+
+        Assert.Equal("shared/chat", config.Capture().DefaultKey);
+        var preview = config.PreviewEffective(yaml);
+        Assert.Equal("shared/chat", (string?)preview["defaultKey"]);
+        Assert.Equal("shared/retired", (string?)preview["ignoredDefaultModel"]);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => config.SaveAsync(new() { ["yaml"] = yaml }));
+        Assert.Contains("shared/retired", error.Message);
+    }
+
+    [Fact]
+    public async Task PlatformContextIsTenantLocalAndReachesAliasesRoutesAndCompaction()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        await File.WriteAllTextAsync(key, "fixture");
+        var deployment = DeploymentConfiguration.Parse(Definition(key)
+            .Replace("id: chat,", "id: chat, contextLimit: 300000, maxContextLimit: 1000000,"));
+        var paths = HostPaths.ForDataRoot(temp.Path);
+        var docs = new FileConfigDocuments(paths);
+        var platform = deployment.Platform!;
+        var config = new ModelConfiguration(paths, new ConfigurationSources(
+            docs, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)
+        ) { Platform = platform });
+        const string routes = """
+            defaults: {contextLimit: 240000}
+            providers:
+              mine: {model: local}
+              shortcut: shared
+              mixed: {providerType: failover, targets: [shortcut, mine]}
+            """;
+        static string WithLimit(string value) => $"platformContextLimits: {{shared/chat: {value}}}\n" + routes;
+        var initial = config.Capture();
+        Assert.Equal(300000, initial.Resolve("shared").ContextLimit);
+        await config.SaveAsync(new() { ["yaml"] = WithLimit("180000") });
+        var tenant = config.Capture();
+        var options = WebUiContract.Models(tenant)["models"]!.AsArray();
+        foreach (var name in new[] { "shared/chat", "shortcut", "mixed" })
+        {
+            Assert.Equal(180000, tenant.Resolve(name).ContextLimit);
+            Assert.Equal(153000, SessionModelSettings.EffectiveThreshold(new() { ["model"] = name }, tenant));
+            var option = options.Single(item => (string?)item!["key"] == name)!;
+            Assert.Equal(180000, (double)option["contextLimit"]!);
+        }
+        Assert.Equal(180000, (double)tenant.Resolve("shared").Configuration["contextLimit"]!);
+        Assert.Equal(240000, tenant.Resolve("mine").ContextLimit);
+        Assert.Equal(300000, initial.Resolve("shared").ContextLimit);
+        Assert.Equal(300000, (double)platform.Catalog.Resolve("shared").Configuration["contextLimit"]!);
+        foreach (var invalid in new[] { "0", "-1", "1.5", "null", "'100'", "1000001", "{apiKey: private}" })
+        {
+            Assert.Throws<InvalidDataException>(() => config.PreviewEffective(WithLimit(invalid)));
+            await Assert.ThrowsAsync<InvalidDataException>(() => config.SaveAsync(new() { ["yaml"] = WithLimit(invalid) }));
+        }
+        Assert.Equal(WithLimit("180000"), (string?)config.Diagnostics()["rawYaml"]);
+        await config.SaveAsync(new() { ["yaml"] = WithLimit("1000000") });
+        Assert.Equal(1000000, config.Capture().Resolve("shared").ContextLimit);
+        Assert.Equal(240000, config.Capture().Resolve("mixed").ContextLimit);
+        await config.SaveAsync(new() { ["yaml"] = routes });
+        Assert.Equal(300000, config.Capture().Resolve("shared").ContextLimit);
+
+        var retired = "defaultChildModel: old/retired\n" + WithLimit("180000").Replace("shared/chat: 180000", "old/retired: 40000, shared/chat: 180000");
+        await docs.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(retired), default);
+        Assert.Equal(180000, config.Capture().Resolve("shared").ContextLimit);
+        Assert.False(config.Capture().Contains("old/retired"));
+        Assert.Null(config.Capture().DefaultChildModel);
+        var edited = retired.Replace("180000", "170000");
+        Assert.Equal("old/retired", (string?)config.PreviewEffective(edited)["ignoredDefaultChildModel"]);
+        Assert.Equal("old/retired", (string?)Assert.Single(config.PreviewEffective(edited)["ignoredPlatformContextLimits"]!.AsArray()));
+        await config.SaveAsync(new() { ["yaml"] = edited });
+        Assert.Equal(170000, config.Capture().Resolve("shared").ContextLimit);
+        var diagnostics = config.Diagnostics();
+        Assert.Equal("old/retired", (string?)Assert.Single(diagnostics["ignoredPlatformContextLimits"]!.AsArray()));
+        Assert.Equal(edited, (string?)diagnostics["rawYaml"]);
+
+        var stored = WithLimit("1100000");
+        await docs.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(stored), default);
+        Assert.Equal(1000000, config.Capture().Resolve("shortcut").ContextLimit);
+        Assert.Equal(stored, (string?)config.Diagnostics()["rawYaml"]);
+    }
+
+    [Fact]
+    public void ContextMaximumDefaultsToTheDeploymentWindowAndCanBeInheritedOrOverridden()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "fixture");
+        var yaml = Definition(key).Replace("id: chat,", "id: chat, contextLimit: 120000,");
+        var tenant = ConfigurationYaml.Parse("providers: {}\nplatformContextLimits: {shared/chat: 130000}", "models");
+        var legacy = DeploymentConfiguration.Parse(yaml).Platform!;
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(tenant, new(), platform: legacy, install: true));
+        var inherited = yaml.Replace("apiKeyFile:", "maxContextLimit: 150000\n      apiKeyFile:");
+        var platform = DeploymentConfiguration.Parse(inherited).Platform!;
+        Assert.Equal(130000, HostModels.Parse(tenant, new(), platform: platform, install: true).Resolve("shared").ContextLimit);
+        foreach (var value in new[] { "119999", "-1", "1.5", "null" })
+            Assert.Contains("maxContextLimit", Assert.Throws<HostedBootstrapException>(() =>
+                DeploymentConfiguration.Parse(inherited.Replace("id: chat,", $"id: chat, maxContextLimit: {value},"))).Message);
     }
 
     [Fact]
@@ -208,34 +356,91 @@ public sealed class PlatformModelTests
               personal: {providerType: openai-responses, model: private}
               alias: shared/chat
               pool: {providerType: failover, targets: [alias,shared/other,personal]}
-            """, "models"), new(), platform: platform.Catalog);
+            """, "models"), new(), platform: platform);
         var now = DateTimeOffset.UtcNow;
         catalog.PlatformBudget = new(now, .01m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
         var sent = new List<string>();
         using var http = new HttpClient(new PricingUpstream(sent));
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting(),
             delay: (_, _) => Task.CompletedTask);
+        var retries = new List<ModelRetryEvent>();
         Task<ChatResult> Request() => owner.RequestAsync("a", catalog, "pool", null, "a", "turn", [],
-            (_, _) => Task.FromResult(""), null, null, null, null, default);
+            (_, _) => Task.FromResult(""), value => { retries.Add(value); return Task.FromResult(true); },
+            null, null, null, default);
         await Request();
         Assert.Equal(["chat", "private"], sent);
         Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+        retries.Clear();
         await Request();
+        var refusal = Assert.Single(retries);
+        Assert.False(refusal.Final);
+        Assert.Equal("Trying another model.", refusal.UserMessage());
+        Assert.Equal(0, refusal.DelayMs);
+        foreach (var retry in new[] { refusal.ToJson(), SessionOwner.RetryProjection(refusal) })
+        {
+            Assert.Equal("platform_budget_exhausted", (string?)retry["code"]);
+            Assert.Equal(now.AddDays(7).UtcDateTime.ToString("O"), (string?)retry["resetAt"]);
+            Assert.True((bool)retry["hasOwnModels"]!);
+        }
         Assert.Equal(["chat", "private", "private"], sent);
         Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+    }
+
+    [Fact]
+    public async Task Prewarm_charges_one_platform_request_even_when_the_output_limit_is_reached()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "upstream-key");
+        var platform = DeploymentConfiguration.Parse(Definition(key)).Platform!;
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = new JsonObject() }, new(), platform: platform);
+        var now = DateTimeOffset.UtcNow;
+        catalog.PlatformBudget = new(now, 1m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        using var http = new HttpClient(new PricingUpstream([]));
+        var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting());
+        var result = await owner.RequestAsync("s", catalog, "shared/chat", null, "cache", "turn", [],
+            (_, _) => Task.FromResult(""), null, null, null, null, default,
+            scope: ModelRequestScope.CompactPrewarm, journalPurpose: "compact-prewarm");
+        Assert.Null(result.AssistantMessage);
+        Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
 
     private sealed class PricingUpstream(List<string> sent) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var model = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!["model"]!;
+            var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!;
+            var model = (string)body["model"]!;
             sent.Add(model);
-            var response = model == "chat"
+            var response = (int?)body["max_output_tokens"] == 16
+                ? """{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":100,"output_tokens":16}}}"""
+                : model == "chat"
                 ? """{"type":"response.failed","response":{"tool_usage":{"web_search":{"num_requests":1}},"error":{"message":"fixture failure"}}}"""
                 : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
             return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream") };
         }
+    }
+
+    [Fact]
+    public async Task DisabledModelsAndFailedSpendWritesHaveDistinctRefusalsWithoutAReset()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var disabled = new PlatformBudget(now, 0, null, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        var off = await Assert.ThrowsAsync<ModelAttemptFailure>(() => disabled.AdmitAsync(default));
+        Assert.Equal(new PlatformBudgetFailure("platform_models_unavailable"), off.Platform);
+        Assert.DoesNotContain("reset", off.Message);
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var budget = new PlatformBudget(now, 1, null, 0, (_, _, _) => release.Task, TimeProvider.System);
+        budget.Settle(.25m);
+        var admission = budget.AdmitAsync(default);
+        // A failing writer retries until shutdown, when it releases pending admissions.
+        var closing = budget.CloseAsync();
+        release.SetException(new IOException("spend write failed"));
+        await Assert.ThrowsAsync<IOException>(() => closing);
+        var failed = await Assert.ThrowsAsync<ModelAttemptFailure>(() => admission);
+        Assert.Equal(new PlatformBudgetFailure("platform_spend_write_failed"), failed.Platform);
+        Assert.Contains("Try again", failed.Message);
     }
 
     [Fact]

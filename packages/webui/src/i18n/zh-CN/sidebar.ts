@@ -2,11 +2,11 @@ import type en from '../en/sidebar'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
-  'sidebar.collapse': '收起侧边栏',
-  'sidebar.collapseShortcut': '收起侧边栏（{shortcut}）',
-  'sidebar.pinOpen': '固定侧边栏',
-  'sidebar.expand': '展开侧边栏',
-  'sidebar.expandShortcut': '展开侧边栏（{shortcut}）',
+  'sidebar.collapse': '收起侧栏',
+  'sidebar.collapseShortcut': '收起侧栏（{shortcut}）',
+  'sidebar.pinOpen': '固定侧栏',
+  'sidebar.expand': '展开侧栏',
+  'sidebar.expandShortcut': '展开侧栏（{shortcut}）',
   'sidebar.switchInstance': '切换实例',
   'sidebar.nav.label': '工作区',
   'sidebar.nav.management': '管理',
@@ -22,9 +22,9 @@ const zh: Translation<typeof en> = {
   'sidebar.mobile.tools': '工作区工具',
   'sidebar.mobile.terminal': '终端',
   'sidebar.mobile.closeTools': '关闭工具',
-  'sidebar.settings.openSetup': '打开外观设置',
-  'sidebar.settings.menu': '界面设置',
-  'sidebar.settings.openMenu': '打开界面设置',
+  'sidebar.settings.appearance': '外观设置…',
+  'sidebar.settings.menu': '设置',
+  'sidebar.settings.openMenu': '打开设置',
   'sidebar.settings.colorMode': '颜色模式',
   'sidebar.settings.colorMode.auto': '自动',
   'sidebar.settings.colorMode.light': '浅色',
@@ -35,7 +35,23 @@ const zh: Translation<typeof en> = {
   'sidebar.settings.reloadTitle': '清除缓存后重新加载应用',
   'sidebar.settings.openLogs': '打开日志',
   'sidebar.settings.signOut': '退出登录',
+  'sidebar.settings.help': '帮助',
   'sidebar.settings.signOutFailed': '无法退出登录，请重试。',
+
+  'sidebar.moveError.reorganize': '无法整理侧栏。',
+  'sidebar.moveError.moveThere': '无法把这个会话移到那里。',
+  'sidebar.moveError.move': '无法移动这个会话。',
+  'sidebar.moveError.reason': '原因：{reason}',
+  'sidebar.moveError.unauthorized': 'WebUI 未获授权。请刷新页面或重新登录后再试。',
+  'sidebar.moveError.noApi': '当前 Foxwarm 服务端不支持移动会话（{status}）。',
+  'sidebar.moveError.restartHint': '请重启 Foxwarm 并刷新 WebUI。',
+  'sidebar.moveError.cycle': '这样会形成父子循环：父会话不能放到它自己的后代之下。',
+  'sidebar.moveError.self': '会话不能成为自己的子会话。',
+  'sidebar.moveError.gone': '涉及的某个会话已不存在。请刷新会话列表后再试。',
+  'sidebar.moveError.status': '状态：{status}',
+  'sidebar.moveError.requestFailed': '请求失败',
+  'sidebar.moveError.code': '错误码：{code}',
+  'sidebar.moveError.versionHint': '请刷新页面；如果问题仍然存在，请重启 Foxwarm，让前端和后端保持同一版本。',
 }
 
 export default zh

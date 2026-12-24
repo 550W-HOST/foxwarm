@@ -15,7 +15,7 @@ public sealed partial class WakeupLifecycleTests
         var owner = await sessions.CreateNamedAsync("main", "schedule", null, null);
         await sessions.Timers.CreateAsync(new System.Text.Json.Nodes.JsonObject
         {
-            ["sessionId"] = owner.Id, ["message"] = "future occurrence", ["cron"] = $"21 {(DateTime.Now.Hour+6)%24} * * *"
+            ["sessionId"] = owner.Id, ["message"] = "future occurrence", ["cron"] = $"21 {(DateTime.UtcNow.Hour + 6) % 24} * * *"
         }, default);
         await live.Db.ExecuteOwnerAsync("""
             CREATE FUNCTION reject_stop_marker() RETURNS trigger LANGUAGE plpgsql AS $$

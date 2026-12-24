@@ -10,9 +10,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 // Optional evidence: completion, hover and diagnostics in light and dark.
-const shots = process.env.FOXWARM_SETUP_EDITOR_SHOTS
+const shots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const LABEL = { config: 'Application config YAML editor', models: 'Models YAML editor' }
 const textbox = section => `[aria-label="${LABEL[section]}"] [role="textbox"]`
@@ -85,7 +86,8 @@ async function diagnostics(page, section) {
 const configSaveSettled = page => page.evaluate(() => {
   const feedback = document.querySelector('[data-save-feedback="config"]')?.textContent.trim()
   const button = [...document.querySelectorAll('button')].find(node => ['Save config', 'Saving…'].includes(node.textContent.trim()))
-  return feedback === 'Config saved.' && button?.textContent.trim() === 'Save config' && !button.disabled
+  // Save is off again once the saved text is what the editor shows.
+  return feedback === 'Config saved.' && button?.textContent.trim() === 'Save config' && button.disabled
 })
 const markerCount = (page, section) => page.$eval(`[aria-label="${LABEL[section]}"]`, node => Number(node.dataset.markerCount))
 

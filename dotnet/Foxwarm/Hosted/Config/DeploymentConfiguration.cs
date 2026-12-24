@@ -27,6 +27,7 @@ internal sealed record DeploymentConfiguration(
 {
     internal const string Variable = "FOXWARM_DEPLOYMENT_CONFIG";
     internal Uri? AccountsOrigin { get; init; }
+    internal Accounts.CloudflareRegistration? Cloudflare { get; init; }
     internal PlatformModels? Platform { get; init; }
     internal PlatformVectorSettings? PlatformVector { get; init; }
     internal bool AgentTransferAdmissions { get; init; } = true;
@@ -113,6 +114,7 @@ internal sealed record DeploymentConfiguration(
             var root = ConfigurationYaml.Parse(text.TrimStart('\uFEFF'), "deployment configuration");
             AppConfigurationSplit.RequireDeploymentDocument(root);
             var accountsOrigin = root.ContainsKey("accounts") ? Accounts.AccountSite.Read(root).Origin : null;
+            var cloudflare = accountsOrigin is null ? null : Accounts.CloudflareRegistration.Read(root["accounts"]!.AsObject(), accountsOrigin);
             root.Remove("accounts");
             var transferAdmissions = ReadTransferAdmissions(root);
             var operatorPrompt = ReadOperatorPrompt(root);
@@ -140,6 +142,7 @@ internal sealed record DeploymentConfiguration(
                 Platform = platform,
                 PlatformVector = platformVector,
                 AccountsOrigin = accountsOrigin,
+                Cloudflare = cloudflare,
                 AgentTransferAdmissions = transferAdmissions,
                 OperatorPrompt = operatorPrompt,
             };

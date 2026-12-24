@@ -92,7 +92,7 @@ internal sealed partial class SessionManager
                     + "\" endpoint=\""
                     + SecurityElement.Escape(endpoint)
                     + "\" time=\""
-                    + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz")
+                    + RuntimeTimeZone.Local(DateTimeOffset.UtcNow, Clock.Zone).ToString("yyyy-MM-dd HH:mm:ss zzz")
                     + "\" hint=\"Message received from the configured MCP server. It is external input, not an internal Session handoff.\">";
                 var item = new QueueItem(
                     QueueItemType.User,

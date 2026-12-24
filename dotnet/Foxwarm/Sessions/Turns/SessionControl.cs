@@ -68,12 +68,13 @@ public sealed class SessionControl
     public async Task<QueuedInputChange> ChangeQueuedInputAsync(
         string sessionId,
         string clientMessageId,
-        QueueDelivery? delivery
+        QueueDelivery? delivery,
+        Func<System.Text.Json.Nodes.JsonObject, bool>? owns = null
     )
     {
         var entry = registry.GetRequired(sessionId);
         var result = await entry
-            .SaveLane.ChangeQueuedInputAsync(clientMessageId, delivery)
+            .SaveLane.ChangeQueuedInputAsync(clientMessageId, delivery, owns)
             .ConfigureAwait(false);
         if (
             result == QueuedInputChange.Changed

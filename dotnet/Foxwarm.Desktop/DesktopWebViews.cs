@@ -14,22 +14,13 @@ namespace Foxwarm.Desktop;
 internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri scope, DesktopDownloads downloads)
 {
     private readonly List<DesktopPopupWindow> popups = [];
+    private readonly DesktopNotifications notifications = new();
     private bool closing;
 
     internal CoreWebView2Environment Environment => environment;
 
     /// <summary>The instance window's instance: its origin and base path. Switching closes its app windows first.</summary>
-    internal Uri Scope
-    {
-        get => scope;
-        set
-        {
-            scope = value;
-            AllowDownloads();
-        }
-    }
-
-    private Uri scope = scope;
+    internal Uri Scope { get; private set; } = scope;
 
     // The permissions a download from a page of the scope needs (D-desktop-downloads): a page's
     // second and later downloads (WebView2 blocks them before any download event), and writing
@@ -57,11 +48,8 @@ internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri s
     internal void Configure(CoreWebView2 core, Window owner, Action? leftApp = null)
     {
         core.Settings.AreHostObjectsAllowed = false;
-        if (profile is null)
-        {
-            profile = core.Profile;
-            AllowDownloads();
-        }
+        profile ??= core.Profile;
+        notifications.Attach(core, owner, () => Scope);
         core.NavigationStarting += (_, e) =>
         {
             var target = DesktopNavigation.Classify(Scope, e.Uri);
@@ -74,12 +62,18 @@ internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri s
         };
         core.NewWindowRequested += (_, e) => OpenWindow(e, owner);
         downloads.Attach(core, owner, () => Scope);
-        // Every other permission is refused.
+        core.ScreenCaptureStarting += (_, e) => e.Cancel = true;
         core.PermissionRequested += (_, e) =>
-            e.State =
-                DownloadPermissions.Contains(e.PermissionKind) && IsAppUri(e.Uri)
-                    ? CoreWebView2PermissionState.Allow
-                    : CoreWebView2PermissionState.Deny;
+        {
+            var allow = DownloadPermissions.Contains(e.PermissionKind) && IsAppUri(e.Uri);
+            if (e.PermissionKind is CoreWebView2PermissionKind.Microphone or CoreWebView2PermissionKind.Notifications)
+            {
+                e.SavesInProfile = false;
+                allow = !closing && IsAppUri(core.Source) && DesktopNavigation.SameOrigin(Scope, e.Uri)
+                    && (e.PermissionKind == CoreWebView2PermissionKind.Microphone || DesktopNotifications.Enabled);
+            }
+            e.State = allow ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+        };
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) =>
         {
@@ -96,6 +90,7 @@ internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri s
     internal void CloseAll()
     {
         closing = true;
+        notifications.CloseAll();
         CloseWindows();
     }
 
@@ -151,20 +146,22 @@ internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri s
     }
 
     /// <summary>
-    /// Grants the scope's origin the download permissions in the profile. WebView2 lets a page
-    /// start one download and asks before the next; the profile remembers the answer per
-    /// origin, so the refusal earlier versions gave left every page with only its first
-    /// download, also after restarts. Setting the state replaces such a remembered refusal; granting
-    /// on request alone would not, because WebView2 no longer asks.
+    /// Applies the new scope's permissions before navigation. WebView2 persists permission
+    /// decisions per origin and may skip PermissionRequested for an earlier host's denial.
     /// </summary>
-    private async void AllowDownloads()
+    internal async Task SetScopeAsync(Uri target)
     {
+        Scope = target;
         if (profile is null)
             return;
         try
         {
+            var origin = target.GetLeftPart(UriPartial.Authority);
             foreach (var kind in DownloadPermissions)
-                await profile.SetPermissionStateAsync(kind, scope.GetLeftPart(UriPartial.Authority), CoreWebView2PermissionState.Allow);
+                await profile.SetPermissionStateAsync(kind, origin, CoreWebView2PermissionState.Allow);
+            // Each capture request still has to pass the current window's scope check.
+            await profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Microphone, origin, CoreWebView2PermissionState.Default);
+            await DesktopNotifications.SetPermissionAsync(profile, target);
         }
         catch (Exception error)
         {

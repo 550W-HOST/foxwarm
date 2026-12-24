@@ -6,14 +6,17 @@ import { makeApiUrl } from '../config'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
 import { NodeStatusBadge, StatusBadge, TaskStatusBadge } from './StatusBadge'
-import TokenUsageDetails, { formatUsageNumber, type TokenUsage } from './TokenUsageDetails'
+import TokenUsageDetails, { type TokenUsage } from './TokenUsageDetails'
 import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
-import { getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionWaitReason, type SessionRuntimeStateName } from '../sessionRuntimeState'
+import { getSessionRuntimeSummary, getSessionWaitReason } from '../sessionRuntimeState'
+import { statusBarWaiting, statusBarWaitingSummary } from '../statusBarWaiting'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import WaitReasonText from './WaitReasonText'
+import { formatCompactCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
+import { sessionDisplayTitle } from '../sessionTitle'
 
 export const TASK_COUNTS_EVENT = 'foxwarm-task-counts'
 type TaskCounts = { open: number; active: number }
@@ -22,10 +25,6 @@ type TaskPreview = { id: string; title: string; status: string }
 type TotalPeriod = Extract<UsagePeriod, 'today' | 'month'>
 const TOTAL_PERIOD_KEY = 'foxwarm.statusUsage.period'
 const TOTAL_PERIODS = [{ id: 'today', label: 'workbench.status.today' }, { id: 'month', label: 'workbench.status.thisMonth' }] as const satisfies ReadonlyArray<{ id: TotalPeriod; label: string }>
-const STATE_NAMES = {
-  'requesting-model': 'workbench.status.state.requesting', 'running-tool': 'workbench.status.state.runningTool',
-  waiting: 'workbench.status.state.waiting', idle: 'workbench.status.state.idle', 'llm-failed': 'workbench.status.state.failed',
-} as const satisfies Record<SessionRuntimeStateName, string>
 const storedTotalPeriod = (): TotalPeriod => {
   try { return window.localStorage.getItem(TOTAL_PERIOD_KEY) === 'month' ? 'month' : 'today' } catch { return 'today' }
 }
@@ -49,9 +48,19 @@ function validCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-/** The status bar and Management use the same counts and refresh cadence. */
-export function useTaskCounts(enabled: boolean) {
+/** A read prompted by Session activity waits this long, so a burst of changes reads once... */
+const TASK_ACTIVITY_DELAY_MS = 1_000
+/** ...and such reads are at least this far apart, however often activity changes. */
+const TASK_ACTIVITY_INTERVAL_MS = 5_000
+
+/**
+ * The status bar and Management use the same counts and refresh cadence. Tasks have no realtime
+ * events, so a change of `activityKey` (which loaded Sessions are busy or have queued input) reads
+ * them again: Task work ends turns, and a Task notification starts a turn or queues for a busy one.
+ */
+export function useTaskCounts(enabled: boolean, activityKey?: string) {
   const [tasks, setTasks] = useState<TaskCounts | null>(null)
+  const refreshRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     if (!enabled) return
     let controller: AbortController | null = null
@@ -82,21 +91,38 @@ export function useTaskCounts(enabled: boolean) {
       controller?.abort(); setTasks(counts)
     }
     const visible = () => { if (!document.hidden) void refresh() }
+    refreshRef.current = () => { void refresh() }
     void refresh()
     const timer = window.setInterval(() => { void refresh() }, 60_000)
     window.addEventListener(TASK_COUNTS_EVENT, synchronize)
     document.addEventListener('visibilitychange', visible)
     return () => {
+      refreshRef.current = null
       disposed = true; controller?.abort(); window.clearInterval(timer)
       window.removeEventListener(TASK_COUNTS_EVENT, synchronize)
       document.removeEventListener('visibilitychange', visible)
     }
   }, [enabled])
+  const lastActivityKey = useRef(activityKey)
+  const activityRead = useRef<{ timer: number | null; at: number }>({ timer: null, at: 0 })
+  useEffect(() => {
+    if (activityKey === lastActivityKey.current) return
+    lastActivityKey.current = activityKey
+    const read = activityRead.current
+    // One pending read covers every change until it runs; later changes never postpone it.
+    if (read.timer !== null) return
+    read.timer = window.setTimeout(() => {
+      read.timer = null
+      read.at = Date.now()
+      refreshRef.current?.()
+    }, Math.max(TASK_ACTIVITY_DELAY_MS, read.at + TASK_ACTIVITY_INTERVAL_MS - Date.now()))
+  }, [activityKey])
+  useEffect(() => () => { if (activityRead.current.timer !== null) window.clearTimeout(activityRead.current.timer) }, [])
 
   return tasks
 }
 
-export default function WorkbenchStatusBar({ tasks, onOpenTask, running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice, onToggleSessionPanel, sessionPanelOpen = false }: {
+export default function WorkbenchStatusBar({ tasks, onOpenTask, running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice, onToggleSessionPanel, briefUnread, sessionPanelOpen = false }: {
   tasks: TaskCounts | null; onOpenTask: (id: string) => void
   running: number; sessions: readonly Session[]; nodes: readonly WebUiNodeTarget[]
   currentSession?: Session; currentSessionId?: string
@@ -111,7 +137,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
   /** Set when no Node can host a terminal: the terminal button explains how to get one instead. */
   terminalNotice?: string
   /** The Session panel toggle at the right end, mirroring the Terminal panel toggle. */
-  onToggleSessionPanel?: () => void; sessionPanelOpen?: boolean
+  onToggleSessionPanel?: () => void; sessionPanelOpen?: boolean; briefUnread?: boolean
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState<StatusSection | null>(null)
@@ -185,7 +211,8 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     if (open === 'terminal' && !terminalNotice) setOpen(null)
   }, [open, terminalNotice])
 
-  const waiting = sessions.filter(session => getSessionRuntimeStateName(session) === 'waiting')
+  const { waiting, awaitingApproval } = statusBarWaiting(sessions)
+  const runningShown = Math.max(0, running - awaitingApproval.length)
   const onlineNodes = nodes.filter(node => node.online === true).length
   const label = open === 'terminal' ? t('workbench.status.terminalPanel') : open === 'total-usage' ? t('workbench.status.totalUsage') : open === 'session-usage' ? t('workbench.status.sessionUsage') : open === 'waiting' ? t('workbench.status.waitingSessions') : open === 'tasks' ? t('workbench.status.tasks') : t('workbench.status.nodes')
   const openSection = (section: StatusSection, element: HTMLButtonElement) => {
@@ -198,7 +225,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => openSection(section, event.currentTarget),
   })
   const totalTokens = (usage: TokenUsage) => usage.cachedTokens + usage.inputTokens + usage.outputTokens
-  const usageValue = (usage?: TokenUsage) => usage ? formatUsageNumber(totalTokens(usage)) : '—'
+  const usageValue = (usage?: TokenUsage) => usage ? formatCompactCount(totalTokens(usage)) : '—'
   const row = (name: string, count: number) => <div className="flex items-center justify-between gap-4 py-0.5"><span className="text-fw-text-muted">{name}</span><span className="tabular-nums text-fw-text">{count}</span></div>
   return <>
     <footer data-workbench-status-bar className="foxwarm-status-bar" aria-label={t('workbench.status.label')}>
@@ -206,8 +233,8 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         {onToggleTerminal && terminalNotice && <button {...itemProps('terminal', t('workbench.status.toggleTerminal'))} data-status-terminal-panel
           onClick={event => { const opening = open !== 'terminal'; openSection('terminal', event.currentTarget); if (opening) onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
         {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" title={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
-        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: running })} aria-label={t('workbench.status.runningOverview', { count: running })}
-          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{running}</span></button>
+        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: runningShown })} aria-label={t('workbench.status.runningOverview', { count: runningShown })}
+          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{runningShown}</span></button>
         <button {...itemProps('waiting', t('workbench.status.waitingTitle', { count: waiting.length }))}><Clock3 aria-hidden="true" /><span>{t('workbench.status.waiting')}</span><span>{waiting.length}</span></button>
         {tasks && <button {...itemProps('tasks', t('workbench.status.tasksTitle', { active: tasks.active, open: tasks.open }))}><ClipboardList aria-hidden="true" /><span>{t('workbench.status.tasks')}</span><span data-status-task-counts>{t('workbench.status.taskCounts', { active: tasks.active, open: tasks.open })}</span></button>}
       </div>
@@ -215,10 +242,12 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} title={totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
-        {onToggleSessionPanel && <button type="button" className="foxwarm-status-item" data-status-session-panel aria-pressed={sessionPanelOpen}
-          title={t(sessionPanelOpen ? 'sessionPanel.hideShortcut' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
-          aria-label={sessionPanelOpen ? t('sessionPanel.hide') : t('sessionPanel.show')} data-active={sessionPanelOpen || undefined}
-          onClick={() => { setOpen(null); onToggleSessionPanel() }}><PanelRight aria-hidden="true" /></button>}
+        {onToggleSessionPanel && <button type="button" className="foxwarm-status-item relative" data-status-session-panel aria-pressed={sessionPanelOpen}
+          title={t(sessionPanelOpen ? 'sessionPanel.hideShortcut' : briefUnread ? 'sessionPanel.showShortcutBrief' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
+          aria-label={sessionPanelOpen ? t('sessionPanel.hide') : t(briefUnread ? 'sessionPanel.showBrief' : 'sessionPanel.show')} data-active={sessionPanelOpen || undefined}
+          onClick={() => { setOpen(null); onToggleSessionPanel() }}><PanelRight aria-hidden="true" />
+          {!sessionPanelOpen && briefUnread && <span data-status-brief-dot aria-hidden="true" className="pointer-events-none absolute right-[5px] top-[4px] h-[7px] w-[7px] rounded-full border border-fw-surface bg-fw-accent" />}
+        </button>}
       </div>
     </footer>
     {open && createPortal(<div ref={popupRef} role="dialog" aria-label={label} tabIndex={-1} data-workbench-status-popup className={`foxwarm-status-popup${open === 'nodes' ? ' foxwarm-status-popup-node-directory' : ''}`} style={{ left: position?.left ?? 8, bottom: position?.bottom ?? 32, visibility: position ? 'visible' : 'hidden' }}>
@@ -234,7 +263,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         </div> : null}
       </>}
       {open === 'session-usage' && <>
-        <div className="mb-3 truncate text-xs text-fw-text-muted" title={currentSessionId}>{currentSession?.displayName || currentSessionId}</div>
+        <div className="mb-3 truncate text-xs text-fw-text-muted" title={currentSessionId}>{sessionDisplayTitle(currentSession ?? { id: currentSessionId ?? '' })}</div>
         <TokenUsageDetails usage={currentSession?.tokenUsage} detailed />
       </>}
       {open === 'terminal' && <p data-status-terminal-no-node className="py-1 text-fw-text-muted">{terminalNotice}</p>}
@@ -243,9 +272,9 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         <div className="foxwarm-status-popup-section">{waiting.slice(0, 4).map(session => {
           // A wait's stated reason replaces the state name; the wait summary leads its tooltip.
           const reason = getSessionWaitReason(session)
-          return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{session.displayName || session.id}</span>{reason
-            ? <span className="flex min-w-0 max-w-[60%] text-[11px] text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
-            : <span className="shrink-0 text-[11px] text-fw-text-muted">{t(STATE_NAMES[getSessionRuntimeStateName(session)])}</span>}</div>
+          return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{sessionDisplayTitle(session)}</span>{reason
+            ? <span className="flex min-w-0 max-w-[60%] text-fw-small text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
+            : <span className="min-w-0 truncate text-fw-small text-fw-text-muted" data-status-wait-summary="">{statusBarWaitingSummary(session)}</span>}</div>
         })}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
       </>}
       {open === 'tasks' && <>

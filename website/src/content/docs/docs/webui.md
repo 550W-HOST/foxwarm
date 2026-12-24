@@ -9,25 +9,37 @@ The WebUI is where you talk to agents, watch their work and manage your instance
 
 After first-run setup, Foxwarm asks how you want to use it:
 
-- **Simple** shows one conversation. Ask for anything; longer work runs in the background and its progress appears above the message box. **New topic** at the top right starts a fresh conversation, and the menu (☰) lists earlier **Topics**.
+- **Simple** shows one conversation. Ask for anything; longer work runs in the background and its progress appears above the message box and under **Background work** in the sidebar. **New topic** at the top of the sidebar starts a fresh conversation, and the sidebar lists earlier **Topics** by day. On a phone, open the sidebar with ☰ at the top left; the pen button at the top right starts a new topic.
 - **Full** is the complete workspace: several Sessions side by side, files, terminals, Nodes and every setting.
 
-Switch at any time: in Simple mode with **Switch to full mode** in the menu (☰); in Full mode with **Switch to simple mode** in the settings menu, the arrow next to the gear button at the top of the sidebar.
+Switch at any time: in Simple mode with **Switch to full mode** in the **Foxwarm** menu at the bottom left of the sidebar (it shows your instance name if you have set one); in Full mode with **Switch to simple mode** in the menu of the gear button at the top of the sidebar.
 
-Simple mode's menu also has the appearance and language settings and **Model settings**, which opens a reduced Management Center with models, Channels, MCP, tool authorization, secrets, the config file and appearance. Nodes, usage and cost, Agents and their memory, timers and the other pages are only in Full mode.
+The **Foxwarm** menu also has **Model**, **Chat apps**, the color mode and the language. **Model** and **Chat apps** open **Settings**, a reduced Management Center with only Models, Chat apps (Channels), Appearance and Notifications. **More settings (full mode)** at the bottom of it switches to Full mode and opens the whole Management Center, which has MCP, Nodes, tool authorization, secrets, usage and cost, Agents and their memory, timers and the other pages.
 
 ## Layout in Full mode
 
-- **Sidebar:** at the top, the gear button opens appearance settings and its arrow opens a menu with color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**) and the Session list, grouped as a tree so child Sessions appear under their parents. On a narrow sidebar these buttons show only their icons.
+- **Sidebar:** at the top, the gear button opens a menu with **Appearance settings…**, the color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**; the arrow next to it opens the New session dialog) and the Session list, grouped as a tree so child Sessions appear under their parents. On a narrow sidebar these buttons show only their icons.
 - **Tabs:** Sessions and the Management Center open as tabs, which you can split to the right or below.
-- **Session header:** the Session name, its ID and current Node, with **Find** (search this conversation), **Code** and the Session options menu (☰).
+- **Session header:** the Session name, and below it the Session ID, the current Node and the working directory. Select the Node to open Code or a new terminal in that directory. When the Node is offline, the header says so next to it. Select the directory to change it; leave it empty to use the Node's default directory. On the right are the three [timeline view](#timeline-views) buttons and the Session options menu (☰), which includes **Find in chat**.
 - **Timeline:** the conversation, including the agent's tool calls and results.
-- **Message box:** **+** for attachments, the model and reasoning-effort picker, and the **Execution node** picker for the Session's current [Node](/docs/nodes/). Selecting a Node changes where the Session's tools run next, without sending a message.
+- **Message box:** **+** for attachments, the model and reasoning-effort picker, and the **Execution node** picker for the Session's current [Node](/docs/nodes/). Selecting a Node changes where the Session's tools run next, without sending a message, and sets the working directory to that Node's default directory. When the current Node is offline, the picker says so.
 - **Status bar:** **Terminal panel**, running and waiting Sessions, **Tasks**, token usage and estimated cost today and for this Session, and connected Nodes.
+
+## Message box and commands
+
+While the agent is working, the send button turns into Stop. If you type a new message meanwhile, Send comes back and a smaller Stop button sits beside it. Stop ends the current reply and stops waiting for running tools; a command that is already running carries on, and its result still reaches the Session.
+
+Type `/` to see the commands. The menu highlights a suggestion:
+
+- When what you typed is already a whole command and the highlight is on that command, <kbd>Enter</kbd> runs it.
+- <kbd>Tab</kbd> applies the highlighted suggestion. When the highlight is on a different suggestion, for example one you chose with <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Enter</kbd> applies it too.
+- <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.
+
+The line at the top of the menu shows what <kbd>Enter</kbd> will do. Commands that create a Session, such as `/session new`, `/session create` and `/session fork --attach`, open it in a new tab. In Simple mode the view switches to it only when it is a topic.
 
 ## Timeline views
 
-Choose a view from the Session options menu (☰) in the header, under **Timeline view**:
+Switch views with the three buttons in the Session header; each one shows its name when you point at it. When the pane is too narrow for them, and on a phone, choose the view under **Timeline view** in the Session options menu instead (☰, or ⋮ on a phone):
 
 | View | Shows | Good for |
 | --- | --- | --- |
@@ -35,19 +47,57 @@ Choose a view from the Session options menu (☰) in the header, under **Timelin
 | **Grouped** | Replies with consecutive tool calls grouped together. | A balance of outcome and process |
 | **Detailed** | Every tool call, its arguments and output, inline. | Reviewing exactly what the agent did |
 
-The same menu shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, switches to full width and opens the Session panel.
+In the Conversation view, a reply started by a [timer](/docs/timers/) has a line **Timer · &lt;message&gt;** above its activity summary.
+
+Inline code in a reply that names a file, such as `src/cart.js:18`, becomes a link when Foxwarm can find the file. Select it to view the file at that line, open it in Code, download it or copy its path.
+
+The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, switches to full width and opens the Session panel.
+
+## Quote a message
+
+Select text in the conversation and choose **Quote**, or choose **Quote message** in a message's actions. The quote appears as a chip in the message box, and you can add several. After sending, select a quote to go back to its source. The agent sees which message each quote came from.
+
+## Session brief
+
+A brief is a page the agent keeps beside a longer piece of work: what is in progress, what needs your decision and what comes next. Sessions have none until you ask for one:
+
+```text
+Keep a brief for this release: open decisions, a checklist and what comes next.
+```
+
+The brief appears at the top of the Session panel, which opens from the right end of the status bar. It updates as the agent edits it, and marks what changed since you last looked. Choose **Open in pane** to read it in a tab of its own. To change it, tell the agent. The page is an ordinary Markdown file in the Agent's folder; `/session brief` shows which file is in use, and `/session brief --clear` removes the brief from the Session and keeps the file.
+
+## Live calls
+
+In a live call you talk with a Session. A voice model listens and speaks; when you ask for work, it passes your words to the Session, which does the work with its usual model and tools. Requests and results stay in the chat. You can also share your screen or camera, and the Session can save a frame to the chat when it needs one.
+
+Calls are off until an administrator adds a separate connection to `models.yaml`:
+
+```yaml
+live:
+  baseUrl: https://api.openai.com/v1
+  apiKey: ${secret:openai-live}
+```
+
+The service must offer the `gpt-live-1.2` model. Then choose **Live call** (the phone icon) in the message box and confirm. The voice service receives your audio, any video you share, the Session's name, brief and current activity, and recent chat messages. It bills by call time, separately from the Session's model.
+
+The browser needs microphone access, which it grants only on HTTPS or `localhost`. If a call can't connect through your network, add STUN or TURN servers under `live.iceServers`. Calls are available to administrators on self-hosted servers, not to guests or members.
 
 ## Long conversations
 
-When older parts of a Session are [compacted](/docs/history-search/), they appear as context blocks with a summary. Expand a block to read the summary; the original messages remain in the archive, and the agent can recall them.
+When older parts of a Session are [compacted](/docs/history-search/), the Detailed and Grouped views show them as context blocks at the top of the timeline. Expand a block to read its summary; the original messages remain in the archive, and the agent can recall them. The Conversation view doesn't show these blocks.
 
-Use **Find** in the header to search the current conversation, or **Search** in the sidebar to find Sessions across the instance. Searching inside messages there needs [semantic search](/docs/history-search/#enable-semantic-search).
+Use **Find in chat** in the Session options menu to search the current conversation, or **Search** in the sidebar to find Sessions across the instance. Searching inside messages there needs [semantic search](/docs/history-search/#enable-semantic-search).
 
 ## Terminal and code
 
 **Terminal panel** in the status bar opens a real shell below the tabs, on `master` or another Node that supports terminals. The **Nodes** button in the sidebar lists running terminals and can open a Node's terminal in a new browser tab. Terminals run with your administrator access, not through an agent's tool rules.
 
-**Code** opens a VS Code–based editor for files on the Foxwarm server or a Node, and lets you open files the agent touched straight from its tool results. Server installations need an optional download for it; see [optional components](/docs/installing/#optional-components).
+**Code** opens a VS Code–based editor for files on the Foxwarm server or a Node. Select the Node in the Session header to open it in the Session's working directory, or use the Code button on a Node's row in the sidebar's **Nodes** menu or in **Management › Nodes**. You can also open files the agent touched straight from its tool results. Server installations need an optional download for it; see [optional components](/docs/installing/#optional-components).
+
+## See where time went
+
+In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draws every model call and tool call as a bar on a shared time axis, with child Sessions under their parents, and shows time, tokens and estimated cost. Long idle stretches are folded. Select a row for details; zoom with <kbd>Ctrl</kbd> and the mouse wheel. **Columns** shows the same activity as text, one column per Session.
 
 ## Management Center
 
@@ -67,6 +117,8 @@ Use **Find** in the header to search the current conversation, or **Search** in 
 
 To see what an Agent remembers, open **Agents**, select the Agent and choose **Prompt**. It lists the framework prompt, instance additions and the Agent's memory files; selecting a file opens it in Code. See [Agent memory](/docs/agents-sessions-memory/#agent-memory).
 
+In **Appearance**, one theme covers light and dark. To choose one for each, check **Use different themes for light and dark**. Themes are saved in each browser; a new browser starts with the Foxwarm theme.
+
 ## Sharing an instance
 
-The sign-in token gives full administrator access. To let someone use only certain Sessions in their browser, give them a separate identity with [scoped WebUI access](/docs/access-control/#scoped-webui-access) instead of your token.
+The sign-in token gives full administrator access. To let someone else use your instance, give them a separate identity instead: a guest can chat in the Sessions you choose, and a [member](/docs/access-control/#members) can work in whole Agents. See [scoped WebUI access](/docs/access-control/#scoped-webui-access). In a shared Session, each person's messages show their name.

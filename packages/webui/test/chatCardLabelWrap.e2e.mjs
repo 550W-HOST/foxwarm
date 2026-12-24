@@ -5,13 +5,14 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
+import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat in Simplified Chinese at narrow pane widths: the short fixed parts of a timeline card
 // header (the To/From label, the Task event, separators, tool-call prefixes) stay on one line, and
 // the Session name and the Task title truncate instead. CJK text can break between any two
 // characters, so a label that shrinks beside a truncating sibling wraps one character per line.
 const webui = new URL('..', import.meta.url).pathname
-const shots = process.env.FOXWARM_CARD_LABEL_WRAP_SCREENSHOTS
+const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
 
 const TARGET = 'dev-worker/session-panel-and-task-list-layout-fix'

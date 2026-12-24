@@ -335,7 +335,7 @@ internal sealed partial class DesktopWindow : Window
             // An app window the previous page opened while this switch waited belongs to it too.
             webViews.CloseWindows();
             shownScope = target;
-            webViews.Scope = target;
+            await webViews.SetScopeAsync(target);
             await frame.SetScopeAsync(target);
             if (current != generation || Ending)
                 return;

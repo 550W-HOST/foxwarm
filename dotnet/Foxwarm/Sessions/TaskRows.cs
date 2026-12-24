@@ -23,7 +23,8 @@ internal enum TaskRowAccess
 internal sealed record TaskListFilter(
     string? Status,
     IReadOnlyList<string>? ScopeIds,
-    bool OwnedOnly
+    bool OwnedOnly,
+    IReadOnlySet<string>? Work = null
 );
 
 /// <summary>

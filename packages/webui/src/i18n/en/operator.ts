@@ -152,6 +152,7 @@ export default {
   'operator.grants.nodes': 'Nodes',
   'operator.grants.execs': 'Concurrent executions',
   'operator.grants.lifecycle': 'Lifecycle actions per hour',
+  'operator.grants.ports': 'Published ports',
   'operator.grants.default': 'Default',
   'operator.grants.save': 'Save',
   'operator.grants.saveLabel': 'Save {provider} grant',

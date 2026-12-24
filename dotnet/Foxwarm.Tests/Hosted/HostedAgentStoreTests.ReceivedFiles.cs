@@ -39,7 +39,7 @@ public sealed partial class HostedAgentStoreTests
             var file = Assert.Single(f.Store.List(receiver.Agent, ".temp/channel-files/telegram"));
             var path = ".temp/channel-files/telegram/" + file.Name;
             Assert.Equal("hello", await f.Store.ReadTextAsync(receiver.Agent, path, default));
-            Assert.Contains("$fw_agentdir/" + path, string.Join("", receiver.Entry.Snapshot().Queue.Last().Parts!.Select(part => part.ToJsonString())));
+            Assert.Contains("<foxwarm-file name=\"a.txt\" node=\"@agent\" path=\"$fw_agentdir/" + path, SessionWait.Text(receiver.Entry.Snapshot().Queue.Last().Parts!.Single()["system"]));
             Assert.Empty(f.Store.List("main", ".temp/channel-files/telegram"));
         }
         finally { await f.Manager.ManagedChannels!.DisposeAsync(); }
@@ -57,8 +57,8 @@ public sealed partial class HostedAgentStoreTests
         var parts = qq
             ? await f.Manager.SaveInboundChannelFileFromPathAsync(f.Inner.Owner, "qqbot", source, bytes.Length, "photo.jpg", "image/jpeg", true, default)
             : await f.Manager.SaveInboundChannelFileAsync("telegram", "room", bytes, "photo.jpg", "image/jpeg", "caption", default);
-        Assert.Contains("<foxwarm-image", SessionWait.Text(parts[0]["text"]));
-        if (!qq) Assert.StartsWith("caption\n\n", SessionWait.Text(parts[0]["text"]));
+        Assert.Contains("<foxwarm-image", SessionWait.Text(parts[0]["channelMarkup"]));
+        if (!qq) Assert.Equal("caption", SessionWait.Text(parts[0]["text"]));
         Assert.Equal("[Image not attached inline: the storage limit for images is reached.]", SessionWait.Text(parts[1]["text"]));
         Assert.Single(f.Store.List("main", ".temp/channel-files/" + (qq ? "qqbot" : "telegram")));
     }

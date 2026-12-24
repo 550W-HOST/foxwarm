@@ -32,7 +32,8 @@ public sealed partial class SessionSaveLane
         bool clearCwd,
         bool skipUnchanged,
         Func<bool>? condition = null,
-        bool own = false
+        bool own = false,
+        string? initialCwd = null
     )
     {
         void Apply(JsonObject envelope)
@@ -41,7 +42,9 @@ public sealed partial class SessionSaveLane
                 envelope.Remove(key);
             else
                 envelope[key] = next;
-            if (clearCwd)
+            if (initialCwd is not null)
+                envelope["cwd"] = initialCwd;
+            else if (clearCwd)
                 envelope.Remove("cwd");
         }
 

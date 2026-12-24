@@ -279,6 +279,8 @@ internal static class AnthropicRequestSerializer
             if (output.Parent is null)
                 body["output_config"] = output;
         }
+        if (options.DropMismatchedThinking)
+            AnthropicThinkingBinding.Apply(body);
         return body;
     }
 

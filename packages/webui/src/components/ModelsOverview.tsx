@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
+import { useLiveEntry } from './LiveCalls'
 import {
   extractHostDisplay,
   formatPricingCompact,
@@ -31,7 +32,7 @@ import {
   type RedundantSetting,
 } from '../setupModels'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
-import { ApiKeyChip, ModelDialog, useModelFormatters } from './modelUiHelpers'
+import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
 type ConnectionState =
   | { kind: 'idle' }
@@ -76,6 +77,9 @@ interface ModelsOverviewProps {
 }
 
 
+/** Pane width below which a provider's models show as cards. */
+const MODEL_TABLE_MIN_WIDTH = 620
+
 export default function ModelsOverview({
   outline,
   effective,
@@ -97,11 +101,24 @@ export default function ModelsOverview({
   platformModels = false,
 }: ModelsOverviewProps) {
   const { t } = useI18n()
+  const live = useLiveEntry()?.status
   const { protocolLabel, formatEffortRange, formatInputModalities, sourceLabel } = useModelFormatters()
 
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
   const [connChecks, setConnChecks] = useState<Record<string, ConnectionCheck>>({})
   const checkRequest = useRef(0)
+  // Below this width the model table becomes a card list, so nothing scrolls sideways.
+  const root = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const element = root.current
+    if (!element) return
+    setWidth(element.getBoundingClientRect().width)
+    const observer = new ResizeObserver((entries) => { const next = entries[0].contentRect.width; if (next > 0) setWidth(next) })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [outline.ok])
+  const narrow = width > 0 && width < MODEL_TABLE_MIN_WIDTH
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [selectedRedundant, setSelectedRedundant] = useState<Record<string, boolean>>({})
 
@@ -178,7 +195,7 @@ export default function ModelsOverview({
       .map((leaf) => leaf.upstreamModelId || leaf.modelId))]
       .filter((id) => !listed.has(id))
     return missing.length > 0
-      ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: result.ids.length, models: missing.join(', ') }) }
+      ? { kind: 'notListed', detail: t('setup.models.notListedDetail', { count: missing.length, listed: t('setup.models.modelsCount', { count: result.ids.length }), models: missing.join(', ') }) }
       : { kind: 'ok', detail: t('setup.models.add.connectedListed', { count: result.ids.length }) }
   }
 
@@ -212,7 +229,7 @@ export default function ModelsOverview({
           body: JSON.stringify(body),
         })
         const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || `Connection failed (${res.status})`)
+        if (!res.ok) throw new Error(data.error || t('setup.error.connection', { status: res.status }))
         const listed: unknown[] = Array.isArray(data.models) ? data.models : []
         const ids = listed
           .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))
@@ -243,7 +260,7 @@ export default function ModelsOverview({
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok || data.success === false) {
-          throw new Error(data.error || `Connection failed (${res.status})`)
+          throw new Error(data.error || t('setup.error.connection', { status: res.status }))
         }
         settle({ kind: 'tested' })
       }
@@ -305,13 +322,135 @@ export default function ModelsOverview({
     </span>
   )
 
+  // One model's name, details and values, shared by the table and the narrow card list.
+  const modelView = (pKey: string, leaf: EffectiveModelLeaf, count: number) => {
+    const ctx = leaf.fields.contextLimit
+    const out = leaf.fields.maxOutput
+    const effAllowed = leaf.fields['effort.allowed']
+    const effDefault = leaf.fields['effort.default']
+    const effLegacy = leaf.fields.effort
+    const effortAllowedList = Array.isArray(effAllowed?.value)
+      ? (effAllowed.value as string[])
+      : (effLegacy?.value as EffectiveEffort | undefined)?.allowed
+    const effortSource = isFileSet(effAllowed?.source)
+      ? effAllowed?.source
+      : isFileSet(effDefault?.source)
+        ? effDefault?.source
+        : effAllowed?.source ?? effLegacy?.source
+    const img = leaf.fields.imageInput
+    const aud = leaf.fields.audioInput
+    const price = leaf.fields.pricing
+    const priceVal = price?.value as EffectivePricing | null | undefined
+    const isDefault = leaf.key === effective?.defaultKey
+    const inputSource = isFileSet(img?.source)
+      ? img?.source
+      : isFileSet(aud?.source)
+        ? aud?.source
+        : img?.source ?? 'standard'
+    const conn = outline.modelConnections[leaf.key]
+    const ownConnection = hasConnectionOverride(conn)
+    const connectionProblem =
+      ownConnection && ((leaf.missingSecrets?.length ?? 0) > 0 || leaf.keyPlaceholder === true)
+    const hasCustomAliasId = leaf.upstreamModelId && leaf.upstreamModelId !== leaf.modelId
+    const primaryLabel = hasCustomAliasId ? leaf.modelId : leaf.displayName || leaf.modelId
+    const showAsMatch =
+      leaf.match.step !== 'none' &&
+      (hasCustomAliasId || (leaf.match.step !== 'exact' && leaf.match.name && leaf.match.name !== primaryLabel)) &&
+      Boolean(leaf.match.name)
+
+    const name = (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="relative font-medium text-fw-text-strong">
+          {/* Beside the first line of the name, however the name and badges wrap. */}
+          <ModelFamilyMark
+            modelId={leaf.upstreamModelId || leaf.modelId}
+            className="absolute -left-6 top-0"
+          />
+          {primaryLabel}
+        </span>
+        {isDefault && (
+          <span className="whitespace-nowrap rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
+            {t('setup.models.badge.default')}
+          </span>
+        )}
+        {leaf.match.step === 'none' && (
+          <span className="whitespace-nowrap rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
+            {t('setup.models.badge.noInfo')}
+          </span>
+        )}
+        {leaf.webSearch && <WebSearchBadge />}
+        {leaf.match.step === 'family' && leaf.match.name && (
+          <span className="whitespace-nowrap rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
+            {t('setup.models.badge.family', { family: leaf.match.name })}
+          </span>
+        )}
+      </div>
+    )
+    const detail = (
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-fw-text-muted">
+        <span>
+          <span className="font-mono">{leaf.upstreamModelId}</span>
+          {showAsMatch && (
+            <span> · {t('setup.models.asModel', { name: leaf.match.name! })}</span>
+          )}
+        </span>
+        {ownConnection && (
+          <span
+            data-model-connection={leaf.key}
+            title={t('setup.models.ownConnection')}
+            className={`inline-flex max-w-[16rem] items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+              connectionProblem
+                ? 'border-fw-warning-border bg-fw-warning-surface text-fw-warning'
+                : 'border-fw-border bg-fw-surface-sunken text-fw-text'
+            }`}
+          >
+            {connectionProblem ? (
+              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+            ) : conn?.baseUrl ? (
+              <Plug className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
+            ) : (
+              <KeyRound className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
+            )}
+            <span className="truncate">
+              {conn?.baseUrl
+                ? extractHostDisplay((effectiveCurrent && leaf.baseUrl) || conn.baseUrl)
+                : t('setup.models.ownKey')}
+            </span>
+          </span>
+        )}
+      </div>
+    )
+    const values = [
+      { key: 'context', label: t('setup.models.col.context'), value: renderCellValue(formatTokenCount(ctx?.value as number), ctx?.source) },
+      { key: 'output', label: t('setup.models.col.output'), value: renderCellValue(formatTokenCount(out?.value as number), out?.source) },
+      { key: 'effort', label: t('setup.models.col.effort'), value: renderCellValue(formatEffortRange(effortAllowedList), effortSource) },
+      { key: 'input', label: t('setup.models.col.input'), value: renderCellValue(formatInputModalities(Boolean(img?.value), Boolean(aud?.value)), inputSource) },
+      { key: 'price', label: t('setup.models.col.price'), value: renderCellValue(formatPricingCompact(priceVal), price?.source) },
+    ]
+    const remove = count > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
+      <button
+        type="button"
+        aria-label={t('setup.models.removeModel')}
+        title={t('setup.models.removeModel')}
+        onClick={(e) => {
+          e.stopPropagation()
+          onRemoveModel(pKey, leaf.modelId)
+        }}
+        className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    )
+    return { name, detail, values, remove }
+  }
+
   const redundantCount = effective?.redundant.length ?? 0
   const pricingNotesCount = effective?.pricingNotes?.length ?? 0
   const defaultsShadowingCount = effective?.defaultsShadowing.length ?? 0
   const showReviewBanner = effectiveCurrent && (redundantCount > 0 || pricingNotesCount > 0 || defaultsShadowingCount > 0)
 
   return (
-    <div data-models-overview className="mt-4 space-y-4">
+    <div ref={root} data-models-overview className="mt-4 space-y-4">
       {/* Effective preview error banner (e.g. validation error while editing) */}
       {effectiveError && (
         <div
@@ -354,6 +493,14 @@ export default function ModelsOverview({
           </button>
         </div>
       )}
+
+      {live && <section className="flex flex-wrap items-center gap-3 rounded-fw-lg border border-fw-border bg-fw-surface px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-fw-ui font-semibold text-fw-text-strong">{t('composer.live.dial')}</h3>
+          <p className="break-words text-fw-small text-fw-text-muted">{live.enabled ? `${live.model} · ${live.service}` : t('composer.live.configure')}</p>
+        </div>
+        <button type="button" className="fw-button" onClick={onOpenYaml}>{t('setup.models.openYaml')}</button>
+      </section>}
 
       {/* Providers card */}
       <div className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">
@@ -523,9 +670,31 @@ export default function ModelsOverview({
                         <div className="rounded-lg border border-fw-border bg-fw-surface px-4 py-4 text-xs text-fw-text-muted">
                           {t('setup.models.noModelsInProvider')}
                         </div>
+                      ) : narrow ? (
+                        <ul data-model-cards className="divide-y divide-fw-border overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface text-fw-control">
+                          {leaves.map((leaf) => {
+                            const view = modelView(pKey, leaf, leaves.length)
+                            return (
+                              <li key={leaf.key} data-model-row={leaf.key} onClick={() => onSelectModel(leaf.key)}
+                                className="flex cursor-pointer items-start gap-1 py-2.5 pl-9 pr-2 transition hover:bg-fw-hover/70">
+                                <div className="min-w-0 flex-1">
+                                  {view.name}{view.detail}
+                                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-fw-small">
+                                    {view.values.map((cell) => (
+                                      <span key={cell.key} className="inline-flex items-center gap-1 whitespace-nowrap">
+                                        {cell.key !== 'input' && <span className="text-fw-text-muted">{cell.label}</span>}{cell.value}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                                {view.remove}
+                              </li>
+                            )
+                          })}
+                        </ul>
                       ) : (
-                        <div className="overflow-x-auto rounded-lg border border-fw-border bg-fw-surface">
-                          <table className="w-full border-collapse text-left text-xs">
+                        <div className="overflow-x-auto rounded-fw-md border border-fw-border bg-fw-surface">
+                          <table className="w-full border-collapse text-left text-fw-control">
                             <thead className="whitespace-nowrap">
                               <tr className="border-b border-fw-border bg-fw-surface-sunken/70 text-fw-text-muted">
                                 <th className="px-3 py-2 font-medium">{t('setup.models.col.model')}</th>
@@ -539,40 +708,7 @@ export default function ModelsOverview({
                             </thead>
                             <tbody className="divide-y divide-fw-border">
                               {leaves.map((leaf) => {
-                                const ctx = leaf.fields.contextLimit
-                                const out = leaf.fields.maxOutput
-                                const effAllowed = leaf.fields['effort.allowed']
-                                const effDefault = leaf.fields['effort.default']
-                                const effLegacy = leaf.fields.effort
-                                const effortAllowedList = Array.isArray(effAllowed?.value)
-                                  ? (effAllowed.value as string[])
-                                  : (effLegacy?.value as EffectiveEffort | undefined)?.allowed
-                                const effortSource = isFileSet(effAllowed?.source)
-                                  ? effAllowed?.source
-                                  : isFileSet(effDefault?.source)
-                                    ? effDefault?.source
-                                    : effAllowed?.source ?? effLegacy?.source
-                                const img = leaf.fields.imageInput
-                                const aud = leaf.fields.audioInput
-                                const price = leaf.fields.pricing
-                                const priceVal = price?.value as EffectivePricing | null | undefined
-                                const isDefault = leaf.key === effective?.defaultKey
-                                const inputSource = isFileSet(img?.source)
-                                  ? img?.source
-                                  : isFileSet(aud?.source)
-                                    ? aud?.source
-                                    : img?.source ?? 'standard'
-                                const conn = outline.modelConnections[leaf.key]
-                                const ownConnection = hasConnectionOverride(conn)
-                                const connectionProblem =
-                                  ownConnection && ((leaf.missingSecrets?.length ?? 0) > 0 || leaf.keyPlaceholder === true)
-                                const hasCustomAliasId = leaf.upstreamModelId && leaf.upstreamModelId !== leaf.modelId
-                                const primaryLabel = hasCustomAliasId ? leaf.modelId : leaf.displayName || leaf.modelId
-                                const showAsMatch =
-                                  leaf.match.step !== 'none' &&
-                                  (hasCustomAliasId || (leaf.match.step !== 'exact' && leaf.match.name && leaf.match.name !== primaryLabel)) &&
-                                  Boolean(leaf.match.name)
-
+                                const view = modelView(pKey, leaf, leaves.length)
                                 return (
                                   <tr
                                     key={leaf.key}
@@ -580,99 +716,11 @@ export default function ModelsOverview({
                                     onClick={() => onSelectModel(leaf.key)}
                                     className="cursor-pointer transition hover:bg-fw-hover/70"
                                   >
-                                    <td className="min-w-[13rem] py-2.5 pl-9 pr-3">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="relative font-medium text-fw-text-strong">
-                                          {/* Beside the first line of the name, however the name and badges wrap. */}
-                                          <ModelFamilyMark
-                                            modelId={leaf.upstreamModelId || leaf.modelId}
-                                            className="absolute -left-6 top-0"
-                                          />
-                                          {primaryLabel}
-                                        </span>
-                                        {isDefault && (
-                                          <span className="whitespace-nowrap rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
-                                            {t('setup.models.badge.default')}
-                                          </span>
-                                        )}
-                                        {leaf.match.step === 'none' && (
-                                          <span className="whitespace-nowrap rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
-                                            {t('setup.models.badge.noInfo')}
-                                          </span>
-                                        )}
-                                        {leaf.match.step === 'family' && leaf.match.name && (
-                                          <span className="whitespace-nowrap rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
-                                            {t('setup.models.badge.family', { family: leaf.match.name })}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-fw-text-muted">
-                                        <span>
-                                          <span className="font-mono">{leaf.upstreamModelId}</span>
-                                          {showAsMatch && (
-                                            <span> · {t('setup.models.asModel', { name: leaf.match.name! })}</span>
-                                          )}
-                                        </span>
-                                        {ownConnection && (
-                                          <span
-                                            data-model-connection={leaf.key}
-                                            title={t('setup.models.ownConnection')}
-                                            className={`inline-flex max-w-[16rem] items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
-                                              connectionProblem
-                                                ? 'border-fw-warning-border bg-fw-warning-surface text-fw-warning'
-                                                : 'border-fw-border bg-fw-surface-sunken text-fw-text'
-                                            }`}
-                                          >
-                                            {connectionProblem ? (
-                                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                                            ) : conn?.baseUrl ? (
-                                              <Plug className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
-                                            ) : (
-                                              <KeyRound className="h-2.5 w-2.5 shrink-0 text-fw-text-muted" />
-                                            )}
-                                            <span className="truncate">
-                                              {conn?.baseUrl
-                                                ? extractHostDisplay((effectiveCurrent && leaf.baseUrl) || conn.baseUrl)
-                                                : t('setup.models.ownKey')}
-                                            </span>
-                                          </span>
-                                        )}
-                                      </div>
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatTokenCount(ctx?.value as number), ctx?.source)}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatTokenCount(out?.value as number), out?.source)}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatEffortRange(effortAllowedList), effortSource)}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(
-                                        formatInputModalities(Boolean(img?.value), Boolean(aud?.value)),
-                                        inputSource
-                                      )}
-                                    </td>
-                                    <td className="whitespace-nowrap px-3 py-2.5">
-                                      {renderCellValue(formatPricingCompact(priceVal), price?.source)}
-                                    </td>
-                                    <td className="px-2 py-2.5 text-right">
-                                      {leaves.length > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
-                                        <button
-                                          type="button"
-                                          aria-label={t('setup.models.removeModel')}
-                                          title={t('setup.models.removeModel')}
-                                          onClick={(e) => {
-                                            e.stopPropagation()
-                                            onRemoveModel(pKey, leaf.modelId)
-                                          }}
-                                          className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
-                                        >
-                                          <Trash2 className="h-3.5 w-3.5" />
-                                        </button>
-                                      )}
-                                    </td>
+                                    <td className="min-w-[13rem] py-2.5 pl-9 pr-3">{view.name}{view.detail}</td>
+                                    {view.values.map((cell) => (
+                                      <td key={cell.key} className="whitespace-nowrap px-3 py-2.5">{cell.value}</td>
+                                    ))}
+                                    <td className="px-2 py-2.5 text-right">{view.remove}</td>
                                   </tr>
                                 )
                               })}

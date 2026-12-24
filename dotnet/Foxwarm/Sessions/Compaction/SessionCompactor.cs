@@ -59,6 +59,9 @@ internal sealed partial class SessionCompactor
         internal int? Round;
         internal JsonObject? Retry;
         internal bool PruneTools;
+        internal bool BypassBusyPrewarm;
+        internal volatile bool DrainedFastThread;
+        internal Prewarm? Warming;
         internal bool Committed,
             Applying,
             Ready,
@@ -127,6 +130,7 @@ internal sealed partial class SessionCompactor
         await DrainIdleAsync();
         while (!lifetimes.IsEmpty)
             await Task.WhenAll(lifetimes.Values.ToArray());
+        await DrainPrewarmAsync();
     }
 
     private CompactRun? Begin(
@@ -248,6 +252,7 @@ internal sealed partial class SessionCompactor
 
     public async Task<(bool Cancelled, bool TooLate)> StopAsync(Action? requested = null)
     {
+        CancelPrewarm();
         CompactRun? run;
         lock (gate)
             run = active;
@@ -256,6 +261,7 @@ internal sealed partial class SessionCompactor
         try
         {
             run.Cancellation.Cancel();
+            run.Warming?.Cancel();
         }
         catch (ObjectDisposedException) { }
         if (!run.Committed)
@@ -293,7 +299,7 @@ internal sealed partial class SessionCompactor
         using var admission = hosted.Entry.AdmitMutation();
         var catalog = models.Capture();
         var snapshot = hosted.Entry.Snapshot();
-        var background = SupportsBackground(snapshot, catalog);
+        var background = SupportsBackground(SessionWait.Text(snapshot.AuthorityEnvelope["model"]), catalog);
         lock (gate)
         {
             if (active is not null)
@@ -324,6 +330,8 @@ internal sealed partial class SessionCompactor
                     !background,
                     idle ? "idle" : "manual"
                 );
+                if (started is not null && sourceTurn == hosted.Entry)
+                    started.DrainedFastThread = sourceTurn.FastThread?.TakeFastDrain() == true;
                 if (started is not null && idleDue is not null)
                 {
                     started.PruneTools = true;
@@ -446,7 +454,7 @@ internal sealed partial class SessionCompactor
             hosted.Registry.Trigger(hosted.Id);
     }
 
-    public async Task<bool> AutoAfterTurnAsync(ChatResult result)
+    public async Task<bool> AutoAfterTurnAsync(ChatResult result, bool required = false)
     {
         if (result.ContextCompacted)
             return true;
@@ -462,10 +470,12 @@ internal sealed partial class SessionCompactor
         )
             return false;
         var snapshot = hosted.Entry.Snapshot();
-        var background = SupportsBackground(snapshot, catalog);
+        var background = SupportsBackground(SessionWait.Text(snapshot.AuthorityEnvelope["model"]), catalog);
         var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
         if (run is null)
             return false;
+        run.BypassBusyPrewarm = required;
+        run.DrainedFastThread = hosted.Entry.FastThread?.TakeFastDrain() == true;
         var handedOff = false;
         try
         {
@@ -553,7 +563,7 @@ internal sealed partial class SessionCompactor
                 return;
             if (!NeedsThresholdMaintenance(result))
                 return;
-            var applied = await AutoAfterTurnAsync(result);
+            var applied = await AutoAfterTurnAsync(result, required: overLimit);
             if (!overLimit)
                 return;
             AssertCanContinue();
@@ -561,7 +571,16 @@ internal sealed partial class SessionCompactor
                 return;
             CompactRun? pending;
             lock (gate)
+            {
                 pending = active;
+                // Only the hard-limit waiter needs the plan immediately. A normal
+                // threshold crossing can continue against the old history during prefill.
+                if (pending is { Background: true, Ready: false })
+                {
+                    pending.BypassBusyPrewarm = true;
+                    pending.Warming?.Cancel();
+                }
+            }
             if (pending is not null)
             {
                 // Readiness/completion releases the wait; the exact owner applies it below.
@@ -625,12 +644,8 @@ internal sealed partial class SessionCompactor
             history
         );
 
-    private static bool SupportsBackground(SessionSnapshot snapshot, HostModels catalog) =>
-        !ModelRoutingFingerprint.False(
-            catalog.Resolve(SessionWait.Text(snapshot.AuthorityEnvelope["model"])).Configuration[
-                "asyncCompact"
-            ]
-        );
+    private static bool SupportsBackground(string? model, HostModels catalog) =>
+        !ModelRoutingFingerprint.False(catalog.Resolve(model).Configuration["asyncCompact"]);
 
     internal static bool Ordinary(QueueItem item) => item.Type != QueueItemType.CompactCommit;
 
@@ -702,6 +717,8 @@ internal sealed partial class SessionCompactor
                 await PreparePlanAsync(run, guidance);
                 if (run.Committed)
                     return;
+                if (run.Plan is not null)
+                    await PrewarmAsync(run);
             }
             catch (AuthorityCommittedException error) when (run.Committed)
             {
@@ -772,6 +789,10 @@ internal sealed partial class SessionCompactor
     // null means no completed job; false means an unapplied job; true means a commit.
     public async Task<bool?> ApplyCompletedAsync(bool propagateFailure = false)
     {
+        // The ordinary owner drains the second writer before required maintenance.
+        // Leave an optional ready plan in place until both writers have settled.
+        if (hosted.Entry.FastThread?.Parallel == true)
+            return null;
         CompactRun? run;
         lock (gate)
         {
@@ -921,6 +942,8 @@ internal sealed partial class SessionCompactor
             );
             run.Committed = true;
             IdleCompactionCommitted();
+            if (run.Submission is null && run.Warming is null)
+                _ = PrewarmAsync();
             hosted.PublishStateChanged();
         }
         catch (AuthorityCommittedException)
@@ -932,7 +955,7 @@ internal sealed partial class SessionCompactor
         }
     }
 
-    private async Task<string?> RefreshCommitMemoryAsync(
+    private async Task<(string Snapshot, bool WebSearch)?> RefreshCommitMemoryAsync(
         SessionSnapshot live,
         CancellationToken token
     )
@@ -947,13 +970,16 @@ internal sealed partial class SessionCompactor
                 return null;
             modelId = model.Key;
         }
-        return await memory.BuildAsync(
+        var webSearch = memory.WebSearchFor(modelId);
+        var snapshot = await memory.BuildAsync(
             hosted.Agent,
             hosted.Id,
             modelId,
             token,
             AgentMemory.Selection(live.AuthorityEnvelope),
-            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope)
+            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope),
+            webSearch: webSearch
         );
+        return (snapshot, webSearch);
     }
 }

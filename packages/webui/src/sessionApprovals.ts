@@ -24,6 +24,7 @@ export interface ToolApprovalRecord {
   argsPreview?: string
   argsTruncated?: true
   facts?: {
+    connection?: { provider: 'cloudflare'; agent: string; project: string; accountName: string; accountId: string }
     paths?: Array<{ arg?: string; raw?: string; resolved?: string; node?: string }>
     nodeTargets?: string[]
     sessionTarget?: { id?: string; agent?: string; parent?: string }
@@ -158,6 +159,23 @@ export function approvalArgsText(record: Pick<ToolApprovalRecord, 'args' | 'args
   if (record.argsTruncated) return `${record.argsPreview || ''}…`
   if (record.args === undefined) return ''
   return JSON.stringify(record.args, null, 2)
+}
+
+/** The argument that holds the command a tool runs: exec's command line, run_script's code. */
+const COMMAND_ARGUMENT: Record<string, string> = { exec: 'command', run_script: 'code' }
+
+/**
+ * What an approval shows first: the command a command tool would run, as written, and the other
+ * arguments as exact JSON (without the command and the purpose shown beside it). Arguments too
+ * large to store keep their preview, which `approvalArgsText` shows.
+ */
+export function approvalCommandAndArgs(record: Pick<ToolApprovalRecord, 'args' | 'argsPreview' | 'argsTruncated' | 'tool'>): { command: string | null; args: string } {
+  const args = record.args
+  const key = COMMAND_ARGUMENT[record.tool.name]
+  if (record.argsTruncated || !key || !args || typeof args !== 'object' || Array.isArray(args)) return { command: null, args: approvalArgsText(record) }
+  const { [key]: command, summary: _summary, ...rest } = args as Record<string, unknown>
+  if (typeof command !== 'string' || !command.trim()) return { command: null, args: approvalArgsText(record) }
+  return { command, args: Object.keys(rest).length ? JSON.stringify(rest, null, 2) : '' }
 }
 
 /**

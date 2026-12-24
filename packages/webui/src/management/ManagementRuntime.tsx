@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { MANAGEMENT_TAB_ID, RETAINED_SECTIONS, SYSTEM_SECTION_IDS, SETUP_SECTION_IDS, type ManagementSection } from './sections'
 import type { WorkbenchTab } from '../workbench/types'
 import { OverlayOwnerVisible } from '../components/menuPositioning'
+import { HeaderActions } from './sectionActions'
 import type { SystemViewProps } from '../components/SystemView'
 import type { SetupViewProps } from '../components/SetupView'
 import type { TaskFocusRequest } from '../components/TasksView'
@@ -10,6 +11,8 @@ import type { ProposalFocusRequest } from '../components/ProposalsView'
 import WorkbenchTabErrorBoundary from '../components/WorkbenchTabErrorBoundary'
 import { ManagementOffers, ManagementWebhooks, useManagementOffers, useManagementWebhooks } from './offered'
 import { useI18n } from '../i18n/react'
+import { writeModelsSource, type ModelsSource } from '../platformUsage'
+import type { ManagementFocusTarget } from '../pageCatalog'
 
 const SystemView = lazy(() => import('../components/SystemView'))
 const SetupView = lazy(() => import('../components/SetupView'))
@@ -29,8 +32,36 @@ interface ManagementHost {
 type Register = (id: string, host: ManagementHost | null) => void
 const Registration = createContext<Register | null>(null)
 
-export type AppearanceTarget = 'instanceName' | 'tabIcon' | 'theme' | 'language'
-export const AppearanceSearch = createContext<[AppearanceTarget | null, (target: AppearanceTarget | null) => void]>([null, () => {}])
+/** The setting the next shown section scrolls to and focuses (a search result's anchor). */
+export const ManagementFocus = createContext<[ManagementFocusTarget | null, (target: ManagementFocusTarget | null) => void]>([null, () => {}])
+
+/**
+ * A place that lists the sections without showing one (global search) asks for the navigation's
+ * data while `active`, as an open Management center would. Harmless outside the runtime.
+ */
+export function useManagementNavigationDemand(id: string, active: boolean) {
+  const register = useContext(Registration)
+  useLayoutEffect(() => {
+    if (!register || !active) return
+    register(id, { section: null, slot: null, actions: null, visible: true, phone: false, navigation: true })
+    return () => register(id, null)
+  }, [register, id, active])
+}
+
+/**
+ * Opens a section the way the navigation does: the setting to focus there, the Models half where
+ * platform models exist, then `navigate`.
+ */
+export function useManagementNavigator(navigate: (section: ManagementSection) => void) {
+  const [, setFocus] = useContext(ManagementFocus)
+  const { platform } = useContext(ManagementOffers)
+  return useCallback((target: { section: ManagementSection; focus?: ManagementFocusTarget; models?: ModelsSource }) => {
+    setFocus(target.focus ?? null)
+    // Also while the catalog answer is pending: Models applies it if a catalog arrives.
+    if (target.models && platform !== null) writeModelsSource(target.models)
+    navigate(target.section)
+  }, [navigate, platform, setFocus])
+}
 
 /** A tab or phone page lends the section its body and header slots for as long as it shows it. */
 export function useManagementHost(id: string, host: ManagementHost) {
@@ -50,11 +81,7 @@ export interface ManagementTarget<S extends ManagementSection> {
   render: (content: ReactNode) => ReactNode
 }
 
-const HeaderActions = createContext<HTMLElement | null>(null)
-export function ManagementSectionActions({ children }: { children: ReactNode }) {
-  const element = useContext(HeaderActions)
-  return element ? createPortal(children, element) : null
-}
+export { ManagementSectionActions } from './sectionActions'
 
 interface ManagementRuntimeProps {
   /** Workbench tabs outlive their visible hosts, e.g. when their pane is collapsed. */
@@ -64,6 +91,8 @@ interface ManagementRuntimeProps {
   setup: Omit<SetupViewProps, 'targets' | 'navigate'>
   taskFocus?: TaskFocusRequest | null
   proposalFocus?: ProposalFocusRequest | null
+  /** A setting to focus once its section first shows (Simple mode's Settings opened from search). */
+  initialFocus?: ManagementFocusTarget | null
   children: ReactNode
 }
 
@@ -73,9 +102,9 @@ interface ManagementRuntimeProps {
  * sits. The last place that displayed an editor owns its lifetime until closed. This also
  * covers an inactive child tab after merging panes, and the phone's visited home pages.
  */
-export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus }: ManagementRuntimeProps) {
+export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
   const { t } = useI18n()
-  const appearanceSearch = useState<AppearanceTarget | null>(null)
+  const focus = useState<ManagementFocusTarget | null>(initialFocus)
   const [hosts, setHosts] = useState<Map<string, ManagementHost>>(() => new Map())
   const register = useCallback<Register>((id, host) => {
     setHosts(previous => {
@@ -127,7 +156,7 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
   })
   const navigation = [...hosts.values()].some(host => host.visible && host.navigation)
   const webhooks = useManagementWebhooks(!!system && (shown.has('webhooks') || navigation))
-  const offers = useManagementOffers(navigation || shown.has('models') || shown.has('members'))
+  const offers = useManagementOffers(navigation || shown.has('models') || shown.has('members') || shown.has('connections'))
 
   function target<S extends ManagementSection>(section: S): ManagementTarget<S> {
     const host = shown.get(section)
@@ -154,11 +183,15 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
   }
   const tasks = containers.has('tasks') ? target('tasks') : null
   return <Registration.Provider value={register}><ManagementWebhooks.Provider value={webhooks}><ManagementOffers.Provider value={offers}>
-    <AppearanceSearch.Provider value={appearanceSearch}>
+    <ManagementFocus.Provider value={focus}>
       {children}
-      {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => navigate('authorization')} />)}
+      {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => {
+        // The editor may already be visible beside the Agent inspector.
+        focus[1]({ authorizationNode: undefined })
+        navigate('authorization')
+      }} />)}
       {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
-    </AppearanceSearch.Provider>
+    </ManagementFocus.Provider>
     {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} /></Suspense>)}
     {containers.has('proposals') && target('proposals').render(<Suspense fallback={loading}><ProposalsView phone={shown.get('proposals')?.phone} onOpenSession={system?.onSelectSession} focus={proposalFocus} /></Suspense>)}
     {containers.has('logs') && target('logs').render(<Suspense fallback={loading}><LogsView /></Suspense>)}

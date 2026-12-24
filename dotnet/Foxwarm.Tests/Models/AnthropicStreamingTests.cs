@@ -87,6 +87,36 @@ public sealed class AnthropicStreamingTests
     }
 
     [Fact]
+    public async Task Nested_duplicate_tool_input_is_rejected_without_losing_the_next_call()
+    {
+        var events = new[]
+        {
+            Start,
+            """{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"bad","name":"edit","input":{}}}""",
+            """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"filePath\":\"a\",\"edits\":[{\"oldText\":\"a\","}}""",
+            """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"oldText\":\"b\",\"newText\":\"c\"}]}"}}""",
+            Close,
+            """{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"good","name":"read","input":{}}}""",
+            """{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"filePath\":\"file\"}"}}""",
+            """{"type":"content_block_stop","index":1}""",
+            """{"type":"message_delta","delta":{"stop_reason":"tool_use"}}""",
+            End,
+        };
+        using var client = Client(new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(events.Select(Event)))));
+        var result = await new AnthropicMessagesService(client, Options()).ChatAsync("s", [], default);
+        var parts = result.AssistantMessage!["parts"]!.AsArray();
+        Assert.Equal(2, parts.Count);
+        var bad = parts[0]!["functionCall"]!;
+        Assert.Equal("bad", SessionWait.Text(bad["id"]));
+        Assert.Empty(bad["args"]!.AsObject());
+        Assert.Contains("oldText", SessionWait.Text(bad["argsParseError"]));
+        var good = parts[1]!["functionCall"]!;
+        Assert.Equal("good", SessionWait.Text(good["id"]));
+        Assert.Null(good["argsParseError"]);
+        Assert.Equal("file", SessionWait.Text(good["args"]!["filePath"]));
+    }
+
+    [Fact]
     public async Task Final_event_without_blank_line_is_flushed_at_EOF_and_partial_boundaries_fail()
     {
         var complete =
@@ -137,6 +167,17 @@ public sealed class AnthropicStreamingTests
         using var client = Client(new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(events.Select(Event)))));
         var result = await new AnthropicMessagesService(client, Options()).ChatAsync("s", [], default);
         Assert.Equal("length", result.FinishReason);
+    }
+
+    [Fact]
+    public async Task An_explicit_refusal_is_still_a_non_retryable_provider_failure()
+    {
+        var events = new[] { Start, TextStart, Close, Stop.Replace("end_turn", "refusal"), End };
+        using var client = Client(new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(events.Select(Event)))));
+        var failure = await Assert.ThrowsAsync<ModelAttemptFailure>(() =>
+            new AnthropicMessagesService(client, Options()).ChatAsync("s", [], default));
+        Assert.Equal(Foxwarm.Sessions.ModelStop.Refusal, failure.Stop);
+        Assert.False(failure.Retryable);
     }
 
     private static HttpClient Client(Stream stream) =>

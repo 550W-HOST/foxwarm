@@ -61,7 +61,7 @@ Common commands:
 | --- | --- |
 | `/session list` | List Sessions |
 | `/session new` | Start a new Session in the current Agent |
-| `/session fork [name]` | Start a new Session with the current visible context |
+| `/session fork [suffix]` | Start a new Session with the current visible context. Its ID is the current ID plus `_<suffix>` (default `fork`), so the suffix uses only ASCII letters, digits, `_` and `-`. To give the fork a display name, open it and use `/session rename` |
 | `/session rename <name>` | Change the display name |
 | `/session move --new-session-id <new-id>` | Rename the Session ID; add `--new-agent-name <agent>` to move it to another Agent |
 | `/session set-parent <parent-id>` / `/session clear-parent` | Change where a Session sits in the tree |
@@ -71,6 +71,10 @@ Common commands:
 | `/node list` / `/node select <node-id>` | Show the Nodes or change the Session's current Node |
 
 Session IDs use ASCII letters, digits, `_` and `-`. Display names can be anything.
+
+In the WebUI, `/session new`, `/session create` and `/session fork --attach` open the new Session in a tab. In Simple mode the view switches to it only when it is a topic.
+
+To start a Session in a particular directory, choose the arrow next to **New session** (**+**) in the sidebar and fill in **Working directory** under **More options**. The field starts with the Agent's default directory when the Agent has one; otherwise, left empty, the Session starts in its Node's default directory. To change it later, select the directory in the Session header. Switching the Session to another Node resets it to that Node's default directory.
 
 ## Choose an Agent or a Session
 

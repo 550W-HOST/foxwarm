@@ -67,6 +67,11 @@ if operation == 'describe':
     if mode == 'broken':
         sys.exit(1)
     result = dict(label='fixture', description='tenant-aware fixture', lifecycle=['create', 'ensure', 'inspect', 'destroy'])
+    if (root / 'port-publishing').exists():
+        result['portPublishing'] = True
+    zone_flag = root / ('create-time-zone-' + request['providerId'])
+    if zone_flag.exists():
+        result['createTimeZone'] = json.loads(zone_flag.read_text())
     if mode == 'extended':
         result['tenancy'] = 'per-tenant'
         if tenant is not None:
@@ -91,6 +96,33 @@ elif operation in ('create', 'ensure', 'inspect', 'destroy'):
         if operation != 'inspect':
             (workspace / (name + '.node')).touch()
         result = {'node': node(name)}
+elif operation in ('port-list', 'port-publish', 'port-unpublish'):
+    assert (root / 'port-publishing').exists()
+    name = body['nodeId']
+    assert (workspace / (name + '.node')).is_file()
+    path = workspace / (request['providerId'] + '.ports')
+    inventory = json.loads(path.read_text()) if path.exists() else {}
+    ports = inventory.setdefault(name, [])
+    total = sum(len(items) for items in inventory.values())
+    if operation == 'port-list':
+        result = dict(ports=ports, total=total)
+    else:
+        port, protocol = body['port'], body['protocol']
+        found = next((p for p in ports if p['port'] == port and p['protocol'] == protocol), None)
+        if operation == 'port-unpublish':
+            if found:
+                ports.remove(found)
+            result = dict(removed=found is not None)
+        elif found:
+            result = found
+        else:
+            if 'limit' in body and total >= body['limit']:
+                refuse('Port limit reached')
+            result = dict(port=port, protocol=protocol, publicHost='ports.example.test', publicPort=41000 + total)
+            ports.append(result)
+        path.write_text(json.dumps(inventory))
+        if operation == 'port-publish':
+            result = dict(result, warning='Listen on 0.0.0.0.')
 elif operation == 'connect':
     live = live_handle()
     guard.close()

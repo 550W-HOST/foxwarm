@@ -236,7 +236,12 @@ internal sealed partial class TerminalRegistry : IAsyncDisposable
         await helper.DisposeAsync();
     }
 
-    private void Remove(string id) => records.TryRemove(id, out _);
+    internal event Action<string>? Removed;
+
+    private void Remove(string id)
+    {
+        if (records.TryRemove(id, out _)) Removed?.Invoke(id);
+    }
 
     private async Task<CodeHelperServer.CodeHelperResult> HandleCodeRequestAsync(
         string terminalId,

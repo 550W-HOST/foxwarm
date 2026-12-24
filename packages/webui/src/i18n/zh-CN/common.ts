@@ -20,8 +20,18 @@ const zh: Translation<typeof en> = {
   'common.copied': '已复制',
   'common.copy': '复制',
   'common.save': '保存',
+  'common.saving': '正在保存…',
+  'common.saved': '已保存',
+  'common.unsavedChanges': '有未保存的更改',
+  'common.delete': '删除',
+  'common.clearFilters': '清除筛选',
   'common.close': '关闭',
   'common.refresh': '刷新',
+  'common.search': '搜索',
+  'common.noMatches': '没有匹配项',
+  'common.done': '完成',
+  'common.removeItem': '移除 {name}',
+  'common.noOptions': '没有可选项',
 }
 
 export default zh

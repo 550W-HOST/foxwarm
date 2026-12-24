@@ -10,6 +10,7 @@ import {
 } from './sessionRuntimeState'
 import { getSessionQuestionAttention, questionAttentionLabel, type SessionQuestionsProjection } from './sessionQuestions'
 import { formatDuration, t } from './i18n'
+import { platformFailureText } from './sessionNotices'
 
 export const SESSION_LIST_DETAILED_FIELDS = [
   'model',
@@ -30,12 +31,13 @@ export type SessionListDetailedOption = (typeof SESSION_LIST_DETAILED_OPTIONS)[n
 
 export type SessionListDetailedFields = Record<SessionListDetailedOption, boolean>
 
+// Detailed rows start with the state, the model and the children; Node, cost and the rest are opt-in.
 export const DEFAULT_SESSION_LIST_DETAILED_FIELDS: Readonly<SessionListDetailedFields> = {
   status: true,
   model: true,
-  node: true,
+  node: false,
   cwd: false,
-  cost: true,
+  cost: false,
   runningExecs: false,
   children: true,
   sessionId: false,
@@ -219,7 +221,7 @@ export function resolveDetailedRowStatus(
     return {
       kind: 'llm-failed',
       label: getSessionRuntimeSummary(session),
-      title: session.runtimeState?.retry?.reason || session.runtimeState?.note || undefined,
+      title: platformFailureText(session.runtimeState?.retry) || session.runtimeState?.retry?.reason || session.runtimeState?.note || undefined,
       tone: 'danger',
     }
   }

@@ -81,6 +81,70 @@ public sealed partial class LlmFailureStateTests
         );
     }
 
+    [Fact]
+    public async Task Refused_connection_keeps_backoff_and_identifies_the_host_in_live_and_saved_retries()
+    {
+        using var fixture = new Provider(_ => throw new HttpRequestException(
+            "Transport failed", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)
+        ));
+        var attempts = new List<ModelRetryEvent>();
+        var error = await Assert.ThrowsAsync<ModelRequestException>(() => Request(
+            fixture,
+            new RetryBackoffWake(),
+            retry =>
+            {
+                attempts.Add(retry);
+                return Task.FromResult(true);
+            }
+        ));
+        Assert.Equal(6, fixture.Attempts);
+        Assert.Equal([2000, 5000, 10000, 20000, 40000], fixture.Delays);
+        Assert.Equal(Enumerable.Range(1, 6), attempts.Select(retry => retry.Attempt));
+        Assert.Equal(attempts[^1], error.Final);
+        Assert.True(error.Final.Final);
+        foreach (var retry in attempts)
+        {
+            foreach (var json in new[] { retry.ToJson(), SessionOwner.RetryProjection(retry) })
+            {
+                Assert.Equal("connection-failed", (string?)json["cause"]);
+                Assert.Equal("localhost", (string?)json["host"]);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task An_empty_model_catalog_marks_the_saved_session_failure_before_any_attempt()
+    {
+        var empty = HostModels.Parse(new() { ["providers"] = new JsonObject() }, new());
+        using var fixture = new Provider(_ => Failure(), models: empty);
+        await fixture.Enqueue("hello");
+        await fixture.Run();
+        Assert.Equal(0, fixture.Attempts);
+        var saved = (await fixture.Store.LoadAsync("s"))!;
+        var notice = Assert.Single(saved.History.Select(row => row.ToJson()),
+            row => (string?)row["__meta"]?["noticeType"] == "system-event");
+        Assert.Equal("no-model", (string?)notice["__meta"]!["modelFailureCause"]);
+        Assert.False((bool)notice["modelVisible"]!);
+    }
+
+    [Fact]
+    public async Task Compaction_failure_keeps_its_title_alongside_the_platform_refusal()
+    {
+        using var fixture = new Provider(_ => Failure());
+        var retry = new ModelRetryEvent(
+            1, 6, "platform-budget", "Budget exhausted.", "shared/chat", null,
+            Final: true,
+            Platform: new("platform_budget_exhausted", "2026-12-21T17:05:00Z")
+        );
+        var error = new ModelRequestException(retry.Reason, retry, ModelRequestScope.CompactPlan);
+        await fixture.Owner.PresentFailureAsync(error, true, "compaction", "plan");
+
+        var saved = (await fixture.Store.LoadAsync("s"))!;
+        var meta = Assert.Single(saved.History).ToJson()["__meta"]!;
+        Assert.Equal("Compaction failed", (string?)meta["sessionNotice"]!["title"]);
+        Assert.Equal("platform_budget_exhausted", (string?)meta["retry"]!["code"]);
+    }
+
     private sealed class Peer(Provider fixture) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
@@ -110,7 +174,8 @@ public sealed partial class LlmFailureStateTests
         internal Provider(
             Func<int, HttpResponseMessage> response,
             Action<AtomicJsonWriteStage, string>? stage = null,
-            Func<int, CancellationToken, Task>? delay = null
+            Func<int, CancellationToken, Task>? delay = null,
+            HostModels? models = null
         )
         {
             this.response = response;
@@ -120,7 +185,7 @@ public sealed partial class LlmFailureStateTests
                 authorityStageHook: value => stage?.Invoke(value, temp.Path)
             );
             options = new(new Uri("http://localhost"), "wire", "a/wire", "", "", 50);
-            Models = HostModels.ForTest(options);
+            Models = models ?? HostModels.ForTest(options);
             Owner = new SessionOwner("s", "main", Models) { Archive = Store.Archive };
             http = new HttpClient(new Peer(this));
             Requests = TestModelOwners.Create(

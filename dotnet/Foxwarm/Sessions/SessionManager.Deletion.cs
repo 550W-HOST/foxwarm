@@ -418,6 +418,7 @@ internal sealed partial class SessionManager
             await RetireCopyTransfersAsync(owner);
             await ToolScript.RetireDetachedAsync(owner.Entry);
             await owner.Compactor.StopAsync();
+            await owner.Compactor.DrainPrewarmAsync();
             await owner.DrainForegroundAsync();
             await waitTimeouts.RetireAsync(id);
             await waitLiveness.RetireAsync(id);
@@ -504,6 +505,7 @@ internal sealed partial class SessionManager
             if (localVisible.Remove(id))
                 volatileSequence++;
         Overview.SessionChanged(id);
+        briefFiles.TryRemove(id, out _);
         owner.NotifyDeleted();
         Changed?.Invoke(new(id, SessionEventKind.Deleted, null));
         waitLiveness.Transition(id);

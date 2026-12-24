@@ -250,9 +250,10 @@ try {
     assert.equal(result.ok, true, result.error)
     assert.equal(decodeURIComponent(new URL(result.result.uri).pathname), path)
   }
+  const apiBase = new URL('api/', options.publicRoot ?? owned.origin).pathname
   const mergedWorkspaceWrite = page.waitForResponse(response => {
     const url = new URL(response.url())
-    return response.request().method() === 'PUT' && url.pathname === '/api/vscode-web/fs/write-file'
+    return response.request().method() === 'PUT' && url.pathname === apiBase + 'vscode-web/fs/write-file'
       && url.searchParams.get('path') === remoteWorkspaceFile
   }, { timeout: 30000 })
   const [, mergedResponse] = await Promise.all([launch('code-peer', remoteRoot), mergedWorkspaceWrite])
@@ -354,7 +355,8 @@ try {
   await sidebar.click('[data-session-id="main"]')
   const chat = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'chat'), 'actual nested Chat editor', 30000)
   await chat.waitForFunction(() => document.body.innerText.includes('CODE-TURN-DONE')); assert(!await chat.$('button[title="Terminal"], button[aria-label="Toggle terminal panel"]'))
-  await sidebar.click('button[aria-label="Open appearance settings"]')
+  await sidebar.click('button[aria-label="Open settings"]')
+  await sidebar.click('[data-open-appearance]')
   const setup = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'setup'), 'actual nested Setup editor', 30000)
   await setup.waitForSelector('[data-setup-section="appearance"]')
   stage('original App terminal and cwd')
@@ -366,7 +368,7 @@ try {
   for (const terminal of (await owned.api('GET', '/api/terminals')).body.terminals) assert.equal((await owned.api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
   // Opening the Nodes menu refreshes that registry. Code may take focus back while its terminal ends,
   // which closes the menu; whichever happens, the registry read and a closed menu are the precondition.
-  const registryRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/terminals' && response.request().method() === 'GET')
+  const registryRead = page.waitForResponse(response => new URL(response.url()).pathname === apiBase + 'terminals' && response.request().method() === 'GET')
   await page.click('[data-sidebar-nav="nodes"]')
   await registryRead
   await page.waitForFunction(() => !document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]'))
@@ -447,7 +449,10 @@ try {
   })
   await page.keyboard.press('Escape'); await page.waitForSelector('[data-nodes-popover]', { hidden: true })
   stage('standalone Code popup')
-  const popupReady = once(page, 'popup'); await page.click('.foxwarm-chat-root button[title="Code"]'); const [popup] = await popupReady; extraPage = popup; observeNativeDialogs(popup, 'code-popup'); popup.on('pageerror', error => browserErrors.push(error.message))
+  await page.locator('.foxwarm-chat-root [data-session-header-node="master"]').click()
+  const popupReady = once(page, 'popup')
+  await page.locator('[data-context-menu-key="code"]:enabled').click()
+  const [popup] = await popupReady; extraPage = popup; observeNativeDialogs(popup, 'code-popup'); popup.on('pageerror', error => browserErrors.push(error.message))
   await popup.waitForSelector('.monaco-workbench', { timeout: 30000 }); const configuration = await popup.evaluate(() => JSON.parse(document.querySelector('#vscode-workbench-web-configuration').getAttribute('data-settings')))
   assert.equal(configuration.workspaceUri.authority, 'node+master'); assert.equal(resolve(decodeURIComponent(configuration.workspaceUri.path)), workspaceFile); assert(!configuration.folderUri)
   stage('standalone config navigation')
@@ -514,7 +519,7 @@ try {
     await page.evaluate(() => window.foxwarmTest.switchToSession('main')); await page.waitForSelector('.foxwarm-chat-root')
     const bytes = await sharp({ create: { width: 3, height: 2, channels: 4, background: { r: 190, g: 20, b: 80, alpha: 1 } } }).png().toBuffer()
     await page.type('[role="textbox"][aria-label="Message"]', 'PUBLIC-IMAGE')
-    await page.$eval('#file-upload', (input, data) => { const transfer = new DataTransfer(); transfer.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'public.png', { type: 'image/png' })); Object.defineProperty(input, 'files', { configurable: true, value: transfer.files }); input.dispatchEvent(new Event('change', { bubbles: true })) }, bytes.toString('base64'))
+    await page.$eval('[data-composer-file-input]', (input, data) => { const transfer = new DataTransfer(); transfer.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'public.png', { type: 'image/png' })); Object.defineProperty(input, 'files', { configurable: true, value: transfer.files }); input.dispatchEvent(new Event('change', { bubbles: true })) }, bytes.toString('base64'))
     await page.waitForSelector('.foxwarm-composer-attachment-chip'); await page.click('button[aria-label="Send message"]')
     await until(async () => (await authority()).history.some(row => row.parts?.some(part => part.text === 'PUBLIC-IMAGE-DONE')), 'public image turn')
     await page.waitForSelector('.foxwarm-image-item img'); assert.equal(await page.$eval('.foxwarm-image-item img', image => image.naturalWidth), 3)

@@ -51,7 +51,7 @@ export function nodeDisplayName(nodes: readonly WebUiNodeTarget[], nodeId: strin
   return nodes.find(node => node.id === nodeId)?.displayName || nodeId
 }
 
-const sectionTitle = 'flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'
+const sectionTitle = 'flex items-center gap-1.5 text-fw-control font-semibold text-fw-text-strong [&>svg]:text-fw-text-muted'
 const labelClass = 'mt-2 block text-xs font-medium text-fw-text-muted'
 const controlClass = 'mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface-sunken px-2.5 py-2 text-sm font-normal text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:cursor-not-allowed disabled:opacity-70 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong'
 const hintClass = 'mt-1 block text-[11px] font-normal text-fw-text-muted'

@@ -47,6 +47,31 @@ internal static class CanonicalSourceFixture
 
 public sealed class CanonicalPathsTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("directory")]
+    [InlineData("file")]
+    public void Global_skills_follow_the_running_release_or_the_source_checkout(string? gitMarker)
+    {
+        using var temp = new TempDirectory();
+        var app = temp.Path;
+        var resources = Path.Combine(app, "runtime", "version");
+        Directory.CreateDirectory(Path.Combine(resources, "skills"));
+        Directory.CreateDirectory(Path.Combine(app, "skills"));
+        var git = Path.Combine(app, ".git");
+        if (gitMarker == "directory")
+            Directory.CreateDirectory(git);
+        else if (gitMarker == "file")
+            File.WriteAllText(git, "gitdir: ../worktrees/source");
+
+        var paths = HostPaths.Capture(app, resources, _ => null);
+        Assert.Equal(Path.Combine(gitMarker is null ? resources : app, "skills"), paths.SkillsRoot);
+        var configured = paths.WithConfiguration(
+            new JsonObject { ["paths"] = new JsonObject { ["skillsDir"] = "custom" } },
+            _ => null
+        );
+        Assert.Equal(Path.Combine(app, "custom"), configured.SkillsRoot);
+    }
 
     [Theory]
     [InlineData(1)]

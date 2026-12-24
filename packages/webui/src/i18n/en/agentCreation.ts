@@ -29,6 +29,8 @@ export default {
   'agentCreation.error.agentIdRequired': 'Agent ID is required.',
   'agentCreation.error.agentIdCharacters': 'Use only letters, numbers, hyphens, and underscores.',
   'agentCreation.error.sessionIdSlash': 'Session ID cannot contain “/”.',
+  'agentCreation.error.createAgent': 'Failed to create agent',
+  'agentCreation.error.createSession': 'Failed to create session',
 
   'agentCreation.settings.identity': 'Name and description',
   'agentCreation.settings.displayName': 'Display name',
@@ -45,6 +47,7 @@ export default {
   'agentCreation.settings.noDefaultNode': 'No node (default)',
   'agentCreation.settings.offlineNode': '{node} · offline',
   'agentCreation.settings.cwd': 'Working directory',
+  'agentCreation.sessionCwdPlaceholder': 'Default directory on {node}',
   'agentCreation.settings.cwdPlaceholder': 'Absolute path on {node}',
   'agentCreation.settings.cwdHint': 'Existing sessions keep their current directory.',
 } as const

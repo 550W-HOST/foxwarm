@@ -33,6 +33,8 @@ rules:
 - Within a rule, all conditions must match. `agent` and `session` select the **calling** Agent or Session; `tool` selects the concrete tool (`source: builtin`, `node` or `mcp`); `node` selects where it runs; `args` and `path` match arguments and file paths.
 - A call that matches no rule gets `defaultAction`. Calls from external MCP clients that match no rule are always denied.
 
+In the WebUI, edit these rules in **Management › Tool authorization**. Without any rules, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
+
 To restrict one Agent, list what it may do and finish with a deny for that Agent, as above. Ask the agent to load the `access-control` Skill for the complete matcher reference and safe update steps.
 
 ## Ask before a tool runs
@@ -149,6 +151,28 @@ Alex signs in with that token and sees only those Sessions: chat, history and to
 
 The Sessions still run with their own Agent's rules. If Alex should not see something, do not let that Session's tools return it.
 
+### Members
+
+To let someone work in whole Agents rather than only chat, make the identity a member:
+
+```yaml
+access:
+  identities:
+    sam:
+      token: ANOTHER_LONG_PRIVATE_TOKEN
+      surfaces:
+        webui:
+          role: member
+          agents: [sam-assistant, frontend]   # work in every Session of these Agents
+          sessions: [backend/api-review]      # optional: chat only
+```
+
+Sam gets the normal workbench, limited to those Agents. Sam can create, rename, stop, continue and fork their Sessions, search them, and work with their Tasks. Sessions listed under `sessions` work as they do for a guest. Agent settings, rules, Nodes and instance configuration stay with you.
+
+From a Session Sam can work in, Sam can also open Code and a terminal on the Node that Session currently uses. This works only if the Session's rules let it run any command there: a rule that denies or asks for some commands hides the entry. Terminals on the same Node share its system account.
+
+A member can do whatever the shared Agents can do. Sharing an Agent that can run any command on `master` amounts to giving administrator access. To give someone a personal assistant, create an Agent for them, for example one that inherits a template Agent, and list it in `agents`.
+
 ## External MCP clients
 
 Programs and other Foxwarm instances can call in through the inbound MCP endpoint with their own identity (`surfaces.mcp: {}`). They get no tools until instance rules allow them by `externalId`. See [Connect an external MCP client](/docs/mcp-inbound/).
@@ -156,3 +180,7 @@ Programs and other Foxwarm instances can call in through the inbound MCP endpoin
 ## Webhooks
 
 GitHub, Cloudflare and monitoring tools can notify one Session through a webhook identity (`surfaces.webhook`). A delivery is data for that Session and grants the sender no tools. See [Webhooks](/docs/webhooks/).
+
+## Editors
+
+An editor that supports ACP connects with an editor identity (`surfaces.acp`) that may start Sessions in the Agents it lists. While connected, the editor's computer is a Node that only those Sessions and their descendants can use, under the Agent's tool rules. See [Use Foxwarm in your editor](/docs/acp/#permissions).

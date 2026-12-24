@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
+using Foxwarm.Storage;
 
 namespace Foxwarm.Sessions;
 
@@ -46,6 +47,7 @@ internal sealed partial class SessionManager
                 "archived",
                 "pinned",
                 "currentNode",
+                "acpBinding",
                 "cwd",
                 "runtime",
                 "externalRuntime",
@@ -56,7 +58,9 @@ internal sealed partial class SessionManager
                 "vectorIndexPosition",
                 "stats",
                 "verbose",
+                "briefPath",
                 "compactThresholdTokens",
+                "compactPrewarm",
             }
         )
             SessionCatalog.Copy(snapshot.AuthorityEnvelope, raw, key);
@@ -126,8 +130,20 @@ internal sealed partial class SessionManager
                     new ParallelOptions { MaxDegreeOfParallelism = 4 },
                     async (owner, _) =>
                     {
-                        if (!owner.Entry.Retired)
+                        if (owner.Entry.Retired)
+                            return;
+                        try
+                        {
                             await owner.Entry.SaveLane.SaveStrictAsync();
+                        }
+                        catch (StorageFencedException)
+                        {
+                            // This owner must keep its last durable checkpoint. Handle the refusal
+                            // per lane so a concurrent, unrelated save failure still fails shutdown.
+                            Console.Error.WriteLine(
+                                $"Warning: the storage fence refused the final save for Session '{owner.Id}'. Only its last saved state is available."
+                            );
+                        }
                     }
                 );
             }
@@ -144,6 +160,15 @@ internal sealed partial class SessionManager
             try
             {
                 await Catalog.PublishFinalAuthoritiesAsync(rows.ToArray());
+            }
+            catch (StorageFencedException)
+            {
+                // Ownership can also end between the authority commits and this transaction.
+                // Continue teardown unless a save above failed for another reason.
+                foreach (var row in rows)
+                    Console.Error.WriteLine(
+                        $"Warning: the storage fence refused the final catalog update for Session '{row["id"]}'. Its snapshot was saved."
+                    );
             }
             catch (Exception error)
             {
@@ -188,11 +213,13 @@ internal sealed partial class SessionManager
             T(row["childModelDefault"]),
             T(row["childEffortDefault"]),
             SessionCatalog.Number(row["compactThresholdTokens"]),
+            T(row["compactPrewarm"]),
             Cost: SessionCatalog.Number(row["stats"]?["totalCost"]),
             LlmFailed: SessionCatalog.Flag(row["meta"]?["llmFailed"]),
             Runtime: T(row["runtime"]) ?? "foxwarm",
             ExternalRuntime: row["externalRuntime"]?.DeepClone() as JsonObject,
             Questions: SessionCatalog.QuestionProjection(row["meta"]?["questions"]),
+            Brief: row["brief"] as JsonObject,
             LastReplyExcerpt: T(row["lastReplyExcerpt"])
         );
     }
@@ -218,6 +245,7 @@ internal sealed partial class SessionManager
             DisplayName = SessionCatalog.Text(main["displayName"]),
             Archived = SessionCatalog.Flag(main["archived"]),
             Pinned = SessionCatalog.Flag(main["pinned"]),
+            Brief = main["brief"] as JsonObject,
             LastReplyExcerpt =
                 value.LastReplyExcerpt
                 ?? (
@@ -262,6 +290,7 @@ internal sealed partial class SessionManager
             ["childModelDefault"] = meta.ChildModel,
             ["childEffortDefault"] = meta.ChildEffort,
             ["compactThresholdTokens"] = meta.CompactThreshold,
+            ["compactPrewarm"] = meta.CompactPrewarm,
             ["meta"] = new JsonObject
             {
                 ["lastMessageTime"] = meta.LastMessageTime,
@@ -288,6 +317,8 @@ internal sealed partial class SessionManager
             projected.Remove("effort");
         if (meta.ChildEffort is null)
             projected.Remove("childEffortDefault");
+        if (meta.CompactPrewarm is null)
+            projected.Remove("compactPrewarm");
         projected = SessionCatalog
             .Project(projected)
             .AlsoRuntimeFlags(owner.ToolActive, owner.Compacting);
@@ -304,7 +335,10 @@ internal sealed partial class SessionManager
             projected["_runningExecNodes"] = nodes;
         }
         if (persisted is not null)
+        {
+            SessionCatalog.Copy(persisted, projected, "briefPath");
             SessionCatalog.OverlayMain(projected, persisted);
+        }
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
             projected["lastReplyExcerpt"] = lastReplyExcerpt;
         else
@@ -343,6 +377,7 @@ internal sealed partial class SessionManager
                 "effort",
                 "childModelDefault",
                 "childEffortDefault",
+                "compactPrewarm",
                 "currentNode",
                 "cwd",
                 "lastReplyExcerpt",
@@ -548,6 +583,9 @@ internal sealed partial class SessionManager
             .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
         var rows = await Catalog.QueryAsync(() => Catalog.List()).ConfigureAwait(false);
         var catalog = await models.CaptureAsync().ConfigureAwait(false);
+        var agentNames = new Dictionary<string, string?>(StringComparer.Ordinal);
+        string? AgentName(string agent) =>
+            agentNames.TryGetValue(agent, out var name) ? name : agentNames[agent] = agents.DisplayName(agent);
         return rows
             .Select(main =>
             {
@@ -559,10 +597,11 @@ internal sealed partial class SessionManager
                 }
                 var meta = Metadata(row);
                 var external = ExternalRuntimeState.IsExternalKind(meta.Runtime);
+                var agent = SessionCatalog.Text(main["agent"]) ?? meta.Agent;
                 return new SessionSearchRow(
                     meta.Id,
                     meta.DisplayName,
-                    SessionCatalog.Text(main["agent"]) ?? meta.Agent,
+                    agent,
                     (row["aliases"] as JsonArray ?? [])
                         .Select(SessionCatalog.Text)
                         .OfType<string>()
@@ -576,7 +615,9 @@ internal sealed partial class SessionManager
                     external ? null : catalog.Canonical(meta.ChildModel),
                     meta.ParentSessionId,
                     meta.Archived,
-                    meta.LastMessageTime
+                    meta.LastMessageTime,
+                    AgentName(agent), meta.Pinned, meta.Busy, meta.QueueLength > 0,
+                    (SessionCatalog.Number(meta.Questions?["open"]) ?? 0) > 0, meta.MessageCount == 0
                 );
             })
             .ToArray();
@@ -658,16 +699,22 @@ internal sealed partial class SessionManager
             Changed?.Invoke(new(id, SessionEventKind.CommandReply, data));
     }
 
+    // An explicit rename by the user or an Agent. A name it sets is never replaced by an
+    // automatic title, even one equal to the welcome topic's prepared name; clearing it leaves
+    // the Session to be titled by its first message, if that is still to come.
     internal Task RenameAsync(string id, string? name)
     {
         Catalog.Rename(id, name);
-        Find(id)?.PublishStateChanged();
+        var owner = Find(id);
+        if (owner is not null)
+            owner.AutoTitle.UserNamed = name is not null;
+        owner?.PublishStateChanged();
         return Task.CompletedTask;
     }
 
-    internal bool RenameIfUnnamed(string id, string name)
+    internal bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
-        if (!Catalog.RenameIfUnnamed(id, name))
+        if (!Catalog.RenameIfUnnamed(id, name, provisional))
             return false;
         Find(id)?.PublishStateChanged();
         return true;

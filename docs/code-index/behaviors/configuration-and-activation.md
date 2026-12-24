@@ -2,6 +2,8 @@
 
 For developers and Agents changing Setup, configuration tools, or reload behavior. This page describes managed Main. Saving a file, publishing a live snapshot, updating a connection, and restarting a process are different outcomes; do not describe one as proof of all the others.
 
+Product atlas journeys that show this behavior: [J01 first-run](../units/product-atlas.md#j01-first-run), [J02 models](../units/product-atlas.md#j02-models), [J10 settings](../units/product-atlas.md#j10-settings), [J18 accounts](../units/product-atlas.md#j18-accounts).
+
 ## Supported saves install a complete validated candidate
 
 **Selected configuration contract; directly clarified for supported live saves.** Validate and persist the candidate before applying the affected runtime settings. Installer coordination implements that behavior while existing connections and in-flight work keep their separately defined lifetimes; file persistence and every downstream runtime effect are not one transaction.
@@ -35,7 +37,7 @@ The installer separates `saved`, `applied`, `notApplied`, and `restartRequired`.
 | Models file | Later model resolution reads the active file. | `applied: models` does not mean an already-dispatched or captured request was rebuilt. |
 | Tool authorization rules | Installing Main invalidates its policy cache immediately; other processes use their own bounded caches. | A Worker can retain its prior successful policy until the first authorization after cache expiry. There is no global simultaneous policy-generation switch. |
 | `agentDefaultNode` through Setup/tool save (C# Main) | Publishes the Node ID live; reported as applied when its value changes. | Later Session creation for Agents without their own default Node uses it; existing placements stay. See [installation default Node](./sessions-and-agents.md#omitted-creation-settings-do-not-have-one-universal-source). |
-| `sessionAutoTitle` through Setup/tool save (C# Main) | Publishes the boolean live; reported as applied when its value changes. | Later first completed turns use it; a title request already started is not cancelled. A first-run Models save may also seed it from the new-install template; see [automatic Session titles](../units/session-auto-title.md#configuration). |
+| `sessionAutoTitle` through Setup/tool save (C# Main) | Publishes the boolean live; reported as applied when its value changes. | First messages committed later use it; a title request already started is not cancelled. A first-run Models save may also seed it from the new-install template; see [automatic Session titles](../units/session-auto-title.md#configuration). |
 | Other app settings, including listener binding, public URL, process placement, executable Provider definitions, and handoff-confirmation toggle | Startup-owned; changed fields are reported as restart-required. | Saving does not relocate services, launch a new listener, or alter startup constants in an existing process. |
 
 Pending restart fields are compared against the actual startup configuration, not just the last saved file. Saving the same pending change again must not make its restart warning disappear. An MCP identity can be enabled live when an existing Main HTTP listener is available; without a listener it is saved with a restart requirement, not a promise that the installer starts a server. Detailed ownership stays in [configuration](../units/host-runtime.md#d-config-live-install).

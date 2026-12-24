@@ -48,6 +48,8 @@ internal sealed partial class SessionManager
     {
         var facts = ToolAuthorizationExplain.Facts(request);
         var recordFacts = new JsonObject();
+        if (request.Connection is { } connection)
+            recordFacts["connection"] = connection.DeepClone();
         foreach (var key in new[] { "paths", "nodeTargets", "sessionTarget", "secrets", "operations" })
             if (facts[key] is { } fact)
                 recordFacts[key] = fact.DeepClone();
@@ -219,7 +221,7 @@ internal sealed partial class SessionManager
         // may offer the decision, and MessageRouter.HandleExternalPressAsync decides who may.
         BroadcastPrompt(
             owner,
-            new("approval", id, ChannelApprovalText(required, record), ApprovalChoices)
+            new("approval", id, ChannelApprovalText(required, record), required.CallFacts?.Connection is null ? ApprovalChoices : [])
         );
         Overview.ApprovalRequested(owner.Id, id, resolved, rules);
         return new(
@@ -353,7 +355,8 @@ internal sealed partial class SessionManager
         string approvalId,
         bool approve,
         string? note,
-        JsonObject decidedBy
+        JsonObject decidedBy,
+        Action? beforeDecision = null
     )
     {
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
@@ -374,6 +377,9 @@ internal sealed partial class SessionManager
         JsonObject? final = null;
         await owner.Entry.SaveLane.MutateQuestionsAsync(meta =>
         {
+            if (decidedBy["channel"] is not null && SessionApprovals.Find(meta, approvalId)?["facts"]?["connection"] is not null)
+                throw new ToolApprovalNotAllowedException();
+            beforeDecision?.Invoke();
             if (
                 SessionApprovals.Resolve(
                     meta,
@@ -411,6 +417,7 @@ internal sealed partial class SessionManager
         CancellationToken token
     )
     {
+        if (required.CallFacts?.Connection is not null) return [];
         var layers = EffectiveLayers(owner.Agent, await authorization.LoadAsync(token));
         var asking = required
             .Checks.SelectMany(check =>

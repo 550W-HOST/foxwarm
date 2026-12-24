@@ -8,76 +8,113 @@ namespace Foxwarm.Code;
 
 internal sealed partial class CodeWorkbench
 {
-    // The installers refuse a directory with `.git`; the same marker identifies a source checkout,
-    // the only installation where the npm preparation commands work.
-    private bool SourceCheckout => Path.Exists(Path.Combine(applicationRoot, ".git"));
+    private bool SourceCheckout => HostPaths.IsSourceCheckout(applicationRoot);
 
-    private string SourceOptionsHtml() =>
-        SourceCheckout
+    private string SourceOptionsHtml()
+    {
+        var assetsPath = $"<span class=\"path\">{WebUtility.HtmlEncode(Assets)}</span>";
+        return SourceCheckout
             ? $$"""
                 <section class="option">
-                  <strong>Build the MIT-licensed Code - OSS workbench from source</strong>
+                  <strong>{{Localized(
+                "Build the MIT-licensed Code - OSS workbench from source",
+                "从源码构建 MIT 许可的 Code - OSS 工作台"
+            )}}</strong>
                   <code>npm run build:code</code>
                 </section>
                 <section class="option">
-                  <strong>Download Microsoft's prebuilt workbench for development or licensed internal use</strong>
+                  <strong>{{Localized(
+                "Download Microsoft's prebuilt workbench for development or licensed internal use",
+                "下载 Microsoft 预构建的工作台，用于开发或获得许可的内部使用"
+            )}}</strong>
                   <code>npm run download:code</code>
                 </section>
-                <p class="hint">The npm commands require a source checkout. Code assets are stored in <span class="path">{{WebUtility.HtmlEncode(
-                Assets
-            )}}</span>.</p>
+                <p class="hint">{{Localized(
+                $"The npm commands require a source checkout. Code assets are stored in {assetsPath}.",
+                $"npm 命令需要源码检出。Code 资源保存在 {assetsPath}。"
+            )}}</p>
                 """
             : "";
+    }
 
-    private string UnavailableHtml(HttpContext context)
+    // This page is served before the WebUI bundle could run, so it carries both languages and a
+    // small script shows one by the WebUI's rule: the stored choice, otherwise the browser
+    // language. Both texts are HTML.
+    private static string Localized(string english, string chinese) =>
+        $"<span lang=\"en\">{english}</span><span lang=\"zh-CN\">{chinese}</span>";
+
+    private const string LocaleScript = """
+        (() => {
+          const root = document.documentElement
+          const pick = () => {
+            let choice = null
+            try { choice = localStorage.getItem('foxwarm_locale_v1') } catch {}
+            const languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']
+            const locale = choice === 'en' || choice === 'zh-CN' ? choice : /^zh(?:-|_|$)/i.test((languages[0] || '').trim()) ? 'zh-CN' : 'en'
+            root.lang = locale
+            root.dataset.locale = locale
+            document.title = locale === 'zh-CN' ? root.dataset.titleZh : root.dataset.titleEn
+          }
+          pick()
+          addEventListener('storage', pick)
+          addEventListener('languagechange', pick)
+        })()
+        """;
+
+    internal string UnavailableHtml(HttpContext context, bool denied = false)
     {
+        var title = denied ? "Access expired" : "Code is not installed";
+        var titleZh = denied ? "访问已失效" : "Code 未安装";
         var (cookieColor, cookieDark) = InitialThemeFromCookie(context);
         var htmlAttrs = cookieColor is not null
             ? $" data-theme=\"{(cookieDark ? "dark" : "light")}\" style=\"--fw-bg:{cookieColor}\""
             : "";
+        htmlAttrs += $" data-title-en=\"{title} · Foxwarm\" data-title-zh=\"{titleZh} · Foxwarm\"";
         return $$"""
             <!doctype html>
             <html lang="en"{{htmlAttrs}}>
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>Code is not installed · Foxwarm</title>
+              <title>{{title}} · Foxwarm</title>
+              <script>{{LocaleScript}}</script>
               <style>
+                :root[data-locale="zh-CN"] [lang="en"], :root:not([data-locale="zh-CN"]) [lang="zh-CN"] { display: none; }
                 :root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
                 :root[data-theme="light"] { color-scheme: light; }
                 :root[data-theme="dark"] { color-scheme: dark; }
                 * { box-sizing: border-box; }
-                body { min-height: 100vh; margin: 0; display: grid; place-items: center; background: var(--fw-bg, #f3f4f6); color: #111827; padding: 24px; }
-                main { width: min(720px, 100%); border: 1px solid #d1d5db; border-radius: 16px; background: white; padding: clamp(24px, 5vw, 44px); box-shadow: 0 16px 50px rgba(15, 23, 42, .09); }
-                .eyebrow { margin: 0 0 10px; color: #2563eb; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+                body { min-height: 100vh; margin: 0; display: grid; place-items: center; background: var(--fw-bg, #f6f3ef); color: #2f251f; padding: 24px; }
+                main { width: min(720px, 100%); border: 1px solid #e3dad0; border-radius: 16px; background: #fffefd; padding: clamp(24px, 5vw, 44px); box-shadow: 0 16px 50px rgba(47, 37, 31, .09); }
+                .eyebrow { margin: 0 0 10px; color: #a94b1e; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
                 h1 { margin: 0; font-size: clamp(28px, 5vw, 42px); letter-spacing: -.03em; }
-                p { color: #4b5563; line-height: 1.6; }
-                .option { margin-top: 18px; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }
+                p { color: #4e4137; line-height: 1.6; }
+                .option { margin-top: 18px; border: 1px solid #e3dad0; border-radius: 12px; padding: 16px; }
                 .option strong { display: block; margin-bottom: 8px; }
-                code { display: block; overflow-x: auto; border-radius: 8px; background: #111827; color: #f9fafb; padding: 12px 14px; white-space: pre; }
-                .hint { margin-top: 20px; font-size: 13px; color: #6b7280; }
+                code { display: block; overflow-x: auto; border-radius: 8px; background: #211c18; color: #e6dace; padding: 12px 14px; white-space: pre; }
+                .hint { margin-top: 20px; font-size: 13px; color: #756253; }
                 .path { overflow-wrap: anywhere; }
-                :root[data-theme="dark"] body { background: var(--fw-bg, #111827); color: #f9fafb; }
-                :root[data-theme="dark"] main { border-color: #374151; background: #1f2937; box-shadow: none; }
-                :root[data-theme="dark"] .eyebrow { color: #60a5fa; }
-                :root[data-theme="dark"] p, :root[data-theme="dark"] .hint { color: #9ca3af; }
-                :root[data-theme="dark"] .option { border-color: #374151; }
-                :root[data-theme="dark"] code { background: #030712; }
+                :root[data-theme="dark"] body { background: var(--fw-bg, #24262a); color: #f0f1f3; }
+                :root[data-theme="dark"] main { border-color: #41444b; background: #2e3035; box-shadow: none; }
+                :root[data-theme="dark"] .eyebrow { color: #e9a56d; }
+                :root[data-theme="dark"] p, :root[data-theme="dark"] .hint { color: #aaadb5; }
+                :root[data-theme="dark"] .option { border-color: #41444b; }
+                :root[data-theme="dark"] code { background: #202226; }
                 @media (prefers-color-scheme: dark) {
-                  :root:not([data-theme="light"]) body { background: var(--fw-bg, #111827); color: #f9fafb; }
-                  :root:not([data-theme="light"]) main { border-color: #374151; background: #1f2937; box-shadow: none; }
-                  :root:not([data-theme="light"]) .eyebrow { color: #60a5fa; }
-                  :root:not([data-theme="light"]) p, :root:not([data-theme="light"]) .hint { color: #9ca3af; }
-                  :root:not([data-theme="light"]) .option { border-color: #374151; }
-                  :root:not([data-theme="light"]) code { background: #030712; }
+                  :root:not([data-theme="light"]) body { background: var(--fw-bg, #24262a); color: #f0f1f3; }
+                  :root:not([data-theme="light"]) main { border-color: #41444b; background: #2e3035; box-shadow: none; }
+                  :root:not([data-theme="light"]) .eyebrow { color: #e9a56d; }
+                  :root:not([data-theme="light"]) p, :root:not([data-theme="light"]) .hint { color: #aaadb5; }
+                  :root:not([data-theme="light"]) .option { border-color: #41444b; }
+                  :root:not([data-theme="light"]) code { background: #202226; }
                 }
               </style>
             </head>
             <body>
               <main>
-                <p class="eyebrow">Optional component</p>
-                <h1>Code is not installed</h1>
-            {{(nodes.MasterNode ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
+                <p class="eyebrow">{{(denied ? "Code" : Localized("Optional component", "可选组件"))}}</p>
+                <h1>{{Localized(title, titleZh)}}</h1>
+            {{(denied ? "" : nodes.MasterNode && Channels.WebUi.MemberNodeAccess.For(context) is null ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
               </main>
             </body>
             </html>
@@ -86,17 +123,28 @@ internal sealed partial class CodeWorkbench
 
     // Only someone who runs the Main server can install the component. Without a master Node the
     // runtime is a hosted deployment whose operator does that, so the page shows no commands.
-    private const string MissingInDeploymentHtml =
-        "    <p>The Code component isn't installed in this deployment.</p>";
+    private static readonly string MissingInDeploymentHtml =
+        $"    <p>{Localized("The Code component isn't installed in this deployment.", "这个部署没有安装 Code 组件。")}</p>";
 
-    private string InstallOptionsHtml() =>
-        $$"""
-                <p>This Foxwarm installation does not currently include the optional browser workbench assets.{{(SourceCheckout ? " Choose one preparation method, then reload this page." : "")}}</p>
+    private string InstallOptionsHtml()
+    {
+        var version = WebUtility.HtmlEncode(ProductVersion.Value);
+        return $$"""
+                <p>{{Localized(
+                "This Foxwarm server doesn't have the Code component yet."
+                    + (SourceCheckout ? " Choose one preparation method, then reload this page." : ""),
+                "这个 Foxwarm 还没有安装 Code 组件。"
+                    + (SourceCheckout ? "选择一种准备方式，完成后重新加载此页面。" : "")
+            )}}</p>
                 <section class="option">
-                  <strong>Download Code OSS for Foxwarm {{WebUtility.HtmlEncode(
-                ProductVersion.Value
+                  <strong>{{Localized(
+                $"Download Code OSS for Foxwarm {version}",
+                $"下载适用于 Foxwarm {version} 的 Code OSS"
             )}}</strong>
-                  <p>Run on the computer running Foxwarm, then reload this page.</p>
+                  <p>{{Localized(
+                "Run on the computer running Foxwarm, then reload this page.",
+                "在运行 Foxwarm 的电脑上执行，然后重新加载此页面。"
+            )}}</p>
                   <details><summary>Linux / macOS</summary><code>{{WebUtility.HtmlEncode(
                 InstallCommand(Assets, false)
             )}}</code></details>
@@ -106,6 +154,7 @@ internal sealed partial class CodeWorkbench
                 </section>
             {{SourceOptionsHtml()}}
             """;
+    }
 
     internal bool IsCapabilityRequest(HttpContext context) =>
         context.Request.Method == "GET" && PreFile(context.Request.Path, out _);

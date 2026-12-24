@@ -3,21 +3,23 @@
 // still name but the directory no longer lists fold into one collapsed row at the bottom, paged when
 // expanded; one that is still an Agent's start Node stays in the table, marked.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, EthernetPort, MoreHorizontal, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, EthernetPort, MoreHorizontal, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import { ManagementSectionActions } from '../management/sectionActions'
 import type { Session } from './SessionListCore'
 import { canReconnectNode, splitNodeRows, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
 import { NodeTargetStatus } from './StatusBadge'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodeActionsModal from './NodeActionsModal'
 import NodePortsDialog from './NodePortsDialog'
+import PublishedPorts from './PublishedPorts'
 import { canPreviewNode, type NodePreviewSupport } from '../nodePreviews'
 import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
 import { nodeLaunchDefaultPath, type NodeLaunchContext } from '../nodeLaunch'
 import { nodeAppPlatform } from '../nodeAppPairing'
 import { getArchitectureSessionNodeId } from '../architectureOperations'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
-import { formatDateTime, formatRelativeTime } from '../i18n'
+import { formatEventTime, formatRelativeTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
 
@@ -32,8 +34,11 @@ const NO_PREVIEWS: NodePreviewSupport = { enabled: false, master: false }
 /** Code and Terminal on a Node row, opened like the Sidebar's Nodes menu does. */
 export type SystemNodeLaunch = NodeLaunchHandlers & { current: NodeLaunchContext }
 
-export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loaded = true, directoryLoaded = loaded, error, sessions, sessionCounts, startNodes = NO_START_NODES, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending }: {
+export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loaded = true, directoryLoaded = loaded, error, sessions, sessionCounts, startNodes = NO_START_NODES, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending, onOpenConfig, onOpenPermissions }: {
   nodes: WebUiNodeTarget[]
+  /** Opens Management › Config file from New nodes' address notice. */
+  onOpenConfig?: () => void
+  onOpenPermissions?: (nodeId: string) => void
   previewSupport?: NodePreviewSupport
   /** The first directory load has completed or failed; until then a Node it doesn't list is loading. */
   loaded?: boolean
@@ -118,27 +123,30 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   const launchActions = (node: WebUiNodeTarget) => launch ? <NodeLaunchActions node={node} path={nodeLaunchDefaultPath(node.id, launch.current)} onOpenCode={launch.onOpenCode} onOpenTerminal={launch.onOpenTerminal} /> : null
   const actions = (node: WebUiNodeTarget) => {
     const ports = canPreviewNode(node, previewSupport)
-    if (!ports && !node.credentialManaged) return null
+    const hasMenu = node.credentialManaged || (onOpenPermissions && !node.unavailable && !node.pending)
+    if (!ports && !hasMenu) return null
     return <div className="flex items-center justify-end gap-0.5">
       {ports ? <button type="button" aria-label={t('previews.portsOn', { node: node.displayName })} title={t('previews.ports')} data-node-ports-open={node.id}
         onClick={() => setPortsNode(node)}
         className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><EthernetPort className="h-4 w-4" /></button> : null}
-      {node.credentialManaged ? <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
+      {hasMenu ? <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} title={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
         onClick={event => setMenu({ node, trigger: event.currentTarget })}
-        className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><MoreHorizontal className="h-4 w-4" /></button> : null}
+        className="fw-button fw-button-ghost fw-button-icon fw-button-compact"><MoreHorizontal className="h-4 w-4" /></button> : null}
     </div>
   }
   const menuEntries: ContextMenuEntry[] = menu ? [
+    ...(onOpenPermissions ? [{ key: 'permissions', label: t('systemNodes.permissions'), icon: <ShieldCheck size={16} />, onSelect: () => onOpenPermissions(menu.node.id) }] : []),
     ...(canReconnectNode(menu.node) ? [{ key: 'reconnect', label: t('systemNodes.reconnect'), icon: <RefreshCw size={16} />, onSelect: () => setReconnecting(menu.node) }] : []),
-    { key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setDeleting(menu.node) },
+    ...(menu.node.credentialManaged ? [{ key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setDeleting(menu.node) }] : []),
   ] : []
   const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (
     <div className="flex flex-wrap items-center gap-1.5 py-1" data-node-details={node.id}>
-      {node.id !== node.displayName ? <span className="font-mono text-[11px] text-fw-text-muted">{node.id}</span> : null}
-      {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded bg-fw-surface-sunken px-2 py-0.5 font-mono text-[11px] text-fw-text-muted">{name} v{version}</span>)}
-      {node.lastSeenAt ? <span className="text-xs text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatDateTime(node.lastSeenAt) })}</span> : null}
-      {node.unavailable ? <span className="text-xs text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
+      {node.id !== node.displayName ? <span className="break-all font-mono text-fw-small text-fw-text-muted">{node.id}</span> : null}
+      {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded-fw-tag bg-fw-surface-sunken px-2 py-0.5 font-mono text-fw-caption text-fw-text-muted">{name} v{version}</span>)}
+      {node.lastSeenAt ? <span className="text-fw-small text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatEventTime(node.lastSeenAt) })}</span> : null}
+      {node.unavailable ? <span className="text-fw-small text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
+      {node.portPublishing ? <div className="min-w-0 basis-full"><PublishedPorts key={node.id} nodeId={node.id} narrow={narrow} /></div> : null}
     </div>
   ) : null
   // Folded rows are all known to be gone, so they leave out the status the fold row already states.
@@ -146,17 +154,17 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
     <li key={node.id} className="px-3 py-2.5" data-system-node-id={node.id}>
       <div className="flex items-center gap-2">
         {toggle(node)}
-        <div className="min-w-0 flex-1"><div className={`truncate text-sm font-medium ${inFold ? 'text-fw-text' : 'text-fw-text-strong'}`}>{node.displayName}</div>{node.unavailable ? null : <div className="mt-0.5 truncate text-xs text-fw-text-muted">{[nodeId(node), nodeType(node), lastSeen(node)].filter(Boolean).join(' · ')}</div>}{notes(node)}</div>
+        <div className="min-w-0 flex-1"><div className={`truncate text-fw-ui font-medium ${inFold ? 'text-fw-text' : 'text-fw-text-strong'}`}>{node.displayName}</div>{node.unavailable ? null : <div className="mt-0.5 truncate text-fw-small text-fw-text-muted">{[nodeId(node), nodeType(node), lastSeen(node)].filter(Boolean).join(' · ')}</div>}{notes(node)}</div>
         {inFold ? null : status(node)}{launchActions(node)}{actions(node)}
       </div>
-      <div className="mt-1 pl-6 text-xs text-fw-text-muted">{rich('systemNodes.sessionsCell', { sessions: sessionsCell(node) })}</div>
+      <div className="mt-1 pl-6 text-fw-small text-fw-text-muted">{rich('systemNodes.sessionsCell', { sessions: sessionsCell(node) })}</div>
       <div className="pl-6">{details(node)}</div>
     </li>
   )
   const tableRow = (node: WebUiNodeTarget, inFold = false) => (
     <Fragment key={node.id}>
       <tr className="align-middle hover:bg-fw-hover/50" data-system-node-id={node.id}>
-        <td className="px-4 py-2"><div className="flex items-center gap-1.5">{toggle(node)}<span className={`text-sm font-medium ${inFold ? 'text-fw-text' : 'text-fw-text-strong'}`}>{node.displayName}</span>{nodeId(node) ? <span className="font-mono text-[11px] text-fw-text-muted">{node.id}</span> : null}</div>{notes(node) ? <div className="pl-6">{notes(node)}</div> : null}</td>
+        <td className="px-4 py-2"><div className="flex items-center gap-1.5">{toggle(node)}<span className={`text-fw-ui font-medium ${inFold ? 'text-fw-text' : 'text-fw-text-strong'}`}>{node.displayName}</span>{nodeId(node) ? <span className="font-mono text-fw-small text-fw-text-muted">{node.id}</span> : null}</div>{notes(node) ? <div className="pl-6">{notes(node)}</div> : null}</td>
         <td className="px-3 py-2">{inFold ? null : status(node)}</td>
         <td className="px-3 py-2 text-fw-text-muted">{nodeType(node)}</td>
         <td className="px-3 py-2 text-fw-text-muted">{lastSeen(node)}</td>
@@ -183,15 +191,15 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   )
   return (
     <div ref={ref} className="pb-4" data-node-surface>
+      <ManagementSectionActions>
+        <button type="button" data-node-onboarding-open onClick={() => setOnboardingOpen(true)} aria-label={t('nodes.addNodes')} title={t('nodes.addNodes')} className="fw-button fw-button-primary fw-button-compact"><Plus className="h-4 w-4" /><span className="management-action-label">{t('nodes.addNodes')}</span></button>
+      </ManagementSectionActions>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
-        <p className="text-xs text-fw-text-muted" data-system-summary="nodes">{t('systemNodes.summary', { online, total: nodes.length })}</p>
-        <div className="flex items-center gap-2">
-          {pending.total > 0 && !pending.error ? <button type="button" onClick={() => setOnboardingOpen(true)} className="text-xs font-medium text-fw-accent hover:underline" data-node-pending-count>{t('nodes.pendingApprovals', { count: pending.total })}</button> : null}
-          <button type="button" data-node-onboarding-open onClick={() => setOnboardingOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text"><Plus className="h-3.5 w-3.5" />{t('nodes.addNodes')}</button>
-        </div>
+        <p className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="nodes">{t('systemNodes.summary', { online, total: nodes.length })}</p>
+        {pending.total > 0 && !pending.error ? <button type="button" onClick={() => setOnboardingOpen(true)} className="text-fw-small font-medium text-fw-accent hover:underline" data-node-pending-count>{t('nodes.pendingApprovals', { count: pending.total })}</button> : null}
       </div>
-      {error || pending.error ? <p role="alert" className="mb-2 text-sm text-fw-danger">{error || pending.error}</p> : null}
-      <div className="rounded-xl border border-fw-border bg-fw-surface">
+      {error || pending.error ? <p role="alert" className="mb-2 text-fw-control text-fw-danger">{error || pending.error}</p> : null}
+      <div className="rounded-fw-md border border-fw-border bg-fw-surface">
         {narrow ? (
           <ul className="divide-y divide-fw-border-muted" data-system-node-table="list">
             {rows.map(node => listItem(node))}
@@ -200,8 +208,8 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
             {foldedMore > 0 ? <li className="px-3 py-2 pl-9">{missingMore}</li> : null}
           </ul>
         ) : (
-          <table className="w-full text-left text-xs" data-system-node-table="table">
-            <thead className="text-[11px] text-fw-text-muted">
+          <table className="w-full text-left text-fw-control" data-system-node-table="table">
+            <thead className="text-fw-small text-fw-text-muted">
               <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">{t('systemNodes.column.node')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.status')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.type')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.lastSeen')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.sessions')}</th><th className="px-2 py-2"><span className="sr-only">{t('systemNodes.column.actions')}</span></th></tr>
             </thead>
             <tbody className="divide-y divide-fw-border-muted">
@@ -217,7 +225,7 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
         onClose={() => { const trigger = menu?.trigger; setMenu(null); if (trigger?.isConnected) trigger.focus() }} />
       {deleting ? <NodeActionsModal key={deleting.id} node={deleting} onClose={() => setDeleting(null)} onNodesChanged={onNodesChanged} /> : null}
       {portsNode ? <NodePortsDialog key={portsNode.id} node={portsNode} onClose={() => setPortsNode(null)} /> : null}
-      {onboardingOpen || reconnecting ? <NodeOnboardingModal key={reconnecting?.id ?? ''} pending={pending} reconnect={reconnecting ?? undefined} onClose={() => { setOnboardingOpen(false); setReconnecting(null) }} onNodesChanged={onNodesChanged} nodes={nodes} /> : null}
+      {onboardingOpen || reconnecting ? <NodeOnboardingModal key={reconnecting?.id ?? ''} pending={pending} reconnect={reconnecting ?? undefined} onClose={() => { setOnboardingOpen(false); setReconnecting(null) }} onNodesChanged={onNodesChanged} nodes={nodes} onOpenConfig={onOpenConfig} /> : null}
     </div>
   )
 }

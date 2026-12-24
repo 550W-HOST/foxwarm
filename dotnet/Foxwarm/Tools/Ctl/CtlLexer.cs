@@ -52,9 +52,13 @@ internal sealed class CtlLexer(string text, bool shell = true)
         return rest;
     }
 
+    // What a backslash escapes inside double quotes, as in a POSIX shell (without line
+    // continuation). Before any other character the backslash is kept.
+    private static bool EscapedInDoubleQuotes(char value) => value is '"' or '\\' or '`' or '$';
+
     // The content of text that is exactly one complete quoted string, optionally followed by
-    // whitespace, read by the same quote rules as Next: double quotes take `\"` and `\\`, single
-    // quotes take everything literally. Null for any other text, including an unbalanced quote.
+    // whitespace, read by the same quote rules as Next: double quotes take `\"`, `\\`, `` \` `` and
+    // `\$`, single quotes take everything literally. Null for any other text, including an unbalanced quote.
     internal static string? WholeQuoted(string text)
     {
         if (text.Length == 0 || text[0] is not ('\'' or '"'))
@@ -80,7 +84,11 @@ internal sealed class CtlLexer(string text, bool shell = true)
                     end = index;
                     break;
                 }
-                if (inner == '\\' && index + 1 < text.Length && text[index + 1] is '"' or '\\')
+                if (
+                    inner == '\\'
+                    && index + 1 < text.Length
+                    && EscapedInDoubleQuotes(text[index + 1])
+                )
                 {
                     builder.Append(text[index + 1]);
                     index++;
@@ -114,7 +122,21 @@ internal sealed class CtlLexer(string text, bool shell = true)
     private bool Space(char value) =>
         shell
             ? char.IsWhiteSpace(value)
-            : value is '\t' or '\n' or '\v' or '\f' or '\r' or ' ' or '\u00A0' or '\u1680' or '\u2028' or '\u2029' or '\u202F' or '\u205F' or '\u3000' or '\uFEFF'
+            : value
+                is '\t'
+                    or '\n'
+                    or '\v'
+                    or '\f'
+                    or '\r'
+                    or ' '
+                    or '\u00A0'
+                    or '\u1680'
+                    or '\u2028'
+                    or '\u2029'
+                    or '\u202F'
+                    or '\u205F'
+                    or '\u3000'
+                    or '\uFEFF'
                 || value is >= '\u2000' and <= '\u200A';
 
     // A word that starts with a Windows drive path (`C:\work\a`), or an option whose inline value
@@ -184,7 +206,7 @@ internal sealed class CtlLexer(string text, bool shell = true)
                     if (
                         inner == '\\'
                         && position + 1 < text.Length
-                        && text[position + 1] is '"' or '\\'
+                        && EscapedInDoubleQuotes(text[position + 1])
                     )
                     {
                         builder.Append(text[position + 1]);

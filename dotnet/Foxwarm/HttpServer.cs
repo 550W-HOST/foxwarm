@@ -248,6 +248,16 @@ internal sealed class HttpServer
         if (sessions.Admission is { } admission)
             app.Use((context, next) => Foxwarm.Limits.RequestLimits.InvokeAsync(context, admission, next));
         app.UseResponseCompression();
+        accessConfiguration.AcpRuntimeAvailable = sessions.Catalog is SessionCatalog
+            && sessions.Capabilities.MasterNode && !sessions.NodeProviders.HasProvider(AcpBinding.Provider);
+        app.Lifetime.ApplicationStopping.Register(() => accessConfiguration.AcpRuntimeAvailable = false);
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path == AcpWire.Route)
+                await AcpEditorConnection.AcceptAsync(context, sessions, accessConfiguration, app.Lifetime.ApplicationStopping);
+            else
+                await next();
+        });
         var resources = new HttpAssets(sessions.Models.ConfigurationOwner?.Paths.ResourceRoot ?? AppContext.BaseDirectory);
         app.Use(
             async (context, next) =>
@@ -263,6 +273,7 @@ internal sealed class HttpServer
                     || code?.IsCapabilityRequest(context) == true
                     || McpNodeFileDownload.IsRequest(context.Request)
                         && authentication?.HasLoginCandidate(context.Request) != true
+                        && !context.Request.Query.ContainsKey("sessionId")
                     || WebhookHttp.IsRequest(context.Request.Path)
                 )
                 {
@@ -303,7 +314,9 @@ internal sealed class HttpServer
                 using var lease = login?.Lease;
                 var principal = admin ? BrowserPrincipal.Instance : login?.Principal;
                 var scoped = principal is null && WebUiEnabled ? access.Authenticate(context) : null;
-                if (scoped is not null) principal = BrowserPrincipal.Identity(scoped.IdentityId);
+                if (scoped is not null) principal = scoped.Principal;
+                if (login is { Principal.Administrator: false } account)
+                    scoped = access.Scope(context, account.Principal, Convert.ToHexString(account.Digest), account.FromCookie, account.Current);
                 if (principal is not null) context.Features.Set(principal);
                 if ((adminCookie || login?.FromCookie == true || scoped?.FromCookie == true)
                     && (context.WebSockets.IsWebSocketRequest || context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE")
@@ -313,7 +326,6 @@ internal sealed class HttpServer
                     await context.Response.WriteAsync("Cross-origin request refused.");
                     return;
                 }
-                var valid = principal?.Role == "admin" || scoped is not null;
                 var staticEntry =
                     WebUiEnabled
                     && distRoot is not null
@@ -324,7 +336,7 @@ internal sealed class HttpServer
                         || context.Request.Path == "/login.html"
                         || context.Request.Path.StartsWithSegments("/assets")
                     );
-                if (staticEntry && (!valid || context.Request.Path == "/login.html"))
+                if (staticEntry && (principal is null || context.Request.Path == "/login.html"))
                 {
                     context.Response.ContentType = "text/html; charset=utf-8";
                     context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'self'";
@@ -333,39 +345,52 @@ internal sealed class HttpServer
                     return;
                 }
                 var resource = WebUiEnabled && Downloads.Authorizes(context);
-                if (!valid && !resource)
+                // A restored Code frame is a document navigation. Keep the API error
+                // contract for fetches, including file and terminal requests.
+                async Task DeniedAsync(int status, JsonObject error)
                 {
-                    context.Response.StatusCode = 401;
-                    await context.Response.WriteAsJsonAsync(
-                        new JsonObject { ["error"] = "Unauthorized" }
-                    );
+                    context.Response.StatusCode = status;
+                    if (code is not null && context.Request.Headers.Accept.ToString().Contains("text/html")
+                        && (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText == Foxwarm.Code.CodeWorkbench.RoutePath)
+                    {
+                        context.Response.Headers.CacheControl = "no-store";
+                        context.Response.ContentType = "text/html; charset=utf-8";
+                        await context.Response.WriteAsync(code.UnavailableHtml(context, denied: true));
+                        return;
+                    }
+                    await context.Response.WriteAsJsonAsync(error);
+                }
+                if (principal is null && !resource)
+                {
+                    await DeniedAsync(401, new JsonObject { ["error"] = "Unauthorized" });
+                    return;
+                }
+                if (!resource && !principal!.AllowsRoute(context))
+                {
+                    await DeniedAsync(403, new JsonObject { ["error"] = "Forbidden" });
                     return;
                 }
                 if (scoped is not null && !resource)
                 {
-                    if (!WebUiAccess.BrowserRoute(context))
-                    {
-                        context.Response.StatusCode = 403;
-                        await context.Response.WriteAsJsonAsync(
-                            new JsonObject { ["error"] = "Forbidden" }
-                        );
-                        return;
-                    }
                     try
                     {
                         if (WebUIChannel.RouteIdentity(context.Request) is { } requested)
+                        {
                             scoped.Bind(requested);
+                            // The Simple-mode subtree is another catalog view: its root may be chat-only.
+                            if (WebUiAccess.WorkRoute(context) && (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText != "/api/sessions/{id}/subtree")
+                                scoped.RequireWork(requested);
+                        }
                         using var tracked = access.Track(context, scoped);
                         scoped.Require();
-                        await next();
+                        await MemberNodeAccess.InvokeAsync(context, scoped, sessions, next);
                     }
                     catch (WebUiAccessException) when (!context.Response.HasStarted)
                     {
-                        context.Response.StatusCode = 403;
-                        await context.Response.WriteAsJsonAsync(
+                        await DeniedAsync(403,
                             new JsonObject
                             {
-                                ["error"] = "WebUI identity session binding changed.",
+                                ["error"] = "Session access denied.",
                                 ["code"] = "WEBUI_SESSION_NOT_ALLOWED",
                             }
                         );
@@ -428,7 +453,7 @@ internal sealed class HttpServer
                 await next();
             });
         }
-        authentication?.Register(app);
+        authentication?.Register(app, access);
         if (signInEnabled)
         {
             app.MapPost(
@@ -461,15 +486,48 @@ internal sealed class HttpServer
         {
             app.MapGet(
                 "/api/auth/session",
-                (HttpContext context) => Results.Ok(JsonData.WebNode(WebUiAccess.AuthPayload(context)))
+                async (HttpContext context) =>
+                {
+                    var payload = WebUiAccess.AuthPayload(context);
+                    if (WebUiAccess.Request(context) is not null)
+                        payload["sendKeyDefault"] = WebUIChannel.SendKeyDefault(sessions);
+                    if (payload["accountId"] is not null && authentication is not null)
+                    {
+                        // The profile only labels the menu; sign-in doesn't depend on it.
+                        try
+                        {
+                            if (await authentication.SignedInAccountAsync(context) is { } account)
+                                payload["account"] = account;
+                        }
+                        catch (Exception error) when (!context.RequestAborted.IsCancellationRequested)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("Signed-in account profile unavailable: {0}", error.Message);
+                        }
+                    }
+                    return Results.Ok(JsonData.WebNode(payload));
+                }
             );
+            app.MapGet("/api/sessions/{id}/node-access", async (HttpContext context) =>
+            {
+                if (WebUiAccess.Request(context) is not { } viewer || WebUIChannel.RouteIdentity(context.Request) is not { } session)
+                    return Results.NotFound();
+                var access = await MemberNodeAccess.ResolveAsync(sessions, viewer, session, context.RequestAborted);
+                return Results.Ok(new JsonObject
+                {
+                    ["nodeId"] = access?.NodeId,
+                    ["cwd"] = access?.Cwd,
+                    ["code"] = access?.Code == true && code?.Prepared == true,
+                    ["terminal"] = access?.Terminal == true,
+                });
+            });
             code?.Register(app);
         }
         McpNodeFileDownload.Register(
             app,
             sessions,
             accessConfiguration,
-            request => request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "account", Role: "admin" }
+            request => MemberNodeAccess.For(request.HttpContext) is not null
+                || request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "account", Role: "admin" }
                 || Authorized(request, matches, browserCookie, out _),
             context => Foxwarm.Code.CodeWorkbench.DownloadAsync(context, sessions.NodeProviders, code)
         );
@@ -489,7 +547,18 @@ internal sealed class HttpServer
             }
         );
         new WebhookHttp(accessConfiguration, new SessionRuntime(sessions)).Register(app, address);
-        Foxwarm.Nodes.NodeRoutes.Register(app, sessions, address, usePublicTemplateUrl: publicOriginOnly);
+        // A hosted runtime's listener sits behind its ingress; only an installation's own listener is described.
+        Foxwarm.Nodes.NodeRoutes.Register(
+            app,
+            sessions,
+            address,
+            usePublicTemplateUrl: publicOriginOnly,
+            listener: publicOriginOnly ? null : new Foxwarm.Nodes.NodeListener(
+                    bindAddress,
+                    Configurable: !desktop,
+                    Container: !desktop && Foxwarm.Nodes.NodeListener.DetectContainer()
+                )
+        );
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);
         InboundMcp.Register(app);

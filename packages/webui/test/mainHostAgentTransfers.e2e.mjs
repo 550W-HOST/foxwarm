@@ -7,7 +7,7 @@
 // the Agent's Sessions and history. Regressions: a stale failed card or Cancel never removes a
 // newer attempt, busy and other Session lists, an old link after a cross-Agent move, popup and embedded
 // roots, System's New session, report paging, and Simple mode starting one topic after Resume.
-// AGENT_TRANSFERS_SCREENSHOT_DIR=<dir> writes screenshots of those surfaces in English and Chinese.
+// FOXWARM_SCREENSHOT_DIR=<dir> writes screenshots of those surfaces in English and Chinese.
 import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -21,9 +21,11 @@ import { chooseManagementSection, createHostFixture, sleep, until } from './main
 import { catalog } from './i18nCatalog.mjs'
 import { responsesHistory } from './ctlModelCalls.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
+import { answerConfirm, answerConfirmIfAsked } from './confirmDialogDriver.mjs'
 
 const host = await createHostFixture('agent-transfers', { env: {} })
-const screenshots = process.env.AGENT_TRANSFERS_SCREENSHOT_DIR
+const screenshots = screenshotDir(import.meta.url)
 const en = await catalog('agentTransfers'), zh = await catalog('agentTransfers', 'zh-CN')
 const simpleEn = await catalog('simple'), simpleZh = await catalog('simple', 'zh-CN')
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
@@ -95,10 +97,9 @@ async function startExport(agent, mode) {
 }
 /** Discards the shown transfer, which frees the single transfer slot. */
 async function discard() {
-  const question = confirmNext(true)
   await page.click('[data-transfer-discard]')
   // Ready files ask first; a failed or expired export is discarded at once.
-  await Promise.race([question, sleep(1000)])
+  await answerConfirmIfAsked(page, true)
   await until(async () => (await host.api('GET', '/api/agent-transfers')).body.occupiedJobId == null, 'transfer slot freed')
   // The page offers Export again (the form may have been reset by a visit elsewhere).
   await chooseSelectOption(page, '#agent-transfer-export-agent', 'evals')
@@ -502,19 +503,15 @@ test('an old Cancel confirmation over a job retried meanwhile cancels nothing an
   const watch = request => { if (request.method() === 'DELETE') deletes.push(request.url()) }
   page.on('request', watch)
   try {
-    const answered = new Promise((resolve, reject) => page.once('dialog', async dialog => {
-      try {
-        // While the question is open, attempt 1 finishes and expires, and another client retries it.
-        releaseHold()
-        await until(async () => (await jobState(job.id)).state === 'ready', 'attempt 1 ready')
-        await expire(job)
-        await until(async () => (await jobState(job.id)).state === 'expired', 'attempt 1 expired')
-        assert.equal((await host.api('POST', `/api/agent-transfers/${job.id}/retry`, { attempt: 1 })).status, 202)
-        await until(async () => { const current = await jobState(job.id); return current.attempt === 2 && current.state === 'ready' }, 'attempt 2 ready')
-        resolve(dialog.message())
-        await dialog.accept()
-      } catch (error) { reject(error); await dialog.dismiss() }
-    }))
+    const answered = answerConfirm(page, true, async () => {
+      // While the question is open, attempt 1 finishes and expires, and another client retries it.
+      releaseHold()
+      await until(async () => (await jobState(job.id)).state === 'ready', 'attempt 1 ready')
+      await expire(job)
+      await until(async () => (await jobState(job.id)).state === 'expired', 'attempt 1 expired')
+      assert.equal((await host.api('POST', `/api/agent-transfers/${job.id}/retry`, { attempt: 1 })).status, 202)
+      await until(async () => { const current = await jobState(job.id); return current.attempt === 2 && current.state === 'ready' }, 'attempt 2 ready')
+    })
     await page.click('[data-transfer-cancel]')
     assert.equal(await answered, en.text('agentTransfers.job.cancelExportConfirm'))
     // The card shows the job as it is now instead of cancelling it.
@@ -746,19 +743,21 @@ test('a quick Resume while the first topic request is still loading starts exact
   await freezeElsewhere('main')
   assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
   await page.evaluate(() => localStorage.removeItem('foxwarm_simple_topic_v1'))
-  // The server answers the first topic request now (no topic yet); the page gets it only later.
-  let deliver
-  const delivered = new Promise(resolve => { deliver = resolve })
-  let held = false, responded = Promise.resolve()
+  // The server answers the topic lists the page reads as it starts now (no topic yet); the page
+  // gets them only later. Besides the first topic request, the menu's topic marks read the same
+  // list, in either order. The look for an empty topic that starts one isn't held, so a Resume
+  // that started a topic itself would show at once.
+  let deliver, released = false
+  const delivered = new Promise(resolve => { deliver = () => { released = true; resolve() } })
+  const held = []
   const intercept = async request => {
-    if (!held && new URL(request.url()).pathname.endsWith('/session-list/topics')) {
-      held = true
-      responded = (async () => {
-        const url = new URL(request.url())
+    const url = new URL(request.url())
+    if (!released && url.pathname.endsWith('/session-list/topics') && url.searchParams.get('empty') !== 'only') {
+      held.push((async () => {
         const answer = await host.api('GET', url.pathname + url.search)
         await delivered
         await request.respond({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) })
-      })()
+      })())
       return
     }
     await request.continue()
@@ -768,7 +767,7 @@ test('a quick Resume while the first topic request is still loading starts exact
   try {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForSelector('[data-simple-app] [data-simple-paused]', { timeout: 15000 })
-    await until(() => held, 'topic request held')
+    await until(() => held.length > 0, 'topic request held')
     // The boot splash leaves on its own timer once the page has mounted.
     await page.waitForFunction(() => !document.querySelector('[data-fox-splash]'), { timeout: 15000 })
     const question = confirmNext(true)
@@ -786,7 +785,7 @@ test('a quick Resume while the first topic request is still loading starts exact
     assert.equal(await page.$eval('[data-simple-app] [data-chat-session-id]', element => element.getAttribute('data-chat-session-id')), started[0].id)
   } finally {
     deliver()
-    await responded.catch(() => {})
+    await Promise.allSettled(held)
     page.off('request', intercept)
     await page.setRequestInterception(false)
   }

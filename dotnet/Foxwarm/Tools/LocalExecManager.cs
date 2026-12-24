@@ -279,7 +279,26 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             Save();
     }
 
+    private volatile bool registryFenced;
+
     private void Save()
+    {
+        if (registryFenced)
+            return;
+        try
+        {
+            ReplaceRegistry();
+        }
+        catch (Storage.StorageFencedException)
+        {
+            // The refusal is final for this generation. Let accepted commands settle in
+            // memory, but leave the last committed registry for its next owner to reconcile.
+            registryFenced = true;
+            closing = true;
+        }
+    }
+
+    private void ReplaceRegistry()
     {
         registryFile.ReplaceText(
             new JsonObject
@@ -363,6 +382,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                 )
                     Remove(record);
             });
+            if (registryFenced)
+                throw new HostShuttingDownException();
         }
         finally
         {
@@ -435,7 +456,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         string? providerCwd = null,
         Action? beforeLaunch = null,
         CancellationToken hardCancellation = default,
-        Action<JsonObject>? observePlacement = null
+        Action<JsonObject>? observePlacement = null,
+        Func<string?, CancellationToken, Task<IReadOnlyDictionary<string, string>>>? connectionEnvironment = null
     )
     {
         if (backend is null && !MainLocal)
@@ -451,6 +473,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             || args.Count
                 - (args.ContainsKey("summary") ? 1 : 0)
                 - (args.ContainsKey("secretEnv") ? 1 : 0)
+                - (connectionEnvironment is not null ? 1 : 0)
                 is < 1
                     or > 3
             || Text(args, "command") is not string command
@@ -509,6 +532,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         ExecRecord record;
         try
         {
+            if (connectionEnvironment is not null)
+                environment = await connectionEnvironment(cwd, ct);
             record = backend is null
                 ? await StartNativeAsync(
                     sessionId,
@@ -535,6 +560,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                         ct.ThrowIfCancellationRequested();
                         beforeLaunch?.Invoke();
                         hardCancellation.ThrowIfCancellationRequested();
+                        if (connectionEnvironment is not null)
+                            ToolApprovalScope.Current!.Dispatched = true;
                     },
                     hardCancellation
                 );

@@ -2,6 +2,8 @@
 
 For developers and Agents changing programmatic tool use, script results/continuations, or work scheduled for later. A program can consume tool data without exposing every intermediate value to the model. A script run, its caller's turn, a launched process, and a timer invocation have different lifetimes. [Execution and waiting](./execution-and-waiting.md) owns process receipts and Session turn controls; this page owns how programs and schedules use those operations.
 
+Product atlas journeys that show this behavior: [J17 automation](../units/product-atlas.md#j17-automation).
+
 ## Execute a program using authorized tools
 
 **Governing capability and authority constraints; directly selected.** Let a program compose existing tools and consume native values while retaining the caller's normal permissions. The VM, run records and display projection are derived mechanisms; executing code inside ToolScript does not grant direct host filesystem/process authority.

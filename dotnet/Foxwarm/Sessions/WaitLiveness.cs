@@ -183,7 +183,8 @@ internal sealed class WaitLiveness(SessionManager manager) : IAsyncDisposable
         var item = SessionWait.Event(
             "wait-sources-quiescent",
             "The declared wait dependency Sessions currently show no queued, active, timed, exec-backed, input-backed, or transitively declared progress path after a short recheck. This is an observed potentially quiescent state, not proof of deadlock; explicit user or inter-session input may be needed.",
-            fields: new JsonObject { ["waitLivenessWaitId"] = expected }
+            fields: new JsonObject { ["waitLivenessWaitId"] = expected },
+            zone: manager.Clock.Zone
         );
         lock (gate)
         {

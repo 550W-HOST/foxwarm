@@ -10,6 +10,7 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
     private long? snapshotTokens;
     internal List<JsonObject> PlannerMessages { get; } = [];
     internal bool IncludesTail { get; private set; } = candidates.Split < candidates.History.Count;
+    internal bool OmitImages { get; private set; }
 
     internal RequestHistory ForRequest()
     {
@@ -19,9 +20,10 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
         );
     }
 
-    internal RequestHistory OmitTail()
+    internal RequestHistory OmitTail(bool omitImages = false)
     {
         IncludesTail = false;
+        OmitImages |= omitImages;
         return ForRequest();
     }
 

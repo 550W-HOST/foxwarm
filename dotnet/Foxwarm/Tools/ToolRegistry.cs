@@ -16,6 +16,7 @@ internal sealed record ResolvedTool(
     // The ctl command path (`node select`, `tool call`) when the call came through ctl. Display
     // and denial attribution only; it is never an authorization fact.
     internal string? Command { get; init; }
+    internal AcpAttachment? Project { get; init; }
 
     // A Node file tool confined to the caller's own Agent folder (`node:@agent/<tool>`, or a
     // `$fw_agentdir` path without a current Node or master). Its ExecutionNode is master over
@@ -40,6 +41,19 @@ internal sealed class ToolRegistry(
 {
     private readonly Dictionary<string, RegisteredTool> entries = new(StringComparer.Ordinal);
     internal Foxwarm.McpClient Mcp => mcp;
+    internal System.Collections.Concurrent.ConcurrentDictionary<string, AcpAttachment>? AcpProjects { get; set; }
+
+    internal IEnumerable<AcpAttachment> EditorProjects(SessionOwner? owner) =>
+        owner is null || AcpProjects is null || AcpProjects.IsEmpty
+            ? [] : AcpProjects.Values.Where(project => project.Includes(owner));
+
+    private AcpAttachment? EditorServer(string server, SessionOwner? owner) =>
+        server.StartsWith("editor-", StringComparison.Ordinal)
+            ? EditorProjects(owner).SingleOrDefault(project => project.Claims(server)) : null;
+
+    internal Task<IReadOnlyList<JsonObject>> SessionMcpToolsAsync(string server, SessionOwner? owner, CancellationToken token) =>
+        EditorServer(server, owner)?.Tools(server) is { } tools ? Task.FromResult(tools)
+            : mcp.ListToolsAsync(server, token, owner, owner?.McpGeneration);
     internal Foxwarm.Nodes.NodeConnectionHub? Nodes => nodes;
     internal Foxwarm.Nodes.NodeProviderRegistry? Providers => providers;
     internal IEnumerable<RegisteredTool> Entries => entries.Values;
@@ -103,6 +117,18 @@ internal sealed class ToolRegistry(
                 available
             )
         );
+    }
+
+    // Known to ctl and the operation catalog, but never advertised on master. The
+    // target's Provider registry owns both discovery and dispatch on supported Nodes.
+    internal void RegisterPublishedPorts()
+    {
+        foreach (var definition in PublishedPortTools.Definitions())
+            entries.Add(definition["name"]!.GetValue<string>(), new(
+                definition, "node", false,
+                (_, _, _) => throw new InvalidDataException(PublishedPortTools.Unsupported),
+                () => false
+            ));
     }
 
     // Tools the host embedding this Main adds to master: the Desktop app's desktop_* tools
@@ -293,6 +319,8 @@ internal sealed class ToolRegistry(
         var targetNode = TargetNode(node, currentNode);
         if (source == "node" && targetNode != "master")
         {
+            if (PublishedPortTools.Owns(name) && providers?.SupportsPortPublishing(targetNode) != true)
+                throw new InvalidDataException(PublishedPortTools.Unsupported);
             if (
                 nodes is null
                 || !Definitions(targetNode).Any(value => SessionWait.Text(value?["name"]) == name)
@@ -352,7 +380,9 @@ internal sealed class ToolRegistry(
             Foxwarm.Secrets.SecretMarkerGuard.Require(resolved.Args, known);
         owner.RecordAuthorizedArguments(span, resolved);
         var result =
-            resolved.Source == "mcp"
+            resolved.Project is { } project
+                ? await project.ExecuteAsync(resolved, owner, cancellationToken)
+            : resolved.Source == "mcp"
                 ? await mcp.CallAsync(
                     resolved.Server!,
                     resolved.Name,
@@ -415,7 +445,8 @@ internal sealed class ToolRegistry(
             text =>
                 owner.SaveToolOutputAsync(
                     text,
-                    resolved.ExecutionNode,
+                    // Project workers do not provide the permanent Node file-transfer service.
+                    resolved.Project is null ? resolved.ExecutionNode : "master",
                     workspace(owner.Hosted),
                     cancellationToken
                 ),
@@ -473,8 +504,10 @@ internal sealed class ToolRegistry(
         return definitions;
     }
 
-    internal JsonArray NodeDefinitions(string id) =>
-        id == AgentStorePaths.Endpoint ? AgentFolderDefinitions()
+    internal JsonArray NodeDefinitions(string id, SessionOwner? owner = null) =>
+        providers?.IsWorkspace(id) == true && (owner is null || AcpProjects?.GetValueOrDefault(id)?.Includes(owner) != true)
+            ? throw new InvalidDataException("Editor workspace unavailable.")
+        : id == AgentStorePaths.Endpoint ? AgentFolderDefinitions()
         : id == "master" && !MasterNode ? throw RuntimeCapabilities.MasterUnavailable()
         : id == "master"
             ? new JsonArray(
@@ -485,8 +518,24 @@ internal sealed class ToolRegistry(
             )
             : Definitions(id);
 
+    internal JsonArray ProjectDefinitions()
+    {
+        var tools = new JsonArray(entries.Values.Where(entry => entry.Source == "node"
+            && AcpAttachment.Supports(SessionWait.Text(entry.Definition["name"])!))
+            .Select(entry => entry.Definition.DeepClone()).ToArray());
+        tools.Add((JsonNode)new JsonObject
+        {
+            ["name"] = "get_default_cwd",
+            ["description"] = "Get this Node's process working directory, used by exec when neither a command nor the session specifies one.",
+            ["parameters"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject(), ["required"] = new JsonArray() },
+        });
+        return tools;
+    }
+
     private JsonArray Definitions(string id)
     {
+        if (providers?.IsWorkspace(id) == true)
+            return ProjectDefinitions();
         var definitions =
             providers?.Definitions(id)
             ?? (nodes ?? throw new InvalidDataException("Remote Nodes are unavailable.")).Definitions(id);
@@ -514,7 +563,8 @@ internal sealed class ToolRegistry(
         string invocation,
         JsonObject args,
         string currentNode,
-        CancellationToken token
+        CancellationToken token,
+        SessionOwner? owner = null
     )
     {
         var (expanded, expandedArgs, _) = Unwrap(invocation, args);
@@ -543,6 +593,23 @@ internal sealed class ToolRegistry(
         if (nodeCapability && target is not ("master" or AgentStorePaths.Endpoint) && invocation != "ctl")
             await RefreshNodeAsync(target, token);
         var resolved = Route(Resolve(resolvedInvocation, resolvedArgs, currentNode), currentNode, resolvedInvocation, resolvedArgs);
+        if (resolved is { Source: "builtin", Name: "copy_between_nodes" }
+            && (providers?.IsWorkspace(Text(resolved.Args, "sourceNode")?.Trim() ?? "") == true
+                || providers?.IsWorkspace(Text(resolved.Args, "targetNode")?.Trim() ?? "") == true))
+            throw new InvalidDataException("Editor workspaces do not support Node transfers.");
+        if (providers?.IsWorkspace(resolved.ExecutionNode) == true)
+        {
+            var project = AcpProjects?.GetValueOrDefault(resolved.ExecutionNode);
+            if (owner is null || project is null)
+                throw new InvalidDataException("Editor workspace offline. The operation was not started.");
+            project.Require(owner, resolved);
+            resolved = resolved with { Project = project };
+        }
+        else if (resolved.Source == "mcp" && EditorServer(resolved.Server!, owner) is { } editor)
+        {
+            editor.Require(owner!, resolved);
+            resolved = resolved with { Project = editor, ExecutionNode = editor.Binding.NodeId };
+        }
         RequireAvailable(resolved, currentNode, resolvedInvocation, resolvedArgs);
         return resolved;
     }

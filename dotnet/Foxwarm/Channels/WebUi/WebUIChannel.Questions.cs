@@ -56,7 +56,9 @@ internal sealed partial class WebUIChannel
                         hosted,
                         questionId,
                         body,
-                        WebUiAccess.Sender(request)
+                        WebUiAccess.Sender(request),
+                        WebUiAccess.Author(request),
+                        WebUiAccess.Request(request) is { } scoped ? () => scoped.Require(hosted.Id) : null
                     );
                 }
                 catch (KeyNotFoundException error)

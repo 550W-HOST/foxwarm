@@ -13,10 +13,8 @@ namespace Foxwarm.Desktop;
 internal sealed partial class DesktopApplication
 {
     private MainHost? host;
-    // The desktop tools local Main's master offers ([D-desktop-local-desktop-tools]). They need a
-    // desktop driver and macOS has none yet, so this is null: master offers no desktop tools and
-    // the menu has no Allow desktop control.
-    private DesktopTools? desktop;
+    // One driver and menu switch across all local Main starts ([D-desktop-local-desktop-tools]).
+    private DesktopTools desktop = null!;
     // Held while local Main runs in this process; released after it is disposed, so a later start can take it.
     private InstallationLock? localLock;
     // The current start of local Main: its endpoint, or null after a failed start. Null while stopped.

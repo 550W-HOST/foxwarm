@@ -2,7 +2,7 @@ namespace Foxwarm.DesktopControl;
 
 // One display as the platform reports it, in the platform's input coordinate space: physical
 // pixels of the Windows virtual screen (the app is PerMonitorV2-aware), which can have
-// negative origins. Device identifies the display across enumerations.
+// negative origins, or Quartz global points on macOS. Device identifies the display across enumerations.
 internal sealed record DesktopMonitor(string Device, int Left, int Top, int Width, int Height, bool Primary);
 
 // A display with the short ID the tools use ("d1" is the primary display).

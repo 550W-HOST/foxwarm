@@ -6,7 +6,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Hosted.Accounts;
 
-internal sealed class AccountStore(PgDatabase database, AccountSite site)
+internal sealed partial class AccountStore(PgDatabase database, AccountSite site)
 {
     private static async Task<object?> Scalar(PgTx tx, string sql, CancellationToken token, params object?[] values)
     {
@@ -27,6 +27,7 @@ internal sealed class AccountStore(PgDatabase database, AccountSite site)
         DELETE FROM account_oauth_flows WHERE expires_at<=now();
         DELETE FROM account_sessions WHERE expires_at<=now();
         DELETE FROM account_signin_grants WHERE expires_at<=now();
+        DELETE FROM account_connection_flows WHERE expires_at<=now();
         DELETE FROM tenant_member_invites WHERE expires_at<=now();
         """, ct), token);
 

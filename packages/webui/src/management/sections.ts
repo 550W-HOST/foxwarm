@@ -1,3 +1,4 @@
+import { isMember } from '../memberAccess'
 // The Management center's sections: their groups, which component owns each, and how the
 // earlier System, Setup, Tasks, Proposals and Logs tabs and routes map onto them.
 import type { PlainMessageKey } from '../i18n/core'
@@ -6,7 +7,7 @@ export const MANAGEMENT_SECTIONS = [
   'overview',
   'sessions', 'tasks', 'proposals',
   'agents', 'nodes', 'models',
-  'channels', 'mcp', 'timers', 'webhooks',
+  'channels', 'mcp', 'connections', 'timers', 'webhooks',
   'usage', 'activity', 'logs',
   'authorization', 'secrets',
   'members', 'transfers', 'config',
@@ -19,7 +20,7 @@ export const MANAGEMENT_GROUPS: ReadonlyArray<{ id: string; label: PlainMessageK
   { id: 'home', label: null, sections: ['overview'] },
   { id: 'runtime', label: 'management.group.runtime', sections: ['sessions', 'tasks', 'proposals'] },
   { id: 'resources', label: 'management.group.resources', sections: ['agents', 'nodes', 'models'] },
-  { id: 'connections', label: 'management.group.connections', sections: ['channels', 'mcp', 'timers', 'webhooks'] },
+  { id: 'connections', label: 'management.group.connections', sections: ['channels', 'mcp', 'connections', 'timers', 'webhooks'] },
   { id: 'monitoring', label: 'management.group.monitoring', sections: ['usage', 'activity', 'logs'] },
   { id: 'security', label: 'management.group.security', sections: ['authorization', 'secrets'] },
   { id: 'instance', label: 'management.group.instance', sections: ['members', 'transfers', 'config'] },
@@ -36,6 +37,7 @@ export const SECTION_TEXT = {
   models: { label: 'management.section.models', description: 'management.description.models', keywords: 'management.keywords.models' },
   channels: { label: 'management.section.channels', description: 'management.description.channels', keywords: 'management.keywords.channels' },
   mcp: { label: 'management.section.mcp', description: 'management.description.mcp', keywords: 'management.keywords.mcp' },
+  connections: { label: 'management.section.connections', description: 'management.description.connections', keywords: 'management.keywords.connections' },
   timers: { label: 'system.section.timers', description: 'management.description.timers', keywords: 'management.keywords.timers' },
   webhooks: { label: 'system.section.webhooks', description: 'management.description.webhooks', keywords: 'management.keywords.webhooks' },
   usage: { label: 'system.section.usage', description: 'management.description.usage', keywords: 'management.keywords.usage' },
@@ -52,15 +54,34 @@ export const SECTION_TEXT = {
 
 export const sectionLabel = (section: ManagementSection) => SECTION_TEXT[section].label
 
+/**
+ * Simple mode's Settings: the Management center's `simple` presentation offers only these
+ * sections, in one list without groups, and names some of them as simple mode does.
+ */
+export const SIMPLE_SECTION_IDS = ['models', 'channels', 'appearance', 'notifications'] as const satisfies readonly ManagementSection[]
+const SIMPLE_SECTION_TEXT: Partial<Record<ManagementSection, { label: PlainMessageKey; description?: PlainMessageKey }>> = {
+  models: { label: 'simple.menu.model', description: 'simple.settings.modelsDescription' },
+  channels: { label: 'simple.menu.chatApps', description: 'simple.settings.channelsDescription' },
+  appearance: { label: 'management.section.appearance', description: 'simple.settings.appearanceDescription' },
+  notifications: { label: 'management.section.notifications', description: 'simple.settings.notificationsDescription' },
+}
+export const SIMPLE_GROUPS: typeof MANAGEMENT_GROUPS = [{ id: 'simple', label: null, sections: SIMPLE_SECTION_IDS }]
+
+/** A section's label and description keys in the given presentation. */
+export function sectionText(section: ManagementSection, simple = false): { label: PlainMessageKey; description: PlainMessageKey } {
+  const own = simple ? SIMPLE_SECTION_TEXT[section] : undefined
+  return { label: own?.label ?? SECTION_TEXT[section].label, description: own?.description ?? SECTION_TEXT[section].description }
+}
+
 export const SYSTEM_SECTION_IDS = ['overview', 'sessions', 'agents', 'nodes', 'timers', 'webhooks', 'usage', 'activity'] as const
 export type SystemSectionId = typeof SYSTEM_SECTION_IDS[number]
-export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'authorization', 'secrets', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const
+export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'connections', 'authorization', 'secrets', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const
 export type SetupSectionId = typeof SETUP_SECTION_IDS[number]
 
 /**
  * Mount these on first visit; the last tab to show them retains their edits or ongoing jobs.
  */
-export const RETAINED_SECTIONS: ReadonlySet<ManagementSection> = new Set(['agents', 'models', 'config', 'authorization', 'mcp', 'secrets', 'members', 'transfers', 'tasks', 'appearance', 'channels'])
+export const RETAINED_SECTIONS: ReadonlySet<ManagementSection> = new Set(['agents', 'models', 'config', 'authorization', 'mcp', 'secrets', 'members', 'transfers', 'tasks', 'appearance', 'channels', 'connections'])
 
 /** General was merged into Appearance. Only persisted layouts and links can still name it. */
 export function readManagementSection(value: unknown): ManagementSection | null {
@@ -80,7 +101,8 @@ export function detachedTabSection(tabId: string): ManagementSection | null {
 
 /** A new center must never share a section with an existing detached tab. */
 export function availableCenterSection(detached: ReadonlySet<ManagementSection>, preferred: ManagementSection = 'overview', moving?: ManagementSection) {
-  return [preferred, ...MANAGEMENT_SECTIONS].find(id => id !== moving && !detached.has(id) && id !== 'members' && id !== 'transfers' && id !== 'webhooks')
+  if (isMember()) return moving === 'tasks' || detached.has('tasks') ? undefined : 'tasks'
+  return [preferred, ...MANAGEMENT_SECTIONS].find(id => id !== moving && !detached.has(id) && id !== 'members' && id !== 'connections' && id !== 'transfers' && id !== 'webhooks')
 }
 
 /** Earlier singleton tabs and the section each became. */

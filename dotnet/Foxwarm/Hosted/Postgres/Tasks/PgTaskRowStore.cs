@@ -75,6 +75,9 @@ internal sealed class PgTaskRowStore(TenantDb database) : ITaskRowStore
             WHERE (($1::text IS NULL AND status IN ('open','active')) OR status = $1)
               AND ($2::text[] IS NULL OR "ownerSessionId" = ANY($2)
                 OR (NOT $3 AND "createdBySessionId" = ANY($2)))
+              AND ($4::text[] IS NULL OR (("createdBySessionId" IS NOT NULL OR "ownerSessionId" IS NOT NULL)
+                AND ("createdBySessionId" IS NULL OR "createdBySessionId" = ANY($4))
+                AND ("ownerSessionId" IS NULL OR "ownerSessionId" = ANY($4))))
             """;
 
         public JsonObject? Read(string id) =>
@@ -155,13 +158,13 @@ internal sealed class PgTaskRowStore(TenantDb database) : ITaskRowStore
             FROM tasks
             """
                 + " " + ListPredicate + " "
-                + """ORDER BY "updatedAt" DESC NULLS LAST, id ASC NULLS FIRST LIMIT $4 OFFSET $5""",
-            filter.Status, filter.ScopeIds?.ToArray(), filter.OwnedOnly, limit, offset
+                + """ORDER BY "updatedAt" DESC NULLS LAST, id ASC NULLS FIRST LIMIT $5 OFFSET $6""",
+            filter.Status, filter.ScopeIds?.ToArray(), filter.OwnedOnly, filter.Work?.ToArray(), limit, offset
         );
 
         public int Count(TaskListFilter filter) =>
             Count("SELECT count(*) FROM tasks " + ListPredicate,
-                filter.Status, filter.ScopeIds?.ToArray(), filter.OwnedOnly);
+                filter.Status, filter.ScopeIds?.ToArray(), filter.OwnedOnly, filter.Work?.ToArray());
 
         public List<JsonObject> Children(string parentId, int limit) => Query(
             """

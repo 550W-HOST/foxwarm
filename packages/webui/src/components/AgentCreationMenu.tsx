@@ -1,10 +1,11 @@
+import { isMember } from '../memberAccess'
 import { createPortal } from 'react-dom'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
 import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
-import { agentDisplayName, agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
+import { agentDisplayName, agentStartLocation, childStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
@@ -16,7 +17,8 @@ type CreationMode = 'agent' | 'session'
 /** Presets for the New session dialog: an Agent, and optionally the parent of a child Session. */
 export interface SessionCreationRequest {
   agent?: string
-  parent?: { sessionId: string; label: string }
+  /** The parent of a child Session; a child in the parent's Agent starts on the parent's Node. */
+  parent?: { sessionId: string; label: string; agent?: string; node?: string | null }
 }
 
 interface AgentCreationMenuProps {
@@ -26,7 +28,7 @@ interface AgentCreationMenuProps {
   triggerLabel?: string
   triggerClassName?: string
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   creationRequest?: SessionCreationRequest | null
   onCreationRequestHandled?: () => void
   /**
@@ -35,6 +37,8 @@ interface AgentCreationMenuProps {
    */
   directCreate?: boolean
   optionsTriggerClassName?: string
+  /** `agent`: the trigger opens New agent on its own, and closing it doesn't fall back to New session. */
+  kind?: 'session' | 'agent'
 }
 
 export default function AgentCreationMenu({
@@ -49,10 +53,13 @@ export default function AgentCreationMenu({
   onCreationRequestHandled,
   directCreate = false,
   optionsTriggerClassName,
+  kind = 'session',
 }: AgentCreationMenuProps) {
   const { t, rich } = useI18n()
   const visible = useContext(OverlayOwnerVisible)
   const [mode, setMode] = useState<CreationMode | null>(null)
+  // New agent opened from the New session dialog goes back to it; opened directly, it just closes.
+  const [agentOnly, setAgentOnly] = useState(false)
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
@@ -62,6 +69,8 @@ export default function AgentCreationMenu({
   const [sessionAgent, setSessionAgent] = useState('')
   const [sessionId, setSessionId] = useState('')
   const [runtime, setRuntime] = useState<SessionRuntimeSelection>('foxwarm')
+  // Null until edited: the field then follows the selected Agent's default directory.
+  const [cwdDraft, setCwdDraft] = useState<string | null>(null)
   const [externalChoices, setExternalChoices] = useState<RuntimeChoice[]>(() => runtimeChoices(null))
   const selectedExternal = externalChoices.find(choice => choice.value === runtime)
   const runtimeUnavailable = runtime !== 'foxwarm' && selectedExternal?.available !== true
@@ -71,7 +80,7 @@ export default function AgentCreationMenu({
   // Unknown until checked; the dialog stays the default while an alternative runtime may exist.
   const [alternativeRuntime, setAlternativeRuntime] = useState<boolean | null>(null)
   const [creatingDirectly, setCreatingDirectly] = useState(false)
-  // Session ID and runtime are rarely changed; they wait behind More options.
+  // Session ID, runtime and working directory are rarely changed; they wait behind More options.
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const agentIdInputRef = useRef<HTMLInputElement>(null)
@@ -97,7 +106,7 @@ export default function AgentCreationMenu({
     if (!mode || !visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loading) return
-      if (mode === 'agent') {
+      if (mode === 'agent' && !agentOnly) {
         setMode('session')
         setError('')
       } else {
@@ -107,12 +116,12 @@ export default function AgentCreationMenu({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [mode, loading, visible])
+  }, [mode, loading, visible, agentOnly])
 
   // Node names for the start location and the agent settings; read once per opening.
   const open = mode !== null
   useEffect(() => {
-    if (!open) return
+    if (!open || isMember()) return
     const controller = new AbortController()
     void fetch(makeApiUrl('/nodes'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
@@ -133,7 +142,7 @@ export default function AgentCreationMenu({
   }, [agents, defaultAgent, mode, sessionAgent])
 
   useEffect(() => {
-    if (mode !== 'session') return
+    if (mode !== 'session' || isMember()) return
     const controller = new AbortController()
     // External runtimes stay unavailable until this opening's check confirms them.
     setExternalChoices(runtimeChoices(null))
@@ -147,7 +156,7 @@ export default function AgentCreationMenu({
   }, [mode])
 
   useEffect(() => {
-    if (!directCreate) return
+    if (!directCreate || isMember()) return
     const controller = new AbortController()
     void fetch(makeApiUrl('/setup/status'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
@@ -182,6 +191,7 @@ export default function AgentCreationMenu({
     setSessionAgent(request?.agent && agents.some(agent => agent.id === request.agent) ? request.agent : defaultAgent)
     setSessionId('')
     setRuntime('foxwarm')
+    setCwdDraft(null)
     setMoreOptionsOpen(false)
     setExternalChoices(runtimeChoices(null))
     setError('')
@@ -193,7 +203,8 @@ export default function AgentCreationMenu({
     onCreationRequestHandled?.()
   }, [creationRequest])
 
-  const openAgentModal = () => {
+  const openAgentModal = (standalone = false) => {
+    setAgentOnly(standalone)
     setMode('agent')
     setExternalChoices(runtimeChoices(null))
     setAgentId('')
@@ -204,7 +215,7 @@ export default function AgentCreationMenu({
   const closeDialog = () => {
     if (loading) return
     setError('')
-    if (mode === 'agent') {
+    if (mode === 'agent' && !agentOnly) {
       setMode('session')
       return
     }
@@ -240,7 +251,10 @@ export default function AgentCreationMenu({
       if (mode === 'agent') {
         await onCreateAgent(agentId.trim(), agentSettingsChanges(agentSettings))
       } else {
-        await onCreateSession(sessionAgent, sessionId.trim() || undefined, runtime, parent?.sessionId)
+        // Only a directory other than the one the Session would start in is sent.
+        const cwd = cwdDraft?.trim() || ''
+        // A Session that starts without a Node has no field, so no directory is sent for it.
+        await onCreateSession(sessionAgent, sessionId.trim() || undefined, runtime, parent?.sessionId, startNode !== null && cwd && cwd !== (startLocation?.cwd || '') ? cwd : undefined)
       }
       setMode(null)
     } catch (cause) {
@@ -252,25 +266,31 @@ export default function AgentCreationMenu({
 
   const selectedAgentDescription = mode === 'session' ? agents.find(agent => agent.id === sessionAgent)?.description?.trim() || '' : ''
   const selectedAgentFrozen = mode === 'session' && !!agents.find(agent => agent.id === sessionAgent)?.frozenForTransfer
-  const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode, masterOffered) : null
+  const selectedAgent = agents.find(agent => agent.id === sessionAgent)
+  const startLocation = mode !== 'session' ? null
+    : parent && parent.agent === sessionAgent ? childStartLocation(selectedAgent, parent.node, installDefaultNode, masterOffered)
+      : agentStartLocation(selectedAgent, installDefaultNode, masterOffered)
+  // Without a start location the Session starts on master, if there is one.
+  const startNode = startLocation ? startLocation.node : masterOffered === false ? null : 'master'
 
+  if (isMember() && agents.length === 0) return null
   return (
     <div className="relative flex">
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => { if (direct) void createDirectly(); else openSessionModal() }}
+        onClick={() => { if (kind === 'agent') openAgentModal(true); else if (direct) void createDirectly(); else openSessionModal() }}
         disabled={creatingDirectly || directFrozen}
         className={`${triggerClassName ?? (compact
           ? 'inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
           : 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition')}${direct ? ' rounded-r-none' : ''}`}
-        title={directFrozen ? t('agentCreation.frozen') : t('sidebar.newSession')}
-        aria-label={t('sidebar.newSession')}
+        title={kind === 'agent' ? t('agentCreation.title.agent') : directFrozen ? t('agentCreation.frozen') : t('sidebar.newSession')}
+        aria-label={kind === 'agent' ? t('agentCreation.title.agent') : t('sidebar.newSession')}
         aria-haspopup={direct ? undefined : 'dialog'}
         data-new-session-direct={direct || undefined}
       >
         <Plus className="h-4 w-4" />
-        {triggerLabel && <span>{triggerLabel}</span>}
+        {triggerLabel && <span className="management-action-label">{triggerLabel}</span>}
       </button>
       {direct && (
         <button
@@ -293,7 +313,7 @@ export default function AgentCreationMenu({
           <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-5 shadow-xl dark:border-fw-border dark:bg-fw-surface">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 id="creation-dialog-title" className="text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
-              <button type="button" onClick={closeDialog} disabled={loading} className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' ? t('agentCreation.backToSession') : t('agentCreation.close')}>
+              <button type="button" onClick={closeDialog} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly ? t('agentCreation.backToSession') : t('agentCreation.close')}>
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -339,30 +359,30 @@ export default function AgentCreationMenu({
                         </button>
                       )
                     })}
-                    <button
+                    {!isMember() && <button
                       ref={newAgentButtonRef}
                       type="button"
-                      onClick={openAgentModal}
+                      onClick={() => openAgentModal()}
                       aria-label={t('agentCreation.title.agent')}
                       title={t('agentCreation.title.agent')}
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-fw-border-strong bg-fw-surface-sunken text-fw-text-muted transition-colors hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-accent"
                     >
                       <Plus className="h-4 w-4" />
-                    </button>
+                    </button>}
                   </div>
                   {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
                   {selectedAgentFrozen && <FrozenAgentLine data-creation-agent-frozen-notice className="mt-2" agent={sessionAgent} label={agentDisplayName(sessionAgent, agents.find(agent => agent.id === sessionAgent))} />}
                   {selectedAgentDescription && (
                     <p data-creation-agent-description className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-5 text-fw-text">{selectedAgentDescription}</p>
                   )}
-                  {startLocation && (
+                  {!isMember() && startLocation && (
                     <p data-creation-start-location className="mt-2 min-w-0 truncate text-xs text-fw-text-muted" title={startLocation.cwd || undefined}>
                       {startLocation.node === null ? t('composer.node.none') : t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}
                       {startLocation.cwd && <> · <span className="font-mono">{startLocation.cwd}</span></>}
                     </p>
                   )}
                 </fieldset>
-                <details data-creation-more-options open={moreOptionsOpen} onToggle={event => setMoreOptionsOpen(event.currentTarget.open)}>
+                {!isMember() && <details data-creation-more-options open={moreOptionsOpen} onToggle={event => setMoreOptionsOpen(event.currentTarget.open)}>
                   <summary className="cursor-pointer select-none text-sm font-medium text-fw-text hover:text-fw-text-strong">{t('agentCreation.moreOptions')}</summary>
                   <div className="mt-3 space-y-4">
                 <label className="block text-sm font-medium text-fw-text-strong">
@@ -376,8 +396,12 @@ export default function AgentCreationMenu({
                     ...externalChoices.map(choice => ({ value: choice.value, label: choice.available ? choice.label : t('agentCreation.runtimeUnavailableOption', { name: choice.label }), disabled: !choice.available })),
                   ]} />
                 </label>
+                {startNode !== null && <label className="block text-sm font-medium text-fw-text-strong">
+                  {t('agentCreation.settings.cwd')}
+                  <input data-creation-cwd value={cwdDraft ?? (startLocation?.cwd || '')} onChange={event => setCwdDraft(event.target.value)} placeholder={t('agentCreation.sessionCwdPlaceholder', { node: nodeDisplayName(nodes, startNode) })} spellCheck={false} autoComplete="off" className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 font-mono text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" />
+                </label>}
                   </div>
-                </details>
+                </details>}
               </div>
             )}
 

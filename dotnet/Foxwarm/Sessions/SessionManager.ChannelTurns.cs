@@ -270,8 +270,8 @@ internal sealed partial class SessionManager
                 ? "No more retries."
                 : $"Retry in {seconds} second{(seconds == 1 ? "" : "s")}...";
             var text =
-                retry.Final && retry.ConfigurationMessage() is { } configuration
-                    ? "⚠️ LLM Error: " + configuration
+                retry.UserMessage() is { } guidance
+                    ? "⚠️ LLM Error: " + guidance
                     : $"⚠️ LLM Error: Attempt {retry.Attempt}/{retry.MaxRetries} failed{(descriptor.Length == 0 ? "." : ": " + descriptor + ".")} {after}";
             await BroadcastChannelTextAsync(owner, turn, text, final: false);
             if (retry.Final)

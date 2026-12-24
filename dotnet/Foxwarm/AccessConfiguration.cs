@@ -11,8 +11,13 @@ internal sealed record AccessIdentity(
     ImmutableArray<string> Sessions,
     bool WebUi,
     bool Mcp,
-    WebhookSurface? Webhook = null
+    WebhookSurface? Webhook = null,
+    AcpSurface? Acp = null,
+    string Role = "guest",
+    IReadOnlyList<string>? Agents = null
 );
+
+internal sealed record AcpSurface(string GrantId, ImmutableHashSet<string> Agents);
 
 internal enum WebhookVerification
 {
@@ -65,6 +70,7 @@ internal sealed class AccessConfiguration
     internal event Func<AccessChange, Task>? Changed;
     internal bool McpRuntimeAvailable { get; set; }
     internal bool WebhookRuntimeAvailable { get; set; }
+    internal bool AcpRuntimeAvailable { get; set; }
     internal string ReservedInstanceToken => Volatile.Read(ref reservedToken);
 
     internal AccessConfiguration(JsonObject app) =>
@@ -83,13 +89,14 @@ internal sealed class AccessConfiguration
         if (value is not JsonObject access)
             throw new InvalidDataException("access must be a YAML object.");
         Keys(access, "access", "identities");
-        if (!access.ContainsKey("identities"))
+        if (access["identities"] is null)
             return result.ToImmutable();
         if (access["identities"] is not JsonObject identities)
             throw new InvalidDataException("access.identities must be a YAML object.");
         if (identities.Count > 64)
             throw new InvalidDataException("access.identities exceeds 64 entries.");
         var tokens = new HashSet<string>(StringComparer.Ordinal);
+        var grants = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (id, raw) in identities)
         {
             if (!Regex.IsMatch(id, "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"))
@@ -112,10 +119,31 @@ internal sealed class AccessConfiguration
                 throw new InvalidDataException("access identities must use distinct tokens.");
             if (identity["surfaces"] is not JsonObject surfaces)
                 throw new InvalidDataException("access identity surfaces must be a YAML object.");
-            Keys(surfaces, "access identity surfaces", "webui", "mcp", "webhook");
+            Keys(surfaces, "access identity surfaces", "webui", "mcp", "webhook", "acp");
             if (surfaces.Count == 0)
                 throw new InvalidDataException("access identity must enable at least one surface.");
             WebhookSurface? webhook = null;
+            AcpSurface? acp = null;
+            if (surfaces.ContainsKey("acp"))
+            {
+                if (surfaces.Count != 1 || surfaces["acp"] is not JsonObject editor)
+                    throw new InvalidDataException("ACP requires its own access identity.");
+                Keys(editor, "access identity surfaces.acp", "grantId", "agents", "modelSelection", "usage");
+                static bool Valid(string? name) =>
+                    name is not null && Regex.IsMatch(name, @"^[A-Za-z0-9_-]{1,128}\z");
+                if (Text(editor["grantId"]) is not { } grant || !Valid(grant) || !grants.Add(grant))
+                    throw new InvalidDataException("ACP requires a distinct grantId.");
+                if (editor["agents"] is not JsonArray allowed || allowed.Count is < 1 or > 256)
+                    throw new InvalidDataException("ACP requires an explicit list of Agents.");
+                var agents = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+                foreach (var item in allowed)
+                    if (Text(item) is not { } name || !Valid(name) || !agents.Add(name))
+                        throw new InvalidDataException("ACP requires distinct, exact Agent IDs.");
+                foreach (var field in new[] { "modelSelection", "usage" })
+                    if (editor.ContainsKey(field) && editor[field]?.GetValueKind() != System.Text.Json.JsonValueKind.False)
+                        throw new InvalidDataException("ACP model selection and usage are unavailable.");
+                acp = new(grant, agents.ToImmutable());
+            }
             if (surfaces.ContainsKey("webhook"))
             {
                 // The secret is shared with a third party, so it must not also open WebUI or MCP.
@@ -126,36 +154,28 @@ internal sealed class AccessConfiguration
                 webhook = Webhook(surfaces["webhook"]);
             }
             var sessions = ImmutableArray<string>.Empty;
+            var role = "guest";
+            ImmutableArray<string> work = [];
             if (surfaces.ContainsKey("webui"))
             {
                 if (surfaces["webui"] is not JsonObject webui)
                     throw new InvalidDataException(
-                        "access identity surfaces.webui must contain only sessions."
+                        "access identity surfaces.webui must be an object."
                     );
-                Keys(webui, "access identity surfaces.webui", "sessions");
-                if (webui["sessions"] is not JsonArray list || list.Count is < 1 or > 256)
-                    throw new InvalidDataException(
-                        "access identity webui.sessions must be a non-empty array of Session IDs."
-                    );
-                var bindings = new List<string>();
-                foreach (var item in list)
+                role = webui.ContainsKey("role") ? Text(webui["role"]) : "guest";
+                if (role == "member")
                 {
-                    var binding = Text(item);
-                    if (
-                        string.IsNullOrWhiteSpace(binding)
-                        || binding.Length > 512
-                        || binding.Contains('*') && ScopeAgent(binding) is null
-                    )
-                        throw new InvalidDataException(
-                            "access identity webui.sessions contains an invalid Session ID."
-                        );
-                    if (bindings.Contains(binding, StringComparer.Ordinal))
-                        throw new InvalidDataException(
-                            "access identity webui.sessions must contain distinct Session IDs."
-                        );
-                    bindings.Add(binding);
+                    Keys(webui, "access identity surfaces.webui", "role", "agents", "sessions");
+                    work = WorkAgents(webui["agents"]);
+                    if (work.Length == 0)
+                        throw new InvalidDataException("Member access requires at least one Agent.");
                 }
-                sessions = bindings.ToImmutableArray();
+                else if (role == "guest")
+                    Keys(webui, "access identity surfaces.webui", "role", "sessions");
+                else
+                    throw new InvalidDataException("Invalid WebUI role.");
+                if (role == "guest" || webui.ContainsKey("sessions") && webui["sessions"] is not JsonArray { Count: 0 })
+                    sessions = SessionBindings(webui["sessions"]);
             }
             if (
                 surfaces.ContainsKey("mcp")
@@ -169,10 +189,24 @@ internal sealed class AccessConfiguration
                 sessions,
                 surfaces.ContainsKey("webui"),
                 surfaces.ContainsKey("mcp"),
-                webhook
+                webhook,
+                acp,
+                role,
+                work
             );
         }
         return result.ToImmutable();
+    }
+
+    internal static ImmutableArray<string> WorkAgents(JsonNode? value)
+    {
+        if (value is not JsonArray { Count: <= 256 } list)
+            throw new InvalidDataException("WebUI work access requires a list of Agents.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in list)
+            if (Text(item) is not { } name || !Sessions.AgentCatalog.IsValidName(name) || !names.Add(name))
+                throw new InvalidDataException("WebUI work access requires distinct, exact Agent IDs.");
+        return [.. names];
     }
 
     private static readonly string[] ReservedWebhookHeaders =
@@ -338,6 +372,30 @@ internal sealed class AccessConfiguration
     private static string? Text(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
+    internal static ImmutableArray<string> SessionBindings(JsonNode? node)
+    {
+        if (node is not JsonArray list || list.Count is < 1 or > 256)
+            throw new InvalidDataException(
+                "access identity webui.sessions must be a non-empty array of Session IDs."
+            );
+        var bindings = new List<string>();
+        foreach (var item in list)
+        {
+            var binding = Text(item);
+            if (string.IsNullOrWhiteSpace(binding) || binding.Length > 512
+                || binding.Contains('*') && ScopeAgent(binding) is null)
+                throw new InvalidDataException(
+                    "access identity webui.sessions contains an invalid Session ID."
+                );
+            if (bindings.Contains(binding, StringComparer.Ordinal))
+                throw new InvalidDataException(
+                    "access identity webui.sessions must contain distinct Session IDs."
+                );
+            bindings.Add(binding);
+        }
+        return bindings.ToImmutableArray();
+    }
+
     internal static string? ScopeAgent(string binding) =>
         Regex.Match(binding, "^([A-Za-z0-9_-]+)/\\*$") is { Success: true } match
             ? match.Groups[1].Value
@@ -390,8 +448,14 @@ internal sealed class AccessConfiguration
     internal bool Current(string id, AccessIdentity original) =>
         Snapshot.TryGetValue(id, out var next) && SameWebUi(original, next);
 
+    internal static bool SameAcp(AccessIdentity? old, AccessIdentity? next) =>
+        old?.Acp is { } before && next?.Acp is { } after
+        && Equal(old.Token, next.Token) && before.GrantId == after.GrantId
+        && before.Agents.SetEquals(after.Agents);
+
     private static bool SameWebUi(AccessIdentity old, AccessIdentity next) =>
-        next.WebUi && old.Token == next.Token && old.Sessions.SequenceEqual(next.Sessions);
+        next.WebUi && old.Token == next.Token && old.Sessions.SequenceEqual(next.Sessions)
+        && old.Role == next.Role && (old.Agents ?? []).SequenceEqual(next.Agents ?? []);
 
     internal async Task ApplyAsync(ImmutableDictionary<string, AccessIdentity> next)
     {

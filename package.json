@@ -1,12 +1,13 @@
 {
   "name": "foxwarm",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "A lightweight, extensible AI assistant framework with multi-channel support",
   "main": "scripts/main.js",
   "bin": {
     "foxwarm": "scripts/foxwarm.js"
   },
   "scripts": {
+    "atlas": "node packages/webui/atlas/generate.mjs",
     "build": "node scripts/build-source.js",
     "build:code": "npm --prefix packages/vscode-web run build:code --",
     "download:code": "npm --prefix packages/vscode-web run download:code --",

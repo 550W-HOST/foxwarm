@@ -32,7 +32,7 @@ function WebhookRowCard({ webhook, selected, now, onSelect }: { webhook: Webhook
   const last = webhook.deliveries[0]
   return (
     <button type="button" onClick={onSelect} data-system-webhook-id={webhook.id} data-system-webhook-selected={selected || undefined}
-      className={`w-full rounded-xl border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${selected ? 'border-fw-accent-border bg-fw-accent-section' : 'border-fw-border bg-fw-surface hover:bg-fw-hover'}`}>
+      className={`w-full rounded-xl border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border bg-fw-surface hover:bg-fw-hover'}`}>
       <div className="flex min-w-0 items-center gap-2">
         <ActionIcon webhook={webhook} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong">{webhook.id}</span>
@@ -196,10 +196,13 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
           <div className="flex flex-wrap items-center justify-between gap-3 px-1">
             <p className="text-xs text-fw-text-muted">{t('systemWebhooks.intro')}</p>
             <div className="text-xs text-fw-text-muted" data-system-summary="webhooks">
-              {rich('systemWebhooks.summary', { webhooks: <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong>, attention: <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> })}
+              {rich('systemWebhooks.summary', {
+                webhooks: rich('systemWebhooks.summary.webhooks', { count: webhooks.length, value: <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong> }),
+                attention: rich('systemWebhooks.summary.attention', { count: attention, value: <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> }),
+              })}
             </div>
           </div>
-          {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
+          {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
         </div>}
         list={<div className="space-y-2" data-system-webhook-list>
           {ordered.map(webhook => <WebhookRowCard key={webhook.id} webhook={webhook} selected={!split.narrow && webhook.id === selectedId} now={now} onSelect={() => { setSelectedId(webhook.id); split.open() }} />)}

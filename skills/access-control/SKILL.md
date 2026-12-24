@@ -22,7 +22,8 @@ Use this skill when deciding who can enter Foxwarm, which Sessions a browser ide
 ## Essential boundaries
 
 - `access.identities` defines entry credentials and declared `webui`/`mcp` surfaces. The instance token remains a separate WebUI/HTTP superuser credential, not an MCP identity.
-- `webui.sessions` selects browser Sessions by exact ID or `<agent>/*`. Exact bindings follow Session aliases; Agent scopes follow current Agent membership and include future Sessions. Neither grants tools or Agent permissions. A selected Session still executes with its own Agent and tool policy; its tool results are visible in chat without content redaction.
+- `surfaces.webui` defaults to guest chat. `sessions` accepts exact IDs (including aliases) or `<agent>/*`. For a Workbench member set `role: member` and list exact Agent IDs in `agents`; optional `sessions` adds chat-only access elsewhere. Work access wins on overlap. Both kinds of Agent scope include future Sessions and follow current ownership.
+- A shared Session runs with its Agent's own tool policy and shows tool results in chat. Check what the Agent can do before sharing, including reading or messaging other Sessions.
 - An identity with `mcp: {}` can authenticate to `/mcp` but has no automatically granted tools. Unmatched external calls are denied even when the policy's internal `defaultAction` is `allow`.
 - `state/tool-authorization.yaml` applies to all internal Sessions and verified external MCP identities. The first enabled matching rule wins; an earlier broad allow can hide a later deny.
 - `action: ask` makes an internal call wait for an approver's decision in the WebUI. Scoped identities decide only when named by every asking rule and scoped to the Session; external callers treat ask as deny.

@@ -15,6 +15,9 @@ internal enum NodeAppStatus
     // Another client connected with this credential.
     Elsewhere,
     Incompatible,
+    // The saved credential exists but couldn't be read (a scanner holding the file, damage).
+    // The connection stays; Retry now reads it again.
+    Unreadable,
 }
 
 internal enum NodeAppRemovedReason
@@ -46,6 +49,9 @@ internal sealed record NodeAppState(NodeAppStatus Status)
     internal NodeAppRemovedReason RemovedReason { get; init; }
     // Main's protocol range, when an incompatible result reported one.
     internal NodeProtocolRange? MasterProtocol { get; init; }
+    // How menus and dialogs name the server when the host alone doesn't tell connections apart
+    // (NodeAppConnections.Labels); null names it by its host.
+    internal string? Label { get; init; }
 
     internal static NodeAppState NotPaired { get; } = new(NodeAppStatus.NotPaired);
 
@@ -54,20 +60,20 @@ internal sealed record NodeAppState(NodeAppStatus Status)
 
     internal bool Paired => Status != NodeAppStatus.NotPaired;
 
-    internal string Host => BaseUrl is null ? "" : NodePairing.DisplayHostOf(BaseUrl);
+    internal string Host => Label ?? (BaseUrl is null ? "" : NodePairing.DisplayHostOf(BaseUrl));
 
     internal bool Unreachable => Status == NodeAppStatus.Connecting && Failures >= UnreachableAfter;
 
     // The states that need the user's action; entering one shows a notification.
     internal bool NeedsAttention =>
-        Status is NodeAppStatus.Removed or NodeAppStatus.Elsewhere or NodeAppStatus.Incompatible;
+        Status is NodeAppStatus.Removed or NodeAppStatus.Elsewhere or NodeAppStatus.Incompatible or NodeAppStatus.Unreadable;
 
     internal NodeAppIcon Icon =>
         Status switch
         {
             NodeAppStatus.Connected => NodeAppIcon.Normal,
             NodeAppStatus.Paused => NodeAppIcon.Paused,
-            NodeAppStatus.Removed or NodeAppStatus.Elsewhere or NodeAppStatus.Incompatible => NodeAppIcon.Attention,
+            NodeAppStatus.Removed or NodeAppStatus.Elsewhere or NodeAppStatus.Incompatible or NodeAppStatus.Unreadable => NodeAppIcon.Attention,
             _ => NodeAppIcon.Dimmed,
         };
 
@@ -95,6 +101,7 @@ internal sealed record NodeAppState(NodeAppStatus Status)
             ],
             NodeAppStatus.Elsewhere => strings[NodeAppText.StateElsewhere],
             NodeAppStatus.Incompatible => strings.Format(NodeAppText.StateIncompatible, ("host", Host)),
+            NodeAppStatus.Unreadable => strings[NodeAppText.StateUnreadable],
             _ => "",
         };
 

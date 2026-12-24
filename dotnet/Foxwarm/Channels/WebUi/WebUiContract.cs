@@ -1,10 +1,11 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Channels.WebUi;
 
-internal static class WebUiContract
+internal static partial class WebUiContract
 {
     public static JsonObject Session(
         SessionSnapshot snapshot,
@@ -25,8 +26,7 @@ internal static class WebUiContract
                 : models.Resolve(rawModel);
         var allowed = model?.AllowedEfforts ?? HostModels.Efforts;
         var defaultEffort = model is null ? "high" : model.DefaultEffort;
-        var effectiveEffort =
-            rawEffort is not null && allowed.Contains(rawEffort) ? rawEffort : defaultEffort;
+        var effectiveEffort = model is null ? defaultEffort : models.EffectiveEffort(model, rawEffort);
         var queueLength = snapshot.Queue.Count(SessionCompactor.Ordinary);
         var runtime = SessionRuntimeState.Build(
             snapshot.Busy,
@@ -186,53 +186,17 @@ internal static class WebUiContract
             };
             if (type is null)
                 continue;
-            var message = item.Message is not null
-                ? WebUiMessageTransport.Message(item.Message)
-                : new JsonObject { ["role"] = "user" };
+            // The same message commit would append; only long text and unsent bytes differ.
+            if (LocalSessionTurnHost.QueuedInputMessage(item) is not { } message)
+                continue;
+            DeferredQueueInput.StampDelivery(item, message);
             var parts = SanitizeQueuedPreviewParts(
-                item.Message is not null
-                    ? (item.Message["parts"] as JsonArray ?? []).OfType<JsonObject>()
-                    : item.Parts ?? []
+                (message["parts"] as JsonArray ?? []).OfType<JsonObject>()
             );
-            if (
-                item.Message is null
-                && item.Type != QueueItemType.User
-                && !parts
-                    .OfType<JsonObject>()
-                    .Any(part => !string.IsNullOrWhiteSpace(SessionWait.Text(part["system"])))
-            )
-            {
-                var text = string.Join(
-                        "\n",
-                        parts
-                            .OfType<JsonObject>()
-                            .Select(part =>
-                                SessionWait.Text(part["text"]) is { Length: > 0 } body
-                                    ? body
-                                    : SessionWait.Text(part["thinking"]) ?? ""
-                            )
-                            .Where(body => body.Length > 0)
-                    )
-                    .Trim();
-                parts = new JsonArray();
-                if (text.Length > 0)
-                {
-                    var source = string.IsNullOrEmpty(item.SourceSessionId)
-                        ? ""
-                        : $" sourceSessionId=\"{LocalSessionTurnHost.EscapeFoxwarmAttribute(item.SourceSessionId)}\"";
-                    parts.Add(
-                        new JsonObject
-                        {
-                            ["system"] =
-                                $"<foxwarm-message type=\"{type}\"{source} hint=\"queued session event preview\">\n{TruncateQueuedPreviewText(text)}\n</foxwarm-message>",
-                        }
-                    );
-                }
-            }
             if (parts.Count == 0)
                 continue;
-            WebUiMessageTransport.ProjectParts(parts);
             message["parts"] = parts;
+            WebUiMessageTransport.ProjectMessage(message);
             var meta = message["__meta"] as JsonObject ?? new JsonObject();
             meta["synthetic"] = $"queued-{i}-{type}";
             meta["temporary"] = true;
@@ -241,11 +205,6 @@ internal static class WebUiContract
             meta["queueType"] = type;
             if (item.SentToModel)
                 meta["sentToModel"] = true;
-            if (SessionQueueJson.DeliveryName(item.Delivery) is { } delivery)
-                meta["delivery"] = delivery;
-            // The browser hands its pending send row to this preview, and then to history, by this identity.
-            if (!string.IsNullOrEmpty(item.ClientMessageId))
-                meta["clientMessageId"] = item.ClientMessageId;
             message["__meta"] = meta;
             preview.Add(message);
         }
@@ -261,24 +220,63 @@ internal static class WebUiContract
             foreach (var field in new[] { "text", "system", "thinking" })
                 if (SessionWait.Text(projected[field]) is { } text)
                     projected[field] = TruncateQueuedPreviewText(text);
-            if (part["inlineData"] is not null || part["inlineDataRef"] is not null)
+            // Stored references stay, so images open as they do in history. Admission externalizes
+            // queued bytes; any that remain are never copied into a response.
+            if (projected["inlineData"] is JsonObject inline)
             {
-                var inline = part["inlineData"] as JsonObject;
-                var reference = part["inlineDataRef"] as JsonObject;
-                var mime =
-                    SessionWait.Text(inline?["mimeType"])
-                    ?? SessionWait.Text(inline?["mime_type"])
-                    ?? SessionWait.Text(reference?["mimeType"])
-                    ?? "attachment";
-                projected = new JsonObject { ["text"] = $"[{mime} attachment preview omitted]" };
+                projected.Remove("inlineData");
+                projected["inlineDataUnavailable"] = new JsonObject
+                {
+                    ["mimeType"] =
+                        SessionWait.Text(inline["mimeType"])
+                        ?? SessionWait.Text(inline["mime_type"])
+                        ?? "application/octet-stream",
+                };
             }
             parts.Add(projected);
         }
         return parts;
     }
 
-    private static string TruncateQueuedPreviewText(string text) =>
-        text.Length > 4000 ? text[..4000] + "\n… [preview truncated]" : text;
+    // Cuts long text without leaving half a tag, closes the blocks the cut left open and keeps
+    // the attachment references behind it, so the preview renders as history will.
+    private static string TruncateQueuedPreviewText(string text)
+    {
+        if (text.Length <= 4000)
+            return text;
+        var cut = 4000;
+        var tag = text.LastIndexOf('<', cut - 1);
+        if (tag >= 0 && text.IndexOf('>', tag) >= cut && PreviewTag().IsMatch(text, tag))
+            cut = tag;
+        var result = text[..cut];
+        foreach (var (open, close) in new[] { ("<pasted-text>", "</pasted-text>"), ("<quote ", "</quote>") })
+            if (result.LastIndexOf(open, StringComparison.Ordinal) > result.LastIndexOf(close, StringComparison.Ordinal))
+                result += close;
+        // Only references outside pasted blocks name attachments.
+        var kept = AttachmentReference().Matches(PastedBlock().Replace(result, "")).Select(match => match.Value);
+        var lost = AttachmentReference()
+            .Matches(PastedBlock().Replace(text, ""))
+            .Select(match => match.Value)
+            .Except(kept)
+            .ToArray();
+        result += "\n… [preview truncated]";
+        if (lost.Length > 0)
+            result += "\n" + string.Concat(lost);
+        var trimmed = text.TrimEnd();
+        foreach (var close in new[] { "\n</foxwarm-message>", "\n</foxwarm-system>" })
+            if (trimmed.EndsWith(close, StringComparison.Ordinal))
+                result += close;
+        return result;
+    }
+
+    [GeneratedRegex(@"\G</?(?:pasted-text|quote|attachment-ref|foxwarm-[a-z]+)\b")]
+    private static partial Regex PreviewTag();
+
+    [GeneratedRegex("<pasted-text>.*?</pasted-text>", RegexOptions.Singleline)]
+    private static partial Regex PastedBlock();
+
+    [GeneratedRegex("<attachment-ref\\s+ref=\"attachment[1-9][0-9]*\"\\s*/>")]
+    private static partial Regex AttachmentReference();
 
     private static JsonObject QueueHistoryAppend(SessionRuntimeEvent entry)
     {
@@ -366,64 +364,14 @@ internal static class WebUiContract
         return new()
         {
             ["defaultKey"] = config.DefaultKey,
+            ["defaultEffort"] = config.DefaultEffort,
+            ["defaultChildModel"] = config.DefaultChildModel,
+            ["defaultChildEffort"] = config.DefaultChildEffort,
             ["currentKey"] =
                 current is not null && config.Contains(current)
                     ? config.Canonical(current)
                     : config.DefaultKey,
-            ["models"] = new JsonArray(
-                config
-                    .Options.Select(model =>
-                    {
-                        var option =
-                            new JsonObject
-                            {
-                                ["key"] = model.Key,
-                                ["label"] = model.Key,
-                                ["displayName"] = model.DisplayName,
-                                ["isDefault"] = model.Key == config.DefaultKey,
-                                ["contextLimit"] = model.ContextLimit,
-                                ["imageInput"] = model.ImageInput,
-                                ["audioInput"] = model.AudioInput,
-                                ["providerKey"] = model.ProviderKey,
-                                ["modelId"] = model.ModelId,
-                                ["providerType"] = model.ProviderType,
-                                ["isVirtual"] = model.IsVirtual,
-                                ["targets"] = new JsonArray(
-                                    model
-                                        .Targets.Select(value => (JsonNode?)JsonValue.Create(value))
-                                        .ToArray()
-                                ),
-                                ["allowedEfforts"] = new JsonArray(
-                                    model
-                                        .AllowedEfforts.Select(v => (JsonNode?)JsonValue.Create(v))
-                                        .ToArray()
-                                ),
-                                ["defaultEffort"] = model.DefaultEffort,
-                                ["asyncCompact"] = !ModelRoutingFingerprint.False(
-                                    model.Configuration["asyncCompact"]
-                                ),
-                                ["failureThreshold"] =
-                                    model.IsVirtual && model.ProviderType == "failover"
-                                        ? model.Configuration["failureThreshold"]?.DeepClone()
-                                        : null,
-                                ["cooldownMs"] =
-                                    model.IsVirtual && model.ProviderType == "failover"
-                                        ? model.Configuration["cooldownMs"]?.DeepClone()
-                                        : null,
-                            };
-                        // Platform connections belong to the operator. Aliases inherit their
-                        // target's resolution but are not connections of their own.
-                        if (!model.IsPlatform && !model.IsVirtual && model.ProviderType != "alias")
-                        {
-                            if (model.Resolution?.EndpointService is { } service)
-                                option["service"] = service.Id;
-                            if (model.UpstreamModelId != model.ModelId)
-                                option["upstreamModelId"] = model.UpstreamModelId;
-                        }
-                        return (JsonNode?)option;
-                    })
-                    .ToArray()
-            ),
+            ["models"] = ModelOptions.Present(config),
         };
     }
 }

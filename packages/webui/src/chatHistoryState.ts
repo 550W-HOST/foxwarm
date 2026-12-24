@@ -200,6 +200,7 @@ export function buildOptimisticUserMessage(options: {
   timestamp: number
   queued?: boolean
   delivery?: string
+  author?: NonNullable<Message['__meta']>['author']
 }): Message {
   return {
     role: 'user',
@@ -209,6 +210,7 @@ export function buildOptimisticUserMessage(options: {
       optimistic: true,
       temporary: true,
       timestamp: options.timestamp,
+      ...(options.author ? { author: options.author } : {}),
       ...(options.queued ? { queuedPreview: true, queueType: 'user' } : {}),
       ...(options.delivery ? { delivery: options.delivery } : {}),
     },

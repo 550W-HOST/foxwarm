@@ -36,8 +36,8 @@ internal sealed record AgentFileContent(byte[] Bytes, long Generation);
 /// <summary>
 /// Agent files and the installation's prompt files. Paths are relative and '/'-separated; a
 /// null Agent addresses the installation level beside the Agent folders. A locator names where
-/// a file lives and is shown in the composed system prompt, so it must be stable for an
-/// unchanged installation (D-request-prefix-stability). Listings are in ordinal name order.
+/// a file lives for management surfaces such as the memory manifest; composed prompt blocks
+/// carry separate model-relative paths. Listings are in ordinal name order.
 /// The file implementation is <see cref="FileAgentFiles"/>; hosted mode keeps them in the
 /// tenant database (<c>PgAgentFileStore</c>).
 /// </summary>

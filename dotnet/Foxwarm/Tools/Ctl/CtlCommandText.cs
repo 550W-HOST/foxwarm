@@ -8,7 +8,7 @@ namespace Foxwarm.Tools;
 // them back unchanged.
 internal static partial class CtlCommandText
 {
-    [GeneratedRegex(@"^[A-Za-z0-9_./:#%+=,@-]+$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9_./:#%+=,@-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex Plain();
 
     // `ctl <noun> <verb>` for the command running a builtin, to recognize hints in text.

@@ -123,7 +123,7 @@ public sealed class BundledSkillProfileTests
         // Descriptions aren't conditioned: the hosted catalog is the file catalog's entries
         // without the master-only skills, byte for byte.
         var expected = fileCatalog;
-        foreach (var hidden in new[] { "asr-service", "foxwarm-maintenance", "web-search" })
+        foreach (var hidden in new[] { "asr-service", "foxwarm-maintenance" })
         {
             var start = expected.IndexOf($"  <skill><name>{hidden}</name>", StringComparison.Ordinal);
             Assert.True(start >= 0, hidden);
@@ -134,9 +134,8 @@ public sealed class BundledSkillProfileTests
         }
         Assert.Equal(expected, hostedCatalog);
         Assert.Contains("<name>webui-markers</name>", hostedCatalog);
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            hosted.ReadScriptAsync("web-search", "main", "web-search.js")
-        );
+        Assert.Contains("<name>web-search</name>", hostedCatalog);
+        await hosted.ReadEntryAsync("web-search", "main");
     }
 
     [Fact]

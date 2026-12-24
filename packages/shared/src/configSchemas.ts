@@ -249,6 +249,8 @@ const modelDefaultProperties = {
   },
   maxOutput: { ...positiveInteger, description: 'Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value.' },
   providerImageOutputFormat: { enum: ['webp', 'jpeg'], description: 'Format used for optimized input images: webp, or jpeg with PNG for transparent images.' },
+  maxRequestImageBytes: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority.' },
+  maxRequestImages: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Maximum number of distinct input images from Session history in a Responses or Chat Completions request.' },
   imageInput: { type: 'boolean', default: true, description: 'Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead.' },
   audioInput: { type: 'boolean', default: false, description: 'Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio.' },
 }
@@ -306,6 +308,7 @@ const modelOverrideProperties = {
   ...modelDefaultProperties,
   pricing,
   asyncCompact: { type: 'boolean', description: 'Whether background compaction may use this provider or model. Model entries override the provider default.' },
+  compactPrewarm: { enum: ['off', 'busy', 'always'], description: 'Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default.' },
   disallowEmptyResponse: { type: 'boolean', description: 'Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default.' },
   streamContentInactivityTimeoutMs: { type: 'integer', minimum: 1, maximum: 2147483647, default: 60000, description: 'Streaming output inactivity timeout in milliseconds. Model overrides provider; default 60000. First-output timeout and explicit caller deadline remain independent. Safety buffering uses at least 600000.' },
   effort: modelEffortConfig,
@@ -407,6 +410,7 @@ const providerObjectEntry = {
     effort: modelEffortConfig,
     historyReasoningField: modelOverrideProperties.historyReasoningField,
     asyncCompact: modelOverrideProperties.asyncCompact,
+    compactPrewarm: modelOverrideProperties.compactPrewarm,
     idleCompactMinutes: modelOverrideProperties.idleCompactMinutes,
     idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
     requestCompression: { enum: ['gzip', 'br'], description: 'Optional request-body compression.' },
@@ -433,7 +437,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'compactPrewarm', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -441,7 +445,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'compactPrewarm', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -484,6 +488,40 @@ export const MODELS_CONFIG_SCHEMA = {
   additionalProperties: true,
   properties: {
     default: { type: 'string', minLength: 1, description: 'Default concrete or virtual model key.' },
+    defaultEffort: { enum: modelEffortConfig.properties.default.enum, description: 'Reasoning effort for sessions without an override. Unsupported levels use the model default.' },
+    defaultChildModel: { type: 'string', minLength: 1, description: 'Model key for new child sessions when the parent has no child model override.' },
+    defaultChildEffort: { enum: modelEffortConfig.properties.default.enum, description: 'Reasoning effort for new child sessions when the parent has no child effort override.' },
+    live: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['baseUrl'],
+      description: 'Optional independent GPT-Live WebRTC connection. It does not inherit a conversation provider, chat fallback or routing settings; a missing API key makes Live unavailable.',
+      properties: {
+        baseUrl: { type: 'string', pattern: '^https?://', description: 'Absolute API root URL, without /live/sessions. Must use https except for a loopback address.' },
+        apiKey: { type: 'string', description: 'Live API key. Keep this file private or use a ${secret:NAME} reference.' },
+        model: { enum: ['gpt-live-1.2'], default: 'gpt-live-1.2', description: 'Supported Live model; defaults to gpt-live-1.2.' },
+        iceServers: {
+          type: 'array',
+          description: 'Optional WebRTC ICE servers. Each entry accepts only urls, username and credential.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['urls'],
+            properties: {
+              urls: {
+                anyOf: [
+                  { type: 'string', minLength: 1 },
+                  { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } },
+                ],
+                description: 'STUN or TURN URL, or a list of them.',
+              },
+              username: { type: 'string', description: 'Optional TURN username.' },
+              credential: { type: 'string', description: 'Optional TURN credential. Accepts a ${secret:NAME} reference.' },
+            },
+          },
+        },
+      },
+    },
     defaults: {
       type: 'object',
       additionalProperties: false,
@@ -685,7 +723,7 @@ export const APP_CONFIG_SCHEMA = {
                 type: 'object',
                 additionalProperties: false,
                 minProperties: 1,
-                if: { required: ['webhook'] },
+                if: { anyOf: [{ required: ['webhook'] }, { required: ['acp'] }] },
                 then: { maxProperties: 1 },
                 properties: {
                   webui: {
@@ -697,6 +735,17 @@ export const APP_CONFIG_SCHEMA = {
                     },
                   },
                   mcp: { type: 'object', additionalProperties: false, maxProperties: 0 },
+                  acp: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['grantId', 'agents'],
+                    properties: {
+                      grantId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' },
+                      agents: { type: 'array', minItems: 1, maxItems: 256, uniqueItems: true, items: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' } },
+                      modelSelection: { const: false },
+                      usage: { const: false },
+                    },
+                  },
                   webhook: {
                     type: 'object',
                     additionalProperties: false,
@@ -745,7 +794,7 @@ export const APP_CONFIG_SCHEMA = {
           },
         },
       },
-      description: 'Shared WebUI, inbound MCP and webhook identities. Declare each surface explicitly; a webhook identity declares only the webhook surface. Saved identities apply while the HTTP server is running.',
+      description: 'Declare each access surface explicitly. ACP and webhook identities each require a dedicated token and cannot be combined with other surfaces. Saved identities apply while the HTTP server is running.',
     },
     agentTree: {
       type: 'object', additionalProperties: false,
@@ -864,7 +913,7 @@ export const APP_CONFIG_SCHEMA = {
     sessionAutoTitle: {
       type: 'boolean',
       default: false,
-      description: 'Name an unnamed Session automatically after its first reply, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center.',
+      description: 'Name an unnamed Session automatically from its first message as soon as it is sent, using one short background model request. Defaults to false; new installations enable it during first-run setup. Applies when saved in the Management Center.',
     },
     agentDefaultNode: {
       type: 'string',

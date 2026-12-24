@@ -183,6 +183,7 @@ public sealed class SimpleModeTests
         var file = Path.Combine(temp.Path, "state", "webui.json");
 
         var initial = await Read();
+        Assert.False(initial.ContainsKey("timeZone"));
         Assert.Equal("full", initial["mode"]!.GetValue<string>());
         Assert.False(initial["modeChoicePending"]!.GetValue<bool>());
 
@@ -216,6 +217,8 @@ public sealed class SimpleModeTests
             var invalid in new object[]
             {
                 new { mode = "compact" },
+                new { mode = "full", initialTimeZone = "Asia/Shanghai" },
+                new { timeZone = "UTC" },
                 new { mode = (string?)null },
                 new { modeChoice = "simple" },
                 new { locale = "zh-CN" },
@@ -233,6 +236,8 @@ public sealed class SimpleModeTests
         );
         Assert.Equal(HttpStatusCode.OK, chosen.StatusCode);
         var receipt = (await chosen.Content.ReadFromJsonAsync<JsonObject>())!;
+        // A mode change never rebuilds snapshots, so the receipt carries no refresh count.
+        Assert.False(receipt.ContainsKey("refreshedSessions"));
         // The choice creates the first topic with the simple welcome in the client's language.
         Assert.Equal("main", receipt["firstSessionId"]!.GetValue<string>());
         Assert.Equal(await Welcome(temp.Path, "simple-zh.md"), await LastModelText(client, "main"));

@@ -178,6 +178,7 @@
   };
   window.addEventListener('load', () => window.setTimeout(announceBridgeReady, 0), { once: true });
 
+  const workSession = @@WORKSESSION@@;
   class WorkspaceProvider {
     constructor(workspace, payload) {
       this.workspace = workspace;
@@ -220,6 +221,7 @@
 
     async open(workspace, options) {
       const targetHref = new URL(document.location.pathname, document.location.origin);
+      if (workSession) targetHref.search = new URLSearchParams(workSession).toString();
       if (!workspace) {
         targetHref.searchParams.set('ew', 'true');
       } else if ('folderUri' in workspace) {
@@ -277,16 +279,11 @@
       webEndpointUrlTemplate: baseUrl,
       webviewContentExternalBaseUrlTemplate: webviewBaseUrl + '/',
     };
-    config.additionalBuiltinExtensions = [
-      toUriComponents(extensionUrl('extensions/foxwarm-fs')),
-      toUriComponents(extensionUrl('extensions/foxwarm-scm')),
-      toUriComponents(extensionUrl('extensions/foxwarm-webui')),
-      ...(@@HASPTY@@ ? [toUriComponents(extensionUrl('extensions/foxwarm-terminal'))] : []),
-      ...(@@HASYAML@@ ? [toUriComponents(extensionUrl('extensions/redhat-vscode-yaml'))] : []),
-    ];
+    config.additionalBuiltinExtensions = config.additionalBuiltinExtensions.map(extension =>
+      toUriComponents(extensionUrl('extensions/' + extension.path.split('/').pop())));
     create(document.body, {
       ...config,
-      commands: [{ id: 'foxwarm.routeCodeRequest', handler: (request) => {
+      commands: [{ id: 'foxwarm.workSession', handler: () => workSession }, { id: 'foxwarm.routeCodeRequest', handler: (request) => {
         if (request?.kind !== 'openManagedRoot' || request.nodeId !== 'master' || !['app', 'data'].includes(request.root)) throw new Error('Unsupported Code target.');
         if (window.parent !== window) {
           window.parent.postMessage({ channel: bridgeChannel, version: bridgeVersion, type: 'open', request }, window.location.origin);
@@ -317,7 +314,7 @@
     const root = startupQuery.get('openRoot');
     if (root === 'app' || root === 'data') void executeStartupCommand(root === 'app' ? 'foxwarm-fs.openAppFolder' : 'foxwarm-fs.openDataFolder');
     const initialFolder = startupQuery.get('initialFolderUri');
-    if (window.parent === window && !root && initialFolder && !startupQuery.has('openFilePath') && !startupQuery.has('openCommitPath')) {
+    if (!workSession && window.parent === window && !root && initialFolder && !startupQuery.has('openFilePath') && !startupQuery.has('openCommitPath')) {
       const uri = new URL(initialFolder);
       void executeStartupCommand('foxwarm-fs.handleOpenRequest', { kind: 'addFolder', ...(startupQuery.has('agentFiles') ? { agentFiles: true } : { nodeId: startupQuery.get('nodeId') || decodeURIComponent(uri.host.slice(5)) }), path: decodeURIComponent(uri.pathname) }).catch(error => console.error('Failed to open initial folder', error));
     }

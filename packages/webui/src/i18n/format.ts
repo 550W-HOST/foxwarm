@@ -33,9 +33,29 @@ export function formatDateTime(timestamp: number | Date, options: Intl.DateTimeF
   return cached('date', options, locale => new Intl.DateTimeFormat(locale, options)).format(timestamp)
 }
 
+/**
+ * When something happened or will happen, as Management pages show it: the medium date and the
+ * time to the minute ("Dec 19, 2026, 8:47 AM", "2026年12月19日 08:47"), the same as Timers.
+ * `seconds` adds seconds where they matter, such as a position in a log.
+ */
+export function formatEventTime(timestamp: number | Date, seconds = false): string {
+  return formatDateTime(timestamp, { dateStyle: 'medium', timeStyle: seconds ? 'medium' : 'short' })
+}
+
 /** A count with the locale's digit grouping. */
 export function formatCount(value: number, options: Intl.NumberFormatOptions = {}): string {
   return cached('number', options, locale => new Intl.NumberFormat(locale, options)).format(value)
+}
+
+const COMPACT_COUNT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+
+/**
+ * A token count or other large count in short form, the same on every page and in every language:
+ * 950, 12.3K, 1.2M, as model specs and prices write token counts. Exact counts belong in tooltips
+ * and details.
+ */
+export function formatCompactCount(value: number): string {
+  return COMPACT_COUNT.format(value)
 }
 
 /** How long ago a past moment was, as lists show it: Now, 5m ago, 3h ago, 2d ago, then the date. */

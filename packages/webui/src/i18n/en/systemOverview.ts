@@ -54,9 +54,9 @@ export default {
   'systemOverview.row.select': 'Show {session} in the trace',
 
   'systemOverview.models': 'Models',
-  'systemOverview.models.keys': { one: '{count} key', other: '{count} keys' },
+  'systemOverview.models.count': { one: '{count} model', other: '{count} models' },
   'systemOverview.models.providers': { one: '{count} provider', other: '{count} providers' },
-  'systemOverview.models.more': { one: '{count} more key', other: '{count} more keys' },
+  'systemOverview.models.more': { one: '{count} more model', other: '{count} more models' },
   'systemOverview.models.default': 'default',
   'systemOverview.models.cooling': 'cooling {time}',
   'systemOverview.inFlight': '{count} in flight',
@@ -140,7 +140,7 @@ export default {
   'systemOverview.mcp.noneInUse': { one: '{count} server, not in use', other: '{count} servers, none in use' },
 
   'systemOverview.latest': 'Latest',
-  'systemOverview.latest.none': 'Nothing has finished recently.',
+  'systemOverview.latest.none': 'Nothing has finished yet.',
   'systemOverview.latest.answered': 'answered by {model} in {duration}',
   'systemOverview.latest.retrying': '{model} answered {status}, trying again',
   'systemOverview.latest.failed': '{model} failed: {status}',
@@ -160,7 +160,9 @@ export default {
   'systemOverview.counter.toolCalls': 'tool calls',
   'systemOverview.counter.providerErrors': 'provider errors',
   'systemOverview.counter.denied': 'denied',
-  'systemOverview.counter.secondary': '{asked} asked · {inputs} inputs · {messages} messages',
+  'systemOverview.counter.secondary': '{asked} asked · {inputs} · {messages}',
+  'systemOverview.counter.inputs': { one: '{value} input', other: '{value} inputs' },
+  'systemOverview.counter.messages': { one: '{value} message', other: '{value} messages' },
   'systemOverview.counter.openUsage': 'Show Usage',
   'systemOverview.counter.openActivity': 'Show Activity',
 } as const

@@ -50,6 +50,7 @@ export default defineConfig({
           { label: 'Delegate work', translations: { 'zh-CN': '委派与协作' }, slug: 'docs/delegation' },
           { label: 'Nodes', translations: { 'zh-CN': '节点' }, slug: 'docs/nodes' },
           { label: 'Node previews', translations: { 'zh-CN': '节点预览' }, slug: 'docs/node-previews' },
+          { label: 'Use in your editor', translations: { 'zh-CN': '在编辑器中使用' }, slug: 'docs/acp' },
           { label: 'Channels and group chats', translations: { 'zh-CN': '渠道与群聊' }, slug: 'docs/channels' },
           { label: 'Tools, Skills, and MCP', translations: { 'zh-CN': '工具、技能和 MCP' }, slug: 'docs/tools-skills-mcp' },
           { label: 'Timers', translations: { 'zh-CN': '定时任务' }, slug: 'docs/timers' },

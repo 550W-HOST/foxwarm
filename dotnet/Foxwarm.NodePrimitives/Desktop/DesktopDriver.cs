@@ -14,6 +14,9 @@ internal enum DesktopUnavailable
     Locked,
     // Windows shows a secure screen, such as a UAC prompt or the sign-in screen.
     SecureDesktop,
+    ScreenRecordingRequired,
+    AccessibilityRequired,
+    ScreenRecordingAndAccessibilityRequired,
 }
 
 internal enum DesktopButton
@@ -43,6 +46,8 @@ internal readonly record struct DesktopInput(DesktopInputKind Kind)
     internal int X { get; init; }
     internal int Y { get; init; }
     internal DesktopButton Button { get; init; }
+    // macOS needs the second click identified on both transitions.
+    internal int ClickCount { get; init; } = 1;
     internal int Notches { get; init; }
     internal bool Horizontal { get; init; }
     internal string Key { get; init; } = "";
@@ -75,6 +80,8 @@ internal interface IDesktopDriver
     // "windows" or "macos".
     string Platform { get; }
 
+    DesktopOverlay Overlay { get; }
+
     // The current state of the user's desktop; None when capture and input can work.
     DesktopUnavailable Check();
 
@@ -87,7 +94,7 @@ internal interface IDesktopDriver
     bool CanPress(string key);
 
     // Captures the display, scaled to width × height, encoded within maxBytes.
-    DesktopImage Capture(DesktopMonitor monitor, int width, int height, int maxBytes);
+    Task<DesktopImage> Capture(DesktopMonitor monitor, int width, int height, int maxBytes);
 
     // Injects one event. False when the OS refused it (on Windows, a window running with
     // higher privileges or a secure screen in front).

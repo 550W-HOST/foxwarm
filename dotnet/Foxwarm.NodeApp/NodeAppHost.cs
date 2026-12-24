@@ -46,7 +46,8 @@ internal sealed class NodeAppHost
         controller = new NodeAppController(
             new NodeAppOptions(
                 paths,
-                new DpapiCredentialStore(Path.Combine(paths.State, "credential.bin")),
+                "credential.bin",
+                file => new DpapiCredentialStore(file),
                 new WindowsLoginStart(),
                 NodeAppPlatform.Windows,
                 strings,
@@ -57,7 +58,7 @@ internal sealed class NodeAppHost
                 Changed = () => Post(RequestRefresh),
                 Notify = notice => Post(() => tray?.Notify(notice.Title, notice.Text, WindowsTrayIcon.BalloonWarning)),
                 Updates = new NodeAppUpdateFeed(NodeAppPlatform.Windows, NodeAppVersion.Current),
-                Desktop = new WindowsDesktop(),
+                Desktop = new WindowsDesktop(Post),
             }
         );
     }
@@ -112,7 +113,7 @@ internal sealed class NodeAppHost
     }
 
     private void ShowRunning() =>
-        tray?.Notify(strings[NodeAppText.AppName], strings[NodeAppText.NoticeRunning] + "\n" + controller.State.Line(strings), WindowsTrayIcon.BalloonInfo);
+        tray?.Notify(strings[NodeAppText.AppName], strings[NodeAppText.NoticeRunning] + "\n" + controller.StatusLine, WindowsTrayIcon.BalloonInfo);
 
     private unsafe void CreateWindow()
     {
@@ -220,8 +221,7 @@ internal sealed class NodeAppHost
         refreshPending = false;
         if (tray is null || icons is null)
             return;
-        var state = controller.State;
-        tray.Update(icons.Get(state.Icon, controller.Active), controller.Tooltip);
+        tray.Update(icons.Get(controller.Icon, controller.Active), controller.Tooltip);
     }
 
     // The menu, rebuilt each time it opens.
@@ -251,7 +251,7 @@ internal sealed class NodeAppHost
                     items.Add(new WindowsMenuItem(0, (item.Indented ? "    " : "") + item.Text) { Disabled = true });
                     break;
                 case NodeAppMenuItemKind.Submenu:
-                    items.Add(new WindowsMenuItem(0, "    " + item.Text) { Children = Convert(item.Children, commands) });
+                    items.Add(new WindowsMenuItem(0, (item.Indented ? "    " : "") + item.Text) { Children = Convert(item.Children, commands) });
                     break;
                 default:
                     var id = (uint)(commands.Count + 1);
@@ -278,6 +278,8 @@ internal sealed class NodeAppHost
 
     private async Task Run(NodeAppMenuItem item)
     {
+        // The connection an item is for; null for the app's items, or when it was forgotten.
+        var connection = controller.Connection(item.Connection);
         try
         {
             switch (item.Command)
@@ -288,38 +290,45 @@ internal sealed class NodeAppHost
                 case NodeAppCommand.HowToConnect:
                     Open(controller.GuideUrl);
                     break;
-                case NodeAppCommand.RetryNow:
-                    controller.RetryNow();
+                case NodeAppCommand.RetryNow when connection is not null:
+                    await controller.RetryNow(connection);
                     break;
-                case NodeAppCommand.ReconnectHere:
-                    controller.ReconnectHere();
+                case NodeAppCommand.ReconnectHere when connection is not null:
+                    controller.ReconnectHere(connection);
                     break;
-                case NodeAppCommand.Pause:
-                    await controller.Pause();
+                case NodeAppCommand.Pause when connection is not null:
+                    await controller.Pause(connection);
                     break;
-                case NodeAppCommand.Resume:
+                case NodeAppCommand.Resume when connection is not null:
                     environment.Refresh();
-                    await controller.Resume();
+                    await controller.Resume(connection);
+                    break;
+                case NodeAppCommand.PauseAll:
+                    await controller.PauseAll();
+                    break;
+                case NodeAppCommand.ResumeAll:
+                    environment.Refresh();
+                    await controller.ResumeAll();
                     break;
                 case NodeAppCommand.OpenFoxwarm:
-                    if (controller.NodesUrl is { } nodes)
+                    if (connection?.NodesUrl is { } nodes)
                         Open(nodes);
                     break;
                 case NodeAppCommand.DownloadUpdate:
-                    Open(controller.DownloadUrl);
+                    Open(controller.DownloadUrl(connection));
                     break;
-                case NodeAppCommand.StopCommand when item.Exec is { } exec:
+                case NodeAppCommand.StopCommand when item.Exec is { } exec && connection is not null:
                     if (Show(NodeAppDialogs.StopCommand(exec, strings, DateTimeOffset.UtcNow)) == NodeAppDialogResult.Accept)
-                        await controller.Stop(exec);
+                        await controller.Stop(connection, exec);
                     break;
-                case NodeAppCommand.StopAll:
-                    var count = controller.Activity()?.Execs.Count ?? 0;
+                case NodeAppCommand.StopAll when connection is not null:
+                    var count = connection.Activity()?.Execs.Count ?? 0;
                     if (count > 0 && Show(NodeAppDialogs.StopAll(count, strings)) == NodeAppDialogResult.Accept)
-                        await controller.StopAll();
+                        await controller.StopAll(connection);
                     break;
-                case NodeAppCommand.OpenFiles:
-                    Directory.CreateDirectory(paths.Agents);
-                    Open(paths.Agents);
+                case NodeAppCommand.OpenFiles when connection is not null:
+                    Directory.CreateDirectory(connection.AgentsDirectory);
+                    Open(connection.AgentsDirectory);
                     break;
                 case NodeAppCommand.OpenLogs:
                     Directory.CreateDirectory(paths.Logs);
@@ -334,13 +343,13 @@ internal sealed class NodeAppHost
                     break;
                 case NodeAppCommand.CheckUpdates:
                     if (Show(await controller.CheckForUpdates()) == NodeAppDialogResult.Accept && controller.Update is not null)
-                        Open(controller.DownloadUrl);
+                        Open(controller.DownloadUrl());
                     break;
-                case NodeAppCommand.Forget:
-                    var answer = Show(NodeAppDialogs.Forget(controller.State, controller.Activity()?.Execs.Count ?? 0, strings));
+                case NodeAppCommand.Forget when connection is not null:
+                    var answer = Show(NodeAppDialogs.Forget(controller.StateOf(connection), connection.Activity()?.Execs.Count ?? 0, strings));
                     if (answer == NodeAppDialogResult.Accept)
-                        await controller.Forget();
-                    else if (answer == NodeAppDialogResult.Secondary && controller.NodesUrl is { } url)
+                        await controller.Forget(connection);
+                    else if (answer == NodeAppDialogResult.Secondary && connection.NodesUrl is { } url)
                         Open(url);
                     break;
                 case NodeAppCommand.Quit:
@@ -362,8 +371,10 @@ internal sealed class NodeAppHost
         if (request is null)
             return;
         var answer = Show(request.Dialog);
-        var paired = await controller.CompletePairing(request, answer);
-        if (paired && pasted && text is not null)
+        var outcome = await controller.CompletePairing(request, answer);
+        if (outcome.Message is { } message)
+            Show(message);
+        if (outcome.Applied && pasted && text is not null)
             WindowsClipboard.ClearIf(window, text);
         Refresh();
     }
@@ -379,7 +390,7 @@ internal sealed class NodeAppHost
     {
         if (exiting)
             return;
-        if (confirm && controller.Activity()?.Execs.Count is > 0 and var running)
+        if (confirm && controller.RunningCommands is > 0 and var running)
             if (Show(NodeAppDialogs.Quit(running, strings)) != NodeAppDialogResult.Accept)
                 return;
         exiting = true;

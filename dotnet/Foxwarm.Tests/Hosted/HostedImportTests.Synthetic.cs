@@ -99,6 +99,21 @@ public sealed partial class HostedImportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Import_preserves_the_models_document_when_its_default_has_retired()
+    {
+        var path = Path.Combine(fixture.DataRoot, "state", "models.yaml");
+        var models = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+        models["default"] = "retired/model";
+        var text = models.ToJsonString();
+        await File.WriteAllTextAsync(path, text);
+
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var result = await RunAsync(db, fixture.DataRoot, "retired-default", Reports);
+        Assert.True(result.Exit == HostedImport.Imported, result.Report.ToJsonString());
+        Assert.Equal(text, await ConfigDocumentAsync(db, "retired-default", "models"));
+    }
+
+    [Fact]
     public async Task C4_the_installation_key_becomes_the_tenant_key_and_secrets_and_placeholders_resolve_to_the_same_values()
     {
         var server = await PostgresServer.SharedAsync();

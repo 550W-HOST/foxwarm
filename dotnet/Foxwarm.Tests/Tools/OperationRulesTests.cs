@@ -52,6 +52,34 @@ public sealed partial class OperationRulesTests
     private static string? RuleId(AuthorizationDecision decision) =>
         decision.Rule?["id"]?.GetValue<string>();
 
+    [Theory]
+    [InlineData("{tool: {source: node, name: exec}, args: {command: pwd}, action: deny}")]
+    [InlineData("{tool: {source: node, name: exec}, args: {command: pwd}, action: ask}")]
+    [InlineData("{op: env.exec, path: {within: /project}, action: deny}")]
+    [InlineData("{op: env.exec, path: {within: /project}, action: ask}")]
+    public void Terminal_rejects_possible_restrictions_that_leave_secret_fallback_unchanged(string rule)
+    {
+        var request = Request("node", "exec");
+        const string grant = "{op: env.exec, node: {current: true}, action: allow}";
+        var before = Yaml($"defaultAction: deny\nrules:\n- {rule}\n- {grant}\n");
+        var after = Yaml($"defaultAction: deny\nrules:\n- {grant}\n- {rule}\n");
+        Assert.False(ToolAuthorizationEvaluation.AllowsFreeExec(before, request));
+        Assert.True(ToolAuthorizationEvaluation.AllowsFreeExec(after, request));
+        Assert.Equal(ToolAuthorizationEffect.Allow,
+            ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(before, request).Effect);
+    }
+
+    [Fact]
+    public void Terminal_evaluates_the_current_node_and_the_ordinary_default()
+    {
+        var request = Request("node", "exec") with { CurrentNode = "studio" };
+        const string rules = "rules:\n- {op: env.exec, node: {exact: master}, action: deny}\n"
+            + "- {op: env.exec, path: {within: /project}, action: allow}\n";
+        Assert.True(ToolAuthorizationEvaluation.AllowsFreeExec(Yaml("defaultAction: allow\n" + rules), request));
+        Assert.False(ToolAuthorizationEvaluation.AllowsFreeExec(Yaml("defaultAction: deny\n" + rules), request));
+        Assert.False(ToolAuthorizationEvaluation.AllowsFreeExec(Yaml(rules), request with { CurrentNode = "master" }));
+    }
+
     [Fact]
     public void Op_rules_parse_beside_version1_rules_and_validate_against_declarations()
     {
@@ -79,7 +107,7 @@ public sealed partial class OperationRulesTests
                 ("- {op: [secret.use, env.read], action: deny}", "`secret.use` must be the only operation"),
                 ("- {op: node.lifecycle, with: {kind: x}, action: deny}", "has no `with.kind` attribute"),
                 ("- {op: \"task.*\", path: {within: /x}, action: deny}", "no operation of `task.*` declares every selector"),
-                ("- {op: node.select, tool: {source: builtin}, action: deny}", "Unknown or oversized policy mapping"),
+                ("- {op: node.select, tool: {source: builtin}, action: deny}", "Unsupported policy field `tool`"),
                 ("- {op: node.select, externalId: remote, action: ask}", "cannot select external callers"),
                 ("- {op: secret.use, externalId: remote, action: deny}", "Secrets selectors cannot select external callers"),
                 ("- {op: node.select, action: allow, approval: {timeoutSeconds: 60}}", "approval options require action ask"),
@@ -96,6 +124,94 @@ public sealed partial class OperationRulesTests
                 AgentRulePolicy.Parse(JsonNode.Parse("""[{"op":"node.select","tool":"node","action":"deny"}]"""))
             ).Message
         );
+    }
+
+    [Theory]
+    [InlineData("actoin: ask", "actoin", "action", 5)]
+    [InlineData("tool: {naem: exec}", "tool.naem", "source, server, name", 12)]
+    [InlineData("approval: {timeout: 30}", "approval.timeout", "timeoutSeconds, approvers", 16)]
+    public void Unknown_policy_field_reports_the_rule_path_allowed_keys_and_source_position(
+        string field, string path, string allowed, int column
+    )
+    {
+        var error = Assert.Throws<InvalidDataException>(() =>
+            Yaml($"rules:\n  - action: deny\n  - id: bad-rule\n    {field}\n")
+        );
+        Assert.Contains($"rules[1].{path}", error.Message);
+        Assert.Contains("bad-rule", error.Message);
+        Assert.Contains(allowed, error.Message);
+        Assert.Contains($"line 5, column {column}", error.Message);
+    }
+
+    [Theory]
+    [InlineData("tool", "exec")]
+    [InlineData("op", "env.exec")]
+    public void Unknown_agent_and_generated_fields_take_precedence_over_a_missing_action(
+        string selector, string name
+    )
+    {
+        var rules = new JsonArray(new JsonObject { [selector] = name, ["actoin"] = "deny" });
+        var local = Assert.Throws<InvalidDataException>(() => AgentRulePolicy.Parse(rules));
+        Assert.Contains("Unsupported policy field", local.Message);
+        var output = Assert.Throws<InvalidDataException>(() => ToolAuthorizationPolicy.Normalize(
+            new JsonObject { ["version"] = 1, ["rules"] = rules.DeepClone() }, fromScript: true
+        ));
+        Assert.Contains("Policy script output rule[0]: Unsupported policy field", output.Message);
+    }
+
+    [Theory]
+    [InlineData("id: duplicate\n    action: ask\n    action: deny", "action", 6, 5)]
+    [InlineData("tool: {name: exec, name: write}\n    id: duplicate", "tool.name", 4, 24)]
+    public void Duplicate_policy_key_names_the_enclosing_rule_even_when_id_comes_last(
+        string rule, string path, int line, int column
+    )
+    {
+        var error = Assert.Throws<InvalidDataException>(() =>
+            Yaml($"rules:\n  - action: allow\n  - {rule}\n")
+        );
+        var problem = Assert.IsType<ToolAuthorizationYaml.Problem>(error.Data[typeof(ToolAuthorizationYaml.Problem)]);
+        Assert.Equal($"rules[1].{path}", problem.Path);
+        Assert.Equal("duplicate", problem.RuleId);
+        Assert.Equal(line, problem.Start.Line);
+        Assert.Equal(column, problem.Start.Column);
+    }
+
+    [Fact]
+    public void Incorrect_policy_action_points_at_the_key_in_an_unnamed_rule()
+    {
+        var error = Assert.Throws<InvalidDataException>(() =>
+            Yaml("rules:\n  - op: env.exec\n    action: block\n")
+        );
+        Assert.Contains("rules[0].action", error.Message);
+        Assert.Contains("line 4, column 5", error.Message);
+    }
+
+    [Fact]
+    public void Only_wholly_self_scoped_builtin_restrictions_are_flagged_as_ineffective()
+    {
+        var policy = Yaml(
+            """
+            rules:
+            - {id: mixed, tool: {source: builtin, name: [wait, run_script]}, action: deny}
+            - {id: own, tool: {source: builtin, name: {oneOf: [wait, submit_compact_plan]}}, action: ask}
+            - {id: any-source, tool: wait, action: deny}
+            - {id: script, tool: {source: builtin, name: run_script}, action: deny}
+            - {id: other, tool: {source: [builtin, mcp], name: wait}, action: ask}
+            """
+        );
+        Assert.Equal([1], policy.SelfOnlyRules);
+        Assert.Contains(policy.Warnings, warning => warning.Contains("`own`"));
+        Assert.DoesNotContain(policy.Warnings, warning => warning.Contains("`script`"));
+    }
+
+    [Fact]
+    public void Policy_diagnostics_follow_merged_keys()
+    {
+        var error = Assert.Throws<InvalidDataException>(() => Yaml(
+            "rules:\n  - action: ask\n    args: &args {mode: safe}\n  - tool: {<<: *args}\n    action: deny\n"
+        ));
+        Assert.Contains("rules[1].tool.mode", error.Message);
+        Assert.Contains("line 4, column 18", error.Message);
     }
 
     [Fact]
@@ -158,6 +274,26 @@ public sealed partial class OperationRulesTests
         // Patterns never include secret.use.
         var star = Yaml("defaultAction: deny\nrules:\n- {id: exec, tool: {source: node, name: exec}, args: {command: {equals: \"true\"}}, action: allow}\n- {id: star, op: \"*\", node: {exact: other}, action: allow}\n");
         Assert.All(Decide(star, exec).SecretNames!, item => Assert.Null(item.Rule));
+    }
+
+    [Fact]
+    public void Sharing_requires_an_unconditional_cross_session_grant_through_every_layer()
+    {
+        bool Warn(params ToolAuthorizationPolicy[] layers) =>
+            ToolAuthorizationEvaluation.UnrestrictedSessionAccess(layers, Request("node", "exec", targetNode: null));
+        var open = Yaml("rules: []");
+        var viewOnly = Yaml("defaultAction: deny\nrules:\n- {op: session.view, action: allow}");
+        var sendOnly = Yaml("defaultAction: deny\nrules:\n- {tool: send_to_session, action: allow}");
+        Assert.True(Warn(open));
+        Assert.True(Warn(open, sendOnly));
+        Assert.False(Warn(viewOnly, sendOnly));
+        Assert.False(Warn(open, Yaml("""
+            rules:
+            - {op: session.view, targetSession: {session: {self: true}}, action: allow}
+            - {tool: recall, args: {sessionId: {equals: alpha-main}}, action: allow}
+            - {op: session.send, action: deny}
+            """)));
+        Assert.True(Warn(Yaml("defaultAction: deny\nrules:\n- {op: history.read, action: allow}")));
     }
 
     [Fact]

@@ -134,8 +134,10 @@ internal sealed partial class SessionCatalog
                 "cwd",
                 "model",
                 "effort",
+                "briefPath",
                 "childModelDefault",
                 "childEffortDefault",
+                "compactPrewarm",
                 "lastReplyExcerpt",
             }
         )
@@ -144,6 +146,8 @@ internal sealed partial class SessionCatalog
         foreach (var key in new[] { "effort", "childEffortDefault" })
             if (raw.ContainsKey(key) && !Efforts.Contains(Text(raw[key]), StringComparer.Ordinal))
                 throw new InvalidDataException($"Session '{id}' has invalid {key}.");
+        if (raw.ContainsKey("compactPrewarm") && !Models.SessionModelSettings.IsPrewarmMode(raw["compactPrewarm"]))
+            throw new InvalidDataException($"Session '{id}' has invalid compactPrewarm.");
         foreach (var key in new[] { "archived", "pinned", "busy", "stopping", "verbose" })
             if (
                 raw[key] is not null
@@ -225,6 +229,8 @@ internal sealed partial class SessionCatalog
         };
         if (meta.Count > 0)
             result["meta"] = meta;
+        if (AcpBinding.Read(raw) is { } binding)
+            result["acpBinding"] = binding.ToJson();
         if (ExternalRuntimeState.IsExternalKind(Text(raw["runtime"])))
         {
             result["runtime"] = Text(raw["runtime"]);
@@ -245,8 +251,10 @@ internal sealed partial class SessionCatalog
                 "cwd",
                 "model",
                 "effort",
+                "briefPath",
                 "childModelDefault",
                 "childEffortDefault",
+                "compactPrewarm",
                 "vectorIndexPosition",
                 "archived",
                 "pinned",
@@ -257,6 +265,7 @@ internal sealed partial class SessionCatalog
             }
         )
             Copy(raw, result, key);
+        Copy(raw, result, "brief");
         if (Text(raw["lastReplyExcerpt"]) is { Length: > 0 } lastReplyExcerpt)
             result["lastReplyExcerpt"] = lastReplyExcerpt;
         if (raw["stats"] is JsonObject stats)
@@ -343,6 +352,8 @@ internal sealed partial class SessionCatalog
             authority.Remove(key);
             Copy(main, authority, key);
         }
+        if (Text(authority["briefPath"]) is { } path && path == Text(main["briefPath"]))
+            Copy(main, authority, "brief");
         if (!authority.ContainsKey("lastReplyExcerpt"))
             Copy(main, authority, "lastReplyExcerpt");
         if (authority["meta"] is not JsonObject meta)

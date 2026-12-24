@@ -169,6 +169,7 @@ public sealed class SessionEntry
 
     public SessionState State { get; }
     public SessionSaveLane SaveLane { get; }
+    internal SessionForeground Foreground { get; }
     public int BestEffortFailureCount => Volatile.Read(ref bestEffortFailures);
     public int ProcessorClaimCount => Volatile.Read(ref processorClaimCount);
     public int PostCommitNotificationFailureCount =>
@@ -179,6 +180,9 @@ public sealed class SessionEntry
     public Action<SessionSnapshot>? Committed { get; set; }
     internal Action<IReadOnlyList<JsonObject>>? HistoryAppended { get; set; }
     internal Action<SessionSnapshot, IReadOnlyList<JsonObject>>? QueueHistoryAppended { get; set; }
+
+    /// <summary>Queued input rows committed to history, by a turn or by a stop.</summary>
+    internal Action<IReadOnlyList<JsonObject>>? QueuedInputsAppended { get; set; }
     internal Func<Action>? CaptureForegroundRelease { get; set; }
 
     public SessionEntry(
@@ -188,6 +192,7 @@ public sealed class SessionEntry
     )
     {
         State = state;
+        Foreground = new(this);
         SaveLane = new SessionSaveLane(this, store, migrateGoal);
     }
 
@@ -247,11 +252,12 @@ public sealed class SessionEntry
         return TryClaimAdmittedProcessor();
     }
 
-    internal bool TryClaimAdmittedProcessor(bool finishCompact = false)
+    internal bool TryClaimAdmittedProcessor(bool finishCompact = false, bool ordinary = false)
     {
         lock (stateGate)
         {
-            if (historyMutation != 0 || Interlocked.CompareExchange(ref processorClaim, 1, 0) != 0)
+            if (historyMutation != 0 || !Foreground.CanClaim(ordinary)
+                || Interlocked.CompareExchange(ref processorClaim, 1, 0) != 0)
                 return false;
             // Publish the claim before checking the pause. A concurrent drain then
             // sees this processor or we leave the input for recovery. Stop still
@@ -262,12 +268,14 @@ public sealed class SessionEntry
                 return false;
             }
             Interlocked.Increment(ref processorClaimCount);
+            Foreground.Claimed();
             return true;
         }
     }
 
     /// <summary>Runs after a processor has been fully released; see <see cref="NotifyProcessorReleased"/>.</summary>
     internal Action? ProcessorReleased { get; set; }
+    internal Action? CancelPrewarm { get; set; }
 
     public void ReleaseProcessor() => Volatile.Write(ref processorClaim, 0);
 
@@ -421,6 +429,7 @@ public sealed class SessionEntry
     {
         lock (stateGate)
         {
+            CancelPrewarm?.Invoke();
             // A history mutation holds the processor claim without running a turn.
             idle =
                 !State.Busy
@@ -429,6 +438,7 @@ public sealed class SessionEntry
             if (idle)
                 return null;
             State.Stopping = true;
+            Foreground.Stopping();
             if (runQueued)
                 State.Meta["runQueuedAfterStop"] = true;
             else
@@ -465,6 +475,7 @@ public sealed class SessionEntry
     }
 
     internal volatile SessionSteering? Steering;
+    internal FastThreadTurn? FastThread { get; set; }
 
     internal void InvokeQueuedCommitted(
         SessionSnapshot snapshot,

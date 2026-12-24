@@ -7,6 +7,45 @@ namespace Foxwarm.Tests;
 public sealed class KnownModelsResolutionTests
 {
     [Fact]
+    public void Image_budgets_follow_the_endpoint_and_independent_model_provider_and_default_overrides()
+    {
+        var root = ConfigurationYaml.Parse("""
+            providers:
+              first:
+                service: openai
+                providerType: openai-ws
+                models: [native, { id: other, baseUrl: 'https://relay.example/v1' }]
+              google: { service: google, models: [m] }
+              relay:
+                baseUrl: https://relay.example/v1
+                maxRequestImages: 12
+                models: [m, { id: small, maxRequestImages: 3, maxRequestImageBytes: 65536 }]
+              shortcut: relay/small
+            """, "models");
+        var catalog = HostModels.Parse(root, new());
+        void Check(string name, int bytes, int count)
+        {
+            var leaf = catalog.Resolve(name);
+            Assert.Equal(bytes, leaf.MaxRequestImageBytes);
+            Assert.Equal(count, leaf.MaxRequestImages);
+        }
+        Check("first/native", 128 * 1024 * 1024, 1500);
+        Check("first/other", 24 * 1024 * 1024, 600);
+        Check("google/m", 12 * 1024 * 1024, 3600);
+        Check("relay/m", 24 * 1024 * 1024, 12);
+        root["defaults"] = new JsonObject { ["maxRequestImageBytes"] = 99999, ["maxRequestImages"] = 42 };
+        catalog = HostModels.Parse(root, new());
+        Check("google/m", 99999, 42);
+        Check("relay/m", 99999, 12);
+        Check("shortcut", 65536, 3);
+        var provenance = catalog.Resolve("relay/m").Resolution!.Fields;
+        Assert.Equal("provider", provenance["maxRequestImages"].Source);
+        Assert.Equal("defaults", provenance["maxRequestImageBytes"].Source);
+        root["defaults"]!["maxRequestImages"] = 0;
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(root, new()));
+    }
+
+    [Fact]
     public void Idle_selectors_replace_inherited_lists_and_match_current_session_ids()
     {
         var root = ConfigurationYaml.Parse("""
@@ -817,5 +856,67 @@ public sealed class KnownModelsResolutionTests
         Assert.Equal(80, preview["models"]!.AsArray().Count);
         Assert.True(preview["redundant"]!.AsArray().Count >= 80);
         Assert.True(sw.ElapsedMilliseconds < 500, $"Expected <500ms for 80 models, got {sw.ElapsedMilliseconds}ms");
+    }
+
+    [Fact]
+    public void Compact_prewarm_resolves_model_provider_off_and_marks_redundant_overrides()
+    {
+        var root = ConfigurationYaml.Parse("""
+            providers:
+              p:
+                compactPrewarm: busy
+                models:
+                  - default
+                  - { id: set, compactPrewarm: always }
+                  - { id: off, compactPrewarm: off }
+                  - { id: duplicate, compactPrewarm: busy }
+              q: { models: [n] }
+            """, "models");
+        var catalog = HostModels.Parse(root, new JsonObject());
+
+        var inherited = catalog.Resolve("p/default");
+        Assert.Equal("busy", inherited.CompactPrewarm);
+        Assert.Equal("busy", SessionWait.Text(inherited.Configuration["compactPrewarm"]));
+        Assert.Equal("provider", inherited.Resolution!.Fields["compactPrewarm"].Source);
+
+        var overridden = catalog.Resolve("p/set");
+        Assert.Equal("always", overridden.CompactPrewarm);
+        Assert.Equal("model", overridden.Resolution!.Fields["compactPrewarm"].Source);
+
+        var explicitOff = catalog.Resolve("p/off");
+        Assert.Equal("off", explicitOff.CompactPrewarm);
+        Assert.Equal("model", explicitOff.Resolution!.Fields["compactPrewarm"].Source);
+
+        var standard = catalog.Resolve("q/n");
+        Assert.Equal("off", standard.CompactPrewarm);
+        Assert.Equal("standard", standard.Resolution!.Fields["compactPrewarm"].Source);
+
+        var preview = ModelEffectivePreview.Build(root, catalog);
+        Assert.Contains(
+            preview["redundant"]!.AsArray().Select(row => row!.AsObject()),
+            row =>
+                SessionWait.Text(row["field"]) == "compactPrewarm"
+                && SessionWait.Text(row["scope"]) == "model"
+                && SessionWait.Text(row["modelId"]) == "duplicate"
+        );
+
+        var changed = (JsonObject)root.DeepClone();
+        changed["providers"]!["p"]!["compactPrewarm"] = "always";
+        var other = HostModels.Parse(changed, new JsonObject()).Resolve("p/default");
+        string Fingerprint(ConcreteHostModel leaf) =>
+            ModelRoutingFingerprint.Build("session-hash", [leaf.Key], [leaf], 5, 600000);
+        Assert.NotEqual(Fingerprint(inherited), Fingerprint(other));
+    }
+
+    [Theory]
+    [InlineData("defaults: { compactPrewarm: busy }\nproviders: { p: { models: [m] } }")]
+    [InlineData("providers: { p: { compactPrewarm: true, models: [{id: m, compactPrewarm: busy}] } }")]
+    [InlineData("providers: { p: { models: [{id: m, compactPrewarm: sometimes}] } }")]
+    [InlineData("providers: { p: { models: [m] }, r: {providerType: session-hash, targets: [p/m], compactPrewarm: busy} }")]
+    public void Compact_prewarm_rejects_invalid_scopes_and_values(string yaml)
+    {
+        var root = ConfigurationYaml.Parse(yaml, "models");
+        var error = Assert.Throws<InvalidDataException>(() => HostModels.Parse(root, new JsonObject()));
+        Assert.Contains("compactPrewarm", error.Message);
     }
 }

@@ -3,7 +3,7 @@
 // Once a sandbox-like Provider Node is granted, the same entry opens a terminal there. No request
 // of the whole run targets master.
 // Needs the hosted fixtures (FOXWARM_TEST_PG_PREFIX, FOXWARM_TEST_VERSITYGW), a Debug build of
-// Main with the current WebUI, and Chromium. FOXWARM_E2E_SCREENSHOT_DIR keeps the screenshots.
+// Main with the current WebUI, and Chromium. FOXWARM_SCREENSHOT_DIR keeps the screenshots.
 import testEnvironment from '../../../scripts/test/test-process-env.cjs'
 testEnvironment.initializeTestEnvironment()
 import assert from 'node:assert/strict'
@@ -17,13 +17,14 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { INPUT, openPalette } from './globalSearchHelpers.mjs'
 import { readSelectOptions } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
 const missing = !process.env.FOXWARM_TEST_PG_PREFIX || !process.env.FOXWARM_TEST_VERSITYGW ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.' : false
 // CI sets FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED where the fixtures are provisioned: missing ones fail there.
 if (missing && process.env.FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED) throw new Error(missing)
-const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const shots = screenshotDir(import.meta.url)
 const workbench = { en: await catalog('workbench'), 'zh-CN': await catalog('workbench', 'zh-CN') }
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
 const system = { en: await catalog('system'), 'zh-CN': await catalog('system', 'zh-CN') }
@@ -102,8 +103,8 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     await page.waitForSelector(INPUT, { hidden: true })
     await page.click('[data-status-running]')
     await page.waitForSelector('[data-system-overview][data-overview-ready]')
-    assert.equal(await page.$('[data-ov-anchor="node:master"]'), null)
-    assert.doesNotMatch(await page.$eval('[data-ov-anchor="nodes"]', el => el.parentElement.textContent), /master/i)
+    assert.equal(await page.$('[data-ov-target="node:master"]'), null)
+    assert.doesNotMatch(await page.$$eval('[data-ov-target^="node:"], [data-ov-idle="node"]', nodes => nodes.map(node => node.textContent).join(' ')), /master/i)
 
     // The reported state: terminal tabs for master kept from an earlier layout, one still creating
     // its terminal and one attached to a master terminal by ID, from a layout that named no Node.
@@ -204,9 +205,11 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
       UPDATE tenants SET settings_revision=settings_revision+1 WHERE name='${env.tenant}';
       SELECT pg_notify('foxwarm_tenants','')`)
     await until(async () => (await api('GET', '/api/nodes')).body.nodes?.some(item => item.id === node && item.services?.['vscode-pty']), 'the sandbox Node with a terminal service', 60_000)
-    await page.click(statusTerminal)
+    // The live directory can replace the notice button with the toggle between lookup
+    // and activation. Activate whichever version is showing in one browser task.
+    await page.evaluate(selector => document.querySelector(selector).click(), statusTerminal)
     const terminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal on the sandbox Node', 30_000)
-    await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
+    await page.waitForFunction(id => !!document.querySelector(`[data-terminal-header] [data-terminal-node="${CSS.escape(id)}"]`), {}, node)
     assert.equal(await page.$('[data-status-terminal-no-node]'), null)
     await page.click('[data-sidebar-nav="nodes"]')
     await page.waitForSelector(`[data-nodes-row="${node}"]`)
@@ -227,7 +230,7 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     await page.waitForSelector(statusTerminal + ':not([aria-haspopup])')
     await page.click(statusTerminal)
     const agentTerminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal from the Agent files workspace', 30_000)
-    await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
+    await page.waitForFunction(id => !!document.querySelector(`[data-terminal-header] [data-terminal-node="${CSS.escape(id)}"]`), {}, node)
     assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(agentTerminal.id))).status, 200)
 
     // Management › Sessions: the default Session, which still has no Node, is on no Node rather

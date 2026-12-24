@@ -144,7 +144,9 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         string questionId,
         JsonObject body,
-        JsonObject? sender = null
+        JsonObject? sender = null,
+        JsonObject? author = null,
+        Action? beforeAdmission = null
     )
     {
         var record = owner.Entry.WithState(state =>
@@ -175,10 +177,11 @@ internal sealed partial class SessionManager
         );
         var item = new QueueItem(
             QueueItemType.User,
-            SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui"),
+            SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui", Clock.Zone, author),
             OpenFields: InputSender.With(
                 new JsonObject { ["userInput"] = true, ["questionAnswer"] = stored },
-                sender
+                sender,
+                author
             )
         );
         // Entered secrets are stored before the answer is admitted, and removed again if it is
@@ -193,6 +196,7 @@ internal sealed partial class SessionManager
                 {
                     if (!Accepting)
                         throw new HostShuttingDownException();
+                    beforeAdmission?.Invoke();
                 }
             );
         }

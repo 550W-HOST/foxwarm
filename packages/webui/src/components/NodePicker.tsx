@@ -2,15 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import { Check, Server, ServerOff } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
-import { describeExecutionNodeProblem } from '../nodeTargets'
-import { useNodeDirectory } from '../useNodeDirectory'
+import { useNodeDirectory, useSessionNodeProblem } from '../useNodeDirectory'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 
 type NodeOption = { id: string; label: string; selectable: boolean; reason: string | null; hint?: string | null }
 
-export default function NodePicker({ sessionId, currentNode = 'master', disabled, onChangeNode }: {
+export default function NodePicker({ sessionId, currentNode = 'master', disabled, compact = false, onChangeNode }: {
   sessionId: string
+  /** A narrow chat: master shows only its icon; a remote Node keeps its truncated name. */
+  compact?: boolean
   // Null is a Session without a Node, which only a runtime without master has.
   currentNode?: string | null
   disabled: boolean
@@ -31,11 +32,11 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   const wasOpenRef = useRef(false)
   const none = currentNode === null
   const remote = currentNode !== null && currentNode !== 'master'
+  // The trigger names the current Node; only master in a narrow chat, and no Node, are icon-only.
+  const named = remote || (currentNode !== null && !compact)
   // Master is the Main server itself; only remote placements need live status.
   const directory = useNodeDirectory({ enabled: remote })
-  const problem = remote && directory.loaded && !directory.error
-    ? describeExecutionNodeProblem(directory.nodes, currentNode)
-    : null
+  const { problem, workspaceRead } = useSessionNodeProblem(sessionId, currentNode, directory)
   const triggerLabel = none ? t('composer.node.none') : problem ? t('composer.node.triggerProblem', { node: currentNode, problem }) : t('composer.node.trigger', { node: currentNode })
   const TriggerIcon = problem || none ? ServerOff : Server
 
@@ -87,13 +88,15 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
         if (controller.signal.aborted) return
         setNodes(data.nodes)
       } catch (error) {
-        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t('composer.node.loadFailed'))
+        if (!controller.signal.aborted) {
+          setError(error instanceof Error ? error.message : t('composer.node.loadFailed'))
+        }
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
     })()
     return () => controller.abort()
-  }, [open, sessionId])
+  }, [open, sessionId, currentNode, workspaceRead])
 
   useEffect(() => {
     if (!open) return
@@ -150,11 +153,11 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   ]
 
   return (
-    <div className={`foxwarm-node-picker-root flex ${remote ? 'min-w-10 max-w-[10rem] shrink' : 'w-8 shrink-0'}`}>
+    <div className={`foxwarm-node-picker-root flex ${named ? 'min-w-10 max-w-[10rem] shrink' : 'shrink-0'}`}>
       <button
         ref={buttonRef}
         type="button"
-        className={`foxwarm-node-picker-trigger inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring disabled:opacity-50 dark:hover:bg-fw-hover ${remote ? 'gap-1.5 px-2.5' : 'w-8 justify-center'}`}
+        className={`foxwarm-node-picker-trigger foxwarm-touch-target inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring disabled:opacity-50 dark:hover:bg-fw-hover ${named ? 'gap-1.5 px-2.5' : 'foxwarm-touch-target-32 w-8 justify-center'}`}
         disabled={disabled || saving}
         aria-label={triggerLabel}
         title={triggerLabel}
@@ -173,7 +176,8 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
         }}
       >
         <TriggerIcon size={14} strokeWidth={2} className={`shrink-0 ${problem ? 'text-fw-warning' : remote ? 'text-fw-accent' : ''}`} aria-hidden="true" />
-        {remote && <span className="truncate">{currentNode}</span>}
+        {named && <span data-node-picker-name className="truncate">{currentNode}</span>}
+        {problem && <span data-node-picker-status className="shrink-0 font-medium text-fw-warning">{problem}</span>}
       </button>
       {open && createPortal(
         <div

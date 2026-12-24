@@ -14,6 +14,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 
 - [External Session runtime and Claude Code](../units/session-claude-runtime.md)
 - [ACP Session runtime](../units/session-acp-runtime.md)
+- [ACP Agent entry for editors](../units/acp-agent.md) — self-hosted project Sessions, owner tickets and replay.
 - [Shared SQLite writer mechanics](../units/dotnet-sqlite-writers.md)
 - [Session value types, messages, identity, and presentation](../units/session-domain.md)
 - [Session manager bootstrap, admission, and catalog publication](../units/session-manager-bootstrap.md)
@@ -22,11 +23,14 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Session and Agent list visibility](../units/session-list-visibility.md)
 - [Session manager tasks, timers, and ToolScript launch](../units/session-manager-services.md)
 - [Session runtime, owner, and turn runner](../units/session-turns.md)
+- [Live calls](../units/live-calls.md) — one WebRTC call with client delegation to the exact owner.
+- [Parallel fast thread within a Session turn](../units/session-fast-thread.md)
 - [Automatic Session titles](../units/session-auto-title.md)
 - [Memory and skill proposals](../units/proposals.md)
 - [Read-only Session upgrade inspection](../units/session-upgrade-inspection.md)
 - [Storage context and store interfaces](../units/storage-context.md)
 - [Persistent Session authority store](../units/session-authority-store.md)
+- [Session brief](../units/session-brief.md) — optional Agent-authored Markdown, binding, change detection and scoped readers.
 - [Session authority JSON and atomic file writes](../units/session-authority-json.md)
 - [Session catalog schema, bootstrap, and migration](../units/session-catalog-schema.md)
 - [Session catalog projections and indexed queries](../units/session-catalog-projection.md)

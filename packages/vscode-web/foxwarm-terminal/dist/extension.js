@@ -40,6 +40,22 @@ __export(extension_exports, {
   shouldKillBackendTerminal: () => shouldKillBackendTerminal
 });
 module.exports = __toCommonJS(extension_exports);
+
+// ../workSession.ts
+var work = null;
+async function bindWorkSession(commands2) {
+  work = await commands2.executeCommand("foxwarm.workSession") ?? null;
+  return work;
+}
+function sessionUrl(url) {
+  if (!work) return url;
+  const target = new URL(url);
+  target.searchParams.set("sessionId", work.sessionId);
+  if (!target.searchParams.has("nodeId")) target.searchParams.set("nodeId", work.nodeId);
+  return target.toString();
+}
+
+// src/extension.ts
 var vscode = __toESM(require("vscode"));
 
 // ../../shared/src/nodeIdentity.ts
@@ -172,7 +188,7 @@ function deriveOrigin(extensionUri) {
   return typeof locationLike?.origin === "string" ? locationLike.origin : "http://localhost";
 }
 function getTerminalWebSocketUrl(terminalId) {
-  const url = new URL(terminalStreamBase, terminalRouteOrigin);
+  const url = new URL(sessionUrl(terminalStreamBase), terminalRouteOrigin);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("terminalId", terminalId);
   url.searchParams.set("control", "code");
@@ -186,12 +202,12 @@ async function readJsonResponse(response) {
   return payload;
 }
 async function listBackendTerminals() {
-  const response = await fetch(terminalApiBase, { credentials: "include" });
+  const response = await fetch(sessionUrl(terminalApiBase), { credentials: "include" });
   const payload = await readJsonResponse(response);
   return Array.isArray(payload.terminals) ? payload.terminals : [];
 }
 async function createBackendTerminal(target, dimensions) {
-  const response = await fetch(terminalApiBase, {
+  const response = await fetch(sessionUrl(terminalApiBase), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -202,7 +218,7 @@ async function createBackendTerminal(target, dimensions) {
   return payload.terminal;
 }
 async function deleteBackendTerminal(terminalId) {
-  const response = await fetch(`${terminalApiBase}/${encodeURIComponent(terminalId)}`, {
+  const response = await fetch(sessionUrl(`${terminalApiBase}/${encodeURIComponent(terminalId)}`), {
     method: "DELETE",
     credentials: "include"
   });
@@ -427,7 +443,8 @@ async function restoreBackendTerminals() {
   }
   if (firstRestored) globalThis.setTimeout(() => firstRestored?.show(), 100);
 }
-function activate(context) {
+async function activate(context) {
+  await bindWorkSession(vscode.commands);
   terminalApiBase = deriveTerminalRouteBase(context.extensionUri, TERMINAL_API_PREFIX);
   terminalStreamBase = deriveTerminalRouteBase(context.extensionUri, TERMINAL_STREAM_PREFIX);
   terminalRouteOrigin = deriveOrigin(context.extensionUri);

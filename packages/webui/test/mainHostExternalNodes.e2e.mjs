@@ -57,8 +57,8 @@ async function create(name, agent = 'main') {
 }
 const nodes = async () => (await fixture.api('GET', '/api/nodes')).body.nodes
 const online = id => until(async () => (await nodes()).find(node => node.id === id && node.online && node.executable), 'Node online ' + id)
-function client(directory, args) {
-  const child = spawn(process.execPath, [resolve('packages/cli-node/dist/client.js'), '--host', hostUrl.replace(/\/$/, ''), '--no-local-trigger', ...args], { cwd: directory, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FOXWARM_AGENTS_DIR: join(directory, 'agents') } })
+function client(directory, args, [executable, entry] = [process.execPath, resolve('packages/cli-node/dist/client.js')]) {
+  const child = spawn(executable, [entry, '--host', hostUrl.replace(/\/$/, ''), '--no-local-trigger', ...args], { cwd: directory, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FOXWARM_AGENTS_DIR: join(directory, 'agents') } })
   const handle = { child, output: '' }; processes.push(handle)
   child.stdout.on('data', data => { handle.output += data }); child.stderr.on('data', data => { handle.output += data })
   return handle
@@ -115,6 +115,10 @@ try {
   state = await turn(actor, 'native', [call('native', 'run_script', { code: "call_tool('node:official-cli/write', {'filePath':'native.txt','content':'native-node'})\nreturn call_tool('read', {'filePath':'native.txt'})" })])
   assert.equal(pair(state, 'native').status, 'completed', JSON.stringify(pair(state, 'native')))
   assert.equal(pair(state, 'native').result.content, 'native-node')
+  // Main computes the span for a unified CLI without editSpan. Dollars stay literal.
+  state = await turn(actor, 'span', [call('span', 'edit', { filePath: 'native.txt', oldText: 'nat', oldTextEnd: 'node', newText: '$&' })])
+  assert.match(pair(state, 'span').output, /Replaced line 1/)
+  assert.equal(await readFile(join(remote, 'agents/main/native.txt'), 'utf8'), '$&')
   state = await turn(actor, 'main-memory', [call('memory', 'write_memory', { filePath: 'node-note.md', content: 'Main-owned note' }), call('local', 'call_tool', { toolId: 'node:master/write', args: { filePath: 'main-only.txt', content: 'Main-only' } }), call('source', 'run_script', { filePath: 'not-main.py' })])
   assert(!pair(state, 'local').error, JSON.stringify(pair(state, 'local')))
   assert.equal(await readFile(join(fixture.work, 'main-only.txt'), 'utf8'), 'Main-only')
@@ -146,6 +150,23 @@ try {
   const directRoot = join(fixture.root, 'direct-official'); await mkdir(join(directRoot, 'agents/main'), { recursive: true })
   const directCredential = (await fixture.api('POST', '/api/nodes/onboarding/create', { fallbackUrl: fixture.origin, nodeId: 'direct-official' })).body
   const directClient = client(directRoot, ['--id', directCredential.nodeId, '--auth-token', directCredential.authToken, '--credentials-file', join(directRoot, 'credentials.json')]); await online('direct-official')
+  // A direct Session edit on the .NET Node carries its original lines through Main to history.
+  const managedRoot = join(fixture.root, 'managed-cli')
+  await mkdir(join(managedRoot, 'agents/main'), { recursive: true })
+  const managed = (await fixture.api('POST', '/api/nodes/onboarding/create', { fallbackUrl: fixture.origin, nodeId: 'managed-cli' })).body
+  const managedClient = client(managedRoot, ['--id', managed.nodeId, '--auth-token', managed.authToken, '--credentials-file', join(managedRoot, 'credentials.json')],
+    [join(process.env.DOTNET_ROOT, 'dotnet'), resolve('dotnet/Foxwarm.CliNode/bin/Debug/net10.0/Foxwarm.CliNode.dll')])
+  await online(managed.nodeId)
+  const managedOwner = await create('managed-files')
+  assert.equal((await fixture.api('POST', route(managedOwner) + '/node', { nodeId: managed.nodeId })).status, 200)
+  const file = join(managedRoot, 'agents/main/block.txt')
+  await writeFile(file, 'keep\nstart\nbody\nend')
+  const edited = await turn(managedOwner, 'managed-span', [call('managed-span', 'edit', { filePath: 'block.txt', oldText: 'start', oldTextEnd: 'end', newText: 'short' })])
+  const receipt = edited.history.flatMap(row => row.parts || []).find(part => part.functionResponse?.tool_use_id === 'managed-span').functionResponse
+  assert.deepEqual(receipt.response, { output: 'Replaced lines 2–4 (3 lines).' })
+  assert.deepEqual(receipt.__meta.replacedLines, [{ editIndex: 0, startLine: 2, endLine: 4 }])
+  assert.equal(await readFile(file, 'utf8'), 'keep\nshort')
+  await stopClient(managedClient)
   // Concrete targetNode authorization is shared by model and native ToolScript dispatch.
   await writeFile(join(fixture.work, 'deny-node.yaml'), 'version: 1\nrules:\n  - id: deny-remote-write\n    action: deny\n    match:\n      tool: {source: node, name: write}\n      targetNode: official-cli\n')
   state = await turn(actor, 'install-policy', [call('policy', 'set_config', { target: 'tool-rules', filePath: 'deny-node.yaml' })]); assert(!pair(state, 'policy').error, JSON.stringify(pair(state, 'policy')))

@@ -54,23 +54,8 @@ internal static class CompletionsCanonicalConverter
                 ["durationMs"] = durationMs,
             },
         };
-        if (response["usage"] is JsonObject usage)
-        {
-            var cached = SessionWait.Number(usage["prompt_tokens_details"]?["cached_tokens"]) ?? 0;
-            var normalized = new JsonObject
-            {
-                ["inputTokens"] = (SessionWait.Number(usage["prompt_tokens"]) ?? 0) - cached,
-                ["outputTokens"] = SessionWait.Number(usage["completion_tokens"]) ?? 0,
-                ["cachedTokens"] = cached,
-            };
-            if (
-                SessionWait.Number(usage["completion_tokens_details"]?["reasoning_tokens"])
-                    is double tokens
-                && double.IsFinite(tokens)
-            )
-                normalized["reasoningTokens"] = tokens;
-            meta["usage"] = normalized;
-        }
+        if (Usage(response) is { } usage)
+            meta["usage"] = usage;
         var result = new JsonObject
         {
             ["role"] = "model",
@@ -88,5 +73,27 @@ internal static class CompletionsCanonicalConverter
             result["providerMeta"] = providerMeta;
         }
         return result;
+    }
+
+    internal static JsonObject? Usage(JsonObject response)
+    {
+        if (response["usage"] is JsonObject usage)
+        {
+            var cached = SessionWait.Number(usage["prompt_tokens_details"]?["cached_tokens"]) ?? 0;
+            var normalized = new JsonObject
+            {
+                ["inputTokens"] = (SessionWait.Number(usage["prompt_tokens"]) ?? 0) - cached,
+                ["outputTokens"] = SessionWait.Number(usage["completion_tokens"]) ?? 0,
+                ["cachedTokens"] = cached,
+            };
+            if (
+                SessionWait.Number(usage["completion_tokens_details"]?["reasoning_tokens"])
+                    is double tokens
+                && double.IsFinite(tokens)
+            )
+                normalized["reasoningTokens"] = tokens;
+            return normalized;
+        }
+        return null;
     }
 }

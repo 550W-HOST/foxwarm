@@ -96,16 +96,9 @@ public sealed partial class AgentRulesTreeTests
         );
 
         // A message wakes the Session but never answers a question set that asks for a secret.
-        await asker.Entry.SaveLane.AdmitAsync(
-            new QueueItem(
-                QueueItemType.User,
-                SessionBoundary.ChannelInput(
-                    [new JsonObject { ["text"] = "The token is in the vault." }],
-                    "webui"
-                ),
-                OpenFields: new JsonObject { ["userInput"] = true }
-            ),
-            SaveKind.BestEffort
+        await f.Router.HandleMessageAsync(
+            new(asker.Id, "webui"),
+            new("The token is in the vault.", null)
         );
         Assert.Equal("open", SessionQuestions.Status(Record()));
         Assert.Null(asker.WaitSnapshot());

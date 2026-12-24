@@ -30,6 +30,8 @@ const zh: Translation<typeof en> = {
   'agentCreation.error.agentIdRequired': '请填写 Agent ID。',
   'agentCreation.error.agentIdCharacters': '只能使用字母、数字、连字符和下划线。',
   'agentCreation.error.sessionIdSlash': '会话 ID 不能包含“/”。',
+  'agentCreation.error.createAgent': '无法创建 Agent',
+  'agentCreation.error.createSession': '无法创建会话',
 
   'agentCreation.settings.identity': '名称与描述',
   'agentCreation.settings.displayName': '显示名称',
@@ -46,6 +48,7 @@ const zh: Translation<typeof en> = {
   'agentCreation.settings.noDefaultNode': '无节点（默认）',
   'agentCreation.settings.offlineNode': '{node} · 离线',
   'agentCreation.settings.cwd': '工作目录',
+  'agentCreation.sessionCwdPlaceholder': '{node} 上的默认目录',
   'agentCreation.settings.cwdPlaceholder': '{node} 上的绝对路径',
   'agentCreation.settings.cwdHint': '现有会话保留当前目录。',
 }

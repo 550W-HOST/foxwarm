@@ -34,8 +34,10 @@ internal static class CompletionsRequestSerializer
             {
                 foreach (var group in ProviderImageParts.ToolGroups(parts))
                 {
+                    static bool SendWithImages(JsonObject part) =>
+                        ProviderImageParts.IsImage(part) && !ProviderImageParts.IsBudgetOmitted(part);
                     var all = ProviderImageParts.GroupBlocks(
-                        group.Parts.Where(part => !ProviderImageParts.IsImage(part)),
+                        group.Parts.Where(part => !SendWithImages(part)),
                         "completions"
                     );
                     var texts = new JsonArray(
@@ -45,7 +47,7 @@ internal static class CompletionsRequestSerializer
                             .ToArray()
                     );
                     var images = ProviderImageParts.GroupBlocks(
-                        group.Parts.Where(ProviderImageParts.IsImage),
+                        group.Parts.Where(SendWithImages),
                         "completions"
                     );
                     if (

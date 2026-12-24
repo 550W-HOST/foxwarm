@@ -388,7 +388,7 @@ export default function AddProviderDialog({
       })
       const data = await res.json().catch(() => ({}))
       if (gen !== listGenRef.current || controller.signal.aborted) return
-      if (!res.ok) throw new Error(data.error || `Failed to list models (${res.status})`)
+      if (!res.ok) throw new Error(data.error || t('setup.error.listModels', { status: res.status }))
       const models: ListedProviderModel[] = Array.isArray(data.models) ? data.models : []
       setListedModels(models)
       // Typed IDs read when the response arrives: the user may add one while the listing runs.
@@ -540,10 +540,16 @@ export default function AddProviderDialog({
     setModelFilter('')
   }
 
+  // First run includes an unlisted ID alongside any checked recommendations. A search
+  // matching existing rows only filters them.
+  const trimmedFilter = modelFilter.trim()
+  const typedId = mode === 'inline' && !visibleCandidates.length ? trimmedFilter : ''
+  const idsToSave = useMemo(() => typedId ? [...selectedModelIds, typedId] : selectedModelIds, [selectedModelIds, typedId])
+
   // D-setup-models-declared-limits: preserve provider-declared limits/imageInput whenever
   // they differ from the matched known row (including family-only or unknown models).
   const buildSelectedEntries = () =>
-    selectedModelIds.map((id) => {
+    idsToSave.map((id) => {
       const cand = candidates.find((c) => c.id === id)
       if (!cand) return id
       const writeContext =
@@ -585,7 +591,7 @@ export default function AddProviderDialog({
       apiKey: keyName,
       requiresKey: keyRequired,
       models: buildSelectedEntries(),
-      defaultModelId: defaultModelId || selectedModelIds[0] || null,
+      defaultModelId: defaultModelId || idsToSave[0] || null,
       setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -601,7 +607,7 @@ export default function AddProviderDialog({
     providerKey,
     providerType,
     saveAsSecret,
-    selectedModelIds,
+    idsToSave,
     selectedService,
     step,
   ])
@@ -639,7 +645,7 @@ export default function AddProviderDialog({
       setValidationError(t('setup.models.add.needApiKey'))
       return
     }
-    if (selectedModelIds.length === 0) {
+    if (idsToSave.length === 0) {
       setValidationError(t('setup.models.add.needModel'))
       return
     }
@@ -674,7 +680,7 @@ export default function AddProviderDialog({
       apiKey: finalApiKey,
       requiresKey: keyRequired,
       models: buildSelectedEntries(),
-      defaultModelId: defaultModelId || selectedModelIds[0] || null,
+      defaultModelId: defaultModelId || idsToSave[0] || null,
       setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
     }
     try {
@@ -684,7 +690,6 @@ export default function AddProviderDialog({
     }
   }
 
-  const trimmedFilter = modelFilter.trim()
   const exactFilterExists =
     trimmedFilter.length > 0 && candidates.some((c) => c.id.toLowerCase() === trimmedFilter.toLowerCase())
 
@@ -882,7 +887,7 @@ export default function AddProviderDialog({
           )}
           {groupedServices.popular.length > 0 && (
             <div>
-              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+              <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
                 {t('setup.models.add.groupPopular')}
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -893,7 +898,7 @@ export default function AddProviderDialog({
 
           {groupedServices.more.length > 0 && (
             <div>
-              <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+              <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
                 {t('setup.models.add.groupMore')}
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -903,7 +908,7 @@ export default function AddProviderDialog({
           )}
 
           <div>
-            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-fw-text-muted">
+            <div className="mb-2 text-fw-small font-semibold text-fw-text-muted">
               {t('setup.models.add.groupLocal')}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -1073,8 +1078,10 @@ export default function AddProviderDialog({
             </div>
           )}
           {listError && (
-            <div className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
-              {listError}
+            <div data-add-list-error className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
+              <div>{listError}</div>
+              {/* Only when the rows come from the built-in catalog, not a kept listing or typed IDs alone. */}
+              {!listedModels?.length && knownForService.length > 0 && <div data-add-list-fallback className="mt-1">{t('setup.models.add.listFailedFallback')}</div>}
             </div>
           )}
           {!listedModels && !listing && selectedService && !selectedService.listModels && (
@@ -1153,10 +1160,12 @@ export default function AddProviderDialog({
 
             <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
               {visibleCandidates.length === 0 ? (
-                <div data-add-model-no-match className="px-3.5 py-4 text-center text-xs text-fw-text-muted">
-                  {trimmedFilter && !exactFilterExists
-                    ? t('setup.models.add.noMatch', { id: trimmedFilter })
-                    : t('setup.models.add.filterPlaceholder')}
+                <div data-add-model-no-match className="break-words px-3.5 py-4 text-center text-fw-small text-fw-text-muted">
+                  {typedId
+                    ? t(selectedModelIds.length ? 'setup.models.add.includeTypedModel' : 'setup.models.add.saveTypedModel', { id: typedId })
+                    : trimmedFilter && !exactFilterExists
+                      ? t('setup.models.add.noMatch', { id: trimmedFilter })
+                      : t('setup.models.add.filterPlaceholder')}
                 </div>
               ) : (
                 visibleCandidates.map((cand) => {
@@ -1331,8 +1340,10 @@ export default function AddProviderDialog({
           : 'mt-4 flex flex-wrap items-center gap-3'
       }
     >
-      <span className="text-xs text-fw-text-muted">
-        {t('setup.models.add.addsCount', { count: selectedModelIds.length })}
+      <span className="text-fw-small text-fw-text-muted">
+        {mode === 'inline' && trimmedFilter && !idsToSave.length
+          ? t('setup.models.add.needModel')
+          : t('setup.models.add.addsCount', { count: idsToSave.length })}
       </span>
       <div className="flex-1" />
       {mode === 'modal' && onClose && (
@@ -1347,9 +1358,9 @@ export default function AddProviderDialog({
       <button
         type="button"
         data-add-confirm
-        disabled={submitting || busy || selectedModelIds.length === 0}
+        disabled={submitting || busy || idsToSave.length === 0}
         onClick={() => void handleConfirm()}
-        className="h-9 rounded-lg bg-fw-accent px-4 text-sm font-medium text-fw-accent-text disabled:opacity-60"
+        className="fw-button fw-button-primary"
       >
         {submitting || busy
           ? t('setup.models.saving')

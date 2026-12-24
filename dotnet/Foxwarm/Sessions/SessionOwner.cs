@@ -28,6 +28,8 @@ internal sealed partial class SessionOwner
     );
 
     internal ToolModelSelection? ToolModel { get; set; }
+    // Flows only through the fast batch's authorization, nested calls and dispatch.
+    internal AsyncLocal<ToolModelSelection?> FastToolModel { get; } = new();
 
     private sealed record OwnerIdentity(string Id, string Agent);
 
@@ -266,6 +268,7 @@ internal sealed partial class SessionOwner
 
     private void Publish(SessionRuntimeEvent value, JsonObject? catalogRow)
     {
+        Entry.Foreground.Update(value);
         ChangedProjection?.Invoke(value, catalogRow);
         Changed?.Invoke(value);
         PublishToSubscribers(value);

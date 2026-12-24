@@ -15,7 +15,8 @@ internal sealed partial class OperatorStore
                         409,
                         "Only an active tenant can rotate its data key."
                     );
-                if (await HasPre1205ReplicaAsync(tx, ct))
+                var level = await Scalar(tx, "SELECT foxwarm_has_connections($1)", ct, tenant.Id) is true ? 1307 : 1205;
+                if (await HasOlderReplicaAsync(tx, ct, level))
                     throw new OperatorProblem(
                         409,
                         "Finish upgrading all live replicas before rotating a tenant data key."
@@ -48,12 +49,13 @@ internal sealed partial class OperatorStore
             token
         );
 
-    private static async Task<bool> HasPre1205ReplicaAsync(PgTx tx, CancellationToken ct) =>
+    private static async Task<bool> HasOlderReplicaAsync(PgTx tx, CancellationToken ct, int level) =>
         await Scalar(
             tx,
-            "SELECT 1 FROM replicas WHERE binary_level<1205 AND heartbeat_at>clock_timestamp()-make_interval(secs=>$1) LIMIT 1",
+            "SELECT 1 FROM replicas WHERE binary_level<$1 AND heartbeat_at>clock_timestamp()-make_interval(secs=>$2) LIMIT 1",
             ct,
+            level,
             Lease.LeaseTimings.Default.Ttl.TotalSeconds
         ) is int
-        || await Scalar(tx, IncompatibleServingOwners + " LIMIT 1", ct, 1205) is int;
+        || await Scalar(tx, IncompatibleServingOwners + " LIMIT 1", ct, level) is int;
 }

@@ -4,9 +4,8 @@ namespace Foxwarm.Tests;
 
 public sealed class AgentFilesTests
 {
-    // The composed prompt shows these locators, so they must stay the paths it showed before.
     [Fact]
-    public async Task Locators_are_the_existing_prompt_paths()
+    public async Task Locators_name_the_physical_agent_file_paths()
     {
         using var temp = new TempDirectory();
         var work = Path.Combine(temp.Path, "work");

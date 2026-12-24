@@ -52,7 +52,7 @@ New provider serialization uses canonical Foxwarm wrappers. Compatibility reader
 
 ### D-llm-request-errors
 
-Request failure is exception-driven at the provider boundary. Router, channel, setup, and CLI boundaries choose presentation.
+Request failure is exception-driven at the provider boundary. Router, channel, setup, and CLI boundaries choose presentation. `RequestSizeDiagnostics` distinguishes [body limits](../threads/image-blob-lifecycle.md#d-image-request-budget) from context-window signals. `ProviderHttpRequest` measures the encoded JSON and optional compressed bytes; `ResponsesWsTransport` measures the final `response.create` envelope after suffix selection. `ImageRequestSizeTests` exercises HTTP, streamed rejections, plan repair and WebSocket prefix reuse.
 
 ## Tests
 

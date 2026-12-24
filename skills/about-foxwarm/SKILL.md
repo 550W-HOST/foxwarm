@@ -94,7 +94,7 @@ The prompt contains a catalog of available skills; full skill documents are load
 
 ### Management Center
 
-The WebUI's **Management Center** holds installation settings and status; it replaced the earlier Setup and System pages. In full mode, **Manage** at the top of the sidebar opens it with every section, including Agents, Nodes, Timers, Usage and Activity. In simple mode, **Menu › Model settings** opens it with the settings sections only: Models, Channels, MCP, Tool authorization, Secrets, Config file, Appearance and Notifications. Name a place as `Management Center › <section>`. The Chinese WebUI calls these 管理中心, 管理 (sidebar), 菜单 › 模型设置, and the sections 模型, 渠道, MCP, 工具授权, 密钥, 配置文件, Agent, 节点, 定时器, 用量 and 活动.
+The WebUI's **Management Center** holds installation settings and status; it replaced the earlier Setup and System pages. In full mode, **Manage** at the top of the sidebar opens it with every section, including Agents, Nodes, Timers, Usage and Activity. Name a place as `Management Center › <section>`. The Chinese WebUI calls these 管理中心, 管理 (sidebar), and the sections 模型, 渠道, MCP, 工具授权, 密钥, 配置文件, Agent, 节点, 定时器, 用量 and 活动. In simple mode, the account card at the bottom of the sidebar opens a menu with **Model** and **Chat apps**, which open Settings with Model, Chat apps, Appearance and Notifications only; everything else is in full mode (**Switch to full mode** in the same menu). The Chinese WebUI calls these 模型, 聊天软件, 设置 and 切换到完整模式.
 
 ### Channel
 

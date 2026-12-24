@@ -24,6 +24,7 @@ internal enum StateDocumentName
     /// </summary>
     CodeWorkspaces,
     Previews,
+    TerminalOwners,
 }
 
 /// <summary>Write-stage observation for tests of the file implementation.</summary>
@@ -147,6 +148,7 @@ internal sealed class FileStateDocuments(string dataRoot) : IStateDocuments
                 Absence.Exists,
                 privateFile: true
             ),
+            StateDocumentName.TerminalOwners => new File(root, "state/terminal-owners.json", options, Absence.NotFound, privateFile: true),
             StateDocumentName.Previews => new File(root, "state/previews.json", options, Absence.NotFound, privateFile: true),
             StateDocumentName.CodeWorkspaces => new File(
                 root,

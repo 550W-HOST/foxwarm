@@ -1,3 +1,4 @@
+import { formatCompactCount, t } from './i18n'
 import {
   Alias,
   Document,
@@ -188,6 +189,8 @@ export type EffectiveModelLeaf = {
   requiresKey?: boolean
   keyPlaceholder?: boolean
   missingSecrets?: string[]
+  /** The model searches the web itself (hosted web search). */
+  webSearch?: boolean
 }
 
 /** A model object's own connection fields as written in YAML. */
@@ -253,9 +256,15 @@ export type PricingNote = {
   note: string
 }
 
+export type SessionDefaultField = 'default' | 'defaultChildModel' | 'defaultEffort' | 'defaultChildEffort'
+
 export type EffectivePreview = {
+  options: import('./components/ModelPicker').ModelOption[]
   asOf: string
   defaultKey: string | null
+  ignoredDefaultModel?: string
+  ignoredDefaultChildModel?: string
+  ignoredPlatformContextLimits?: string[]
   providers: Record<string, EffectiveProvider>
   models: EffectiveModelLeaf[]
   redundant: RedundantSetting[]
@@ -311,6 +320,7 @@ export type RawProviderInfo = {
   historyReasoningField?: string
   providerImageOutputFormat?: string
   asyncCompact?: boolean
+  compactPrewarm?: string
   idleCompactMinutes?: number
   idleCompactMinContextPercent?: number
   idleCompactSessions?: string[]
@@ -329,8 +339,9 @@ export type ModelsYamlOutline =
   | {
       ok: true
       rootKey: 'providers' | 'models'
-      defaultModel: string
-      defaultEditability: EditabilityInfo
+      sessionDefaults: Record<SessionDefaultField, { value: string | null; editable: boolean }>
+      /** Null when the platform mapping cannot be edited safely in the form. */
+      platformContextLimits: Map<string, number> | null
       providersEditability: EditabilityInfo
       advisorTarget: string
       /** True when `advisor` exists as a non-string provider or virtual route (must not be overwritten). */
@@ -380,7 +391,10 @@ const KNOWN_PROVIDER_FIELDS = new Set([
   'listPrices',
   'historyReasoningField',
   'providerImageOutputFormat',
+  'maxRequestImageBytes',
+  'maxRequestImages',
   'asyncCompact',
+  'compactPrewarm',
   'disallowEmptyResponse',
   'idleCompactMinutes',
   'idleCompactMinContextPercent',
@@ -453,13 +467,13 @@ export async function createUniqueSecret(
         return {
           ok: false,
           locked: true,
-          error: typeof data?.error === 'string' ? data.error : 'The secret store is locked.',
+          error: typeof data?.error === 'string' ? data.error : t('setup.secret.locked'),
         }
       }
       return {
         ok: false,
         locked: false,
-        error: typeof data?.error === 'string' ? data.error : `Failed to save secret (${res.status}).`,
+        error: typeof data?.error === 'string' ? data.error : t('setup.secret.saveFailed', { status: res.status }),
       }
     } catch (err) {
       return {
@@ -469,7 +483,7 @@ export async function createUniqueSecret(
       }
     }
   }
-  return { ok: false, locked: false, error: 'Could not find a free secret name.' }
+  return { ok: false, locked: false, error: t('setup.secret.noFreeName') }
 }
 
 export function maskApiKey(value: string | undefined | null): { kind: 'secret' | 'key' | 'placeholder' | 'none'; text: string } {
@@ -485,15 +499,7 @@ export function maskApiKey(value: string | undefined | null): { kind: 'secret' |
 
 export function formatTokenCount(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '—'
-  if (value >= 1_000_000) {
-    const m = value / 1_000_000
-    return `${Number.isInteger(m) ? m : Number(m.toFixed(1))}M`
-  }
-  if (value >= 1_000) {
-    const k = value / 1_000
-    return `${Number.isInteger(k) ? k : Number(k.toFixed(1))}K`
-  }
-  return String(value)
+  return formatCompactCount(value)
 }
 
 export function formatMoney(value: number): string {
@@ -1066,7 +1072,21 @@ function readExtraHeaders(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-export function inspectModelsYaml(raw: string): ModelsYamlOutline {
+function platformLimits(root: YAMLMap, aliasCounts: Map<string, number>) {
+  if (!nodeEditability(root, aliasCounts).editable) return null
+  const map = root.get('platformContextLimits', true)
+  const values = new Map<string, number>()
+  if (map === undefined) return { map, values }
+  if (!isMap(map) || !nodeEditability(map, aliasCounts, true).editable) return null
+  for (const pair of map.items) {
+    const key = scalarString(pair.key)
+    if (!key || !isScalar(pair.value) || typeof pair.value.value !== 'number') return null
+    values.set(key, pair.value.value)
+  }
+  return { map, values }
+}
+
+export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlOutline {
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return parsed
   const { doc } = parsed
@@ -1077,14 +1097,10 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   const root = isMap(doc.contents) ? doc.contents : new YAMLMap()
   const rootEditability = isMap(doc.contents) ? nodeEditability(doc.contents, aliasCounts) : { editable: true }
   const key = rootSectionKey(root)
-  const rawDefaultNode = root.get('default', true)
-  const resolvedDefaultNode = resolveYamlAlias(doc, rawDefaultNode)
-  const defaultModel = scalarString(resolvedDefaultNode)?.trim() ?? ''
-  const defaultEditability: EditabilityInfo = !rootEditability.editable
-    ? rootEditability
-    : rawDefaultNode !== undefined && rawDefaultNode !== null
-      ? nodeEditability(rawDefaultNode, aliasCounts, true)
-      : { editable: true }
+  const preference = (field: SessionDefaultField) => ({
+    value: scalarString(resolveYamlAlias(doc, root.get(field, true)))?.trim() || null,
+    editable: rootEditability.editable && isMapFieldEditable(root, field, aliasCounts),
+  })
 
   const rawProvidersNode = root.get(key, true)
   const resolvedProvidersNode = resolveYamlAlias(doc, rawProvidersNode)
@@ -1116,11 +1132,11 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   const modelConnections: Record<string, ModelConnectionFields> = {}
   const otherEntries: YamlOtherEntry[] = []
 
-  // Top-level keys outside default / providers / models
+  // Offer YAML links only for settings outside the form.
   for (const item of root.items) {
     if (!isPair(item)) continue
     const k = scalarString(item.key)
-    if (!k || k === 'default' || k === 'providers' || k === 'models') continue
+    if (!k || ['default', 'defaultEffort', 'defaultChildModel', 'defaultChildEffort'].includes(k) || k === 'providers' || k === 'models' || (hasPlatform && k === 'platformContextLimits')) continue
     if (k === 'defaults') {
       const defMap = resolveYamlAlias(doc, item.value)
       const subKeys = isMap(defMap)
@@ -1296,6 +1312,7 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
         historyReasoningField: scalarString(resolveYamlAlias(doc, resolvedVal.get('historyReasoningField', true))),
         providerImageOutputFormat: scalarString(resolveYamlAlias(doc, resolvedVal.get('providerImageOutputFormat', true))),
         asyncCompact: scalarBool(resolveYamlAlias(doc, resolvedVal.get('asyncCompact', true))),
+        compactPrewarm: scalarString(resolveYamlAlias(doc, resolvedVal.get('compactPrewarm', true))),
         idleCompactMinutes: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinutes', true))),
         idleCompactMinContextPercent: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinContextPercent', true))),
         idleCompactSessions: selectors?.every((s): s is string => s !== undefined) ? selectors : undefined,
@@ -1313,8 +1330,13 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   return {
     ok: true,
     rootKey: key,
-    defaultModel,
-    defaultEditability,
+    sessionDefaults: {
+      default: preference('default'),
+      defaultEffort: preference('defaultEffort'),
+      defaultChildModel: preference('defaultChildModel'),
+      defaultChildEffort: preference('defaultChildEffort'),
+    },
+    platformContextLimits: hasPlatform && rawProvidersNode ? platformLimits(root, aliasCounts)?.values ?? null : null,
     providersEditability,
     advisorTarget,
     advisorConflict,
@@ -1717,7 +1739,7 @@ export function addProviderToYaml(raw: string, input: AddProviderInput): string 
     if (next !== null) {
       const currentDefault = scalarString(resolveYamlAlias(doc, root.get('default', true)))?.trim() ?? ''
       if (input.defaultModelId && (input.setAsDefault || !currentDefault)) {
-        next = setDefaultModelInYaml(next, `${input.providerKey}/${input.defaultModelId}`)
+        next = setSessionDefaultInYaml(next, 'default', `${input.providerKey}/${input.defaultModelId}`)
       }
       return next
     }
@@ -1744,15 +1766,19 @@ export function removeProviderFromYaml(raw: string, providerKey: string): string
     return raw
   }
 
-  const currentDefault = scalarString(resolveYamlAlias(doc, root.get('default', true)))?.trim() ?? ''
+  const pointsToProvider = (field: 'default' | 'defaultChildModel') => {
+    const key = scalarString(resolveYamlAlias(doc, root.get(field, true)))?.trim()
+    return key === providerKey || key?.startsWith(`${providerKey}/`)
+  }
   const spliced = trySpliceDeleteMapField(raw, providers, providerKey)
   if (spliced === null) providers.delete(providerKey)
-  const next = spliced ?? finalizeDoc(doc)
-  if (currentDefault === providerKey || currentDefault.startsWith(`${providerKey}/`)) {
+  let next = spliced ?? finalizeDoc(doc)
+  if (pointsToProvider('defaultChildModel')) next = setSessionDefaultInYaml(next, 'defaultChildModel', null)
+  if (pointsToProvider('default')) {
     const outline = inspectModelsYaml(next)
     if (!outline.ok) return raw
     const first = outline.providerOrder.find((k) => outline.providers[k].modelIds.length > 0)
-    return setDefaultModelInYaml(next, first ? `${first}/${outline.providers[first].modelIds[0]}` : '')
+    return setSessionDefaultInYaml(next, 'default', first ? `${first}/${outline.providers[first].modelIds[0]}` : '')
   }
   return next
 }
@@ -1770,6 +1796,7 @@ export type ProviderSettingsPatch = {
   disallowEmptyResponse?: boolean | null
   historyReasoningField?: string | null
   asyncCompact?: boolean | null
+  compactPrewarm?: string | null
   idleCompactMinutes?: number | null
   idleCompactMinContextPercent?: number | null
   idleCompactSessions?: string[] | null
@@ -1806,6 +1833,7 @@ export function updateProviderSettingsInYaml(raw: string, providerKey: string, p
     'disallowEmptyResponse',
     'historyReasoningField',
     'asyncCompact',
+    'compactPrewarm',
     'idleCompactMinutes',
     'idleCompactMinContextPercent',
     'idleCompactSessions',
@@ -2287,34 +2315,65 @@ export function effectiveValuesIdentical(before: EffectivePreview, after: Effect
   return true
 }
 
-export function setDefaultModelInYaml(raw: string, modelKey: string): string {
+export function setSessionDefaultInYaml(raw: string, field: SessionDefaultField, value: string | null): string {
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
   const aliasCounts = collectAliasCounts(doc)
   if (doc.contents !== null && doc.contents !== undefined) {
     if (!isMap(doc.contents) || !nodeEditability(doc.contents, aliasCounts).editable) return raw
-    if (!isMapFieldEditable(doc.contents, 'default', aliasCounts)) return raw
+    if (!isMapFieldEditable(doc.contents, field, aliasCounts)) return raw
   }
-  const trimmed = modelKey.trim()
+  const trimmed = value?.trim() || ''
   if (isMap(doc.contents)) {
     if (!trimmed) {
-      if (!doc.contents.has('default')) return raw
-      const spliced = trySpliceDeleteMapField(raw, doc.contents, 'default')
+      if (!doc.contents.has(field)) return raw
+      const spliced = trySpliceDeleteMapField(raw, doc.contents, field)
       if (spliced !== null) return spliced
-    } else if (doc.contents.has('default')) {
-      const spliced = trySpliceUpdateMapField(raw, doc.contents, 'default', trimmed)
+    } else if (doc.contents.has(field)) {
+      const spliced = trySpliceUpdateMapField(raw, doc.contents, field, trimmed)
       if (spliced !== null) return spliced
     } else {
       const eol = detectEol(raw)
-      const line = `default: ${formatYamlScalar(trimmed)}${eol}`
+      const line = `${field}: ${formatYamlScalar(trimmed)}${eol}`
       const spliced = verifySplicedYaml(line + raw)
       if (spliced !== null) return spliced
     }
   }
   const root = ensureRootMap(doc)
-  if (trimmed) setScalarOrNodeInMap(doc, root, 'default', trimmed)
-  else root.delete('default')
+  if (trimmed) setScalarOrNodeInMap(doc, root, field, trimmed)
+  else root.delete(field)
+  return finalizeDoc(doc)
+}
+
+export function setPlatformContextLimitInYaml(raw: string, key: string, value: number | null): string {
+  const parsed = parseYamlDoc(raw)
+  if (!parsed.ok || !isMap(parsed.doc.contents)) return raw
+  const { doc } = parsed
+  const root: YAMLMap = parsed.doc.contents
+  const limits = platformLimits(root, collectAliasCounts(doc))
+  if (!limits) return raw
+  const { map } = limits
+  const field = 'platformContextLimits'
+  if (value === null) {
+    if (!map?.has(key)) return raw
+    const last = map.items.length === 1
+    const parent = last ? root : map
+    const target = last ? field : key
+    const spliced = trySpliceDeleteMapField(raw, parent, target)
+    if (spliced !== null) return spliced
+    parent.delete(target)
+  } else if (!map) {
+    const entry = { [key]: value }
+    const spliced = trySpliceInsertMapField(raw, root, field, entry)
+    if (spliced !== null) return spliced
+    root.set(field, doc.createNode(entry))
+  } else {
+    const splice = map.has(key) ? trySpliceUpdateMapField : trySpliceInsertMapField
+    const spliced = splice(raw, map, key, value)
+    if (spliced !== null) return spliced
+    map.set(key, value)
+  }
   return finalizeDoc(doc)
 }
 

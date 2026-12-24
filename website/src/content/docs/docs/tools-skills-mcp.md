@@ -26,6 +26,10 @@ Or ask the agent to load the relevant Skill. In the WebUI (Full mode), **Managem
 
 The bundled `about-foxwarm` Skill introduces the system; `mcp-management` covers outbound/inbound connections and explicit instance replies; `access-control` covers entry identities, scoped WebUI access, and concrete tool policy; `agent-management` covers Agent lifecycle, memory, inheritance, and Node isolation binding; `node-setup` covers Node pairing. Loading a Skill does not grant tools or change operating-system permissions.
 
+### Publish a website
+
+Ask an agent to publish a site it built, and the bundled `website-deploy` Skill puts it on your own Cloudflare account and returns the address. The site's Node needs Node.js 22.19 or newer. The agent asks before the first publish, and asks for a Cloudflare API token through a [secret](/docs/secrets/) question, so the token stays out of the chat. The published site is public.
+
 ## Where skills come from
 
 An Agent finds skills in four places, in this order:
@@ -53,7 +57,7 @@ ctl skill propose <skill> <path> (--content @text | --edits @edits) --reason @re
 
 ## Connect an MCP tool server
 
-Foxwarm supports stdio, Streamable HTTP, and SSE servers. In Full mode or from Simple mode's **Model settings**, open **Management › MCP** and choose **Add server** to enter a server's name, transport, URL and authentication. You can also load the `mcp-management` Skill and ask the agent to configure the server using Foxwarm's MCP management tools. For example:
+Foxwarm supports stdio, Streamable HTTP, and SSE servers. In Full mode, open **Management › MCP** and choose **Add server** to enter a server's name, transport, URL and authentication. Simple mode's Settings has no MCP page; switch with **More settings (full mode)** there, or **Switch to full mode** in the **Foxwarm** menu. You can also load the `mcp-management` Skill and ask the agent to configure the server using Foxwarm's MCP management tools. For example:
 
 > Add an MCP server named project-tools using Streamable HTTP at my server's MCP URL. Then list the tools it exposes.
 

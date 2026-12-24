@@ -523,7 +523,7 @@ internal sealed partial record OperationPlan(
                     return probe(node);
                 case "legacy-node":
                     return resolved.ExecutionNode != "master"
-                        && (args.ContainsKey("edits") || args.ContainsKey("replaceAll"))
+                        && ConditionArgs(when).Any(args.ContainsKey)
                         ? null
                         : false;
                 case "invalid-plan":

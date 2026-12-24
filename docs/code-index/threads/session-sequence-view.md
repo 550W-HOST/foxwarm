@@ -10,7 +10,7 @@ Sender model message (committed, seq N) with tool calls
   -> Archive rows of both Sessions
   -> POST /api/session-sequence projects lanes, events and paired links on demand
   -> System > Sessions > Timeline pages newest first, renders minute-bucketed Session columns
-     and appends live rows incrementally
+     or a waterfall of model and tool calls, and appends live rows incrementally
 ```
 
 ## D-session-delivery-seq
@@ -32,15 +32,16 @@ Sender model message (committed, seq N) with tool calls
 - **Pages, newest first:** a request without `after` returns one page of rows older than the `before` cursor (the newest page when absent), merged across all visible Sessions in `(timestamp, sessionId, seq)` order. After `limit` rows (default 400, max 2000) the page completes its oldest minute, so a minute bucket is never split; the response carries `range` `{from, to}`, `next` (`{at}` at the minute boundary) and `hasMore`. Only a single minute holding more than four times the limit is split, with a full `{at, sessionId, seq}` row cursor.
 - **Candidates:** a Session takes part at scan position T when T lies within the span of its own Archive rows, [first own row, last own row]. The span is cached in Main memory per Session: the first row never changes, and the last row is re-read only when the catalog's last-message time, busy flag or message count changed. The catalog's last-message time alone is not the upper bound, because it marks input and a turn's later rows can follow it by hours. Sessions join the k-way merge when the scan reaches their last row; a Session already open at the cursor starts from a binary search on `seq` (timestamps are monotonic per Session).
 - **Events:** `llm` (with bounded assistant text preview and `phase`; text rows without request timing are included) and `tool` (name, argument preview, status/error) items from each Session's own Archive rows only (fork lineage is not expanded). SQLite `json_extract` returns only small fields and bounded previews; tool outputs never leave the database. Details are read through the existing exact history routes when the user opens a Session.
+- **Model and usage:** an `llm` event carries `modelId` and `usage` (`cachedTokens`, `inputTokens`, `outputTokens`, `cost`) as the message recorded them. Parts that weren't recorded are absent, never zero. Text committed while its request goes on is marked `partial`; the row that completes the request has its usage. A row without request timing still becomes an event when it has text or usage.
 - **Pairing:** exact by `(sourceSessionId, deliverySeq)`; older rows without an ID pair by source, target, wrapper send time (second resolution, ±3 s) and body prefix and are marked `pairing: "inferred"`. Wrapper `time` is the send time, the receiving row timestamp is the read time; a send whose read half is not in the response is `state: "queued"` (receiver visible; newer pages load first, so it has not been read) or `"unread"`. A read half whose sending row lies before the page is marked `pending: "older"`; both halves share one link key, so the client completes the link when that page loads.
 - **Live append:** `after` (Session ID to last seen `seq`) with `since` returns rows after each cursor plus Sessions without a cursor that have rows at or after `since`; responses return `cursors`. Running work comes from catalog runtime state, not Archive.
 - **Authorization:** administrators see everything. A scoped WebUI identity only gets lanes in its `access.identities.<id>.surfaces.webui.sessions` scope; any other endpoint becomes an opaque `external:<hmac>` peer without name, agent or content, and Task titles are omitted. The route is admitted for scoped identities in `WebUiAccess` and rechecks the binding after projection.
 
 ## D-session-sequence-view
 
-[2026-11-02, revised after the first review; scrolling and columns revised 2026-11-03 by user decision] The view is the Timeline of the System page's Sessions section (it was first the Sequence surface of System Architecture; the System restructure of 2026-11-03 moved it). It is a multi-column narrow timeline, not a sequence diagram: no proportional time scale and no lines between columns.
+[2026-11-02, revised after the first review; scrolling and columns revised 2026-11-03, column distances 2026-12-22, by user decision] The view is the Timeline of the System page's Sessions section (it was first the Sequence surface of System Architecture; the System restructure of 2026-11-03 moved it). It is a multi-column narrow timeline, not a sequence diagram: no proportional time scale and no lines between columns.
 
-- **Columns:** one 300 px column per Session in parent/child tree order, with horizontal scrolling. Columns are dynamic: a Session's column appears when it has items within one viewport of the visible rows and disappears only when it has none within two viewports (hysteresis). Width changes animate, and the first column in view keeps its horizontal position when others are inserted or removed. When the Timeline is opened from a Session, that Session is pinned as the first column and never removed. The header shows the name and the current state (running / waiting / idle). There are no separate input lanes. Input from you appears in the receiving column as a one-line user bubble; channel, timer and other input appears as a compact system tag.
+- **Columns:** one 300 px column per Session in parent/child tree order, with horizontal scrolling. Columns are dynamic: a Session's column appears when it has items within a quarter viewport of the visible rows and disappears when it has none within half a viewport ([2026-12-22, user decision] reduced from one and two viewports, which kept empty columns too long; the difference prevents flicker at the edge). Width changes animate, and the first column in view keeps its horizontal position when others are inserted or removed. When the Timeline is opened from a Session, that Session is pinned as the first column and never removed. The header shows the name and the current state (running / waiting / idle). There are no separate input lanes. Input from you appears in the receiving column as a one-line user bubble; channel, timer and other input appears as a compact system tag.
 - **Items** reuse Chat primitives, without embedding a ChatTimeline:
   - Assistant text is a three-line preview. Commentary is muted, using the Conversation phase rule: an explicit phase wins, otherwise text in a request with tool calls is commentary.
   - Consecutive tool runs in a cell collapse into the counted tool-group summary (failures counted separately) and expand to tags with argument previews.
@@ -51,13 +52,28 @@ Sender model message (committed, seq N) with tool calls
 - **Correlation** needs no lines. Hovering or focusing either half of a delivery highlights the other half (same link key, exact or inferred) and shows how long it waited before it was read. Unread deliveries say so. Clicking an item opens its Session positioned at that message.
 - **Scope:** "All" or "Connected to <Session>" (the pinned Session plus Sessions that exchanged deliveries, creation or Tasks with it within the loaded range), defaulting to Connected when opened from a Session. Live updates use the Session-list realtime subscription for loaded columns, Session-list change notices and a slow visible refresh, each scheduling one coalesced `after` request.
 
+## D-session-waterfall-view
+
+[2026-12-22, user decision] The Timeline has a second form, **Waterfall**, beside **Columns** (a compact segmented control; Columns is the default and the choice is remembered in the browser). It reads the same pages and live updates, so the two show the same activity.
+
+- **The range is the time in view.** The horizontal axis is time; the user scrolls or drags along it, older pages load near its start, and the view follows the newest activity until the user moves away. The window shows 5 minutes by default and zooms from 1 minute to 12 hours. Only Sessions with activity in the window, and those calls, have rows. All / Connected works as in Columns; without a Session chosen, all Sessions take part.
+- **Rows** nest by the real parent/child relation: a Session, its model calls and tool calls in time order, ToolScript subcalls under their call, and child Sessions where they began. A model call shows the model's name first and the start of its text after it. A Session whose child is visible keeps its row. A row joins when its bar enters the window, dims once the bar has left, and goes away 12% of the window further out. Rows coming and going don't move the row under the pointer or keyboard, or else the first row in view.
+- **Axis:** proportional, except that a long stretch in which nothing ran is folded to a fixed hatched width that says how long it was.
+- **Dense work:** at least four consecutive calls too short to read at the current zoom share one row that still draws each of them; it can be opened, and zooming in separates it. Failures, running calls and longer calls keep their own row. Grouping depends on the zoom only, so scrolling never regroups.
+- **Totals** name the clock range in view and count the calls visible in it, each as a whole. A sum with missing parts ends in "+" and says how many calls lack the value; a value nobody recorded stays blank; while calls run, the cost reads "so far".
+- **Cost of a parent:** expanded, a Session with visible children shows its "own" cost; collapsed, its row stands for the subtree and says how many Sessions the cost covers.
+- **Figures** (duration and cost) never cover a bar: after it, else before it, else written on it, else at the end of the name cell. A bar crossing the window's edge keeps a visible stub.
+- **Phones** put the name and figures above a full-width bar.
+- Activating a row opens its Session at that message, as in Columns; a group opens in place.
+
 ## Owners and checks
 
 - [Session sequence projection](../units/dotnet-session-sequence.md) owns `deliverySeq` assignment, the projection and the route.
-- [Session sequence view](../units/webui-session-sequence.md) owns layout and rendering.
+- [Session sequence view](../units/webui-session-sequence.md) owns the Columns layout, paging and the shared data model; [Session waterfall](../units/webui-session-waterfall.md) owns the Waterfall.
 - [Session communication presentation](./session-communication-presentation.md) owns the communication cards that read the same wrappers.
 
 ## Open questions
 
+- Whether the waterfall should join a model request and the tool calls it made into one row. The user wants to see the separate rows in use first (2026-12-22).
 - Whether the projection should later read Task store events (create/update/complete times) as separate events rather than only the notifications delivered to Sessions.
 - Whether the user wants a dedicated workbench tab or a Session header entry in addition to the System Timeline.

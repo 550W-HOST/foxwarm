@@ -24,8 +24,107 @@ const target = (original: FunctionCall) => {
   }
 }
 
-/** One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment. */
-export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages) {
+/**
+ * The Node an Activity's own tool calls moved the Session to, or null. Main records
+ * `__meta.placementBefore` only on a top-level call after which the Session is on another Node
+ * (`placementAfter`): a Node selection in any form, including one inside a ToolScript. A repeated
+ * or failed selection records nothing. Moving away and back within the Activity is no move; a
+ * move to no Node (a runtime without master) isn't shown.
+ */
+export function activityNodeSwitch(messages: readonly Message[]): string | null {
+  let first = true
+  let from: string | undefined
+  let to: string | undefined
+  for (const message of messages) {
+    for (const part of message.parts) {
+      const meta = part.functionResponse?.__meta
+      if (!meta?.placementBefore) continue
+      if (first) { from = meta.placementBefore.node; first = false }
+      to = meta.placementAfter?.node
+    }
+  }
+  return to && to !== from ? to : null
+}
+
+const timerDeliveryText = (message: Message): string | null => {
+  for (const part of message.parts) {
+    const text = part.system ?? part.text
+    if (typeof text !== 'string') continue
+    const tag = parseFoxwarmMetadataLine(text)
+    if (tag?.tagName !== 'foxwarm-message' || tag.closing || tag.attrs.type !== 'timer') continue
+    const body = text.split('\n').slice(1).join('\n').replace(/<\/foxwarm-message>\s*$/, '').replace(/\s+/g, ' ').trim()
+    return body || null
+  }
+  return null
+}
+
+// A call after whose batch the turn ends: `wait`, or a turn action that ends or waits.
+const endsTurn = (call: FunctionCall): boolean => {
+  if (call.name === 'wait') return true
+  const action = argsObject(call.args)?.currentSessionTurnAction
+  return action === 'end_turn' || action === 'wait'
+}
+
+/**
+ * The message of the timer that started the Activity's last turn, or null. A turn starts with the
+ * Activity's first record when that is input, or with the first input after a batch that ended the
+ * turn (`wait`, or an ending turn action); input arriving while a turn runs joins that turn and
+ * starts nothing. So a reply after `create_timer`, `wait` and the timer firing shows the timer, and
+ * a timer that arrives during a tool call doesn't. A timer without a message is null.
+ */
+export function activityTimerTrigger(messages: readonly Message[]): string | null {
+  let starter: string | null = null
+  let open = false
+  const ending = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'user') {
+      if (!open) starter = timerDeliveryText(message)
+      open = true
+    } else if (message.role === 'model') {
+      if (!open) starter = null
+      open = true
+      for (const part of message.parts) if (part.functionCall && endsTurn(part.functionCall)) ending.add(part.functionCall.id || part.functionCall.name)
+    } else {
+      for (const part of message.parts) {
+        const response = part.functionResponse
+        if (response && (ending.has(response.tool_use_id || '') || ending.has(response.name))) open = false
+      }
+    }
+  }
+  return starter
+}
+
+/** Decided tool approvals among an Activity's own calls, for its summary line. */
+export type ActivityApprovalOutcomes = { approved: number; rejected: number }
+
+/**
+ * How the approvals asked by an Activity's calls were decided, from the outcome Main records beside
+ * each result (`__meta.approval`). Null when none was approved or rejected.
+ */
+export function activityApprovalOutcomes(messages: readonly Message[]): ActivityApprovalOutcomes | null {
+  let approved = 0
+  let rejected = 0
+  const seen = new Set<string>()
+  for (const message of messages) {
+    for (const part of message.parts) {
+      const approval = part.functionResponse?.__meta?.approval
+      if (!approval || seen.has(approval.id)) continue
+      seen.add(approval.id)
+      if (approval.status === 'approved') approved++
+      else if (approval.status === 'rejected') rejected++
+    }
+  }
+  return approved || rejected ? { approved, rejected } : null
+}
+
+export const sameApprovalOutcomes = (a: ActivityApprovalOutcomes | null | undefined, b: ActivityApprovalOutcomes | null | undefined): boolean =>
+  (a?.approved ?? 0) === (b?.approved ?? 0) && (a?.rejected ?? 0) === (b?.rejected ?? 0)
+
+/**
+ * One derivation-local ledger: facts belong to their first containing Activity, never each repeated call/result fragment.
+ * `plain` (Simple mode) counts calls as steps and leaves out child Sessions and messages, which that mode doesn't show.
+ */
+export function buildConversationActivitySummary(messages: readonly Message[], history: readonly Message[] = messages, plain = false) {
   const calls = new Map<string, FunctionCall>()
   const countedCalls = new Set<string>()
   const countedCallObjects = new WeakSet<FunctionCall>()
@@ -141,7 +240,8 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
     }
     const facts: string[] = []
     if (requestFailed) facts.push(t('runtimeStatus.failed'))
-    if (called) facts.push(t('timeline.activity.calls', { count: called }))
+    if (called) facts.push(t(plain ? 'timeline.activity.steps' : 'timeline.activity.calls', { count: called }))
+    if (plain) return facts.join(' · ') || t('timeline.activity.label')
     if (created) facts.push(t('timeline.activity.childSessions', { count: created }))
     if (sent) facts.push(t('timeline.activity.sent', { count: sent }))
     if (received) facts.push(t('timeline.activity.received', { count: received }))

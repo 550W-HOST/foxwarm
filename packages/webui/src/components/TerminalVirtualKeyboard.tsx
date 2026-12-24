@@ -17,6 +17,7 @@ import {
   type TerminalVirtualKey,
 } from '../terminalVirtualKeyboard'
 import './TerminalVirtualKeyboard.css'
+import { useI18n } from '../i18n/react'
 
 type KeyDefinition = {
   id: string
@@ -196,6 +197,7 @@ export function TerminalKeyboardHeaderControl({
   nativeMode: boolean
   onActivate: () => void
 }) {
+  const { t } = useI18n()
   const anchorRef = useRef<HTMLSpanElement | null>(null)
   const [offset, setOffset] = useState(0)
 
@@ -227,7 +229,7 @@ export function TerminalKeyboardHeaderControl({
   return (
     <span ref={anchorRef} className="terminal-keyboard-header-anchor">
       <ReleaseActionButton
-        ariaLabel="Show Web keyboard"
+        ariaLabel={t('terminal.keyboard.show')}
         className="terminal-keyboard-header-control"
         onActivate={onActivate}
         style={nativeMode ? { transform: `translateY(-${offset}px)` } : undefined}
@@ -239,6 +241,7 @@ export function TerminalKeyboardHeaderControl({
 }
 
 export default function TerminalVirtualKeyboard({ terminal, resetToken, mode: controlledMode, onModeChange }: TerminalVirtualKeyboardProps) {
+  const { t } = useI18n()
   const coarsePointer = useMemo(() => window.matchMedia('(pointer: coarse)').matches, [])
   const [internalMode, setInternalMode] = useState<TerminalKeyboardMode>(() => {
     try { return loadTerminalKeyboardMode(localStorage, coarsePointer) } catch { return coarsePointer ? 'web' : 'collapsed' }
@@ -435,25 +438,32 @@ export default function TerminalVirtualKeyboard({ terminal, resetToken, mode: co
 
   const copySelection = async () => {
     const selection = terminal?.getSelection() ?? ''
-    if (!selection) { setFeedback('Nothing selected'); return }
-    if (!navigator.clipboard?.writeText) { setFeedback('Copy unavailable'); return }
-    try { await navigator.clipboard.writeText(selection); setFeedback('Copied') } catch { setFeedback('Copy blocked') }
+    if (!selection) { setFeedback(t('terminal.keyboard.nothingSelected')); return }
+    if (!navigator.clipboard?.writeText) { setFeedback(t('terminal.keyboard.copyUnavailable')); return }
+    try { await navigator.clipboard.writeText(selection); setFeedback(t('terminal.keyboard.copied')) } catch { setFeedback(t('terminal.keyboard.copyBlocked')) }
   }
 
   const pasteClipboard = async () => {
-    if (!terminal || !navigator.clipboard?.readText) { setFeedback('Paste unavailable'); return }
+    if (!terminal || !navigator.clipboard?.readText) { setFeedback(t('terminal.keyboard.pasteUnavailable')); return }
     try {
       const text = await navigator.clipboard.readText()
-      if (!text) { setFeedback('Clipboard is empty'); return }
+      if (!text) { setFeedback(t('terminal.keyboard.clipboardEmpty')); return }
       terminal.paste(text)
-      setFeedback('Pasted')
-    } catch { setFeedback('Paste blocked') }
+      setFeedback(t('terminal.keyboard.pasted'))
+    } catch { setFeedback(t('terminal.keyboard.pasteBlocked')) }
   }
 
   const shifted = shift !== 'off'
   const rows = page === 'more' ? MORE_ROWS : page === 'symbols' ? SYMBOL_ROWS : ABC_ROWS
   const renderButton = (definition: KeyDefinition) => {
-    const baseLabel = definition.action === 'return' ? (returnPage === 'abc' ? 'ABC' : '123') : definition.label
+    // Key names (Shift, Enter, Esc, F1…) stay as written; the few word labels are translated.
+    const wordLabel = definition.action === 'native' ? t('terminal.keyboard.native')
+      : definition.action === 'collapse' ? t('terminal.keyboard.collapse')
+        : definition.id === 'special-more' ? t('terminal.keyboard.more')
+          : definition.id === 'more-copy' ? t('terminal.keyboard.copy')
+            : definition.id === 'more-paste' ? t('terminal.keyboard.paste')
+              : undefined
+    const baseLabel = definition.action === 'return' ? (returnPage === 'abc' ? 'ABC' : '123') : wordLabel ?? definition.label
     const label = shifted && definition.shiftedLabel ? definition.shiftedLabel : baseLabel
     const isShift = definition.action === 'shift'
     const armed = definition.id === 'special-ctrl' ? ctrl : definition.id === 'special-alt' ? alt : isShift && shift !== 'off'
@@ -487,7 +497,7 @@ export default function TerminalVirtualKeyboard({ terminal, resetToken, mode: co
     <div className={`terminal-keyboard terminal-keyboard-${mode}`} data-terminal-keyboard-mode={mode}>
       {mode === 'web' && (
         <>
-          <div className="terminal-special-bar" aria-label="Terminal special keys">
+          <div className="terminal-special-bar" aria-label={t('terminal.keyboard.specialKeys')}>
             {SPECIAL_KEYS.map(renderButton)}
           </div>
           <div className="terminal-keyboard-body" data-page={page}>

@@ -4,8 +4,8 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
-// Request-only, portable evidence. Native output and citation annotations keep
-// their existing concrete-model and text-part ownership.
+// Portable evidence for model requests and ToolScript results. Native output and citation
+// annotations keep their existing concrete-model and text-part ownership.
 internal static class HostedSearchSources
 {
     internal const string Include = "web_search_call.action.sources";
@@ -40,6 +40,40 @@ internal static class HostedSearchSources
             return null;
         text = new string(text.Select(c => c < ' ' || c == '\u007f' ? ' ' : c).ToArray()).Trim();
         return text.Length == 0 ? null : text[..Math.Min(length, text.Length)];
+    }
+
+    // Citations attached to a visible text part, distinct from the pages a search visited.
+    private static IEnumerable<JsonObject> Citations(JsonObject part)
+    {
+        var metadata = (part["providerMeta"] as JsonObject)?["openaiResponses"] as JsonObject;
+        if (metadata?["annotations"] is JsonArray annotations)
+            foreach (var annotation in annotations.OfType<JsonObject>())
+                if (
+                    SessionWait.Text(annotation["type"]) == "url_citation"
+                    || annotation["url_citation"] is JsonObject
+                )
+                    yield return annotation["url_citation"] as JsonObject ?? annotation;
+        foreach (var block in AnthropicSearchHistory.NativeBlocks(part))
+            if (SessionWait.Text(block["type"]) == "text" && block["citations"] is JsonArray citations)
+                foreach (var citation in citations.OfType<JsonObject>())
+                    if (SessionWait.Text(citation["type"]) == "web_search_result_location")
+                        yield return citation;
+    }
+
+    internal static void AddCitations(JsonObject part, JsonArray sources, HashSet<string> seen)
+    {
+        foreach (var citation in Citations(part))
+            AddSource(citation, sources, seen);
+    }
+
+    private static void AddSource(JsonObject source, JsonArray records, HashSet<string> seen)
+    {
+        if (SafeUrl(source["url"]) is not string url || !seen.Add(url))
+            return;
+        var record = new JsonObject { ["url"] = url };
+        if (ShortText(source["title"], 240) is string title)
+            record["title"] = title;
+        records.Add(record);
     }
 
     private static JsonObject? Evidence(JsonObject part, JsonObject message)
@@ -99,16 +133,9 @@ internal static class HostedSearchSources
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var source in sources.OfType<JsonObject>())
         {
-            if (
-                SessionWait.Text(source["type"]) != sourceType
-                || SafeUrl(source["url"]) is not string url
-                || !seen.Add(url)
-            )
+            if (SessionWait.Text(source["type"]) != sourceType)
                 continue;
-            var record = new JsonObject { ["url"] = url };
-            if (ShortText(source["title"], 240) is string title)
-                record["title"] = title;
-            records.Add(record);
+            AddSource(source, records, seen);
             if (records.Count == MaxSourcesPerCall)
                 break;
         }

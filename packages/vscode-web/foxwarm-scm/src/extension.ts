@@ -1,3 +1,4 @@
+import { bindWorkSession, sessionUrl } from '../../workSession';
 import * as vscode from 'vscode';
 import { buildFoxwarmNodeUriString, parseFoxwarmUri } from '../../foxwarm-fs/src/foxwarmUri';
 import { normalizeGitRelativePath } from './gitPath';
@@ -84,7 +85,7 @@ function isPathWithin(parentPath: string, childPath: string): boolean {
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { credentials: 'include' });
+  const response = await fetch(sessionUrl(url), { credentials: 'include' });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`;
@@ -285,7 +286,7 @@ class FoxwarmGitContentProvider implements vscode.TextDocumentContentProvider {
       const dirty = params.get('submoduleDirty') === 'true' ? '-dirty' : '';
       return `Subproject commit ${submoduleOid}${dirty}\n`;
     }
-    const response = await fetch(`${gitApiBase}/content?${uri.query}`, { credentials: 'include' });
+    const response = await fetch(sessionUrl(`${gitApiBase}/content?${uri.query}`), { credentials: 'include' });
     if (response.status === 404) {
       return '';
     }
@@ -297,7 +298,8 @@ class FoxwarmGitContentProvider implements vscode.TextDocumentContentProvider {
   }
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  await bindWorkSession(vscode.commands);
   gitApiBase = deriveGitApiBase(context.extensionUri);
   const pendingCommitKey = (nodeId: string) => `foxwarm.pendingCommitOpen.v2.${nodeId}`;
   const commitDetailsView = new CommitDetailsViewProvider();

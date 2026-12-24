@@ -63,6 +63,51 @@ public sealed partial class NodeFileTransferTests
         Assert.Equal(0, slots.InUse);
     }
 
+    [Theory]
+    [InlineData(false, "$$&")]
+    [InlineData(true, "$&")]
+    public async Task Span_on_an_older_Node_reads_then_sends_one_literal_whole_file_edit(
+        bool unified, string replacement)
+    {
+        await using var f = new Fixture();
+        await f.Start();
+        var socket = await ConnectEditPeer(f, unified);
+        var args = JsonNode.Parse("""
+            {"filePath":"file","edits":[{"oldText":"after","newText":"kept"},
+             {"oldText":"start","oldTextEnd":"end","newText":"$&"}]}
+            """)!.AsObject();
+        var context = new McpExternalContext(McpExternalPrincipal.Authenticate(
+            new AccessConfiguration(InboundMcpFixture.App()), InboundMcpFixture.Alpha)!);
+        var rejected = await Assert.ThrowsAsync<McpInboundSafeException>(() =>
+            f.Manager.Nodes.ExecuteExternalAsync(context, "edit-peer", "edit", args, null, null,
+                () => { }, default).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains("oldTextEnd", rejected.Message);
+
+        var running = RemoteEdit(f, args);
+        var read = await Fixture.Read(socket);
+        Assert.Equal("read", read["tool"]!.GetValue<string>());
+        const string source = "before\nstart\nbody\nend\nafter";
+        await RespondEdit(socket, read, new JsonObject
+        {
+            ["content"] = source,
+            ["sizeBytes"] = source.Length,
+            ["selectedBytes"] = source.Length,
+            ["truncated"] = false,
+        });
+        var edit = await Fixture.Read(socket);
+        Assert.Equal("edit", edit["tool"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(edit["args"], new JsonObject
+        {
+            ["filePath"] = "file",
+            ["oldText"] = source,
+            ["newText"] = $"before\n{replacement}\nkept",
+        }));
+        await RespondEdit(socket, edit);
+        var result = await running.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains("2–4 (3 lines)", result!["output"]!.GetValue<string>());
+        Assert.Equal(1, result["replacedLines"]![0]!["editIndex"]!.GetValue<int>());
+    }
+
     private static async Task<ClientWebSocket> ConnectEditPeer(
         Fixture f,
         bool unified,

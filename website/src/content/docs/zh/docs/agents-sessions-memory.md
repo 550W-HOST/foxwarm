@@ -61,7 +61,7 @@ exclude-session: main/experiments
 | --- | --- |
 | `/session list` | 列出会话 |
 | `/session new` | 在当前 Agent 中新建会话 |
-| `/session fork [name]` | 以当前可见的上下文新建一个会话 |
+| `/session fork [suffix]` | 以当前可见的上下文新建一个会话。新会话的 ID 是当前 ID 加上 `_<suffix>`（默认为 `fork`），因此后缀只能用 ASCII 字母、数字、`_` 和 `-`。要给分叉起显示名称，打开它后用 `/session rename` |
 | `/session rename <name>` | 修改显示名称 |
 | `/session move --new-session-id <new-id>` | 修改会话 ID；加上 `--new-agent-name <agent>` 可以移到另一个 Agent |
 | `/session set-parent <parent-id>` / `/session clear-parent` | 调整会话在树中的位置 |
@@ -71,6 +71,10 @@ exclude-session: main/experiments
 | `/node list` / `/node select <node-id>` | 查看节点，或切换会话的当前节点 |
 
 会话 ID 只能使用 ASCII 字母、数字、`_` 和 `-`，显示名称可以随意。
+
+在 WebUI 里，`/session new`、`/session create` 和 `/session fork --attach` 会在新标签页中打开新会话。在简洁模式下，只有新会话能作为话题时才会切换过去。
+
+要让会话从某个目录开始，点侧栏**新建会话**（**+**）旁的箭头，在**更多选项**里填写**工作目录**。如果 Agent 设置了默认目录，这里会预先填好；没有设置时留空，会话就从节点的默认目录开始。之后要修改，点会话标题栏里的工作目录。把会话切换到另一个节点时，工作目录会改成新节点的默认目录。
 
 ## 选 Agent 还是会话
 

@@ -11,7 +11,6 @@ Shared presentation of cumulative token usage for System and status-bar popovers
 
 - `TokenUsage` — cached, uncached input, output counters and optional saved USD `cost`.
 - `formatUsdCost` — readable saved USD estimates, preserving zero and showing tiny positive values below display precision.
-- `formatUsageNumber` — compact, one-decimal English numeric formatting.
 - `TokenUsageDetails` — total, semantic proportional bar, and optional detailed rows with percentages.
 
 ## Behavior
@@ -20,7 +19,7 @@ Shared presentation of cumulative token usage for System and status-bar popovers
 - Cached/Input/Output have shared semantic colors and icons. Detailed percentages use the cumulative total and handle a zero denominator.
 - `loaded` labels an explicitly loaded-window aggregate; ordinary global or single-Session counters use Tokens. Missing data displays an unavailable value rather than an invented zero.
 - These lifetime counters are separate from one logical request's context occupancy or current compaction budget.
-- Accessible bar text and title include exact counts while the visible numbers stay compact.
+- Accessible bar text and title include exact counts while the visible numbers stay compact (`formatCompactCount`, [formatting](./webui-i18n.md#d-webui-i18n)).
 
 Optional cost displays as a recorded estimate separately from token totals, percentages and bars. Shared USD formatting uses two decimals at $1 and above, up to two significant digits below $1 (two to four decimals, without extra trailing zeros beyond two decimals), and `<$0.0001` for smaller nonzero values. Compact displays omit the USD suffix and use whole dollars when the cent-rounded amount reaches $100; full displays retain two decimals and the USD suffix. Loaded-window aggregation includes only present costs; global and single-Session callers pass their existing scopes. Unknown costs do not become zero. The accounting contract is [D-model-usage-cost](../threads/model-request-and-streaming.md#d-model-usage-cost).
 

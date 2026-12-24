@@ -62,6 +62,13 @@ public sealed class VectorHistoryHttpScopeTests
             foreach (var owner in new[] { parent, child, other })
                 await seed.ForceVectorIndexAsync(owner);
         }
+        var configPath = Path.Combine(f.Data, "state", "config.yaml");
+        var config = JsonNode.Parse(await File.ReadAllTextAsync(configPath))!.AsObject();
+        config["access"] = JsonNode.Parse("""
+            {"identities":{"worker":{"token":"synthetic-vector-worker","surfaces":{"webui":{
+                "role":"member","agents":["scope-b"],"sessions":["scope-a/*"]}}}}}
+            """);
+        await File.WriteAllTextAsync(configPath, config.ToJsonString());
         var settings = await HttpServerSettings.CaptureDesktopAsync(f.Data);
         await using var host = await MainHost.CreateAsync(
             [],
@@ -74,6 +81,17 @@ public sealed class VectorHistoryHttpScopeTests
         await host.App.StartAsync();
         using var admin = new HttpClient { BaseAddress = new(settings.Address.BaseUrl) };
         admin.DefaultRequestHeaders.Authorization = new("Bearer", settings.Token);
+        if (scope == "")
+        {
+            using var member = new HttpClient { BaseAddress = admin.BaseAddress };
+            member.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-vector-worker");
+            const string query = "api/history/search?query=dotnet%20violet%20parent&limit=1&view=compact";
+            var work = JsonNode.Parse(await member.GetStringAsync(query))!;
+            var hit = Assert.Single(work["results"]!.AsArray())!;
+            Assert.Equal(otherId, (string?)hit["sessionId"]);
+            Assert.DoesNotContain("parent context", work.ToJsonString());
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(query + "&agentName=scope-a")).StatusCode);
+        }
         var path = "api/history/search?query=dotnet%20violet&limit=5" + scope;
         using var response = await admin.GetAsync(path);
         var body = await response.Content.ReadAsStringAsync();

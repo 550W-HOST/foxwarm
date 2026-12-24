@@ -8,30 +8,21 @@ internal sealed class CompactionSnapshotIncompatibleException(string message)
 
 internal sealed partial class SessionCompactor
 {
-    private CompactionPreparation PrepareCompact(
-        SessionState live,
+    // Replace the planned range, then carry forward the source's committed tail. Prewarm
+    // and commit each take their own snapshot, so commit can include later appends.
+    private (
+        List<HistoryMessage> History,
+        List<ArchiveBlockRecord> Blocks
+    ) ReplaceSnapshot(
         SessionSnapshot original,
+        IReadOnlyList<HistoryMessage> source,
         CompactCandidates candidates,
         CompactPlan plan,
-        long archiveMaximum,
-        string trigger
+        long nextBlockId,
+        long now,
+        TimeZoneInfo zone
     )
     {
-        if (
-            live.HistoryVersion != original.HistoryVersion
-            || live.History.Count < original.History.Count
-            || original
-                .History.Where((message, index) => !message.ContentEquals(live.History[index]))
-                .Any()
-        )
-            throw new CompactionSnapshotIncompatibleException(
-                "Compaction snapshot changed incompatibly before authority commit."
-            );
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var nextBlockId =
-            plan.Operations.Count > 0
-                ? SessionBlockCounter.Resolve(live.History, live.AuthorityEnvelope, archiveMaximum)
-                : CompactCandidateBuilder.Number(live.AuthorityEnvelope["nextBlockId"]) ?? 1;
         var operations = new List<(CompactOperation Operation, ArchiveBlockRecord Record)>();
         foreach (var op in plan.Operations)
         {
@@ -48,7 +39,7 @@ internal sealed partial class SessionCompactor
                     : null;
             var summary = FormatSummary(op.Summary, op.MemoryFacts);
             var record = new ArchiveBlockRecord(
-                live.Id,
+                original.Id,
                 hosted.Agent,
                 nextBlockId++,
                 op.Level,
@@ -92,7 +83,7 @@ internal sealed partial class SessionCompactor
                 history,
                 candidates.InContext
             );
-            history.Add(HistoryMessage.FromJson(record.ToMessage()));
+            history.Add(HistoryMessage.FromJson(record.ToMessage(zone)));
             var sources = candidates
                 .Items.Skip(op.CandidateStart)
                 .Take(op.CandidateEnd - op.CandidateStart + 1)
@@ -127,10 +118,42 @@ internal sealed partial class SessionCompactor
             history,
             candidates.InContext
         );
-        history.AddRange(live.History.Skip(candidates.Split));
+        history.AddRange(source.Skip(candidates.Split));
         history.RemoveAll(record =>
             record.Sequence is not null && CompactCandidateBuilder.Completion(record.ToJson())
         );
+        return (history, operations.Select(item => item.Record).ToList());
+    }
+
+    private CompactionPreparation PrepareCompact(
+        SessionState live,
+        SessionSnapshot original,
+        CompactCandidates candidates,
+        CompactPlan plan,
+        long archiveMaximum,
+        string trigger
+    )
+    {
+        if (
+            live.HistoryVersion != original.HistoryVersion
+            || live.History.Count < original.History.Count
+            || original
+                .History.Where((message, index) => !message.ContentEquals(live.History[index]))
+                .Any()
+        )
+            throw new CompactionSnapshotIncompatibleException(
+                "Compaction snapshot changed incompatibly before authority commit."
+            );
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var zone = live.Clock.Zone;
+        var nextBlockId =
+            plan.Operations.Count > 0
+                ? SessionBlockCounter.Resolve(live.History, live.AuthorityEnvelope, archiveMaximum)
+                : CompactCandidateBuilder.Number(live.AuthorityEnvelope["nextBlockId"]) ?? 1;
+        var (history, operations) = ReplaceSnapshot(
+            original, live.History, candidates, plan, nextBlockId, now, zone
+        );
+        nextBlockId += operations.Count;
         var memorySnapshot =
             SessionWait.Text(live.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
         var liveRows = live.History.Select(row => row.ToJson()).ToArray();
@@ -171,7 +194,8 @@ internal sealed partial class SessionCompactor
                     ["system"] = CompletionMarker(
                         live,
                         CompactedSkillNames(consumed),
-                        now
+                        now,
+                        zone
                     ),
                 }
             ),
@@ -183,8 +207,8 @@ internal sealed partial class SessionCompactor
             ["trigger"] = trigger,
             ["blocks"] = new JsonArray(operations.Select(item => new JsonObject
             {
-                ["id"] = item.Record.Id,
-                ["level"] = item.Record.Level,
+                ["id"] = item.Id,
+                ["level"] = item.Level,
             }).ToArray()),
         };
         compaction["estimatedTokens"] = new JsonObject
@@ -223,7 +247,7 @@ internal sealed partial class SessionCompactor
         }
         return new CompactionPreparation(
             staged,
-            operations.Select(item => item.Record).ToArray(),
+            operations,
             [completion],
             Publish
         );
@@ -376,7 +400,8 @@ internal sealed partial class SessionCompactor
     private static string CompletionMarker(
         SessionState state,
         IReadOnlyList<string> skills,
-        long now
+        long now,
+        TimeZoneInfo zone
     )
     {
         static string Attribute(string value) => LocalSessionTurnHost.EscapeFoxwarmAttribute(value);
@@ -391,6 +416,6 @@ internal sealed partial class SessionCompactor
                             + ". If you still need them, run `ctl skill load <name>` again."
                     )
                     + "\"";
-        return $"<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" parentSessionId=\"{Attribute(string.IsNullOrEmpty(parent) ? "(none)" : parent)}\" currentSessionId=\"{Attribute(state.Id)}\"{SessionBoundary.Placement(state)} time=\"{ArchiveBlockRecord.LocalTimestamp(now)}\"{hint} />";
+        return $"<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" parentSessionId=\"{Attribute(string.IsNullOrEmpty(parent) ? "(none)" : parent)}\" currentSessionId=\"{Attribute(state.Id)}\"{SessionBoundary.Placement(state)} time=\"{ArchiveBlockRecord.LocalTimestamp(now, zone)}\"{hint} />";
     }
 }

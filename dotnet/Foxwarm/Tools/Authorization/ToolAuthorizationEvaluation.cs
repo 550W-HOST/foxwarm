@@ -47,7 +47,8 @@ internal sealed record ToolAuthorizationRequest(
     // The operations operation rules decide, with their facts, when the assessment derived
     // them (or a host call stated them, such as a ToolScript model request). Null derives them
     // from the request itself when a layer has operation rules.
-    IReadOnlyList<AuthorizationOperation>? Operations = null
+    IReadOnlyList<AuthorizationOperation>? Operations = null,
+    JsonObject? Connection = null
 );
 
 internal enum ToolAuthorizationEffect
@@ -139,17 +140,17 @@ internal sealed record AuthorizationAssessment(
     // Deny in any layer wins; otherwise any asking layer requires approval.
     internal ToolAuthorizationEffect Effect =>
         Denied is not null ? ToolAuthorizationEffect.Deny
-        : Asking.Count > 0 ? ToolAuthorizationEffect.Ask
+        : Request.Connection is not null || Asking.Count > 0 ? ToolAuthorizationEffect.Ask
         : ToolAuthorizationEffect.Allow;
 
-    internal ToolApprovalOptions Approval => ToolApprovalOptions.Combine(Asking);
+    internal ToolApprovalOptions Approval => ToolApprovalOptions.Combine(Asking, Request.Connection is not null);
 }
 
 // Combined options of every asking layer: the shortest deadline, and only identities that every
 // asking layer admits. The administrator may always decide.
 internal sealed record ToolApprovalOptions(long? TimeoutSeconds, IReadOnlyList<string> Approvers)
 {
-    internal static ToolApprovalOptions Combine(IEnumerable<AuthorizationLayerDecision> asking)
+    internal static ToolApprovalOptions Combine(IEnumerable<AuthorizationLayerDecision> asking, bool adminOnly = false)
     {
         long? timeout = null;
         HashSet<string>? approvers = null;
@@ -168,7 +169,7 @@ internal sealed record ToolApprovalOptions(long? TimeoutSeconds, IReadOnlyList<s
             else
                 approvers.IntersectWith(admitted);
         }
-        return new(timeout, (approvers ?? []).Order(StringComparer.Ordinal).ToArray());
+        return new(timeout, adminOnly ? [] : (approvers ?? []).Order(StringComparer.Ordinal).ToArray());
     }
 
     internal JsonObject ToJson()
@@ -628,6 +629,45 @@ internal static class ToolAuthorizationEvaluation
         return new(Outcome(), null, contributions);
     }
 
+    // Sharing is risky if even one of the builtins can reach arbitrary Sessions in every
+    // layer. Keep the target and arguments unknown: the first applicable conditional rule
+    // is not an unconditional grant. This is a warning only, never an authorization decision.
+    internal static bool UnrestrictedSessionAccess(
+        IReadOnlyList<ToolAuthorizationPolicy> policies,
+        ToolAuthorizationRequest caller
+    )
+    {
+        bool Granted(string tool, string op)
+        {
+            var request = caller with { Source = "builtin", Name = tool, TargetNode = null };
+            var operation = new AuthorizationOperation(op, new() { ["targetSession"] = null },
+                op == "history.read" ? new() { ["mode"] = null } : []);
+            return policies.All(policy =>
+            {
+                foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
+                {
+                    if (!rule["enabled"]!.GetValue<bool>()) continue;
+                    if (OperationRules.IsOperationRule(rule))
+                    {
+                        var match = OperationRules.Match(rule, operation, request, Restrictive(rule));
+                        if (match == OperationMatch.No) continue;
+                        if (match == OperationMatch.Unknown) return false;
+                    }
+                    else
+                    {
+                        var match = rule["match"]!.AsObject();
+                        if (!Ordinary(match) || !Identity(match, request, deny: Restrictive(rule))) continue;
+                        if (match["args"] is JsonObject { Count: > 0 } || match["path"] is not null) return false;
+                    }
+                    return RuleEffect(rule, request) == ToolAuthorizationEffect.Allow;
+                }
+                return Default(policy, request) == ToolAuthorizationEffect.Allow;
+            });
+        }
+        return Granted("view_session", "session.view") || Granted("recall", "history.read")
+            || Granted("send_to_session", "session.send");
+    }
+
     // Whether the caller may run any command in any directory on master. Rules that depend on
     // the command arguments or cwd neither grant nor remove that: a command or cwd restriction
     // leaves other commands available, and an argument-scoped allow is not unrestricted. The
@@ -636,17 +676,45 @@ internal static class ToolAuthorizationEvaluation
     internal static UnrestrictedExecDecision EvaluateUnrestrictedMasterExec(
         ToolAuthorizationPolicy policy,
         ToolAuthorizationRequest request
+    ) => EvaluateExec(policy, UnrestrictedExecRequest(request), free: false);
+
+    // A terminal cannot enforce per-command conditions. An earlier possible deny or ask
+    // therefore rules it out; a conditional allow alone never establishes free execution.
+    internal static bool AllowsFreeExec(ToolAuthorizationPolicy policy, ToolAuthorizationRequest caller) =>
+        caller.CurrentNode is { Length: > 0 } current
+        && EvaluateExec(policy, UnrestrictedExecRequest(caller, current), free: true).Effect
+            == ToolAuthorizationEffect.Allow;
+
+    private static UnrestrictedExecDecision EvaluateExec(
+        ToolAuthorizationPolicy policy,
+        ToolAuthorizationRequest exec,
+        bool free
     )
     {
-        var exec = UnrestrictedExecRequest(request);
+        var operation = new AuthorizationOperation("env.exec",
+            new JsonObject { ["node"] = exec.TargetNode, ["path"] = null }, []);
         foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
         {
-            if (
-                rule["enabled"]!.GetValue<bool>()
-                && Version1(rule)
-                && EstablishesUnrestrictedExec(rule, exec)
-            )
-                return new(RuleEffect(rule, exec), rule);
+            if (!rule["enabled"]!.GetValue<bool>())
+                continue;
+            var possibleRestriction = free && Restrictive(rule);
+            if (Version1(rule))
+            {
+                var match = rule["match"]!.AsObject();
+                if (!Ordinary(match) || !Identity(match, exec, deny: Restrictive(rule)))
+                    continue;
+                if (!possibleRestriction && (match["args"] is JsonObject { Count: > 0 }
+                    || match["path"] is JsonObject { Count: > 0 }))
+                    continue;
+            }
+            else
+            {
+                var match = OperationRules.Match(rule, operation, exec, Restrictive(rule));
+                if (match == OperationMatch.No || !possibleRestriction && (match != OperationMatch.Yes
+                    || rule["with"] is not null || rule["resources"]?["path"] is not null))
+                    continue;
+            }
+            return new(RuleEffect(rule, exec), rule);
         }
         return new(Default(policy, exec), null);
     }
@@ -679,8 +747,7 @@ internal static class ToolAuthorizationEvaluation
             && Paths(match["path"] as JsonObject, request, Restrictive(rule));
     }
 
-    // The request of an unrestricted exec on master with the caller's identity facts.
-    internal static ToolAuthorizationRequest UnrestrictedExecRequest(ToolAuthorizationRequest request) =>
+    private static ToolAuthorizationRequest UnrestrictedExecRequest(ToolAuthorizationRequest request, string node = "master") =>
         request with
         {
             Source = "node",
@@ -688,9 +755,9 @@ internal static class ToolAuthorizationEvaluation
             Server = null,
             Args = new JsonObject(),
             Paths = [],
-            TargetNode = "master",
-            NodeTargets = ["master"],
-            NodeForest = null,
+            TargetNode = node,
+            NodeTargets = [node],
+            NodeForest = node == "master" ? null : request.NodeForest,
             SourceParent = null,
             SessionTarget = null,
             TaskOwnerSession = null,
@@ -698,17 +765,6 @@ internal static class ToolAuthorizationEvaluation
             OwnedSecrets = null,
             Operations = null,
         };
-
-    // Whether a version-1 rule decides unrestricted exec: it has no argument or path condition
-    // and matches exec on master.
-    internal static bool EstablishesUnrestrictedExec(JsonObject rule, ToolAuthorizationRequest exec)
-    {
-        var match = rule["match"]!.AsObject();
-        return Ordinary(match)
-            && match["args"] is not JsonObject { Count: > 0 }
-            && match["path"] is not JsonObject { Count: > 0 }
-            && Identity(match, exec, deny: Restrictive(rule));
-    }
 
     internal static ToolAuthorizationEffect DefaultEffect(
         ToolAuthorizationPolicy policy,

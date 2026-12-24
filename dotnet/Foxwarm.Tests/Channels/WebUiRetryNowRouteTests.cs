@@ -8,7 +8,7 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Tests;
 
 // The WebUI Retry now route, through the real HTTP host: it reaches the exact Session owner,
-// is administrator-only like Stop, and is a no-op without a pending retry.
+// is unavailable to chat-only identities, and is a no-op without a pending retry.
 public sealed class WebUiRetryNowRouteTests
 {
     [Fact]
@@ -120,6 +120,16 @@ public sealed class WebUiRetryNowRouteTests
                 HttpStatusCode.NotFound,
                 (await Post(admin, "missing", backoff.Id)).Status
             );
+
+            // A manual Continue cannot take over a persisted wait, even with an idle processor.
+            await manager.DeclareWaitAsync(other, new JsonObject { ["waitForInput"] = true });
+            Assert.False(other.Processing);
+            var wait = other.WaitSnapshot();
+            Assert.NotNull(wait);
+            using var blocked = await admin.PostAsync("/api/sessions/other/continue", null);
+            Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+            Assert.Contains("waiting", await blocked.Content.ReadAsStringAsync());
+            Assert.True(JsonNode.DeepEquals(wait, other.WaitSnapshot()));
         }
         finally
         {

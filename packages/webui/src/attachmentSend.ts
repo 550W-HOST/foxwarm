@@ -30,10 +30,10 @@ export async function uploadReferencedFiles(
     const response = await fetchImpl(targetUrl, { method: 'POST', body: formData })
     if (!response.ok) {
       const detail = await response.json().catch(() => null) as { error?: string } | null
-      throw new Error(detail?.error ? `Failed to upload ${file.name}: ${detail.error}` : `Failed to upload ${file.name}`)
+      throw new AttachmentUploadError(file.name, detail?.error)
     }
     const data = await response.json()
-    if (!data || typeof data.path !== 'string' || !data.path) throw new Error(`Invalid upload response for ${file.name}`)
+    if (!data || typeof data.path !== 'string' || !data.path) throw new AttachmentUploadError(file.name, `Invalid upload response for ${file.name}`, `Invalid upload response for ${file.name}`)
     uploaded.push({
       ref,
       path: data.path,
@@ -45,11 +45,29 @@ export async function uploadReferencedFiles(
   return uploaded
 }
 
+// The server's image input formats and size limit (ImageInputPolicy); anything else is an ordinary file there.
+const IMAGE_INPUT_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/heic', 'image/heif', 'image/tiff'])
+const MAX_IMAGE_INPUT_BYTES = 32 * 1024 * 1024
+
+export const isImageInput = (mimeType: string, size: number): boolean => IMAGE_INPUT_TYPES.has(mimeType) && size <= MAX_IMAGE_INPUT_BYTES
+
+/** Object URLs by attachment ref for the pending send row; the caller revokes them when the row goes. */
+export function createPreviewImages(attachments: readonly ReferencedFile[], uploaded: readonly UploadedReferencedFile[]): Map<string, { mimeType: string; data: string; url: string }> {
+  const images = new Map<string, { mimeType: string; data: string; url: string }>()
+  for (const { ref, mimeType } of uploaded) {
+    const file = attachments.find(item => item.ref === ref)?.file
+    // Formats the browser can't draw wait for the server's converted copy.
+    if (!file || !isImageInput(mimeType, file.size) || /heic|heif|tiff/.test(mimeType)) continue
+    images.set(ref, { mimeType, data: '', url: URL.createObjectURL(file) })
+  }
+  return images
+}
+
 export async function postReferencedMessage(
   url: string,
   body: unknown,
   fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+): Promise<unknown> {
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -57,13 +75,21 @@ export async function postReferencedMessage(
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined)
+    throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined, typeof data?.error === 'string' && data.error ? data.error : undefined)
+  }
+  return response.json().catch(() => null)
+}
+
+/** An attachment the server did not take; `detail` is the server's own error text, when it sent one. */
+export class AttachmentUploadError extends Error {
+  constructor(readonly fileName: string, readonly detail?: string, message = detail ? `Failed to upload ${fileName}: ${detail}` : `Failed to upload ${fileName}`) {
+    super(message)
   }
 }
 
 /** A refused message; `code` is the server's stable error code, when it sends one (for example `agent_frozen`). */
 export class MessageSendError extends Error {
-  constructor(readonly status: number, readonly code?: string) {
+  constructor(readonly status: number, readonly code?: string, readonly detail?: string) {
     super(`Failed to send message (${status})`)
   }
 }

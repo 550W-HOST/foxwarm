@@ -16,7 +16,8 @@ internal sealed partial class MessageRouter
         SessionRuntime runtime,
         ExternalChannelContext source,
         CtlUser call,
-        string? selectedId
+        string? selectedId,
+        Action<string>? open = null
     ) : IDisposable
     {
         private SessionOwner? current;
@@ -37,6 +38,9 @@ internal sealed partial class MessageRouter
 
         internal ExternalChannelContext Source => source;
         internal bool FromWebUi => selectedId is not null;
+
+        // The WebUI opens the Session a command attaches to instead of binding a channel.
+        internal bool Opens => open is not null;
         internal CtlUser Call => call;
         internal string Verb => call.Command.Verb;
 
@@ -83,9 +87,14 @@ internal sealed partial class MessageRouter
             ?? CurrentId
             ?? throw new UserCommandException("❌ No active session. Specify the Session explicitly.");
 
-        // Attaches this conversation to a Session.
+        // Attaches this conversation to a Session; the WebUI opens it instead.
         internal void Attach(SessionOwner owner)
         {
+            if (open is not null)
+            {
+                open(owner.Id);
+                return;
+            }
             var manager = runtime.Manager;
             var endPresentation = source.EndSessionPresentation;
             string? BoundSession() =>
@@ -146,7 +155,8 @@ internal sealed partial class MessageRouter
         ExternalChannelContext source,
         string command,
         string? rawArgs,
-        string? selectedId = null
+        string? selectedId = null,
+        Action<string>? open = null
     )
     {
         if (!runtime.Manager.Accepting)
@@ -183,7 +193,7 @@ internal sealed partial class MessageRouter
                     await source.Reply("❌ " + CtlHelp.Error(error, _ => true, UserCommands.Ingress));
                     break;
                 case CtlUser call:
-                    using (var userCommand = new UserCommand(runtime, source, call, selectedId))
+                    using (var userCommand = new UserCommand(runtime, source, call, selectedId, open))
                         await RunUserCommandAsync(userCommand);
                     break;
             }
@@ -229,6 +239,7 @@ internal sealed partial class MessageRouter
             "session-verbose" => SessionVerboseAsync(command),
             "session-index" => SessionIndexAsync(command),
             "session-refresh" => SessionRefreshAsync(command),
+            "session-brief" => SessionBriefAsync(command),
             "session-compact-threshold" => SessionCompactThresholdAsync(command),
             "session-compact" => SessionCompactAsync(command),
             "history-search" => HistorySearchAsync(command),

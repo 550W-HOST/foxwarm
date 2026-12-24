@@ -1,3 +1,4 @@
+import { isMember } from './memberAccess'
 // Global search (D-webui-global-search): the data side of the quick search palette. Session
 // search and message search are separate administrator routes, composed here; exact message
 // references are parsed in the browser. Recent Sessions and recent message searches are
@@ -5,6 +6,7 @@
 // `requestMessageReveal`, also when the Chat mounts after the request.
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
+import { t } from './i18n/core'
 import type { Session } from './components/SessionListCore'
 
 /**
@@ -162,13 +164,18 @@ export interface SearchScope {
 
 export type MessageSearchState = 'ready' | 'starting' | 'unavailable' | 'off' | 'unknown'
 
+/** A failed search response's message: message search being off or down reads as such, not as the server's text. */
+export function searchErrorMessage(payload: unknown, status: number): string {
+  const body = payload && typeof payload === 'object' ? payload as { code?: unknown; error?: unknown } : {}
+  if (body.code === 'VECTOR_DISABLED') return t('historySearch.error.disabled')
+  if (body.code === 'VECTOR_UNAVAILABLE') return t('historySearch.error.unavailable')
+  return typeof body.error === 'string' ? body.error : `HTTP ${status}`
+}
+
 async function readJson<T>(path: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_PATH}${path}`, { ...init, signal })
   const payload = await response.json().catch(() => null)
-  if (!response.ok) {
-    const message = payload && typeof payload.error === 'string' ? payload.error : `HTTP ${response.status}`
-    throw new Error(message)
-  }
+  if (!response.ok) throw new Error(searchErrorMessage(payload, response.status))
   return payload as T
 }
 
@@ -339,17 +346,28 @@ export function useReferenceCheck(reference: SearchReference | null, fallbackSes
   return state.key === key ? state.check : { status: 'checking' }
 }
 
-export async function readMessageSearchState(signal: AbortSignal): Promise<MessageSearchState> {
+type SetupStatusAnswer = { capabilities?: { historySearch?: { available?: boolean; state?: string }; managedChannels?: boolean } }
+
+function messageSearchState(status: SetupStatusAnswer): MessageSearchState {
+  const capability = status.capabilities?.historySearch
+  if (capability?.state === 'ready' || capability?.state === 'starting' || capability?.state === 'unavailable' || capability?.state === 'off') return capability.state
+  if (typeof capability?.available === 'boolean') return capability.available ? 'ready' : 'unavailable'
+  return 'unknown'
+}
+
+/** Message search's readiness, and the status answer it came from (null when unreadable). */
+export async function readSearchStatus(signal: AbortSignal): Promise<{ state: MessageSearchState; status: SetupStatusAnswer | null }> {
   try {
-    const status = await readJson<{ capabilities?: { historySearch?: { available?: boolean; state?: string } } }>('/setup/status', signal)
-    const capability = status.capabilities?.historySearch
-    if (capability?.state === 'ready' || capability?.state === 'starting' || capability?.state === 'unavailable' || capability?.state === 'off') return capability.state
-    if (typeof capability?.available === 'boolean') return capability.available ? 'ready' : 'unavailable'
-    return 'unknown'
+    const status = await readJson<SetupStatusAnswer>(isMember() ? '/history/status' : '/setup/status', signal)
+    return { state: messageSearchState(status), status }
   } catch (error) {
     if (signal.aborted) throw error
-    return 'unknown'
+    return { state: 'unknown', status: null }
   }
+}
+
+export async function readMessageSearchState(signal: AbortSignal): Promise<MessageSearchState> {
+  return (await readSearchStatus(signal)).state
 }
 
 // --- Open a Session at a message -------------------------------------------------------------

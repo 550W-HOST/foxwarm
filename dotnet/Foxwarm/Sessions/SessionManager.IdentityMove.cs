@@ -403,6 +403,14 @@ internal sealed partial class SessionManager
                 ownedAgentCreation!.Release();
             identityMoveGate.Release();
         }
+        if (briefFiles.TryRemove(old, out var previousBrief)
+            && SessionWait.Text(Catalog.Get(owner.Id)?["briefPath"]) is { } briefPath)
+        {
+            WatchBrief(owner.Id, owner.Agent, briefPath);
+            await RefreshBriefAsync(owner.Id);
+            if (previousBrief.Agent != owner.Agent)
+                result["brief"] = $"The brief binding {briefPath} now refers to {owner.Agent}'s folder; copy the file there or bind another one.";
+        }
         return await FinishMoveParentAsync(owner, result, previousParent, parentProvided, parent);
     }
 
@@ -442,6 +450,7 @@ internal sealed partial class SessionManager
         await Vector.WaitForInitializationAsync();
         var owner = operation.Owner;
         var record = operation.Record;
+        var binding = owner.Entry.WithState(state => state.AuthorityEnvelope["acpBinding"]?.DeepClone());
         var aliases = record
             .OldAliases.Concat([record.OldId, input])
             .Where(id => id != record.NewId)
@@ -509,6 +518,8 @@ internal sealed partial class SessionManager
                 RebindIdentityOwner(owner, record.NewId, record.TargetAgent);
                 owner.Entry.WithState(state =>
                 {
+                    if (record.OldAgent != record.TargetAgent)
+                        state.AuthorityEnvelope.Remove("acpBinding");
                     state.AuthorityEnvelope["aliases"] = new JsonArray(
                         aliases.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
                     );
@@ -628,12 +639,15 @@ internal sealed partial class SessionManager
                     {
                         RebindIdentityOwner(owner, record.OldId, record.OldAgent);
                         owner.Entry.WithState(state =>
+                        {
+                            if (binding is not null)
+                                state.AuthorityEnvelope["acpBinding"] = binding;
                             state.AuthorityEnvelope["aliases"] = new JsonArray(
                                 record
                                     .OldAliases.Select(id => (JsonNode?)JsonValue.Create(id))
                                     .ToArray()
-                            )
-                        );
+                            );
+                        });
                         return Task.CompletedTask;
                     });
                     await Attempt(() =>

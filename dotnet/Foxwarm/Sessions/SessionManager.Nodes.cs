@@ -72,11 +72,21 @@ internal sealed partial class SessionManager
 
     internal async Task<JsonArray> NodeSummariesAsync(
         bool hasPty = false,
-        CancellationToken token = default
+        CancellationToken token = default,
+        string? session = null
     )
     {
         await NodeProviders.ListAsync(token);
-        return NodeSummaries(hasPty);
+        var nodes = NodeSummaries(hasPty);
+        if (session is not null)
+            foreach (var project in AcpProjects.Values)
+                if (project.Includes(session))
+                    nodes.Add(new JsonObject
+                    {
+                        ["id"] = project.Binding.NodeId, ["type"] = AcpBinding.Provider,
+                        ["provider"] = AcpBinding.Provider, ["online"] = true, ["executable"] = true,
+                    });
+        return nodes;
     }
 
     internal async Task<JsonObject> SelectNodeAsync(
@@ -84,7 +94,10 @@ internal sealed partial class SessionManager
         string id,
         CancellationToken token = default,
         bool clearCwd = true,
-        bool own = false
+        bool own = false,
+        // The user's `/node` command and the Chat Node picker: selecting the current Node again
+        // leaves the cwd alone; a real change clears it, as the model's selection does.
+        bool keepCwdWhenUnchanged = false
     )
     {
         await WaitForIdentityMutationAsync(owner.Id, token);
@@ -96,16 +109,20 @@ internal sealed partial class SessionManager
             RequireMasterNode();
         else
             Foxwarm.Nodes.NodeProviderRegistry.ValidateId(id);
-        await NodeProviders.RefreshAsync(id, token);
-        if (!NodeProviders.Online(id))
+        var project = AcpProjects.GetValueOrDefault(id);
+        bool Online() => project?.Includes(owner) ?? NodeProviders.Online(id);
+        if (project is null)
+            await NodeProviders.RefreshAsync(id, token);
+        if (!Online())
             throw new InvalidOperationException("Node is offline or incompatible: " + id);
         token.ThrowIfCancellationRequested();
         var defaultCwd =
             id == "master"
                 ? agents.AgentDirectory(owner.Agent)
-                : NodeProviders.DefaultCwd(id) ?? "unknown";
+                : project?.Binding.Cwd ?? NodeProviders.DefaultCwd(id) ?? "unknown";
         if (
             id != "master"
+            && project is null
             && !NodeProviders.IsProviderNode(id)
             && Nodes
                 .Definitions(id)
@@ -145,12 +162,17 @@ internal sealed partial class SessionManager
                     || error is OperationCanceledException && !token.IsCancellationRequested
                 ) { }
         }
-        if (!NodeProviders.Online(id))
+        if (!Online())
             throw new InvalidOperationException("Node disconnected before selection: " + id);
         token.ThrowIfCancellationRequested();
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Session owner changed before Node selection.");
-        await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own);
+        if (keepCwdWhenUnchanged && CurrentNode(owner) == id)
+            clearCwd = false;
+        var committed = await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own,
+            condition: project is null ? null : Online);
+        if (committed.Current != id)
+            throw new InvalidOperationException("Node disconnected before selection: " + id);
         return new JsonObject
         {
             ["nodeId"] = id,

@@ -144,7 +144,7 @@ function indentation(line: string): number {
 
 export function getModelsCompletionKind(lines: string[], lineIndex: number): 'default' | 'targets' | 'sameModelAs' | 'sameProviderAs' | null {
   const line = lines[lineIndex] || ''
-  if (/^\s*default\s*:/.test(line)) return 'default'
+  if (/^\s*(?:default|defaultChildModel)\s*:/.test(line)) return 'default'
   if (/^\s*sameModelAs\s*:/.test(line)) return 'sameModelAs'
   if (/^\s*sameProviderAs\s*:/.test(line)) return 'sameProviderAs'
 

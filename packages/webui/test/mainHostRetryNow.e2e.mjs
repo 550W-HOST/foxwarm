@@ -1,12 +1,13 @@
 // Original App with an owned normal Main: a request that failed waits a long retry delay, and
 // Retry now beside `Retrying in` starts the next attempt at once, exactly once.
-// FOXWARM_RETRY_NOW_SHOTS=<dir> also writes light and dark screenshots of the status row there.
+// FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark screenshots of the status row there.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
 const options = { env: {} }
 const host = await createHostFixture('retry-now', options)
@@ -36,7 +37,7 @@ await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { ht
 // Ten minutes: without Retry now the second attempt can't happen within the test.
 await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${peer.address().port}`, models: ['wire'], contextLimit: 100000, asyncCompact: false, retryIntervalsMs: [600000] } } }))
 await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
-const shots = process.env.FOXWARM_RETRY_NOW_SHOTS
+const shots = screenshotDir(import.meta.url)
 try {
   await host.start()
   const created = await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'retry-now' })

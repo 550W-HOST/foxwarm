@@ -1,6 +1,7 @@
 // System › Usage (SystemUsage, usageOverview.ts) and its Text redaction section
 // (SystemUsageRedaction, the failure reasons in textRedaction.ts).
 export default {
+  'systemUsage.purpose.live': 'Live calls (estimated cost)',
   'systemUsage.period': 'Usage period',
   'systemUsage.period.today': 'Today',
   'systemUsage.period.week': 'This week',
@@ -44,7 +45,7 @@ export default {
   'systemUsage.chart.tokensPerDay': 'Tokens per day',
   'systemUsage.tokensValue': '{tokens} tokens',
   'systemUsage.tokensOnly': 'Tokens only',
-  'systemUsage.unpricedOf': '{unpriced} of {count} requests had no price',
+  'systemUsage.unpricedOf': { one: '{unpriced} of {count} request had no price', other: '{unpriced} of {count} requests had no price' },
   'systemUsage.column.requests': 'Requests',
   'systemUsage.column.tokens': 'Tokens',
   'systemUsage.column.costShort': 'Cost',
@@ -62,6 +63,7 @@ export default {
   'systemUsage.purpose.normalTurn': 'Conversation turns',
   'systemUsage.purpose.normal': 'Older conversation turns',
   'systemUsage.purpose.compactPlan': 'Context compaction',
+  'systemUsage.purpose.compactPrewarm': 'Compaction prewarm',
   'systemUsage.purpose.btw': 'Side questions',
   'systemUsage.purpose.toolscript': 'ToolScript model calls',
   'systemUsage.purpose.toolscriptRequest': 'ToolScript conversation requests',

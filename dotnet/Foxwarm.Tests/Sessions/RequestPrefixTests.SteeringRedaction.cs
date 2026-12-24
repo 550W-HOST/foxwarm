@@ -39,6 +39,8 @@ public sealed partial class RequestPrefixTests
         var owner = await manager.CreateNamedAsync("main", "redacting", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         var drafts = new ConcurrentQueue<string>();
+        var foreground = new ConcurrentQueue<ForegroundEvent>();
+        owner.Entry.Foreground.Changed += foreground.Enqueue;
         owner.Changed += e =>
         {
             if (e.Kind == SessionEventKind.ModelStream)
@@ -152,6 +154,16 @@ public sealed partial class RequestPrefixTests
             )
         );
         await turn.WaitAsync(TimeSpan.FromSeconds(20));
+        var sent = Assert.Single(foreground, e => e.Kind == ForegroundEventKind.SentToModel);
+        var committed = Assert.Single(foreground, e => e.Kind == ForegroundEventKind.Committed);
+        var end = Assert.Single(foreground, e => e.End is not null);
+        Assert.Equal("correction", sent.ClientMessageId);
+        Assert.Equal(sent.ClientMessageId, committed.ClientMessageId);
+        Assert.Equal(end.TurnId, sent.TurnId);
+        Assert.Equal(end.TurnId, committed.TurnId);
+        Assert.Null(sent.InputSeq);
+        Assert.NotNull(committed.InputSeq);
+        Assert.True(sent.Sequence < committed.Sequence && committed.Sequence < end.Sequence);
         Assert.Equal(3, peer.Requests.Count);
         var original = peer.Requests[0]["input"]!.AsArray();
         var steered = Assert.Single(peer.Requests[1]["input"]!.AsArray())!;

@@ -106,6 +106,42 @@ function diffLineCount(before, after) {
   return changed
 }
 
+test('Overview recognizes request image limits and still lists custom provider fields', () => {
+  const raw = `providers:
+  relay:
+    providerType: openai-responses
+    maxRequestImageBytes: 1048576
+    maxRequestImages: 8
+    customFlag: true
+    models: [m]
+`
+  assert.deepEqual(mod.inspectModelsYaml(raw).otherEntries, [
+    { kind: 'providerExtra', key: 'relay', detail: 'customFlag' },
+  ])
+})
+
+test('compactPrewarm is a known provider field and model overrides round-trip through YAML edits', () => {
+  const raw = `default: p/m
+providers:
+  p:
+    providerType: openai-responses
+    compactPrewarm: busy
+    models:
+      - m
+`
+  const info = mod.inspectModelsYaml(raw)
+  assert.equal(info.ok, true)
+  assert.equal(info.providers.p.compactPrewarm, 'busy')
+  assert.deepEqual(info.otherEntries, [])
+  const updated = mod.updateProviderSettingsInYaml(raw, 'p', { compactPrewarm: 'always' })
+  assert.match(updated, /compactPrewarm: always/)
+  assert.equal(mod.inspectModelsYaml(updated).providers.p.compactPrewarm, 'always')
+  assert.equal(mod.updateProviderSettingsInYaml(updated, 'p', { compactPrewarm: null }), raw.replace('    compactPrewarm: busy\n', ''))
+  const withModel = mod.setModelFieldInYaml(raw, 'p', 'm', 'compactPrewarm', 'always')
+  assert.match(withModel, /compactPrewarm: always/)
+  assert.equal(mod.removeModelFieldInYaml(withModel, 'p', 'm', 'compactPrewarm'), raw)
+})
+
 test('provider idle Session lists preserve the distinction between inherited and empty', () => {
   const raw = `defaults:
   idleCompactSessions: &sessions ["*/main", "team/*"]
@@ -159,7 +195,7 @@ providers:
   assert.match(edited, /\*shared/)
 
   // 2. Updating default keeps double quotes and inline comment in a 1-line diff.
-  const defEdited = mod.setDefaultModelInYaml(edited, 'other/shared-model')
+  const defEdited = mod.setSessionDefaultInYaml(edited, 'default', 'other/shared-model')
   assert.equal(diffLineCount(edited, defEdited), 1)
   assert.match(defEdited, /default: "other\/shared-model" # default comment/)
   assert.match(defEdited, /extraFlags: \[yes,no\]/)
@@ -848,6 +884,44 @@ providers:
   assert.deepEqual(c['merged-provider/bare'], { merged: true })
   assert.deepEqual(c['merged-provider-headers/bare'], { merged: true })
   assert.deepEqual(c['direct/own'], { apiKey: 'synthetic-own-key' })
+})
+
+test('platform context edits preserve tenant declarations, comments and unrelated settings', () => {
+  const base = '# my routes\r\nproviders: {fast: cloud/chat}\r\n'
+  const key = 'cloud/chat'
+  const set = (raw, value) => mod.setPlatformContextLimitInYaml(raw, key, value)
+  const added = set(base, 150000)
+  const outline = mod.inspectModelsYaml(added, true)
+  assert.equal(outline.platformContextLimits.get(key), 150000)
+  assert.deepEqual(outline.otherEntries, [])
+  assert.equal(set(added, null), base)
+  const raw = base + 'platformContextLimits:\r\n  cloud/chat: 100000 # short\r\n  cloud/other: 200000\r\n'
+  assert.equal(set(raw, 123456), raw.replace('100000', '123456'))
+  assert.equal(set(raw, null), raw.replace('  cloud/chat: 100000 # short\r\n', ''))
+  const flow = base + 'platformContextLimits: {cloud/chat: 100000, cloud/other: 200000}\r\n'
+  const next = mod.inspectModelsYaml(set(flow, 123456), true)
+  assert.deepEqual([...next.platformContextLimits], [[key, 123456], ['cloud/other', 200000]])
+  const shared = base + 'platformContextLimits: &shared {cloud/chat: 100000}\r\nextra: *shared\r\n'
+  assert.equal(mod.inspectModelsYaml(shared, true).platformContextLimits, null)
+  assert.equal(set(shared, 123456), shared)
+})
+
+test('removing a provider clears only child targets on that provider and preserves effort preferences', () => {
+  const base = `default: a/m
+defaultEffort: max
+defaultChildEffort: xhigh
+providers:
+  a: {models: [m]}
+  ab: {models: [n]}
+`
+  for (const key of ['a', 'a/m', 'ab/n']) {
+    const next = mod.removeProviderFromYaml(`defaultChildModel: ${key}\n` + base, 'a')
+    const { sessionDefaults } = mod.inspectModelsYaml(next)
+    assert.equal(sessionDefaults.default.value, 'ab/n')
+    assert.equal(sessionDefaults.defaultChildModel.value, key === 'ab/n' ? key : null)
+    assert.equal(sessionDefaults.defaultEffort.value, 'max')
+    assert.equal(sessionDefaults.defaultChildEffort.value, 'xhigh')
+  }
 })
 
 test('removing the last entry of a nested block map keeps an explicit empty mapping', () => {

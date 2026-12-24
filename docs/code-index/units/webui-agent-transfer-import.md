@@ -50,7 +50,7 @@ Import copy is in the `agentTransferImport` area; shared labels (start time, att
 - a failed import holding the slot: both forms show its hint and stay disabled; an old Discard upload answered after another client retried it sends no `DELETE` and shows attempt 2; once that attempt fails too, Discard upload sends one `DELETE`, the card leaves and a new transfer can start;
 - stale cards: Dismiss on an expired import sends no request; an old Cancel over a preview planned again elsewhere, and over one confirmed meanwhile, sends no `DELETE` and shows the job as it is; the same plan still cancellable is cancelled.
 
-The main flow runs in English on a desktop and in Chinese on a phone; `AGENT_TRANSFERS_SCREENSHOT_DIR` runs every combination and collects screenshots.
+The main flow runs in English on a desktop and in Chinese on a phone; `FOXWARM_SCREENSHOT_DIR` runs every combination and collects screenshots.
 
 `hostedAgentTransfers.e2e.mjs` runs a hosted tenant on PostgreSQL and S3 through the real App; it needs the hosted fixtures:
 

@@ -60,6 +60,7 @@ internal static class ActivityKinds
                 "ctl",
                 "recall",
                 "skill",
+                "live_frame",
                 "image_crop",
                 "list_agents",
                 "list_mcp_servers",
@@ -114,6 +115,7 @@ internal static class ActivityKinds
                 "stop_session",
                 "create_agent",
                 "review_session",
+                "fast_thread",
             ]
         ),
         new("tasks", null, ["task"]),
@@ -131,6 +133,7 @@ internal static class ActivityKinds
                 "mcp_config",
                 "set_session_model",
                 "set_session_child_model",
+                "set_session_brief",
                 "set_session_compact_threshold",
                 "proposals",
             ]

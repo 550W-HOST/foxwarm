@@ -87,12 +87,14 @@ internal sealed class ToolApprovalRequiredException(
     // The combined options of every asking check: the shortest deadline, and only the
     // identities every asking rule admits.
     internal ToolApprovalOptions Approval =>
-        ToolApprovalOptions.Combine(checks.SelectMany(check => check.Assessment.Asking));
+        ToolApprovalOptions.Combine(checks.SelectMany(check => check.Assessment.Asking), CallFacts?.Connection is not null);
 
     internal override string ErrorType => "tool_approval_unavailable";
 
     private static string Text(ApprovalCheck check) =>
-        $"This call needs approval for a step its approval does not cover ({check.Resolved.Source} `{check.Resolved.Name}`, rule {RuleId(check.Assessment)}), and approval can't be requested at this point. It was not executed.";
+        check.Assessment.Request.Connection is not null
+            ? "This command needs administrator approval to use a connection. Approval is unavailable here."
+            : $"This call needs approval for a step its approval does not cover ({check.Resolved.Source} `{check.Resolved.Name}`, rule {RuleId(check.Assessment)}), and approval can't be requested at this point. It was not executed.";
 
     // The failure of a call whose re-check after approval finds an ask the approval did not
     // list: policy or the call's facts changed while it waited.
@@ -101,7 +103,9 @@ internal sealed class ToolApprovalRequiredException(
         var check = checks[0];
         return new(
             "tool_approval_unavailable",
-            $"This call changed while it waited for approval: {check.Resolved.Source} `{check.Resolved.Name}` now needs approval under rule {RuleId(check.Assessment)}, which the approval did not cover. It was not executed."
+            check.Assessment.Request.Connection is not null
+                ? "The command, Node or Cloudflare connection changed during approval. The command was not started."
+                : $"This call changed while it waited for approval: {check.Resolved.Source} `{check.Resolved.Name}` now needs approval under rule {RuleId(check.Assessment)}, which the approval did not cover. It was not executed."
         );
     }
 
@@ -147,6 +151,7 @@ internal sealed class ToolAuthorizationAuthority
     private string? compiledRevision;
     private string? failedRevision;
     private string? failedMessage;
+    private ToolAuthorizationYaml.Problem? failedProblem;
     private long loadedAt;
     // The operator ceiling as last read; ceilingRead tells "no ceiling applies" from "not read".
     private ToolAuthorizationPolicy? ceiling;
@@ -331,6 +336,7 @@ internal sealed class ToolAuthorizationAuthority
             revision++;
             compiledPolicy = null;
             compiledRevision = failedRevision = failedMessage = null;
+            failedProblem = null;
             cached = null;
             ceiling = null;
             ceilingRead = false;
@@ -400,7 +406,12 @@ internal sealed class ToolAuthorizationAuthority
             if (compiledRevision == digest && compiledPolicy is not null)
                 return compiledPolicy;
             if (failedRevision == digest)
-                throw new InvalidDataException(failedMessage);
+            {
+                var error = new InvalidDataException(failedMessage);
+                if (failedProblem is not null)
+                    error.Data[typeof(ToolAuthorizationYaml.Problem)] = failedProblem;
+                throw error;
+            }
         }
         return await ToolAuthorizationYaml.ParseAsync(bytes, token).ConfigureAwait(false);
     }
@@ -427,6 +438,7 @@ internal sealed class ToolAuthorizationAuthority
             {
                 failedRevision = digest;
                 failedMessage = error.Message;
+                failedProblem = error.Data[typeof(ToolAuthorizationYaml.Problem)] as ToolAuthorizationYaml.Problem;
             }
             throw;
         }
