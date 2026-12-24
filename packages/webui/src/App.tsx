@@ -1253,11 +1253,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // Reuses a blank Search tab. Global search hands over a query to submit, optionally scoped to
   // one Session; the tab's view runs it once (historySubmit).
   const [historySubmit, setHistorySubmit] = useState<{ tabId: string; nonce: number } | null>(null)
-  const openSearchTab = (query?: string, options?: { submit?: boolean; sessionId?: string }) => {
+  // `reuse` returns to a tab that already shows the same query and runs it there again.
+  const openSearchTab = (query?: string, options?: { submit?: boolean; sessionId?: string; reuse?: boolean }) => {
+    const same = options?.reuse ? allTabs.find((tab): tab is Extract<WorkbenchTab, { type: 'search' }> => tab.type === 'search' && tab.searchQuery === query) : undefined
     const blank = allTabs.find((tab): tab is Extract<WorkbenchTab, { type: 'search' }> => (
       tab.type === 'search' && !tab.searchStarted && !(tab.searchQuery || '').trim()
     ))
-    const base = blank || makeSearchTab()
+    const base = same || blank || makeSearchTab()
     // The handed-over search sets the whole scope: a reused tab's Agent choice doesn't narrow it.
     const tab = query?.trim() ? { ...base, searchQuery: query.trim(), searchAgentName: '', searchSessionId: options?.sessionId || '' } : base
     upsertTab(tab, { activate: true })
@@ -1268,7 +1270,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // deleted fork's Archive stays readable), the Search tab shows the reference: `reference`
   // when given (a CTX-BLOCK's `B#N`), else the message.
   const openSessionAtMessage = (sessionId: string, seq: number, reference?: string) => {
-    const inHistory = () => openSearchTab(`sessionId=${sessionId} ${reference || `msg#${seq}`}`, { submit: true })
+    const inHistory = () => openSearchTab(`sessionId=${sessionId} ${reference || `msg#${seq}`}`, { submit: true, reuse: true })
     const open = (id: string) => {
       requestMessageReveal(id, seq, inHistory)
       void openChatTab(id)
@@ -1921,7 +1923,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const openSearchTabRef = useRef(openSearchTab)
   openSearchTabRef.current = openSearchTab
-  const openHistoryReference = useCallback((sessionId: string, reference: string) => openSearchTabRef.current(`sessionId=${sessionId} ${reference}`, { submit: true }), [])
+  const openHistoryReference = useCallback((sessionId: string, reference: string) => openSearchTabRef.current(`sessionId=${sessionId} ${reference}`, { submit: true, reuse: true }), [])
 
   const renderTabContent = (tab: WorkbenchTab, onBack?: () => void, visible = true) => {
     const sourcePaneId = findPaneContainingTab(root, tab.id)?.id

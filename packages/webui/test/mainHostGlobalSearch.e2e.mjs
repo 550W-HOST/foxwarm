@@ -315,6 +315,20 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.click(`[data-global-search-row="message"][data-session-id="${long}"][data-anchor-seq="30"]`)
     await closed(page)
     await searchShows(page, `sessionId=${long} msg#30`, 'ORIGINAL-030:')
+    // Opening the same reference again returns to its tab; another reference gets its own.
+    const searchTabs = () => page.$$eval('[data-history-search-view]', views => views.length)
+    const opened = await searchTabs()
+    for (const [seq, tabs] of [[30, opened], [31, opened + 1], [30, opened + 1]]) {
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), long)
+      await chatOpen(page, long)
+      await openPalette(page)
+      await typeQuery(page, `sessionId=${long} msg#${seq}`)
+      await page.waitForSelector('[data-global-search-row="reference"]')
+      await page.keyboard.press('Enter')
+      await closed(page)
+      await searchShows(page, `sessionId=${long} msg#${seq}`, `ORIGINAL-0${seq}:`)
+      assert.equal(await searchTabs(), tabs)
+    }
     assert.equal((await fixture.api('DELETE', route(fork))).status < 300, true)
     await openPalette(page)
     await typeQuery(page, 'persisted conversation')
