@@ -186,7 +186,8 @@ try {
   const installed = JSON.parse(await readFile(configPath, 'utf8'))
   assert.deepEqual(installed.channels.weixin.allowedUsers, ['retained-user', 'owner']); assert.equal(installed.channels.weixin.custom, 'preserved'); assert.equal(installed.channels.weixin.enabled, true)
   assert.equal(installed.channels['matrix-a'].accessToken, 'matrix-a')
-  await until(() => calls.filter(call => call.key === 'matrix-a' && call.path.endsWith('/versions')).length === 2, 'Setup reload all')
+  await until(() => calls.some(call => call.key === 'confirmed-fixture'), 'Weixin restarted with the confirmed login')
+  assert.equal(calls.filter(call => call.key === 'matrix-a' && call.path.endsWith('/versions')).length, 1, 'an unchanged channel keeps running')
   const qr = calls.find(call => call.path.endsWith('/get_bot_qrcode')); assert.equal(qr.query.bot_type, '7'); assert.equal(qr.headers.skRouteTag ?? qr.headers.skroutetag, 'fixture-route'); assert.equal(qr.key, '')
   assert.equal(calls.find(call => call.path.endsWith('/get_qrcode_status')).headers['ilink-app-clientversion'], '1')
   pushMatrix('matrix-a', '/channel attach ' + id); pushMatrix('matrix-b', '/channel attach ' + id); pushWeixin('/channel attach ' + id)
@@ -222,6 +223,6 @@ try {
   assert.equal(errors.length, 0, errors.join('\n'))
   await host.stop()
   await checkFirstChannelConfig()
-  console.log(JSON.stringify({ qualified: 'per-instance Setup QR, authenticated prefixed routes, Matrix/Weixin ingress and automatic output, send-only/direct native delivery, generated image, reload-all and fresh-process context loss', modelRequests: models.length, protocolCalls: calls.length, liveAccounts: false }))
+  console.log(JSON.stringify({ qualified: 'per-instance Setup QR, authenticated prefixed routes, Matrix/Weixin ingress and automatic output, send-only/direct native delivery, generated image, changed-only reload and fresh-process context loss', modelRequests: models.length, protocolCalls: calls.length, liveAccounts: false }))
 } catch (error) { console.error(host.output); throw error }
 finally { await host.cleanup(); peer.closeAllConnections(); await new Promise(done => peer.close(done)) }
