@@ -1152,7 +1152,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
       const handleWindowKeyDown = (event: KeyboardEvent) => {
         const target = event.target
-        if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName))) {
+        if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) {
+          return
+        }
+        // Scroll keys on a button in the timeline still scroll it, unless the button handles them
+        // (the turn scrollbar); Space presses the button.
+        if (target instanceof HTMLElement && target.tagName === 'BUTTON' && (event.key === ' ' || event.defaultPrevented || !container.contains(target))) {
           return
         }
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
