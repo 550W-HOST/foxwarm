@@ -79,7 +79,9 @@ The requested hierarchical delegation uses the approved immutable `createdBy` re
 
 There is no creator-reparenting tool. Agent-created Agents may inherit only from strict creator ancestors. Requested post-creation inheritance retains its established partial-effect sequence; adopting retained metadata under a new creator validates retained inheritance before publication.
 
-**Local rule management (2026-12-24).** `set_agent_rules` submits a complete layer. The call must pass its own effective authorization, including at mutation under the catalog's creation gate. Trusted administration can replace any layer. Model callers have these rights:
+**User decision (2026-12-24): local rule management.** Global tool-rule writers can replace any Agent's rules, including their own and their creators', even when their authority comes from default allow. This applies to existing installations without exceptions. An Agent with only a few local denials and no final deny-all can therefore clear its own layer after upgrade if it retains both rule-management tools and candidate read access. This includes Agents used for external guests. Before upgrading, deny rule management globally for restricted callers or end their local allowlist with a deny-all; earlier allows still win.
+
+`set_agent_rules` submits a complete layer. The call must pass its own effective authorization, including at mutation under the catalog's creation gate. Trusted administration can replace any layer. Model callers have these rights:
 
 - A strict creator ancestor can replace or clear the target's layer.
 - An Agent can set any legal rules on itself if its expanded list is empty. Otherwise it can prepend `deny` rules, preserving the normalized suffix in order, including disabled rules, explicit IDs and approval settings. Generated positional IDs move with their rows. Comparison follows script expansion; the original submitted form is stored. First-match order makes this a restriction without needing a general policy subset solver.
