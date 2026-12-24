@@ -29,7 +29,8 @@ const filters = [
 ]
 
 // Compare the actual adapter's discoveries, including the private testhost. Every theory's
-// rows share a method name and are selected together by these class filters.
+// rows share a method name and are selected together by these class filters, so each selection
+// counts a method once: discovery doesn't always list the same number of rows.
 function check() {
   assert.equal(Number(process.argv[3]), filters.length, 'Workflow and hosted shard counts differ')
   const dir = mkdtempSync(join(tmpdir(), 'hosted-shards-'))
@@ -39,7 +40,7 @@ function check() {
       rmSync(path, { force: true })
       execFileSync('dotnet', ['vstest', 'dotnet/Foxwarm.Tests/bin/Debug/net10.0/Foxwarm.Tests.dll',
         '--ListFullyQualifiedTests', `--ListTestsTargetPath:${path}`, `--TestCaseFilter:${filter}`], { stdio: 'inherit' })
-      const methods = readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean)
+      const methods = [...new Set(readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean))]
       assert.ok(methods.length, `Empty selection: ${filter}`)
       return methods
     }
