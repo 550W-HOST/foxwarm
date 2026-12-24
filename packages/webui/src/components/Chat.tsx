@@ -20,6 +20,8 @@ import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START
 import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
 import { useMessageRevealRequests } from '../globalSearch'
+import { useSessionFind } from './useSessionFind'
+import { formatCount } from '../i18n/format'
 import ContextScrollbar from './ContextScrollbar'
 import ConversationTurnRail from './ConversationTurnRail'
 import { ActiveContextUsageLabel } from './ContextUsageLabel'
@@ -377,6 +379,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [searchQuery, setSearchQuery] = useState('')
   const [searchMatchId, setSearchMatchId] = useState<string | null>(null)
   const [searchNavigation, setSearchNavigation] = useState(0)
+  // Find reads the loaded messages, or the whole Session once asked to, until it closes.
+  const [findWholeSession, setFindWholeSession] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
   // The Session options button when Search was opened from its menu, whose row is gone by the time
   // Search closes. Null when the shortcut opened it.
@@ -941,6 +945,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
     if (!target || !covered && !(reached && !timelineWindowStateRef.current.hiddenAfter)) return false
     scrollRowToTop(container, target)
+    // On phones the Find bar floats over the timeline, below the header the row already clears.
+    const bar = chatRootRef.current?.querySelector('[data-chat-search]')?.getBoundingClientRect()
+    if (bar && bar.bottom > container.getBoundingClientRect().top) container.scrollTop -= Math.max(0, bar.bottom + 12 - target.getBoundingClientRect().top)
     if (flash) flashExecLink(target)
     return true
   }, [])
@@ -1364,9 +1371,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [archivePage.hasLater, continuousWindowStart, historyMode, messages, setBottomFollow])
 
   const searchFields = useMemo(() => searchOpen ? projectSessionSearchFields(messages, timelineView, activeMessages, { showInterAgentMessages, showCommentary }) : [], [activeMessages, timelineView, messages, searchOpen, showInterAgentMessages, showCommentary])
-  const searchMatches = useMemo(() => findSessionSearchMatches(searchFields, searchQuery), [searchFields, searchQuery])
+  const localSearchQuery = findWholeSession ? searchQuery.trim() : searchQuery
+  const searchMatches = useMemo(() => findSessionSearchMatches(searchFields, localSearchQuery), [searchFields, localSearchQuery])
   const currentSearchIndex = searchMatches.findIndex(match => match.id === searchMatchId)
-  const selectedSearchMatch = searchMatches[currentSearchIndex >= 0 ? currentSearchIndex : 0] || null
+  const selectedSearchMatch = searchMatches[currentSearchIndex >= 0 || findWholeSession ? currentSearchIndex : 0] || null
 
   const loadSearchHistory = useCallback(() => {
     const history = readSearchHistory()
@@ -1440,6 +1448,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   const navigateSearch = useCallback((match: typeof selectedSearchMatch) => {
     if (!match) return
+    // A loaded match replaces a jump still loading its message.
+    pendingTurnNavigationRef.current = null
     leaveBottomFollow()
     const inGroup = match.groupKey && (match.surface === 'call' || match.surface === 'response' || match.surface === 'reasoning' || match.surface === 'system')
     const requiredIndex = inGroup ? Math.min(match.sourceIndex, match.groupStartIndex ?? match.sourceIndex) : match.sourceIndex
@@ -1458,6 +1468,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     setSearchOpen(false)
     setSearchQuery('')
     setSearchMatchId(null)
+    setFindWholeSession(false)
     searchHistoryIndexRef.current = null
     searchHistoryDraftRef.current = ''
     lastSearchQueryRef.current = ''
@@ -1502,6 +1513,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const lastSearchQueryRef = useRef('')
   useEffect(() => {
     if (!searchOpen) return
+    if (findWholeSession) { lastSearchQueryRef.current = searchQuery; return }
     const queryChanged = lastSearchQueryRef.current !== searchQuery
     if (!queryChanged && currentSearchIndex >= 0) return
     if (queryChanged) {
@@ -1512,7 +1524,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // Let a person finish typing before mounting a loaded-but-windowed old row.
     const timer = window.setTimeout(() => navigateSearch(searchMatches[0]), 150)
     return () => window.clearTimeout(timer)
-  }, [currentSearchIndex, navigateSearch, searchMatches, searchOpen, searchQuery])
+  }, [currentSearchIndex, findWholeSession, navigateSearch, searchMatches, searchOpen, searchQuery])
 
   useEffect(() => { if (searchOpen) { searchInputRef.current?.focus(); searchInputRef.current?.select() } }, [searchOpen])
 
@@ -1545,6 +1557,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     setSearchOpen(false)
     setSearchQuery('')
     setSearchMatchId(null)
+    setFindWholeSession(false)
     searchHistoryIndexRef.current = null
     searchHistoryDraftRef.current = ''
     lastSearchQueryRef.current = ''
@@ -1619,20 +1632,29 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const surface = timeline ? findSearchSurface(timeline, selectedSearchMatch) : null
     const range = surface ? findRenderedMatchRange(surface, selectedSearchMatch.query, selectedSearchMatch.ordinal) : null
     if (!range) return
-    if (registry && typeof Highlight === 'function') registry.set(searchHighlightName, new Highlight(range))
+    // The whole-Session count is of messages, so every match in the current one is marked.
+    const others = findWholeSession ? searchMatches.filter(match => match !== selectedSearchMatch && match.sourceIndex === selectedSearchMatch.sourceIndex) : []
+    const marked = [range, ...others.flatMap(match => {
+      const element = findSearchSurface(timeline!, match)
+      const other = element && findRenderedMatchRange(element, match.query, match.ordinal)
+      return other ? [other] : []
+    })]
+    if (registry && typeof Highlight === 'function') registry.set(searchHighlightName, new Highlight(...marked))
     if (searchNavigation !== searchAppliedNavigationRef.current) {
       const container = messagesContainerRef.current
       if (container) {
         const rect = range.getBoundingClientRect()
         const viewport = container.getBoundingClientRect()
-        container.scrollTop += rect.top - viewport.top - Math.min(96, container.clientHeight * 0.25)
+        // On phones the Find bar floats over the timeline.
+        const barBottom = chatRootRef.current?.querySelector('[data-chat-search]')?.getBoundingClientRect().bottom ?? viewport.top
+        container.scrollTop += rect.top - viewport.top - Math.max(Math.min(96, container.clientHeight * 0.25), barBottom - viewport.top + 12)
         currentViewportGeometryRef.current = null
         captureCurrentViewportState()
         searchAppliedNavigationRef.current = searchNavigation
       }
     }
     return () => { registry?.delete(searchHighlightName) }
-  }, [captureCurrentViewportState, searchHighlightName, searchMatchId, searchNavigation, searchOpen, selectedSearchMatch, showFullTimeline, timelineMessages])
+  }, [captureCurrentViewportState, findWholeSession, searchHighlightName, searchMatchId, searchMatches, searchNavigation, searchOpen, selectedSearchMatch, showFullTimeline, timelineMessages])
 
   useLayoutEffect(() => {
     if (!pendingScrollToTrueTopRef.current) return
@@ -1987,6 +2009,79 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       : scrollToTurn(messageReveal.seq!, true, timelineMessages.some(message => message.__meta?.seq === messageReveal.seq)))
   }, [messageReveal, scrollToContextBlock, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
   useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
+
+  // Find over the whole Session (D-webui-find-whole-session). It counts messages, newest first,
+  // so earlier ones found later never move the current one. A match loads and shows like any
+  // message jump; one the view can't show leaves the timeline where it is.
+  const wholeFind = useSessionFind(viewportSessionId, searchQuery, timelineView === 'conversation' ? 'conversation' : 'detailed', searchOpen && findWholeSession)
+  const [wholeFindSeq, setWholeFindSeq] = useState<number | null>(null)
+  const [wholeFindHidden, setWholeFindHidden] = useState(false)
+  const wholeFindSeqRef = useRef<number | null>(null)
+  const wholeFindIndex = wholeFindSeq === null ? -1 : wholeFind.seqs.indexOf(wholeFindSeq)
+  const showLoadedFindRef = useRef<(seq: number) => boolean>(() => false)
+  showLoadedFindRef.current = seq => {
+    // A tool result is drawn, and matched, in the row of the call before it.
+    const match = searchMatches.find(item => {
+      const source = messages[item.sourceIndex]
+      return (source?.__meta?.seq ?? 0) + (item.surface === 'response' && source?.role === 'model' ? 1 : 0) === seq
+    })
+    if (match) navigateSearch(match)
+    return !!match
+  }
+  const goToWholeFind = useCallback((seq: number) => {
+    wholeFindSeqRef.current = seq
+    setWholeFindSeq(seq)
+    setWholeFindHidden(false)
+    if (showLoadedFindRef.current(seq)) return
+    setSearchMatchId(null)
+    searchAppliedNavigationRef.current = searchNavigation
+    revealMessage(seq, shown => {
+      if (wholeFindSeqRef.current !== seq) return
+      if (shown) showLoadedFindRef.current(seq)
+      else setWholeFindHidden(true)
+    })
+  }, [revealMessage, searchNavigation])
+  useLayoutEffect(() => {
+    wholeFindSeqRef.current = null
+    setWholeFindSeq(null)
+    setWholeFindHidden(false)
+    if (wholeFind.key) setSearchMatchId(null)
+  }, [wholeFind.key])
+  useEffect(() => {
+    if (wholeFindSeq === null && wholeFindSeqRef.current === null && wholeFind.seqs.length) goToWholeFind(wholeFind.seqs[0])
+  }, [goToWholeFind, wholeFind.seqs, wholeFindSeq])
+  const stepWholeFind = (direction: -1 | 1) => {
+    const { seqs, status } = wholeFind
+    if (!seqs.length) return
+    // Previous goes to earlier messages. The ends join once every match is known.
+    const next = wholeFindIndex - direction
+    const index = status === 'done' ? (next + seqs.length) % seqs.length : Math.max(0, Math.min(seqs.length - 1, next))
+    if (index !== wholeFindIndex || seqs.length === 1) goToWholeFind(seqs[index])
+  }
+  const findStep = (direction: -1 | 1) => findWholeSession ? stepWholeFind(direction) : stepSearch(direction)
+  const findSearching = wholeFind.status === 'waiting' || wholeFind.status === 'searching'
+  const findHasMatches = findWholeSession ? wholeFind.seqs.length > 0 : searchMatches.length > 0
+  const findCounter = !searchQuery ? '0/0'
+    : findWholeSession ? `${wholeFindIndex + 1}/${formatCount(wholeFind.seqs.length)}${findSearching || wholeFind.capped ? '+' : ''}`
+    : `${selectedSearchMatch ? Math.max(currentSearchIndex, 0) + 1 : 0}/${searchMatches.length}`
+  // Messages the loaded search can't see: pages not loaded yet, or originals behind a
+  // CTX-BLOCK, which the views of the current context don't show.
+  const findIncomplete = !isFullHistoryLoaded || (historyMode === 'continuous'
+    ? !archivePage.loaded || archivePage.hasEarlier || archivePage.hasLater
+    : activeMessages.some(message => !!message.__meta?.contextBlock))
+  const findNoteText = !findWholeSession ? t('chat.search.loadedOnly')
+    : wholeFindHidden ? t('chat.search.notInView')
+    : findSearching ? t('chat.search.searchingSession')
+    : wholeFind.status === 'error' ? t('chat.search.sessionFailed')
+    : wholeFind.status === 'done' ? wholeFind.capped ? t('chat.search.sessionMatchesCapped', { count: formatCount(wholeFind.seqs.length) })
+      : wholeFind.seqs.length ? t('chat.search.sessionMatches', { count: wholeFind.seqs.length }) : t('chat.search.sessionNone')
+    : t('chat.search.sessionScope')
+  const findInput = () => searchInputRef.current?.focus({ preventScroll: true })
+  const findNoteAction: { label: string; run: () => void } | null = !findWholeSession
+    ? { label: t('chat.search.wholeSession'), run: () => { recordSearchHistory(searchQuery); setFindWholeSession(true); findInput() } }
+    : wholeFindHidden ? onOpenHistoryReference && wholeFindSeq !== null ? { label: t('chat.search.openInSearch'), run: () => onOpenHistoryReference(viewportSessionId, `msg#${wholeFindSeq}`) } : null
+    : wholeFind.status === 'error' ? { label: t('common.retry'), run: wholeFind.flush }
+    : { label: findSearching ? t('common.cancel') : t('chat.search.loadedScope'), run: () => { setFindWholeSession(false); findInput() } }
 
   // Quotes (D-webui-message-quote): the timeline puts them in the composer; a quote, in the draft
   // or in a sent message, leads back to its source like a global search hit.
@@ -2387,7 +2482,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onBack={isMobile ? onBack : undefined}
         sticky
         below={searchOpen ? (
-          <div role="search" className="flex min-w-0 items-center gap-2" data-chat-search>
+          <div role="search" className="min-w-0" data-chat-search>
+          <div className="flex min-w-0 items-center gap-2">
             <input
               ref={searchInputRef}
               value={searchQuery}
@@ -2403,7 +2499,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                   recordSearchHistory(searchQuery)
                   searchHistoryIndexRef.current = null
                   searchHistoryDraftRef.current = ''
-                  stepSearch(event.shiftKey ? -1 : 1)
+                  // Enter runs a query still waiting for a pause in typing.
+                  if (wholeFind.status === 'waiting') wholeFind.flush()
+                  else findStep(event.shiftKey ? -1 : 1)
                 }
                 if (!event.nativeEvent.isComposing && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
                   if (navigateSearchHistory(event.key === 'ArrowUp' ? -1 : 1)) event.preventDefault()
@@ -2414,11 +2512,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               placeholder={t('chat.search.label')}
               className="min-w-0 flex-1 rounded-md border border-fw-border bg-fw-surface px-3 py-1.5 text-sm text-fw-text-strong focus:outline-fw-accent dark:border-fw-border-strong"
             />
-            <span aria-live="polite" className="shrink-0 text-xs text-fw-text-muted tabular-nums">{searchQuery ? `${selectedSearchMatch ? Math.max(currentSearchIndex, 0) + 1 : 0}/${searchMatches.length}` : '0/0'}</span>
-            <button type="button" onClick={() => stepSearch(-1)} disabled={!searchMatches.length} aria-label={t('chat.search.previous')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronUp size={16} /></button>
-            <button type="button" onClick={() => stepSearch(1)} disabled={!searchMatches.length} aria-label={t('chat.search.next')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronDown size={16} /></button>
+            <span aria-live="polite" className="shrink-0 text-xs text-fw-text-muted tabular-nums" data-chat-search-count>{findCounter}</span>
+            <button type="button" onClick={() => findStep(-1)} disabled={!findHasMatches} aria-label={t('chat.search.previous')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronUp size={16} /></button>
+            <button type="button" onClick={() => findStep(1)} disabled={!findHasMatches} aria-label={t('chat.search.next')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronDown size={16} /></button>
             <button type="button" onClick={closeSearch} aria-label={t('chat.search.close')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover"><X size={16} /></button>
-            {!isFullHistoryLoaded && <span className="foxwarm-chat-lg-label text-xs text-fw-text-muted">{t('chat.search.partialHistory')}</span>}
+          </div>
+          {(findWholeSession || findIncomplete) && <div className={`flex min-w-0 flex-wrap items-center justify-between gap-x-3 text-fw-small text-fw-text-muted ${mobileUi ? 'mt-2 rounded-fw-md border border-fw-border bg-fw-surface py-1 pl-3 pr-1' : 'mt-2 pl-1'}`} data-chat-search-note>
+            <span role="status">{findNoteText}</span>
+            {findNoteAction && <button type="button" onClick={findNoteAction.run} className={mobileUi ? 'fw-button fw-button-ghost min-h-11' : 'fw-button fw-button-secondary fw-button-compact'}>{findNoteAction.label}</button>}
+          </div>}
           </div>
         ) : undefined}
         actions={webUiIdentityMode ? showBrief && <button type="button" data-guest-brief onClick={showBrief} className="fw-button fw-button-compact">

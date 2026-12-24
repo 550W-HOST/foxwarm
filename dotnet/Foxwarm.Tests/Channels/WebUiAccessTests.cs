@@ -80,6 +80,15 @@ public sealed class WebUiAccessTests
             Assert.Single(history.Headers.GetValues("X-Foxwarm-Trace-Id"));
             Assert.Matches(@"^server;dur=[0-9.]+$", Assert.Single(history.Headers.GetValues("Server-Timing")));
             Assert.Equal(HttpStatusCode.Forbidden, history.StatusCode);
+            using var findOutside = await http.GetAsync("/api/sessions/outside/history/find?query=ordinary");
+            Assert.Equal(HttpStatusCode.Forbidden, findOutside.StatusCode);
+            var found = await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/history/find?query=ordinary&view=detailed");
+            Assert.Equal(["examined", "matches", "nextBeforeSeq"], found!.Select(pair => pair.Key).Order());
+            foreach (var invalid in new[] { "query=", "query=x&view=other", "query=x&beforeSeq=0", "query=" + new string('x', 501) })
+            {
+                using var refused = await http.GetAsync("/api/sessions/chat/history/find?" + invalid);
+                Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            }
             var denied = new object[]
             {
                 new { text = "\uFEFF/session delete outside" },
