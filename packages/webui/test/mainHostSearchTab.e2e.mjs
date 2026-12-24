@@ -114,6 +114,28 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await page.click(`[data-search-scope="session"][data-scope-value="${fork}"]`)
     await page.click('[data-search-scope-session-clear]')
     await page.waitForFunction(() => !document.querySelector('[data-search-scope="session"][data-scope-value]'))
+    // From one Session straight to another: until its name is read, the chip shows its ID, never
+    // the Session before it.
+    const pick = async id => {
+      await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-scope="session"]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
+      await page.waitForSelector('[data-search-session-picker] [data-session-selector-input]')
+      await page.$eval('[data-search-session-picker] [data-session-selector-input]', input => { input.focus(); input.select() })
+      await page.keyboard.type(id)
+      await page.waitForSelector(`[data-session-option="${id}"]`)
+      await page.click(`[data-session-option="${id}"]`)
+      await page.waitForSelector(`[data-search-scope="session"][data-scope-value="${id}"]`)
+    }
+    const chip = () => page.$eval('[data-search-scope="session"][data-scope-value]', button => button.textContent)
+    await pick(pdf)
+    await page.waitForFunction(() => document.querySelector('[data-search-scope="session"][data-scope-value]')?.textContent.includes('Invoice PDF export'))
+    await delay(page, { '/session-list/by-id': 2000 })
+    await pick(fix)
+    assert.match(await chip(), /fix-ci/)
+    await page.waitForFunction(() => document.querySelector('[data-search-scope="session"][data-scope-value]')?.textContent.includes('Fix failing invoice tests'))
+    await delay(page, {})
+    await page.click('[data-search-scope="session"][data-scope-value]')
+    await page.click('[data-search-scope-session-clear]')
+    await page.waitForFunction(() => !document.querySelector('[data-search-scope="session"][data-scope-value]'))
     await page.waitForFunction(view => /2 results/.test([...document.querySelectorAll(view)].find(element => element.checkVisibility({ visibilityProperty: true }))?.textContent || ''), {}, VIEW)
 
     // A CTX-BLOCK reference: a Go to row as you type, the block's card on Enter, and Open at

@@ -111,7 +111,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const [query, setQuery] = useState(initialDraft?.query || '')
   const [agentName, setAgentName] = useState(initialDraft?.agentName || '')
   const [sessionId, setSessionId] = useState(initialDraft?.sessionId || '')
-  const [scopeSession, setScopeSession] = useState<Session | null>(null)
+  const [scopeSession, setScopeSession] = useState<{ requestedId: string; session: Session | null } | null>(null)
   const [agentMenuOpen, setAgentMenuOpen] = useState(false)
   const [sessionPickerOpen, setSessionPickerOpen] = useState(false)
   const [results, setResults] = useState<SearchResult[]>([])
@@ -153,12 +153,12 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     if (!searched && externalQuery && externalQuery !== query) setQuery(externalQuery)
   }, [externalQuery])
 
-  // The Session chip names its Session.
+  // The Session chip names its Session, by ID until the name is read.
   useEffect(() => {
     if (!sessionId) { setScopeSession(null); return }
-    if (scopeSession?.id === sessionId) return
+    if (scopeSession?.requestedId === sessionId) return
     const controller = new AbortController()
-    void readSessionsById([sessionId], controller.signal).then(([session]) => { if (!controller.signal.aborted) setScopeSession(session) }, () => {})
+    void readSessionsById([sessionId], controller.signal).then(([session]) => { if (!controller.signal.aborted) setScopeSession({ requestedId: sessionId, session }) }, () => {})
     return () => controller.abort()
   }, [sessionId])
 
@@ -576,7 +576,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   }
 
   const agentLabel = agentName ? agentNames.get(agentName) || agentName : t('historySearch.scope.all')
-  const sessionLabel = sessionId ? (scopeSession ? sessionName(scopeSession) : sessionId) : t('historySearch.scope.all')
+  const sessionLabel = sessionId ? (scopeSession?.requestedId === sessionId && scopeSession.session ? sessionName(scopeSession.session) : sessionId) : t('historySearch.scope.all')
   const chipClass = 'inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border border-fw-border bg-fw-surface px-3 py-1 text-sm hover:bg-fw-hover'
   const box = <div className={mobileHome ? 'relative' : 'flex items-center gap-2 rounded-xl border border-fw-border bg-fw-surface py-1.5 pl-3 pr-1.5 focus-within:border-fw-accent-border'}>
     {!mobileHome && <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />}
