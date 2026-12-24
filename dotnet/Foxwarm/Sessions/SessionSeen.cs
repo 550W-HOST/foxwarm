@@ -18,29 +18,45 @@ internal sealed class SessionSeen(IStateDocument document)
     /// <summary>A viewer saw a Session's result: viewer, Session ID, result time.</summary>
     internal event Action<string, string, long>? Changed;
 
-    /// <summary>What the viewer has seen: <c>since</c> and the result time by Session ID.</summary>
-    internal JsonObject Read(string viewer)
+    /// <summary>
+    /// What the viewer has seen: <c>since</c> and the result time by Session ID, for the Sessions
+    /// they can see now. A Session can move out of their reach, or their access can be narrowed,
+    /// after they saw it.
+    /// </summary>
+    internal JsonObject Read(string viewer, Func<string, bool> visible)
     {
+        Viewer value;
         lock (gate)
         {
-            if (!Load().TryGetValue(viewer, out var value))
+            if (!Load().TryGetValue(viewer, out value!))
             {
                 value = viewers![viewer] = new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), new(StringComparer.Ordinal));
-                Save();
+                SaveOr(() => viewers.Remove(viewer));
             }
-            return ToJson(value);
+            value = value with { Seen = new(value.Seen, StringComparer.Ordinal) };
         }
+        return ToJson(value with { Seen = value.Seen.Where(pair => visible(pair.Key)).ToDictionary(StringComparer.Ordinal) });
     }
 
-    /// <summary>Moves the viewer's mark forward to a result; an older or known one changes nothing.</summary>
+    /// <summary>
+    /// Moves the viewer's mark forward to a result; an older or known one changes nothing. A failed
+    /// save leaves the mark as it was, so the report can be repeated.
+    /// </summary>
     internal void Mark(string viewer, string sessionId, long result)
     {
         lock (gate)
         {
             if (!Load().TryGetValue(viewer, out var value) || result <= value.Since || result <= value.Seen.GetValueOrDefault(sessionId))
                 return;
+            var known = value.Seen.TryGetValue(sessionId, out var previous);
             value.Seen[sessionId] = result;
-            Save();
+            SaveOr(() =>
+            {
+                if (known)
+                    value.Seen[sessionId] = previous;
+                else
+                    value.Seen.Remove(sessionId);
+            });
         }
         Changed?.Invoke(viewer, sessionId, result);
     }
@@ -55,11 +71,33 @@ internal sealed class SessionSeen(IStateDocument document)
 
     internal void Forget(string id) => Update(seen => seen.Remove(id));
 
+    // Follows a rename or deletion that is already under way and must not fail over this. The
+    // change stays in memory and goes out with the next save.
     private void Update(Func<Dictionary<string, long>, bool> change)
     {
         lock (gate)
-            if (Load().Values.Count(viewer => change(viewer.Seen)) > 0)
-                Save();
+            try
+            {
+                if (Load().Values.Count(viewer => change(viewer.Seen)) > 0)
+                    Save();
+            }
+            catch (Exception error)
+            {
+                MainLog.Diagnostic("Saving seen results failed: " + MainLog.SafeFailure(error), failure: true);
+            }
+    }
+
+    private void SaveOr(Action undo)
+    {
+        try
+        {
+            Save();
+        }
+        catch
+        {
+            undo();
+            throw;
+        }
     }
 
     private Dictionary<string, Viewer> Load()

@@ -250,7 +250,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         // A result this viewer saw, on this or another device.
         void Seen(string viewer, string id, long result)
         {
-            if (viewer == principal?.Viewer)
+            if (viewer == principal?.Viewer && scoped?.Allows(id) != false)
                 Deliver(new JsonObject { ["type"] = "session-seen", ["seen"] = new JsonObject { [id] = result } });
         }
         runtime.Changed += Changed;

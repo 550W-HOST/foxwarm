@@ -35,3 +35,10 @@ test('a more pressing mark comes first', () => {
     { archived: true },
   ]) assert.equal(hasNewResult(session(extra), results), false, JSON.stringify(extra))
 })
+
+test('a renamed Session keeps what was seen under its former ID', () => {
+  const seen = mergeSeen(results, { report: 200 })
+  const renamed = session({ id: 'weekly', aliases: ['report'] })
+  assert.equal(hasNewResult(renamed, seen), false)
+  assert.equal(hasNewResult({ ...renamed, lastResultAt: 300 }, seen), true)
+})

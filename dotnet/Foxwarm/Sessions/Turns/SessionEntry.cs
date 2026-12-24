@@ -65,7 +65,7 @@ public sealed class SessionEntry
     /// <summary>Who started the current turn: the latest committed input that names a starter.</summary>
     internal ToolEffectInitiator? ActivityInitiator { get; set; }
 
-    // Input rows committed since the turn began.
+    // Input rows the current turn has committed; one busy period can run several turns.
     internal List<JsonObject> TurnInputs { get; } = [];
     internal Func<Task>? TurnStopped { get; set; }
 

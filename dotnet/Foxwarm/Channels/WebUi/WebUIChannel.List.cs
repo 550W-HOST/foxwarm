@@ -141,7 +141,7 @@ internal sealed partial class WebUIChannel
             "/api/session-list/seen",
             (HttpRequest request) =>
                 request.HttpContext.Features.Get<BrowserPrincipal>()?.Viewer is { } viewer
-                    ? Results.Ok(sessions.Seen.Read(viewer))
+                    ? Results.Ok(sessions.Seen.Read(viewer, id => WebUiAccess.Request(request)?.Allows(id) != false))
                     : Results.StatusCode(403)
         );
         app.MapPost(

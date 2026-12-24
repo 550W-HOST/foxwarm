@@ -325,6 +325,9 @@ public sealed class SessionTurnRunner
                 }
                 var turnId = Guid.NewGuid().ToString();
                 foreground.Start(turnId, ordinary: batch is not null);
+                // A continued turn keeps the inputs it had.
+                if (batch is not null)
+                    entry.TurnInputs.Clear();
                 using var span = registry.Traces?.StartRun(sessionId, turnId);
                 try
                 {
@@ -356,6 +359,8 @@ public sealed class SessionTurnRunner
                         .ConfigureAwait(false);
                     foreground.Seal(SessionForeground.Outcome(result));
                     completed = !result.Suspended;
+                    if (completed)
+                        host.RecordResult();
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)
                         && !closing
