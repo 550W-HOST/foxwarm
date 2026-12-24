@@ -10,6 +10,8 @@ interface RequestTiming {
   headersAt?: number
   status?: number
   traceId?: string | null
+  /** Its 404 is an ordinary answer. */
+  optional?: boolean
   server?: string | null
   resource?: PerformanceResourceTiming
   timeout?: ReturnType<typeof setTimeout>
@@ -19,9 +21,12 @@ function report(request: RequestTiming, failed = false) {
   const { resource, start, headersAt, status, traceId, server, method, signal } = request
   const timeout = signal?.aborted && signal.reason?.name === 'TimeoutError'
   if (signal?.aborted && !timeout) return
-  const end = resource?.responseEnd || performance.now()
+  // A self-hosted instance has no such routes: that says it isn't a Cloud space, not that something failed.
+  const absent = request.optional && status === 404
+  // Nobody reads such a body, so without resource timing the fallback's wait must not count as time.
+  const end = resource?.responseEnd || (absent && headersAt) || performance.now()
   const total = Math.max(end, headersAt ?? 0) - start
-  if (!failed && !timeout && total < slowMs) return
+  if ((!failed || absent) && !timeout && total < slowMs) return
   const timings = Object.fromEntries(Array.from((server ?? '').matchAll(/([\w-]+);dur=([\d.]+)/g),
     ([, key, value]) => [key, Number(value)]))
   const first = resource?.responseStart || headersAt
@@ -42,6 +47,7 @@ function report(request: RequestTiming, failed = false) {
 // Observe completion without cloning/buffering the body or changing when fetch resolves.
 export function installHttpDiagnostics(api: string) {
   const prefix = new URL(api + '/', location.origin).href
+  const optional = ['auth/methods', 'platform-usage'].map(path => new URL(path, prefix).pathname)
   const original = window.fetch.bind(window)
   const pending = new Set<RequestTiming>()
   const finish = (request: RequestTiming, interrupted = false) => {
@@ -73,7 +79,7 @@ export function installHttpDiagnostics(api: string) {
     url.hash = ''
     const request: RequestTiming = {
       url: url.href, method: (init?.method ?? source?.method ?? 'GET').toUpperCase(),
-      signal: init?.signal ?? source?.signal, start: performance.now(),
+      signal: init?.signal ?? source?.signal, start: performance.now(), optional: optional.includes(url.pathname),
     }
     pending.add(request)
     try {

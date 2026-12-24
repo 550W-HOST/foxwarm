@@ -101,6 +101,20 @@ try {
   assert.match(captured, /network: Network offline[\s\S]*network: Network online/)
   assert(!captured.includes(secret) && !captured.includes(host.token) && !captured.includes('a whole message body'), captured)
 
+  // A slow request's line leads to the server's log: the trace ID Main sent is kept whole.
+  let traceId
+  const slow = response => { if (response.url().endsWith('/api/sessions/review/slow-probe')) traceId = response.headers()['x-foxwarm-trace-id'] }
+  const hold = request => setTimeout(() => void request.continue(), request.url().endsWith('/slow-probe') ? 1200 : 0)
+  page.on('response', slow)
+  page.on('request', hold)
+  await page.setRequestInterception(true)
+  await page.evaluate(async () => { await (await fetch('/api/sessions/review/slow-probe')).text() })
+  await page.setRequestInterception(false)
+  page.off('request', hold); page.off('response', slow)
+  assert.match(traceId, /^[a-f0-9]{32}$/)
+  await until(async () => (await read(page)).includes(`trace=${traceId} {`), 'the slow request\'s line')
+  assert((await read(page)).includes(`traceId: "${traceId}"}`))
+
   // A reload keeps what came before it.
   const before = await pageId(page)
   await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
@@ -157,6 +171,9 @@ try {
   const file = await downloaded(page, () => page.click('[data-browser-log-download]'))
   for (const line of [/^Foxwarm browser log$/m, /^Version: \d+\.\d+\.\d+/m, /^Browser: .*Chrom/m, /^System: /m, /^Language: /m, /^Screen: \d+×\d+, window 1440×900/m, /^Page: main, /m, /^Time zone: /m]) assert.match(file, line)
   assert(file.includes('first tab entry 0') && file.includes('second tab entry 0') && !file.includes(secret) && !file.includes(host.token))
+  assert(file.includes(`trace=${traceId} {`) && file.includes(`traceId: "${traceId}"}`), 'the download has the whole trace ID')
+  // A self-hosted page asks for two Cloud routes that aren't there; neither is a warning.
+  assert.doesNotMatch(file, /\/api\/(auth\/methods|platform-usage) 404/)
   if (shots) await writeFile(join(shots, 'sample-browser-log.txt'), file)
 
   // A popped-out Logs page, as Code's sidebar opens it.

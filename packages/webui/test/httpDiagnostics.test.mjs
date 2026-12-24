@@ -54,3 +54,31 @@ test('API diagnostics join body completion to headers, omit queries, and skip ca
   assert.match(warnings[3][0], /body interrupted/)
   assert.doesNotMatch(JSON.stringify(warnings[3]), /cut/)
 })
+
+test('a 404 that only says this is no Cloud space is logged only when it was slow', async () => {
+  let now = 0, delay = 10
+  const warnings = [], timers = [], origin = 'https://host.invalid', exports = {}
+  const window = { fetch: async () => { now += delay; return new Response('missing', { status: 404 }) } }
+  runInNewContext(js, { exports, window, location: { origin }, document: { baseURI: origin + '/prefix/' },
+    URL, Request, FormData, Blob, ReadableStream, DOMException, performance: { now: () => now },
+    PerformanceObserver: class { observe() {} },
+    setTimeout: callback => timers.push(callback), clearTimeout: () => {}, console: { warn: (...args) => warnings.push(args[0]) } })
+  exports.installHttpDiagnostics('/prefix/api')
+  // Nobody reads these bodies; the fallback timer settles them a second later.
+  const settle = () => { now += 1000; timers.splice(0).forEach(callback => callback()) }
+  await window.fetch('./api/auth/methods')
+  await window.fetch('/prefix/api/platform-usage')
+  settle()
+  assert.deepEqual(warnings, [])
+  await window.fetch('/prefix/api/sessions/platform-usage')
+  settle()
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /sessions\/platform-usage 404 /)
+  delay = 1500
+  await window.fetch('./api/auth/methods')
+  await window.fetch('/prefix/api/platform-usage')
+  settle()
+  assert.equal(warnings.length, 3)
+  assert.match(warnings[1], /auth\/methods 404 1500ms/)
+  assert.match(warnings[2], /platform-usage 404 1500ms/)
+})

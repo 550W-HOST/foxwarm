@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
+import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+
+// The download helper pulls in the app; the tests only format lines.
+const noDownload = { name: 'no-download', setup: esbuild => {
+  esbuild.onResolve({ filter: /downloadShared$/ }, () => ({ path: 'download', namespace: 'stub' }))
+  esbuild.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export function triggerBrowserDownload() {}' }))
+} }
 
 async function load(entry) {
   const result = await build({
@@ -11,12 +18,15 @@ async function load(entry) {
     format: 'esm',
     write: false,
     logLevel: 'silent',
+    plugins: [noDownload],
   })
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'))
 }
 
 const { redact, formatArguments, cleanMessage, MAX_MESSAGE_CHARS } = await load('../src/browserLog/format.ts')
 const { LogRing, createRecorder, entryBytes, storageName } = await load('../src/browserLog/recorder.ts')
+const { formatLogLine, mergeChunks } = await load('../src/browserLog/client.ts')
+const { installHttpDiagnostics } = await load('../src/httpDiagnostics.ts')
 
 const entry = (n, size = 100) => ({ t: n, l: 'info', s: 'console', m: String(n).padEnd(size, '.'), n })
 
@@ -54,6 +64,31 @@ test('credentials are removed from text and URLs', () => {
   assert.equal(redact('the sign-in was my-instance-pass', ['my-instance-pass']), 'the sign-in was [redacted]')
   assert.equal(redact('[DELETE] Token: present'), '[DELETE] Token: present')
   assert.equal(redact('GET /assets/ManagementRuntime-Dk3abc.js 404'), 'GET /assets/ManagementRuntime-Dk3abc.js 404')
+})
+
+test('trace IDs stay, other long hex and the sign-in do not', () => {
+  // Generated here, so no token-shaped literal is committed.
+  const id = randomBytes(16).toString('hex')
+  for (const text of [`GET /api/x 500 12ms trace=${id}`, `trace=${id}`, formatArguments([{ traceId: id }])]) assert.equal(redact(text), text)
+  for (const text of [id, `key ${id}`, `traceId=${id}`, `spanId: "${id}"`, `subtrace=${id}`, `trace=${id}${id}`, `trace=${id.repeat(2).slice(0, 40)}`, `token=${id}`]) {
+    assert(!redact(text).includes(id.slice(0, 32)), text + ' -> ' + redact(text))
+  }
+  assert.equal(redact(`trace=${id} then ${id}`), `trace=${id} then [redacted]`)
+  assert.equal(redact(`trace=${id} {traceId: "${id}"}`, [id]), 'trace=[redacted] {traceId: "[redacted]"}')
+})
+
+test('the downloaded lines of a failed request keep its trace ID', async t => {
+  const id = randomBytes(16).toString('hex'), log = createRecorder({ kind: 'main', indexedDB: null })
+  const globals = { window: { fetch: async () => new Response('{}', { status: 500, headers: { 'X-Foxwarm-Trace-Id': id } }) },
+    location: { origin: 'https://host.invalid' }, document: { baseURI: 'https://host.invalid/' }, PerformanceObserver: undefined }
+  const before = Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
+  t.after(() => { for (const [name, descriptor] of before) if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name] })
+  for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  t.mock.method(console, 'warn', (...args) => log.record('warn', 'console', formatArguments(args)))
+  installHttpDiagnostics('/api')
+  await globalThis.window.fetch('/api/sessions')
+  const file = mergeChunks(await log.read()).map(formatLogLine).join('\n')
+  assert(file.includes(`ms trace=${id} {`) && file.includes(`traceId: "${id}"}`), file)
 })
 
 test('objects keep their shape without secrets or contents', () => {
