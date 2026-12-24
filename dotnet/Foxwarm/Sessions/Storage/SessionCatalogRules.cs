@@ -168,6 +168,59 @@ internal static class SessionCatalogRules
         );
     }
 
+    /// <summary>
+    /// Archives or restores several Sessions as one change; an unknown one fails them all.
+    /// Descendants of every level join an archive on request, never a restore.
+    /// </summary>
+    internal static (JsonObject Result, JsonObject[] Rows) ArchiveMany(
+        ICatalogRowView view,
+        IReadOnlyList<string> requested,
+        bool archived,
+        bool descendants
+    )
+    {
+        var ids = requested.Select(id => Text(RequiredMain(view, id)["id"])!).Distinct(StringComparer.Ordinal).ToList();
+        if (archived && descendants)
+            ids.AddRange(UnarchivedDescendants(view, ids));
+        var changed = new List<JsonObject>();
+        foreach (var id in ids)
+        {
+            var row = view.Get(id)!;
+            if (Flag(row["archived"]) == archived)
+                continue;
+            row["archived"] = archived;
+            changed.Add(row);
+        }
+        return (
+            new JsonObject { ["success"] = true, ["archived"] = archived, ["changedCount"] = changed.Count },
+            changed.ToArray()
+        );
+    }
+
+    /// <summary>
+    /// Descendants of any level below <paramref name="roots"/> that aren't archived yet, each once
+    /// and without the roots themselves.
+    /// </summary>
+    internal static string[] UnarchivedDescendants(ICatalogRowView view, IReadOnlyList<string> roots)
+    {
+        var rows = view.ResolvedRows();
+        var children = rows.ToLookup(pair => pair.Parent, pair => pair.Row, StringComparer.Ordinal);
+        var seen = new HashSet<string>(roots, StringComparer.Ordinal);
+        var pending = new Queue<string>(roots);
+        var found = new List<string>();
+        while (pending.TryDequeue(out var parent))
+            foreach (var row in children[parent])
+            {
+                var id = Text(row["id"])!;
+                if (!seen.Add(id))
+                    continue;
+                pending.Enqueue(id);
+                if (!Flag(row["archived"]))
+                    found.Add(id);
+            }
+        return found.ToArray();
+    }
+
     internal static (JsonObject Result, JsonObject[] Rows) Pin(
         ICatalogRowView view,
         string requested,

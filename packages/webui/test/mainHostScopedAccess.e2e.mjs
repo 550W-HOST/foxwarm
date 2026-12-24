@@ -225,6 +225,7 @@ try {
     ['POST', '/api/sessions', { agentId: 'main' }], ['POST', '/api/sessions', { agentId: 'team', parentSessionId: 'chat' }],
     ['POST', route('chat') + '/name', { name: 'denied' }], ['POST', route('chat') + '/stop'], ['POST', route('chat') + '/fork', {}],
     ['POST', route('chat') + '/model', { model: 'local' }], ['POST', route(work) + '/move', {}], ['DELETE', route(work)],
+    ['POST', '/api/session-list/archive', { sessionIds: [work], archived: true }], ['POST', '/api/session-list/archive/preview', { sessionIds: [work] }],
     ['POST', route(work) + '/node', { nodeId: 'master' }], ['POST', route(work) + '/message', { text: '/session clear' }],
   ]) assert.equal((await worker(method, path, body)).status, 403, path)
   assert.equal((await worker('POST', '/api/sessions', { agentId: 'team', sessionId: 'chosen' })).status, 403)

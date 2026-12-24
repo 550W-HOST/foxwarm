@@ -19,6 +19,17 @@ const post = (path: string, body: unknown) =>
 export const unarchiveSession = (sessionId: string): Promise<void> =>
   post(`/sessions/${encodeURIComponent(sessionId)}/archive`, { archived: false })
 
+/** The server's limit for one bulk change. */
+export const SESSION_ARCHIVE_LIMIT = 200
+
+/** Archives or restores several Sessions as one change: all of them, or none when it fails. */
+export const archiveSessions = (sessionIds: string[], archived: boolean, includeDescendants: boolean): Promise<{ changedCount: number }> =>
+  post('/session-list/archive', { sessionIds, archived, includeDescendants })
+
+/** How many further Sessions archiving these with their descendants would archive. */
+export const previewArchive = async (sessionIds: string[]): Promise<number> =>
+  Number((await post('/session-list/archive/preview', { sessionIds })).descendants) || 0
+
 /**
  * The archived Sessions of the Sessions page, wherever they sit in the tree. The server searches
  * and orders them; `revision` reloads the shown window after a catalog change.

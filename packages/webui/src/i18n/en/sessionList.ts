@@ -107,7 +107,7 @@ export default {
   'sessionList.archive.body': 'Archive “{name}”?',
   'sessionList.archive.descendants': { one: 'Also archive {count} descendant session (all levels)', other: 'Also archive {count} descendant sessions (all levels)' },
   'sessionList.archive.archiving': 'Archiving...',
-  'sessionList.archive.confirmMany': 'Archive {count} sessions',
+  'sessionList.archive.confirmMany': { one: 'Archive {count} session', other: 'Archive {count} sessions' },
   'sessionList.archive.confirm': 'Archive session',
 
   'sessionList.error.archive': 'Failed to archive session: {error}',

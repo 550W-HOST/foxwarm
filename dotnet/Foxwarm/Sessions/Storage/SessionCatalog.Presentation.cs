@@ -80,6 +80,21 @@ internal sealed partial class SessionCatalog
             SessionCatalogRules.Archive(this, requested, archived, descendants, singleCommand)
         );
 
+    public PresentationChange ArchiveMany(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        CommitPresentation(() => SessionCatalogRules.ArchiveMany(this, requested, archived, descendants));
+
+    public int ArchiveDescendantCount(IReadOnlyList<string> requested)
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            return SessionCatalogRules.UnarchivedDescendants(
+                this,
+                requested.Select(id => Text(SessionCatalogRules.RequiredMain(this, id)["id"])!).ToArray()
+            ).Length;
+        }
+    }
+
     public PresentationChange Pin(string requested, bool pinned) =>
         CommitPresentation(() => SessionCatalogRules.Pin(this, requested, pinned));
 

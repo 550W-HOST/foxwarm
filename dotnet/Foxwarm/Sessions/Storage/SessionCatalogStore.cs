@@ -133,6 +133,9 @@ internal interface ISessionCatalogStore : IDisposable
         bool descendants = false,
         bool singleCommand = false
     );
+    PresentationChange ArchiveMany(IReadOnlyList<string> requested, bool archived, bool descendants = false);
+    /// <summary>How many Sessions archiving these with their descendants would add.</summary>
+    int ArchiveDescendantCount(IReadOnlyList<string> requested);
     PresentationChange Pin(string requested, bool pinned);
     PresentationChange SetParent(string requested, string? parent);
     PresentationChange Move(string requested, JsonObject body, bool promote = false);
@@ -171,6 +174,9 @@ internal interface ISessionCatalogStore : IDisposable
         bool descendants = false,
         bool singleCommand = false
     ) => Completed(() => Archive(requested, archived, descendants, singleCommand));
+
+    Task<PresentationChange> ArchiveManyAsync(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        Completed(() => ArchiveMany(requested, archived, descendants));
 
     Task<PresentationChange> PinAsync(string requested, bool pinned) =>
         Completed(() => Pin(requested, pinned));

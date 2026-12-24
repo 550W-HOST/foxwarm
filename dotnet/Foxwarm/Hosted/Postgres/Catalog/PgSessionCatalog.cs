@@ -740,6 +740,17 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
 
     public void NotifyIdentityChanged() => Changed?.Invoke();
 
+    public int ArchiveDescendantCount(IReadOnlyList<string> requested)
+    {
+        using (ReadGate())
+            return Read(_ =>
+                SessionCatalogRules.UnarchivedDescendants(
+                    this,
+                    requested.Select(id => SessionCatalog.Text(SessionCatalogRules.RequiredMain(this, id)["id"])!).ToArray()
+                ).Length
+            );
+    }
+
     public DeleteSelection SelectDeletion(string requested, bool recursive)
     {
         using (ReadGate())
@@ -824,6 +835,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             SessionCatalogRules.Archive(this, requested, archived, descendants, singleCommand)
         );
 
+    public PresentationChange ArchiveMany(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        CommitPresentation(() => SessionCatalogRules.ArchiveMany(this, requested, archived, descendants));
+
     public PresentationChange Pin(string requested, bool pinned) =>
         CommitPresentation(() => SessionCatalogRules.Pin(this, requested, pinned));
 
@@ -845,6 +859,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         CommitPresentationAsync(() =>
             SessionCatalogRules.Archive(this, requested, archived, descendants, singleCommand)
         );
+
+    public Task<PresentationChange> ArchiveManyAsync(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        CommitPresentationAsync(() => SessionCatalogRules.ArchiveMany(this, requested, archived, descendants));
 
     public Task<PresentationChange> PinAsync(string requested, bool pinned) =>
         CommitPresentationAsync(() => SessionCatalogRules.Pin(this, requested, pinned));

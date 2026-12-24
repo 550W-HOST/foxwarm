@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileCode2 } from 'lucide-react'
+import { FileCode2, ListChecks } from 'lucide-react'
 import { ManagementSectionActions, useManagementNavigator, type ManagementTarget } from '../management/ManagementRuntime'
 import type { ManagementSection, SystemSectionId } from '../management/sections'
 import type { Session } from './SessionListCore'
@@ -19,6 +19,7 @@ import { installationLocation, type InstallationPrompt, type OpenInCode } from '
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
 import SegmentedControl from './SegmentedControl'
+import { useSessionSelection } from './SessionSelection'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
@@ -558,7 +559,13 @@ export default function SystemView({
     </> : null}
   />
   )
-  const sessionsHeaderRow = (
+  const selection = useSessionSelection({
+    rows: visibleSessions,
+    enabled: sessionsView === 'list' && !isMember() && targets.some(target => target.section === 'sessions' && target.active),
+    onChanged: archived.reload,
+  })
+  const canSelect = sessionsView === 'list' && !isMember()
+  const sessionsHeaderRow = (phone: boolean) => (
   <div className="flex flex-wrap items-center justify-between gap-3 px-1">
     <SegmentedControl label={t('system.sessions.view')} value={sessionsView} onChange={setSessionsView} attribute="data-sessions-view"
       options={[{ value: 'list', label: t('system.sessions.view.list') }, { value: 'timeline', label: t('system.sessions.view.timeline') }]} />
@@ -570,6 +577,9 @@ export default function SystemView({
           {rich(item.label, { value: <strong className="font-semibold tabular-nums text-fw-text-strong">{item.value}</strong> })}
         </button>
       ))}
+      {canSelect && !phone && !selection.active ? <button type="button" data-session-select className="fw-button fw-button-compact ml-2" onClick={() => selection.enter()}>
+        <ListChecks aria-hidden="true" className="h-4 w-4" /> {t('system.sessions.select')}
+      </button> : null}
     </div>
   </div>
   )
@@ -591,7 +601,7 @@ export default function SystemView({
     usage={{ cachedTokens: summary.totalCachedTokens, inputTokens: summary.totalInputTokens, outputTokens: summary.totalOutputTokens, cost: summary.cost }}
   />
   )
-  const sessionToolbar = <div className="space-y-3">{sessionsHeaderRow}{sessionsFilterBar}</div>
+  const sessionToolbar = (phone: boolean) => <div className="space-y-3">{sessionsHeaderRow(phone)}{sessionsFilterBar}</div>
   // The list holds a bounded window: say how much of it is shown and how much exists.
   const sessionLoadMore = archivedShown ? (
     archived.hasMore ? <>
@@ -627,17 +637,23 @@ export default function SystemView({
       </div>
     ) : section === 'sessions' ? (
       <>
-        {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
+        {(managedBadge || phone && canSelect) && <ManagementSectionActions>
+          {managedBadge}
+          {phone && canSelect && !selection.active ? <button type="button" data-session-select aria-label={t('system.sessions.select.label')} className="fw-button fw-button-ghost inline-flex h-11 w-11 items-center justify-center p-0" onClick={() => selection.enter()}>
+            <ListChecks aria-hidden="true" className="h-5 w-5" />
+          </button> : null}
+        </ManagementSectionActions>}
         {sessionsView === 'timeline' ? (
           <div className="space-y-4 pb-4">
-            {sessionsHeaderRow}
+            {sessionsHeaderRow(phone)}
             <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionTimeline currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
           </div>
         ) : (
           <SystemSessionsList
             phone={phone}
             detailRequest={sessionDetailRequest}
-            toolbar={sessionToolbar}
+            toolbar={sessionToolbar(phone)}
+            selection={isMember() ? undefined : selection}
             sessions={visibleSessions}
             selectedId={inspectedSessionId}
             currentId={currentSession}

@@ -1190,6 +1190,37 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Several_Sessions_archive_as_one_change()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        catalog.Initialize();
+        catalog.Upsert([
+            Row("a", 1), Row("a1", 2, parent: "a"), Row("a2", 3, parent: "a1"), Row("a3", 4, parent: "a1"),
+            Row("b", 5), Row("c", 6),
+        ]);
+        catalog.Archive("a3", true);
+        // Nested selections count each remaining descendant once, without the selected ones.
+        Assert.Equal(1, catalog.ArchiveDescendantCount(["a", "a1", "b"]));
+        Assert.Equal(2, catalog.ArchiveDescendantCount(["a"]));
+
+        var revision = catalog.Revision;
+        Assert.Throws<SessionPresentationException>(() => catalog.ArchiveMany(["b", "gone"], true));
+        Assert.Null(catalog.Get("b")!["archived"]);
+        Assert.Equal(revision, catalog.Revision);
+
+        Assert.Equal(["a", "b"], catalog.ArchiveMany(["a", "b", "a"], true).ChangedIds);
+        Assert.Null(catalog.Get("a1")!["archived"]);
+        var change = await catalog.ArchiveManyAsync(["a", "c"], true, descendants: true);
+        Assert.Equal(["a1", "a2", "c"], change.ChangedIds.Order());
+        Assert.Equal(3, change.Result["changedCount"]!.GetValue<int>());
+        // A restore never reaches descendants.
+        Assert.Equal(["a"], catalog.ArchiveMany(["a"], false, descendants: true).ChangedIds);
+        Assert.Equal(5, catalog.ArchivedCount());
+        AssertMaintained(subject);
+    }
+
+    [Fact]
     public void Node_counts_are_maintained_through_topology_changes()
     {
         using var subject = Create();

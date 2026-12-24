@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { SessionSelectionActions, SessionSelectionBar, useLongPress, type SessionSelection } from './SessionSelection'
 import { SystemSplit, useSystemSplit } from './SystemSplit'
 import { ArchiveRestore, Bot, ChevronRight, CircleDot, ExternalLink, GitFork, ListFilter, Search, Server, Sparkles } from 'lucide-react'
 import type { Session } from './SessionListCore'
@@ -58,7 +59,7 @@ function UnarchiveButton({ sessionId, onUnarchive, className = '' }: { sessionId
   </>
 }
 
-export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty }: {
+export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, selection, onLongPress }: {
   sessions: Session[]
   selectedId: string | null
   currentId?: string
@@ -73,34 +74,44 @@ export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, 
   notice?: ReactNode
   /** Replaces the "no matches" text of an empty list. */
   empty?: string
+  /** While active, a row is a checkbox and doesn't open the details. */
+  selection?: SessionSelection
+  onLongPress?: (sessionId: string) => void
 }) {
   const { t } = useI18n()
   const masterOffered = useMasterNodeOffered()
+  const selecting = !!selection?.active
+  const longPress = useLongPress(onLongPress, !selecting)
   return (
     <div className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">
       {notice}
       <ul className="divide-y divide-fw-border-muted" data-system-session-list>
         {sessions.map(session => {
-          const selected = session.id === selectedId
+          const checked = selecting && selection!.selected.has(session.id)
+          const selected = selecting ? checked : session.id === selectedId
+          const activate = (range: boolean) => selecting ? selection!.toggle(session.id, range) : onSelect(session.id)
           const nodeId = getArchitectureSessionNodeId(session, masterOffered)
           return (
             <li key={session.id}>
-              <div role="button" tabIndex={0} data-architecture-session-id={session.id} data-architecture-session-selected={selected ? 'true' : 'false'}
-                onClick={() => onSelect(session.id)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onSelect(session.id) } }}
-                className={`group flex min-w-0 items-center gap-2.5 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${selected ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : 'hover:bg-fw-hover'}`}>
+              <div role={selecting ? 'checkbox' : 'button'} aria-checked={selecting ? checked : undefined} tabIndex={0} {...longPress(session.id)}
+                onMouseDown={event => { if (selecting && event.shiftKey) event.preventDefault() }} data-architecture-session-id={session.id} data-architecture-session-selected={selected ? 'true' : 'false'}
+                onClick={event => activate(event.shiftKey)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); activate(event.shiftKey) } }}
+                className={`group flex min-w-0 items-center gap-2.5 px-3 py-2 ${onLongPress ? 'select-none [-webkit-touch-callout:none]' : ''} outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${selected ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : 'hover:bg-fw-hover'}`}>
+                {selecting ? <input type="checkbox" checked={checked} readOnly tabIndex={-1} aria-hidden="true" className="pointer-events-none h-4 w-4 shrink-0" /> : null}
                 <span className={`h-2 w-2 shrink-0 rounded-full ${getStatusTone(session)}`} aria-hidden />
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-baseline gap-2">
                     <span className="truncate text-[13px] font-medium text-fw-text-strong" title={session.id}>{sessionShortName(session)}</span>
                     {session.id === currentId ? renderMetaBadge(t('system.sessions.badge.current'), 'active') : null}
-                    {session.archived ? renderMetaBadge(t('system.sessions.badge.archived'), 'muted') : null}
+                    {/* Every row of the Archived list is archived; its button says so. */}
+                    {session.archived && !onUnarchive ? renderMetaBadge(t('system.sessions.badge.archived'), 'muted') : null}
                     <SessionStateText session={session} now={now} className="text-[11px]" />
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[session.agent || 'main', nodeId && nodeId !== 'master' ? t('system.sessions.row.onNode', { node: nodeLabels.get(nodeId) || nodeId }) : '', session.parentSessionId ? t('system.sessions.row.child') : ''].filter(Boolean).join(' · ')}</div>
                 </div>
                 <span className="shrink-0 text-[11px] tabular-nums text-fw-text-muted">{session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : '—'}</span>
-                {onUnarchive ? <UnarchiveButton sessionId={session.id} onUnarchive={onUnarchive} /> : null}
-                <button type="button" aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} onClick={event => { event.stopPropagation(); onOpen(session.id) }} className="rounded-md p-1 text-fw-text-muted opacity-60 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><ExternalLink className="h-3.5 w-3.5" /></button>
+                {onUnarchive && !selecting ? <UnarchiveButton sessionId={session.id} onUnarchive={onUnarchive} /> : null}
+                {selecting ? null : <button type="button" aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} onClick={event => { event.stopPropagation(); onOpen(session.id) }} className="rounded-md p-1 text-fw-text-muted opacity-60 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><ExternalLink className="h-3.5 w-3.5" /></button>}
               </div>
             </li>
           )
@@ -322,7 +333,7 @@ export function SessionFilterBar({ filters, onChange, statusOptions, agents, tot
 }
 
 /** System › Sessions list view: the filters, the Session rows and the inspected Session. */
-export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, detail }: {
+export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, selection, detail }: {
   phone: boolean
   /** A new value opens the inspected Session's details on a narrow pane. */
   detailRequest: number
@@ -338,6 +349,8 @@ export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, se
   onUnarchive?: (sessionId: string) => Promise<void>
   notice?: ReactNode
   empty?: string
+  /** Absent where Sessions can't be archived. */
+  selection?: SessionSelection
   detail: ReactNode
 }) {
   const { t } = useI18n()
@@ -345,7 +358,8 @@ export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, se
   useEffect(() => { if (detailRequest) split.open() }, [detailRequest])
   return (
     <SystemSplit split={split} name="sessions" backLabel={t('system.section.sessions')} detailWidth="minmax(340px,400px)" toolbar={toolbar}
-      list={<SessionRows sessions={sessions} selectedId={split.narrow ? null : selectedId} currentId={currentId} now={now} nodeLabels={nodeLabels} onSelect={id => { onSelect(id); split.open() }} onOpen={onOpen} footer={footer} onUnarchive={onUnarchive} notice={notice} empty={empty} />}
+      list={<>{selection?.active ? <SessionSelectionBar selection={selection} phone={phone} /> : null}<SessionRows sessions={sessions} selectedId={split.narrow ? null : selectedId} currentId={currentId} now={now} nodeLabels={nodeLabels} onSelect={id => { onSelect(id); split.open() }} onOpen={onOpen} footer={footer} onUnarchive={onUnarchive} notice={notice} empty={empty}
+        selection={selection} onLongPress={phone && selection ? selection.enter : undefined} />{phone && selection?.active ? <SessionSelectionActions selection={selection} /> : null}</>}
       detail={detail} />
   )
 }
