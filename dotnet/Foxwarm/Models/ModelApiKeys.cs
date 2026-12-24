@@ -28,7 +28,7 @@ internal static partial class ModelApiKeys
     /// </summary>
     internal static string? FirstUnusableProvider(HostModels catalog, out bool placeholder)
     {
-        foreach (var leaf in catalog.All.Where(model => !model.IsVirtual))
+        foreach (var leaf in catalog.All.Where(model => !model.IsVirtual && !model.UsesChatGptPlan))
         {
             if (IsPlaceholder(leaf.Token))
             {

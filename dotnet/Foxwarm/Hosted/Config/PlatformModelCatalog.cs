@@ -52,6 +52,8 @@ internal static class PlatformModelCatalog
                 );
             if (leaf.ProviderType is not ("openai" or "openai-responses"))
                 throw new InvalidDataException($"Platform model {leaf.Key} requires OpenAI Responses HTTP.");
+            if (leaf.UsesChatGptPlan)
+                throw new InvalidDataException($"Platform model {leaf.Key} can't use a ChatGPT plan.");
             if (leaf.Token.Length == 0)
                 throw new InvalidDataException($"Platform model {leaf.Key} requires apiKeyFile on the model or its provider.");
             if (leaf.Configuration["pricing"] is not JsonObject prices)

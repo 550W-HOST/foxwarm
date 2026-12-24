@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.ChatGpt;
 using Foxwarm.Secrets;
 using Foxwarm.Sessions;
 
@@ -34,10 +35,13 @@ internal sealed partial class HostModels
             ?? Text(provider, "baseUrl")
             ?? Text(llm, family + "BaseUrl")
             ?? (family == "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1");
-        var token = (model is null ? null : Text(model, "apiKey"))
-            ?? Text(provider, "apiKey")
-            ?? Text(llm, family + "ApiKey")
-            ?? "";
+        // A ChatGPT leaf has no configured key; each request gets the account's current token.
+        var token = service?.Id == ChatGptAccount.ServiceId
+            ? ""
+            : (model is null ? null : Text(model, "apiKey"))
+                ?? Text(provider, "apiKey")
+                ?? Text(llm, family + "ApiKey")
+                ?? "";
         var headers = Map(provider["extraHeaders"], "extraHeaders");
         foreach (var pair in Map(model?["extraHeaders"], "extraHeaders"))
             headers[pair.Key] = pair.Value?.DeepClone();
@@ -103,6 +107,11 @@ internal sealed partial class HostModels
         var endpointService = connection.Service;
         var builtin = match.Settings;
         var builtinSource = match.SettingsSource;
+        // What the account reports about its model replaces the built-in facts of the same field.
+        var factSource = spec.AccountModel is null ? builtinSource : "account";
+        var plan = spec.DeclaredService?.Id == ChatGptAccount.ServiceId;
+        if (plan)
+            builtin = PlanSettings(builtin, spec.AccountModel);
         var fields = new Dictionary<string, ResolvedFieldProvenance>(StringComparer.Ordinal);
         var suggestions = new List<ModelSuggestion>();
         var warnings = new List<string>();
@@ -148,7 +157,7 @@ internal sealed partial class HostModels
             (provider["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(provider["contextLimit"], 1, "contextLimit")) : null, "provider"),
             (defaults["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(defaults["contextLimit"], 1, "contextLimit")) : null, "defaults"),
             (llm["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(llm["contextLimit"], 1, "contextLimit")) : null, "app"),
-            (builtinContextNode, builtinSource ?? "builtin"),
+            (builtinContextNode, factSource ?? "builtin"),
             (JsonValue.Create(200000d), "standard")
         );
         var context = SessionWait.Number(ctxPick.Value)!.Value;
@@ -157,7 +166,7 @@ internal sealed partial class HostModels
             ctxPick.Value,
             ctxPick.Source,
             builtinContextNode,
-            builtinContextNode is not null ? builtinSource : null,
+            builtinContextNode is not null ? factSource : null,
             ctxPick.FallbackValue,
             ctxPick.FallbackSource
         );
@@ -214,7 +223,7 @@ internal sealed partial class HostModels
         {
             var (mib, count) = endpointService?.Id switch
             {
-                "openai" => (128, 1500),
+                "openai" or ChatGptAccount.ServiceId => (128, 1500),
                 "google" => (12, 3600),
                 _ => (24, 600),
             };
@@ -243,7 +252,7 @@ internal sealed partial class HostModels
             (model?["imageInput"]?.DeepClone(), "model"),
             (provider["imageInput"]?.DeepClone(), "provider"),
             (defaults["imageInput"]?.DeepClone(), "defaults"),
-            (builtinImageNode, builtinSource ?? "builtin"),
+            (builtinImageNode, factSource ?? "builtin"),
             (JsonValue.Create(true), "standard")
         );
         config["imageInput"] = imagePick.Value.DeepClone();
@@ -251,7 +260,7 @@ internal sealed partial class HostModels
             imagePick.Value,
             imagePick.Source,
             builtinImageNode,
-            builtinImageNode is not null ? builtinSource : null,
+            builtinImageNode is not null ? factSource : null,
             imagePick.FallbackValue,
             imagePick.FallbackSource
         );
@@ -481,7 +490,7 @@ internal sealed partial class HostModels
             provider,
             model,
             builtin?.Effort,
-            builtinSource,
+            factSource,
             fields,
             warnings
         );
@@ -545,6 +554,19 @@ internal sealed partial class HostModels
             SessionWait.Text(config["imageGeneration"]?["model"]) != SessionWait.Text(tariff["model"]))
             throw new InvalidDataException($"{key}: pricing.imageGeneration.model must match imageGeneration.model.");
 
+        if (plan)
+        {
+            // The plan's API rejects these, or they would spend the plan on extra requests.
+            foreach (var field in new[] { MessageEffort.Option, "audioInput" })
+            {
+                config[field] = false;
+                fields[field] = new ResolvedFieldProvenance(JsonValue.Create(false), "standard");
+            }
+            config["compactPrewarm"] = "off";
+            fields["compactPrewarm"] = new ResolvedFieldProvenance(JsonValue.Create("off"), "standard");
+            config["imageGeneration"] = new JsonObject { ["enabled"] = false };
+        }
+
         var resolution = new ModelResolutionInfo(
             match,
             endpointService,
@@ -573,13 +595,39 @@ internal sealed partial class HostModels
                 type == "anthropic"
                 && builtin?.DropMismatchedThinking == true
                 && endpointService?.SupportsFeature("dropMismatchedThinking") == true,
-            DisplayName = match.Model?.Name,
+            DisplayName = spec.AccountModel?.Name ?? match.Model?.Name,
+            AccountModel = spec.AccountModel,
             Resolution = resolution,
             WsSettings = wsSettings.Overlay(model, type),
             RetryIntervalsMs = ReadRetryIntervals(
                 model,
                 ReadRetryIntervals(provider, ReadRetryIntervals(defaults))
             ),
+        };
+    }
+
+    // The plan includes its models, so built-in prices don't apply either.
+    private static KnownModelSettings PlanSettings(KnownModelSettings? builtin, ChatGptModel? listed)
+    {
+        var settings = (builtin ?? new()) with
+        {
+            Pricing = null,
+            AudioInput = null,
+            PerMessageEffort = null,
+        };
+        if (listed is null)
+            return settings;
+        var allowed = Efforts.Where(listed.Efforts.Contains).ToArray();
+        return settings with
+        {
+            ContextLimit = listed.ContextWindow ?? settings.ContextLimit,
+            ImageInput = listed.ImageInput,
+            Effort = allowed.Length == 0
+                ? settings.Effort
+                : new(
+                    allowed,
+                    listed.DefaultEffort is { } standard && allowed.Contains(standard) ? standard : allowed[^1]
+                ),
         };
     }
 

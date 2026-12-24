@@ -204,7 +204,9 @@ internal static class ModelEffectivePreview
                         .Select(s => (JsonNode?)JsonValue.Create(s))
                         .ToArray()
                 ),
-                ["requiresKey"] = known.RequiresKeyForBaseUrl(connection.BaseUrl),
+                ["requiresKey"] =
+                    endpointService?.Id != Foxwarm.ChatGpt.ChatGptAccount.ServiceId
+                    && known.RequiresKeyForBaseUrl(connection.BaseUrl),
                 ["hasKey"] = connection.Token.Trim().Length > 0,
                 ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(connection.Token),
                 ["missingSecrets"] = new JsonArray(
@@ -303,7 +305,7 @@ internal static class ModelEffectivePreview
             ["upstreamModelId"] = leaf.UpstreamModelId,
             ["baseUrl"] = SanitizeDisplayUrl(leaf.BaseUrl),
             ["service"] = info?.EndpointService?.Id,
-            ["requiresKey"] = known.RequiresKeyForBaseUrl(leaf.BaseUrl),
+            ["requiresKey"] = !leaf.UsesChatGptPlan && known.RequiresKeyForBaseUrl(leaf.BaseUrl),
             ["hasKey"] = leaf.Token.Trim().Length > 0,
             ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(leaf.Token),
             ["missingSecrets"] = new JsonArray(

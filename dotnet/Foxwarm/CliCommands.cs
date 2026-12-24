@@ -80,6 +80,11 @@ internal static class CliCommands
             throw new UsageException(
                 $"Unknown model key: {key}. Use `foxwarm model --list` to inspect configured keys."
             );
+        // Two processes renewing one sign-in would end it.
+        if (catalog.Resolve(key).UsesChatGptPlan)
+            throw new UsageException(
+                "ChatGPT plan models work only inside Foxwarm. Choose another model with --model."
+            );
         var prompt = input.ContainsKey("prompt")
             ? SessionWait.Text(input["prompt"])
             : await Console.In.ReadToEndAsync();

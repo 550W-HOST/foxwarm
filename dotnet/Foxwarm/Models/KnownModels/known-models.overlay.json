@@ -29,6 +29,16 @@
       ],
       "sourceProvider": "openai"
     },
+    "chatgpt": {
+      "name": "ChatGPT",
+      "group": "popular",
+      "baseUrl": "https://api.openai.com/v1",
+      "providerType": "openai-responses",
+      "protocols": ["openai-responses", "openai-ws"],
+      "requiresKey": false,
+      "listModels": true,
+      "supports": []
+    },
     "anthropic": {
       "name": "Anthropic",
       "group": "popular",

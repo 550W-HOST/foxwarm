@@ -228,6 +228,8 @@ internal sealed class ModelRequestOwner(
         var refused = new HashSet<string>(StringComparer.Ordinal);
         // The latest refusal, which ends the request if no admissible target is left.
         ModelRetryEvent? lastRefusal = null;
+        // The ChatGPT token OpenAI rejected; the request is resent once with a new one.
+        string? rejectedToken = null;
         // The attempt in progress was reported to Overview (counted, and a flight when watched);
         // its end is reported once. Attempts that never reached the prepared stage aren't.
         var overviewOpen = false;
@@ -395,6 +397,25 @@ internal sealed class ModelRequestOwner(
                     if (!ReferenceEquals(masked.Tools, requestDefaults.Tools))
                         requestDefaults = requestDefaults with { Tools = masked.Tools };
                 }
+                ModelAttemptFailure? accessFailure = null;
+                if (leaf.UsesChatGptPlan)
+                    try
+                    {
+                        var account = catalog.ChatGpt ?? throw Foxwarm.ChatGpt.ChatGptAccount.SignInAgain();
+                        leaf = leaf with
+                        {
+                            Token = rejectedToken is null
+                                ? await account.AccessAsync(cancellationToken).ConfigureAwait(false)
+                                : await account.ReplaceAsync(rejectedToken, cancellationToken).ConfigureAwait(false),
+                        };
+                    }
+                    catch (Exception error)
+                        when (error is Foxwarm.ChatGpt.ChatGptException or HttpRequestException
+                            || error is OperationCanceledException && !cancellationToken.IsCancellationRequested
+                        )
+                    {
+                        accessFailure = Foxwarm.ChatGpt.ChatGptFailures.Access(error);
+                    }
                 var options = ConfiguredModelRequests.Plan(
                     leaf,
                     requestDefaults,
@@ -893,6 +914,8 @@ internal sealed class ModelRequestOwner(
                 var succeeded = false;
                 try
                 {
+                    if (accessFailure is not null)
+                        throw accessFailure;
                     if (leaf.IsPlatform)
                         await (catalog.PlatformBudget ?? throw new ModelPreparationException("Platform model budget is unavailable."))
                             .AdmitAsync(cancellationToken).ConfigureAwait(false);
@@ -942,7 +965,7 @@ internal sealed class ModelRequestOwner(
                         false
                     );
                 }
-                catch (ModelAttemptFailure error) when (error.Platform is not null)
+                catch (ModelAttemptFailure error) when (error.Platform is not null || error.BeforeSend)
                 {
                     failure = error;
                 }
@@ -1009,6 +1032,8 @@ internal sealed class ModelRequestOwner(
                             new ModelAttemptFailure(chain.Message, "request-error", true, true),
                         _ => new ModelAttemptFailure(error.Message, "request-error", true, true),
                     };
+                    if (leaf.UsesChatGptPlan)
+                        failure = Foxwarm.ChatGpt.ChatGptFailures.Classify(error, failure);
                     FoxwarmTraces.End(attemptSpan, "failed", failure.Kind);
                     var limitCode = sizeAware ? RequestSizeDiagnostics.LimitCode(error) : null;
                     bodyLimit = sizeAware && failure.Cause is null
@@ -1076,6 +1101,22 @@ internal sealed class ModelRequestOwner(
                         maxAttempts++;
                     OverviewEnded("error", failure.Status, failure.Kind, retry: true);
                     continue;
+                }
+                if (leaf.UsesChatGptPlan && failure.Cause == "authentication")
+                {
+                    if (rejectedToken is null)
+                    {
+                        rejectedToken = leaf.Token;
+                        if (attempt == maxAttempts)
+                            maxAttempts++;
+                        OverviewEnded("error", failure.Status, failure.Kind, retry: true);
+                        continue;
+                    }
+                    catalog.ChatGpt?.MarkDisconnected(leaf.Token);
+                    failure = new ModelAttemptFailure(
+                        failure.Message, failure.Kind, false, false, failure.Status,
+                        cause: Foxwarm.ChatGpt.ChatGptFailures.SignIn
+                    );
                 }
                 // Key, access and model-ID rejections do not improve by repeating the same
                 // target. A failover route moves to its next target; otherwise the turn ends.

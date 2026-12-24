@@ -191,6 +191,7 @@ internal sealed partial class ModelConfiguration
     internal JsonObject AppConfiguration => (JsonObject)app.DeepClone();
     internal Previews.PreviewDomain? PreviewDomain { get; }
     private volatile bool sessionAutoTitle;
+    private long cachedAccountVersion;
     private volatile string? agentDefaultNode;
 
     // Applied live by Setup Config saves; hand edits apply at startup.
@@ -297,10 +298,12 @@ internal sealed partial class ModelConfiguration
         if (raw is null)
             throw new InvalidDataException("Models configuration is missing.");
         var generation = Secrets.Store.Generation;
+        var accountVersion = ChatGpt?.CatalogVersion ?? 0;
         if (
             catalog is not null
             && raw == cachedRaw
             && generation == cachedSecretGeneration
+            && accountVersion == cachedAccountVersion
             && !(cachedWhileLocked && !Secrets.Locked)
         )
             return catalog;
@@ -310,6 +313,7 @@ internal sealed partial class ModelConfiguration
         catalog = next;
         cachedRaw = raw;
         cachedSecretGeneration = generation;
+        cachedAccountVersion = accountVersion;
         cachedWhileLocked = resolvedWhileLocked;
         return next;
     }
@@ -318,7 +322,9 @@ internal sealed partial class ModelConfiguration
     {
         var document = ConfigurationYaml.Parse(raw, "models config", out var source);
         Platform?.RemoveCollisions(document, install);
-        var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
+        var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install, chatGpt: ChatGpt);
+        if (ChatGpt is null && next.All.Any(model => model.UsesChatGptPlan))
+            throw new InvalidDataException("ChatGPT plans aren't available in this installation.");
         // Only a Setup save edits the user's selection. Imports and key migrations may carry
         // an existing file whose default has since retired.
         if (requireKnownDefault && next.IgnoredDefaultModel is { } missing)
@@ -386,7 +392,7 @@ internal sealed partial class ModelConfiguration
             var savedLocked = resolvedWhileLocked;
             try
             {
-                return (rawRoot, HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true));
+                return (rawRoot, HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true, chatGpt: ChatGpt));
             }
             finally
             {

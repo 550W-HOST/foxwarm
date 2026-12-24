@@ -150,6 +150,12 @@ internal sealed partial class SessionManager
                 "Model listing is not supported for this provider type.",
                 400
             );
+        if (HostModels.Text(connection, "service") == Foxwarm.ChatGpt.ChatGptAccount.ServiceId)
+            return await WithChatGptAsync(async account =>
+                (await account.ListModelsAsync(cancellationToken))
+                    .Select(row => new SetupListedModel(row.Id, row.ContextWindow, null, row.ImageInput))
+                    .ToArray()
+            );
         var provider = (JsonObject)connection.DeepClone();
         provider.Remove("providerKey");
         provider.Remove("modelId");
@@ -164,6 +170,24 @@ internal sealed partial class SessionManager
             explicitProviderKey.Length > 0 ? models.Capture() : null
         );
         return await SetupProviderRequests.ListAsync(http, model, cancellationToken);
+    }
+
+    private async Task<T> WithChatGptAsync<T>(Func<Foxwarm.ChatGpt.ChatGptAccount, Task<T>> action)
+    {
+        try
+        {
+            return await action(
+                models.ConfigurationOwner?.ChatGpt ?? throw Foxwarm.ChatGpt.ChatGptAccount.SignInAgain()
+            );
+        }
+        catch (Exception error) when (error is Foxwarm.ChatGpt.ChatGptException or HttpRequestException)
+        {
+            throw new SetupProviderRequestException(
+                "request",
+                error is HttpRequestException ? "ChatGPT can't be reached. Try again." : error.Message,
+                400
+            );
+        }
     }
 
     internal async Task<ChatResult> TestSetupProviderAsync(
@@ -211,6 +235,8 @@ internal sealed partial class SessionManager
         {
             provider["baseUrl"] = baseUrl;
         }
+        if (serviceId == Foxwarm.ChatGpt.ChatGptAccount.ServiceId)
+            provider.Remove("apiKey");
         if (input["extraHeaders"] is not null)
             provider["extraHeaders"] = input["extraHeaders"]!.DeepClone();
         var model = SetupProviderRequests.ResolveTransientModel(
@@ -221,6 +247,14 @@ internal sealed partial class SessionManager
             secrets,
             explicitProviderKey.Length > 0 ? models.Capture() : null
         );
+        if (model.UsesChatGptPlan)
+            model = await WithChatGptAsync(async account =>
+                model with
+                {
+                    BaseUrl = account.Endpoints.Api,
+                    Token = await account.AccessAsync(cancellationToken),
+                }
+            );
         // A key and model check: the request declares no tools.
         var options = ConfiguredModelRequests.Plan(
             model,

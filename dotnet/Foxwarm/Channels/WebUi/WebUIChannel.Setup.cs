@@ -225,7 +225,7 @@ internal sealed partial class WebUIChannel
         );
         app.MapGet(
             "/api/setup/models/services",
-            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload()))
+            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload(configuration.ChatGpt is not null)))
         );
         app.MapPost(
             "/api/setup/models/effective",
