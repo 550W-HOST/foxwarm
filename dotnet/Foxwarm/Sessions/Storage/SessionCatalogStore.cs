@@ -89,6 +89,11 @@ internal interface ISessionCatalogStore : IDisposable
     Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts();
     JsonArray AgentCounts();
     JsonArray NodeCounts();
+    /// <summary>
+    /// Sessions per stored model selection; null counts those that never chose one. Sessions whose
+    /// external runtime manages its own model are left out.
+    /// </summary>
+    IReadOnlyList<(string? Model, long Count)> ModelSelectionCounts();
     Dictionary<string, double> AgentLastActivity();
     Task<bool> SetLastReplyExcerptIfNullAsync(string id, string excerpt);
     (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(

@@ -273,6 +273,33 @@ internal sealed partial class WebUIChannel
             }
         );
         app.MapPost(
+            "/api/setup/models/default-impact",
+            async (HttpRequest request) =>
+            {
+                JsonObject? input = null;
+                try
+                {
+                    input =
+                        await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException("Default model impact input must be an object.");
+                    var raw =
+                        SessionWait.Text(input["yaml"])
+                        ?? throw new InvalidDataException("Default model impact yaml must be a string.");
+                    return Results.Ok(JsonData.WebNode(await sessions.DefaultModelImpactAsync(raw)));
+                }
+                catch (Exception error)
+                    when (error
+                            is JsonException
+                                or InvalidDataException
+                                or InvalidOperationException
+                                or IOException
+                    )
+                {
+                    return Results.BadRequest(configuration.SetupErrorBody(error, input));
+                }
+            }
+        );
+        app.MapPost(
             "/api/setup/models/list",
             async (HttpRequest request, CancellationToken cancellationToken) =>
             {

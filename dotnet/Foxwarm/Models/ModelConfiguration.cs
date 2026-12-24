@@ -353,21 +353,7 @@ internal sealed partial class ModelConfiguration
     /// </summary>
     internal JsonObject PreviewEffective(string raw, bool includeRedundant = true)
     {
-        var rawRoot = ConfigurationYaml.Parse(raw, "models config");
-        Platform?.RemoveCollisions(rawRoot, install: true);
-        HostModels catalog;
-        using (gate.Enter())
-        {
-            var savedLocked = resolvedWhileLocked;
-            try
-            {
-                catalog = HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true);
-            }
-            finally
-            {
-                resolvedWhileLocked = savedLocked;
-            }
-        }
+        var (rawRoot, catalog) = ResolveDraft(raw);
         var preview = ModelEffectivePreview.Build(
             rawRoot,
             catalog,
@@ -381,6 +367,25 @@ internal sealed partial class ModelConfiguration
         if (Platform?.IgnoredContextLimits(rawRoot) is { Length: > 0 } ignored)
             preview["ignoredPlatformContextLimits"] = Strings(ignored);
         return preview;
+    }
+
+    /// <summary>Resolves an unsaved models YAML draft without mutating active state.</summary>
+    internal (JsonObject Root, HostModels Catalog) ResolveDraft(string raw)
+    {
+        var rawRoot = ConfigurationYaml.Parse(raw, "models config");
+        Platform?.RemoveCollisions(rawRoot, install: true);
+        using (gate.Enter())
+        {
+            var savedLocked = resolvedWhileLocked;
+            try
+            {
+                return (rawRoot, HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true));
+            }
+            finally
+            {
+                resolvedWhileLocked = savedLocked;
+            }
+        }
     }
 
     private static object? JsonNodeToObject(JsonNode? node)

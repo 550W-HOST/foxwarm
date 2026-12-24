@@ -41,6 +41,74 @@ public sealed class SetupModelsRoutesTests
     }
 
     [Fact]
+    public async Task Default_impact_counts_the_sessions_and_timers_that_follow_the_default_with_both_prices()
+    {
+        const string providers = """
+            providers:
+              local:
+                providerType: openai-responses
+                baseUrl: http://127.0.0.1:9/v1
+                apiKey: synthetic-key
+                models:
+                  - { id: alpha, pricing: { input: 2.5, cached: 0.25, output: 10 } }
+                  - { id: beta, pricing: { input: 5, cached: 0.5, output: 20 } }
+                  - custom-unpriced
+              main: local/alpha
+            """;
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(temp, modelsYaml: "default: main\n" + providers);
+        await using var _ = host;
+        using var __ = client;
+        var sessions = host.Sessions;
+        var follows = await sessions.CreateNamedAsync("main", "follows", null, null);
+        var archived = await sessions.CreateNamedAsync("main", "archived", null, null);
+        var pinned = await sessions.CreateNamedAsync("main", "pinned", null, null);
+        await pinned.Entry.SaveLane.CommitSettingsAsync(new JsonObject { ["model"] = "local/alpha" }, sessions.Models);
+        await sessions.Catalog.ArchiveAsync(archived.Id, true);
+        foreach (var owner in new[] { follows, pinned })
+        foreach (var newSession in new[] { false, true })
+        {
+            var timer = new JsonObject { ["cron"] = "0 9 * * *", ["message"] = "Report" };
+            if (newSession)
+                timer["newSession"] = true;
+            await sessions.ExecuteTimerForOwnerAsync(owner.Id, "create_timer", timer);
+        }
+
+        async Task<JsonObject> ImpactAsync(string yaml)
+        {
+            var response = await client.PostAsJsonAsync("/api/setup/models/default-impact", new { yaml });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        }
+
+        var impact = await ImpactAsync("default: local/beta\n" + providers);
+        Assert.True(impact["changed"]!.GetValue<bool>());
+        // An archived Session follows the default too once it is used again.
+        Assert.Equal(2, impact["sessions"]!.GetValue<long>());
+        Assert.Equal(2, impact["timers"]!.GetValue<int>());
+        Assert.Equal("local/alpha", impact["from"]!["key"]!.GetValue<string>());
+        Assert.Equal(2.5, impact["from"]!["pricing"]!["input"]!.GetValue<double>());
+        Assert.Equal("local/beta", impact["to"]!["key"]!.GetValue<string>());
+        Assert.Equal(20, impact["to"]!["pricing"]!["output"]!.GetValue<double>());
+
+        // Missing price data is absent, not zero.
+        var unpriced = await ImpactAsync("default: local/custom-unpriced\n" + providers);
+        Assert.False(unpriced["to"]!.AsObject().ContainsKey("pricing"));
+
+        // An alias that is the default moves everything when its target changes.
+        var alias = await ImpactAsync("default: main\n" + providers.Replace("main: local/alpha", "main: local/beta"));
+        Assert.Equal(2, alias["sessions"]!.GetValue<long>());
+
+        // The same model under another name changes nothing, and the save itself refuses an unknown default.
+        Assert.False((await ImpactAsync("default: local/alpha\n" + providers))["changed"]!.GetValue<bool>());
+        Assert.False((await ImpactAsync("default: local/missing\n" + providers))["changed"]!.GetValue<bool>());
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync("/api/setup/models/default-impact", new { yaml = "providers: [" })).StatusCode
+        );
+    }
+
+    [Fact]
     public async Task Services_effective_list_and_models_routes_expose_builtin_knowledge_and_redact_secrets()
     {
         var sampleRow = KnownModels.Default.Models.First(row =>

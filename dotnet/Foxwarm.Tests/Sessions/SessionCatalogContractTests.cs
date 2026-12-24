@@ -1145,6 +1145,35 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Model_selections_count_unpinned_Sessions_apart_and_leave_out_external_runtimes()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        catalog.Initialize();
+        JsonObject Selected(string id, string? model, string? runtime = null)
+        {
+            var row = Row(id, 1);
+            if (model is not null)
+                row["model"] = model;
+            if (runtime is not null)
+                row["runtime"] = runtime;
+            return row;
+        }
+        catalog.Upsert(
+            [
+                Selected("one", null),
+                Selected("two", null),
+                Selected("pinned", "local/alpha"),
+                Selected("external", null, ExternalRuntimeState.ClaudeCode),
+            ]
+        );
+        Assert.Equal(
+            [(null, 2L), ("local/alpha", 1L)],
+            catalog.ModelSelectionCounts().OrderBy(row => row.Model, StringComparer.Ordinal)
+        );
+    }
+
+    [Fact]
     public void Node_counts_are_maintained_through_topology_changes()
     {
         using var subject = Create();

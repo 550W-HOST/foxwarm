@@ -127,6 +127,7 @@ before(async () => {
       request.on('end', () => { scenario.rawYaml = JSON.parse(body).yaml; scenario.saved = scenario.rawYaml; json(response, 200, {}) })
       return
     }
+    if (path === '/api/setup/models/default-impact') return json(response, 200, { changed: false })
     // Models Overview loads these independently of platform usage. A missing preview
     // route would raise a second, unrelated alert after the editor's debounce.
     if (path === '/api/setup/models/services') return json(response, 200, { services: [], models: [] })

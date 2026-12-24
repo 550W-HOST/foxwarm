@@ -509,6 +509,23 @@ internal sealed partial class PgSessionCatalog
     public JsonArray NodeCounts() => CountsBy("node", "SELECT current_node,session_count FROM catalog_node_count ORDER BY current_node");
     public JsonArray AgentCounts() => CountsBy("agent", "SELECT agent,session_count FROM catalog_agent_count ORDER BY agent");
 
+    public IReadOnlyList<(string? Model, long Count)> ModelSelectionCounts()
+    {
+        using (ReadGate())
+            return Read(tx =>
+            {
+                using var command = Command(
+                    tx,
+                    "SELECT metadata_json::json->>'model',COUNT(*) FROM session_catalog WHERE metadata_json::json->>'runtime' IS NULL GROUP BY 1"
+                );
+                using var reader = command.ExecuteReader();
+                var result = new List<(string?, long)>();
+                while (reader.Read())
+                    result.Add((reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt64(1)));
+                return result;
+            });
+    }
+
     private JsonArray CountsBy(string key, string sql)
     {
         using (ReadGate())

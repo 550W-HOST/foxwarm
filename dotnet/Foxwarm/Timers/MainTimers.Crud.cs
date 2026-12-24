@@ -30,6 +30,21 @@ internal sealed partial class MainTimers
     /// <summary>Lists ordinary timers whose owner matches, with their recent run results.</summary>
     internal JsonArray ListAll(Func<string, bool> owner) => ListWhere(owner, recentRuns: true);
 
+    /// <summary>
+    /// Where each ordinary timer, paused ones included, gets its model: the Session it runs in, or
+    /// the saved selection of the new Session it creates. Empty while the store is unavailable.
+    /// </summary>
+    internal IReadOnlyList<(string SessionId, bool NewSession, string? Model)> ModelSources()
+    {
+        if (!loaded || unavailable is not null || closed)
+            return [];
+        lock (gate)
+            return records
+                .Values.Where(record => !record.Internal && !record.Ambiguous && record.Ordinary)
+                .Select(record => (Text(record.Row["sessionId"])!, Flag(record.Row["newSession"]), Text(record.Row["model"])))
+                .ToArray();
+    }
+
     /// <summary>Ordinary timers that are not paused, or null while the store is unavailable.</summary>
     internal int? ScheduledCount()
     {

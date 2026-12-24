@@ -583,6 +583,24 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
         }
     }
 
+    public IReadOnlyList<(string? Model, long Count)> ModelSelectionCounts()
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            // Only external Sessions project a runtime.
+            const string sql =
+                "SELECT json_extract(metadata_json,'$.model') model,COUNT(*) FROM session_catalog WHERE json_extract(metadata_json,'$.runtime') IS NULL GROUP BY model";
+            using var command = Command(db!, sql);
+            using var reader = command.ExecuteReader();
+            var result = new List<(string?, long)>();
+            while (reader.Read())
+                result.Add((reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt64(1)));
+            QueryObserved?.Invoke(sql, result.Count);
+            return result;
+        }
+    }
+
     public JsonArray AgentCounts()
     {
         using (ReadGate())

@@ -54,6 +54,8 @@ import InterfaceModeSettings from './InterfaceModeSettings'
 import type { WebUiBranding } from '../webUiBranding'
 import PlatformModelsSection from './PlatformModelsSection'
 import ModelKeysCard from './ModelKeysCard'
+import DefaultModelImpactDetails, { type DefaultModelImpact } from './DefaultModelImpact'
+import { useConfirm } from './ConfirmDialog'
 import SegmentedControl from './SegmentedControl'
 import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
@@ -183,6 +185,7 @@ function SaveFeedback({ section, result }: { section: 'models' | 'config'; resul
  */
 export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved, simple = false }: SetupViewProps) {
   const { t } = useI18n()
+  const { confirm, dialog: defaultModelConfirm } = useConfirm()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
   const modelsOwner = forced ? 'first-run' : targets.find(target => target.section === 'models')?.owner
@@ -477,6 +480,29 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
   }, [modelsActive, forced, modelsOutline.ok, modelsYamlShown, rawModelsYaml, status])
 
+  // Every way to save the models file ends in saveModels, whichever control changed the default.
+  const confirmDefaultModelChange = async (yaml: string): Promise<boolean> => {
+    const res = await fetch(`${API_BASE_PATH}/setup/models/default-impact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ yaml }),
+    })
+    // An invalid draft is refused by the save itself, whose error names the line.
+    if (res.status === 400) return true
+    if (!res.ok) throw new Error(t('setup.error.saveModels', { status: res.status }))
+    const impact = await res.json() as DefaultModelImpact
+    if (!impact.changed || impact.sessions + impact.timers === 0) return true
+    setSavingModels(false)
+    const confirmed = await confirm({
+      title: t('setup.models.impact.title'),
+      body: <DefaultModelImpactDetails impact={impact} />,
+      confirmLabel: t('common.save'),
+      tone: 'default',
+    })
+    if (confirmed) setSavingModels(true)
+    return confirmed
+  }
+
   const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }) => {
     if (savingModelsRef.current) return
     savingModelsRef.current = true
@@ -490,6 +516,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setModelsSaveResult(null)
     setError(null)
     try {
+      // First run has no earlier default to move anything from.
+      if (!forced && !await confirmDefaultModelChange(submittedYaml)) return
       const res = await fetch(`${API_BASE_PATH}/setup/models`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -876,6 +904,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
 
       {forced && modelsView === 'yaml' && modelsSave}
 
+      {defaultModelConfirm}
       {/* Modals for Overview */}
       {selectedLeaf && (
         <ModelSheet

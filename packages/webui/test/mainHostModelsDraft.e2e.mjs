@@ -98,7 +98,24 @@ providers:
     await effort('[data-overview-child-model]', 'End', '5')
     await chooseModelOption(page, '[data-overview-default-model]', 'local/beta')
     await page.click(save)
+    // The unpinned Session moves too, so the save says so first; Cancel keeps the draft unsaved.
+    await page.waitForSelector('[data-default-model-impact]')
+    assert.match(await page.$eval('[data-default-model-impact]', el => el.textContent), /1 session will switch to the new model too/)
+    assert.equal(await page.$('[data-impact-price]'), null, 'models without price data show no price')
+    await page.click('[data-confirm-dialog-cancel]')
+    await page.waitForSelector('[data-default-model-impact]', { hidden: true })
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /default: local\/alpha/)
+    await page.waitForSelector(dirty)
+    // The YAML editor and its keyboard save show the same confirmation.
+    await page.click('[data-models-view="yaml"]')
+    await page.waitForSelector(yaml, { visible: true })
+    await page.focus(yaml)
+    await page.keyboard.down('Control'); await page.keyboard.press('s'); await page.keyboard.up('Control')
+    await page.waitForSelector('[data-default-model-impact]')
+    await page.click('[data-confirm-dialog-confirm]')
     await page.waitForSelector(`${bar} [role="status"]`)
+    await page.click('[data-models-view="overview"]')
+    await page.waitForSelector('[data-provider-add-models="local"]:enabled', { visible: true })
     const switched = await readFile(fixture.modelPath, 'utf8')
     assert.match(switched, /defaultEffort: max/)
     assert.match(switched, /defaultChildEffort: max/)
@@ -237,7 +254,11 @@ test('With platform models, the platform/own switch keeps the draft and Save, an
     // Save from the platform view writes the tenant file.
     await click('[data-models-source="platform"]')
     await chooseModelOption(page, '[data-overview-default-model]', 'local/model-3')
-    await click(save); await visible(`${bar} [role="status"]`); await hidden(dirty)
+    await click(save)
+    // The platform view says what follows the default, like every other way to save it.
+    await visible('[data-default-model-impact]')
+    await click('[data-confirm-dialog-confirm]')
+    await visible(`${bar} [role="status"]`); await hidden(dirty)
     assert.match(await readFile(fixture.modelPath, 'utf8'), /^default: local\/model-3$/m)
 
     // The last choice is browser-local and survives a reload.
