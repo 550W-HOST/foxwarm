@@ -80,6 +80,7 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
       [['gpt-6.3-astra', true], ['gpt-6.2-sol', true]])
     assert.match(await page.$eval('[data-add-model-row="gpt-6.3-astra"]', row => row.textContent), /500K/)
     await shoot('oobe-connected')
+    assert.match(await page.$eval('[data-chatgpt-models]', node => node.textContent), /Signed in to ChatGPT.*Save and continue/)
     await press('[data-add-confirm]')
     await see('[data-mode-choice]')
     const yaml = await readFile(fixture.modelPath, 'utf8')
@@ -188,6 +189,33 @@ test('an interrupted sign-in continues after a reload and a signed-in account st
     await press('[data-chatgpt-offer] [role="alert"] button')
     await page.waitForFunction(() => !document.querySelector('[data-chatgpt-offer] [role="alert"]'), { timeout: 15_000 })
     assert.equal((await fixture.api('GET', '/api/setup/chatgpt')).body.state, 'signed-out')
+  } finally {
+    await close()
+  }
+})
+
+test('closing Add provider after signing in to ChatGPT asks first', async () => {
+  const { fixture, page, see, press, close } = await start('chatgpt-close')
+  try {
+    await fixture.save('default: local/one\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic-key\n    models: [one]\n')
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
+    await press('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    await press('[data-add-provider-btn]')
+    await press('[data-chatgpt-continue]')
+    await see('[data-chatgpt-models] [data-add-model-row]')
+    assert.match(await page.$eval('[data-chatgpt-models]', node => node.textContent), /Signed in to ChatGPT.*Add models and save/)
+    await page.keyboard.press('Escape')
+    await see('[data-confirm-dialog]')
+    assert.match(await page.$eval('[data-confirm-dialog]', node => node.textContent), /signed in to ChatGPT, but haven't added any models/)
+    await press('[data-confirm-dialog-cancel]')
+    await see('[data-chatgpt-models] [data-add-model-row]')
+    await press('[data-add-provider-dialog] [data-chatgpt-models] + div .fw-button:not(.fw-button-primary)')
+    await see('[data-confirm-dialog]')
+    await press('[data-confirm-dialog-confirm]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+    assert.equal(await page.$('[data-models-unsaved]'), null)
   } finally {
     await close()
   }

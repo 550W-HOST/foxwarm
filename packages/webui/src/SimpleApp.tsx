@@ -31,6 +31,7 @@ import { API_BASE_PATH } from './config'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
 import { confirmDiscardModels } from './management/modelsDraft'
+import NoticeToast, { noticeActionClass } from './components/NoticeToast'
 import { connectionFlowTopic, setConnectionFlowTopic } from './connectionReturn'
 import { chooseTopic, createTopic, fetchTopics, reusableTopic, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useSessionSubtree } from './useSessionSubtree'
@@ -113,15 +114,11 @@ function TopicNoticeToast({ notice, onOpen, onDismiss }: { notice: TopicNotice; 
   }, [notice, onDismiss])
   const name = notice.name?.trim() || t('simple.header.untitled')
   return (
-    <div role="status" data-simple-topic-notice={notice.kind}
-      className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
+    <NoticeToast data-simple-topic-notice={notice.kind} onClose={onDismiss}>
       <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${notice.kind === 'waiting' ? 'bg-fw-warning' : 'bg-fw-accent'}`} />
       <span className="min-w-0 truncate">{t(notice.kind === 'waiting' ? 'simple.notice.waiting' : 'simple.notice.done', { name })}</span>
-      <button type="button" data-simple-topic-notice-open onClick={() => { onDismiss(); onOpen(notice.topicId) }} className="shrink-0 rounded-full px-2.5 py-0.5 text-sm font-medium text-fw-accent hover:bg-fw-hover">{t('simple.notice.open')}</button>
-      <button type="button" onClick={onDismiss} aria-label={t('common.close')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover">
-        <X className="h-4 w-4" aria-hidden="true" />
-      </button>
-    </div>
+      <button type="button" data-simple-topic-notice-open onClick={() => { onDismiss(); onOpen(notice.topicId) }} className={noticeActionClass}>{t('simple.notice.open')}</button>
+    </NoticeToast>
   )
 }
 
@@ -509,13 +506,9 @@ export default function SimpleApp() {
         <ChildConversationPanel session={child} name={progressCardName(child, t('simple.background.untitled'))} state={progressState(child)} stateLabel={t(STATE_KEYS[progressState(child)])}
           isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeDetail} />
       )}
-      {!!messageGone && <div role="status" data-simple-message-gone
-        className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
+      {!!messageGone && <NoticeToast data-simple-message-gone onClose={() => setMessageGone(0)}>
         <span className="min-w-0">{t('globalSearch.simple.messageGone')}</span>
-        <button type="button" onClick={() => setMessageGone(0)} aria-label={t('common.close')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover">
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>}
+      </NoticeToast>}
       {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
       {searchOpen && <PageCatalog.Provider value={pageCatalog}><GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)} onOpenedPage={() => closeSearch(false)}
         onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null) }}

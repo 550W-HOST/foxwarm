@@ -560,6 +560,9 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
       back: setup.text('setup.models.add.back'), other: setup.text('setup.models.otherService'), group: setup.text('setup.models.add.groupLocal'),
     }))
     await page.click('[data-add-provider-dialog] [aria-label="' + setup.text('setup.models.sheet.cancel') + '"]')
+    // A key was typed, so closing asks first.
+    await page.waitForSelector('[data-confirm-dialog]')
+    await page.click('[data-confirm-dialog-confirm]')
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
 
     // Add models lists the service but ticks nothing the user left out of the provider.

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { RefreshCw } from 'lucide-react'
 import ChannelsPanel from './ChannelsPanel'
 import type { ChannelSave } from './ChannelDialog'
@@ -57,6 +58,7 @@ import PlatformModelsSection from './PlatformModelsSection'
 import ModelKeysCard from './ModelKeysCard'
 import DefaultModelImpactDetails, { type DefaultModelImpact } from './DefaultModelImpact'
 import { useConfirm } from './ConfirmDialog'
+import NoticeToast, { noticeActionClass } from './NoticeToast'
 import SegmentedControl from './SegmentedControl'
 import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
@@ -297,6 +299,26 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
   }, [modelsOwner, savedModelsYaml, hasUnsavedModels])
 
+  // Leaving Models keeps the draft, so it only says that nothing is saved yet: once per draft text.
+  const [draftNotice, setDraftNotice] = useState(false)
+  const noticedModelsRef = useRef<string | null>(null)
+  const modelsActiveRef = useRef(modelsActive)
+  modelsActiveRef.current = modelsActive
+  useEffect(() => {
+    if (!hasUnsavedModels) noticedModelsRef.current = null
+    if (!hasUnsavedModels || modelsActive) {
+      setDraftNotice(false)
+      return
+    }
+    if (!modelsOwner || forced || savingModels || noticedModelsRef.current === rawModelsYaml) return
+    // Moving Models between panes hides it for a moment; only a lasting absence is leaving.
+    const timer = window.setTimeout(() => {
+      noticedModelsRef.current = rawModelsYaml
+      setDraftNotice(true)
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [modelsActive, modelsOwner, hasUnsavedModels, rawModelsYaml, savingModels, forced])
+
   const updateConfigYaml = (nextValue: string) => {
     if (configYamlRef.current === nextValue) return
     configYamlRef.current = nextValue
@@ -494,6 +516,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     const impact = await res.json() as DefaultModelImpact
     if (!impact.changed || impact.sessions + impact.timers === 0) return true
     setSavingModels(false)
+    // Saved from the notice: the confirmation belongs to the Models page.
+    if (!modelsActiveRef.current) navigate?.('models')
     const confirmed = await confirm({
       title: t('setup.models.impact.title'),
       body: <DefaultModelImpactDetails impact={impact} />,
@@ -504,7 +528,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     return confirmed
   }
 
-  const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }) => {
+  const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }): Promise<'failed' | void> => {
     if (savingModelsRef.current) return
     savingModelsRef.current = true
     const saveGeneration = ++modelsSaveGenerationRef.current
@@ -553,6 +577,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         const position = yamlErrorPosition(err)
         if (position) setModelsErrorAt(position)
       }
+      return 'failed'
     } finally {
       savingModelsRef.current = false
       if (saveGeneration === modelsSaveGenerationRef.current) setSavingModels(false)
@@ -726,6 +751,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
     updateModelsYaml(addProviderToYaml(rawModelsYamlRef.current, input))
     setAddProviderOpen(false)
+  }
+
+  const saveFromNotice = async () => {
+    // The error shows beside Save on the Models page.
+    if (await saveModels() === 'failed') navigate?.('models')
   }
 
   const modelsUnsaved = hasUnsavedModels && (!forced || !modelsSaveResult) && (
@@ -1139,5 +1169,13 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
   }
 
-  return <>{targets.map(target => target.render(<div className="foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas">{renderSection(target.section)}</div>))}</>
+  return <>
+    {targets.map(target => target.render(<div className="foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas">{renderSection(target.section)}</div>))}
+    {draftNotice && createPortal(
+      <NoticeToast data-models-draft-notice onClose={() => setDraftNotice(false)}>
+        <span className="min-w-0">{t('setup.models.leftUnsaved')}</span>
+        <button type="button" data-models-draft-notice-save disabled={savingModels} onClick={() => void saveFromNotice()} className={noticeActionClass}>{savingModels ? t('common.saving') : t('common.save')}</button>
+        <button type="button" data-models-draft-notice-back onClick={() => navigate?.('models')} className={noticeActionClass}>{t('common.back')}</button>
+      </NoticeToast>, document.body)}
+  </>
 }

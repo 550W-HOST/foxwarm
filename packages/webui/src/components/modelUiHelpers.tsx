@@ -20,7 +20,11 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   useEffect(() => {
     if (!visible || !onClose) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      // A native dialog on top takes its own Escape.
+      if (event.key !== 'Escape' || (event.target as Element | null)?.closest?.('dialog')) return
+      // Otherwise the same key press would also dismiss a confirmation that closing opens.
+      event.preventDefault()
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

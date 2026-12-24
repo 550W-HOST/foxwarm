@@ -263,6 +263,7 @@ export function ChatGptModels({ account, existing, firstRun, busy, footerClassNa
             <h2 className="flex items-center gap-2 text-fw-ui font-semibold text-fw-text-strong">
               <Check className="h-4 w-4 shrink-0 text-fw-success" aria-hidden="true" />{t('setup.chatgpt.connectedTitle')}
             </h2>
+            <p className="mt-1 text-fw-control text-fw-text">{t(firstRun ? 'setup.chatgpt.connectedContinue' : 'setup.chatgpt.connectedAdd')}</p>
             <p className="mt-1 text-fw-control text-fw-text">{t('setup.chatgpt.connectedBody')} <ManageUsageLink className={linkClass} /></p>
           </section>
         )}

@@ -45,6 +45,7 @@ import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
 import { ChatGptBar, ChatGptModels, ChatGptOffer, ChatGptSignInPanel } from './ChatGptConnect'
 import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
+import { useConfirm } from './ConfirmDialog'
 import Select from './Select'
 
 type CandidateModel = {
@@ -151,6 +152,8 @@ export default function AddProviderDialog({
   const [modelTab, setModelTab] = useState<'recommended' | 'all'>('recommended')
   const [modelFilter, setModelFilter] = useState('')
   const [defaultModelId, setDefaultModelId] = useState('')
+  // A service starts with recommended models ticked; only the user's own choice is worth asking about.
+  const [pickedModels, setPickedModels] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const autoListRef = useRef<string>('')
@@ -464,6 +467,7 @@ export default function AddProviderDialog({
   ) => {
     invalidateListing()
     setValidationError(null)
+    setPickedModels(false)
     setModelFilter('')
     setCustomAddedModels(opts?.modelHint ? [opts.modelHint] : [])
     // Always default saveAsSecret on when a key is entered (Q7), including local services.
@@ -533,6 +537,7 @@ export default function AddProviderDialog({
   }
 
   const toggleModel = (id: string) => {
+    setPickedModels(true)
     setSelectedModelIds((prev) => {
       const exists = prev.includes(id)
       const next = exists ? prev.filter((item) => item !== id) : [...prev, id]
@@ -546,6 +551,7 @@ export default function AddProviderDialog({
   const addCustomModelId = (rawId: string) => {
     const id = rawId.trim()
     if (!id) return
+    setPickedModels(true)
     if (!customAddedRef.current.includes(id)) customAddedRef.current = [...customAddedRef.current, id]
     setCustomAddedModels((prev) => (prev.includes(id) ? prev : [...prev, id]))
     setSelectedModelIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
@@ -745,6 +751,32 @@ export default function AddProviderDialog({
     connectionChanged()
     setProviderType(value)
   }
+
+  const planShown = planOpen || existingChatGpt || account.signingIn
+  const { confirm, dialog: closeConfirm } = useConfirm()
+  const confirmingClose = useRef(false)
+  // Closing a new provider drops what was entered, or a ChatGPT sign-in that added no model yet.
+  const requestClose = onClose && (async () => {
+    if (confirmingClose.current) return
+    const chatGptPending = !isAddModelsMode && planShown && !account.signingIn
+      && account.status?.state === 'connected' && (account.status.models?.length ?? 0) > 0
+    const entered = !isAddModelsMode && !planShown && (step === 'connect'
+      ? Boolean(apiKey.trim() || baseUrl.trim() || pickedModels)
+      : Boolean(detected))
+    if (chatGptPending || entered) {
+      confirmingClose.current = true
+      const confirmed = await confirm({
+        title: t('setup.models.add.closeTitle'),
+        body: t(chatGptPending ? 'setup.models.add.closeChatGptBody' : 'setup.models.add.closeBody'),
+        confirmLabel: t('common.close'),
+        cancelLabel: t('setup.models.add.keepAdding'),
+        tone: 'default',
+      })
+      confirmingClose.current = false
+      if (!confirmed) return
+    }
+    onClose()
+  })
 
   const body = (
     <div className={mode === 'modal' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'space-y-4'}>
@@ -1375,7 +1407,7 @@ export default function AddProviderDialog({
       {mode === 'modal' && onClose && (
         <button
           type="button"
-          onClick={onClose}
+          onClick={requestClose}
           className="h-9 rounded-lg border border-fw-border px-3 text-sm font-medium text-fw-text hover:bg-fw-hover"
         >
           {t('setup.models.sheet.cancel')}
@@ -1397,7 +1429,7 @@ export default function AddProviderDialog({
     </div>
   )
 
-  const planContent = !(planOpen || existingChatGpt || account.signingIn) ? null : account.signingIn ? (
+  const planContent = !planShown ? null : account.signingIn ? (
     <div className={mode === 'modal' ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4' : 'space-y-4'}>
       <ChatGptBar onBack={closePlan} />
       <ChatGptSignInPanel account={account} onCancel={closePlan} onUseKey={closePlan} />
@@ -1410,7 +1442,7 @@ export default function AddProviderDialog({
       busy={busy}
       footerClassName={footerClass}
       onBack={existingChatGpt ? undefined : closePlan}
-      onClose={mode === 'modal' ? onClose : undefined}
+      onClose={mode === 'modal' ? requestClose : undefined}
       onAdd={(models, model) => {
         if (existingProvider) onAddModels?.(existingProvider.key, models)
         else
@@ -1438,7 +1470,8 @@ export default function AddProviderDialog({
   }
 
   return (
-    <ModelDialog aria-labelledby="add-provider-title" data-add-provider-dialog onClose={onClose}>
+    <>
+    <ModelDialog aria-labelledby="add-provider-title" data-add-provider-dialog onClose={requestClose}>
       <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-fw-border px-5 py-4">
           <h3 id="add-provider-title" className="text-base font-semibold text-fw-text-strong">
@@ -1449,7 +1482,7 @@ export default function AddProviderDialog({
           {onClose && (
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               aria-label={t('setup.models.sheet.cancel')}
               className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
             >
@@ -1460,5 +1493,7 @@ export default function AddProviderDialog({
         {planContent ?? <>{body}{footer}</>}
       </div>
     </ModelDialog>
+    {closeConfirm}
+    </>
   )
 }

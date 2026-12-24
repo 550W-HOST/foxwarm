@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import test from 'node:test'
-import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { chooseModelOption } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -403,5 +403,105 @@ test('Models keeps its footer and draft across navigation, confirms destructive 
     await visible(dirty)
     await expectConfirm('[data-simple-setup-close]', true); await hidden('[data-simple-setup]')
     assert.deepEqual(dialogs, [])
+  } finally { await fixture.cleanup() }
+})
+
+test('Leaving Models with an unsaved draft says so once per draft, and can save or return', { timeout: 120_000 }, async () => {
+  const fixture = await createHostFixture('models-draft-notice')
+  try {
+    await fixture.start()
+    await fixture.save(models)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    page.setDefaultTimeout(9000)
+    await page.setViewport({ width: 1440, height: 850 })
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const hidden = selector => page.waitForSelector(selector, { hidden: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const notice = '[data-models-draft-notice]'
+    const add = '[data-add-provider-dialog]'
+    const ask = '[data-confirm-dialog]'
+    const chat = async () => {
+      await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
+      await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('main'))
+    }
+    const manage = async () => { await click('[data-sidebar-nav="management"]'); await chooseManagementSection(page, 'models') }
+    const stays = async () => { await sleep(600); assert.equal(await page.$(notice), null) }
+    const addModel = async id => {
+      await click('[data-provider-add-models="local"]:enabled')
+      await visible(add)
+      await page.type('[data-add-model-filter]', id)
+      await click('[data-add-custom-model]')
+      await click('[data-add-confirm]:enabled')
+      await hidden(add)
+    }
+    await manage()
+
+    // Nothing entered: the Add provider dialog just closes.
+    await click('[data-add-provider-btn]'); await visible(add)
+    await page.keyboard.press('Escape'); await hidden(add)
+    assert.equal(await page.$(ask), null)
+
+    // A pasted address is asked about, however the dialog is closed.
+    await click('[data-add-provider-btn]')
+    await page.type('[data-add-provider-search]', 'http://127.0.0.1:9/v1')
+    await page.keyboard.press('Enter')
+    for (const close of [
+      () => page.keyboard.press('Escape'),
+      () => page.click(`${add} button[aria-label="Cancel"]`),
+      () => page.mouse.click(5, 5),
+    ]) {
+      await close(); await visible(ask)
+      await click('[data-confirm-dialog-cancel]'); await hidden(ask)
+      assert.ok(await page.$(add))
+    }
+    await page.keyboard.press('Escape'); await visible(ask)
+    await click('[data-confirm-dialog-confirm]'); await hidden(add)
+
+    // Leaving with an added but unsaved model says so; returning removes the notice.
+    await addModel('draft-one')
+    await stays()
+    await chat(); await visible(notice)
+    assert.match(await page.$eval(notice, node => node.textContent), /aren't saved yet/)
+    await click('[data-models-draft-notice-back]')
+    await visible('[data-provider-add-models="local"]'); await hidden(notice)
+    await chat(); await stays()
+
+    // A changed draft is announced again, also from another Management page.
+    await manage(); await addModel('draft-two')
+    await chooseManagementSection(page, 'appearance'); await visible(notice)
+    await click(`${notice} [data-notice-close]`); await hidden(notice)
+    await chat(); await stays()
+
+    // A failed save brings the user back to the error and keeps the draft.
+    await manage(); await addModel('draft-three')
+    let reject = true
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (reject && request.url().endsWith('/api/setup/models') && request.method() === 'POST') {
+        void request.respond({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'synthetic save failure' }) })
+      } else void request.continue()
+    })
+    await chat(); await click('[data-models-draft-notice-save]')
+    await visible(`${bar} [role="alert"]`); await hidden(notice)
+    assert.match(await page.$eval(bar, node => node.textContent), /synthetic save failure/)
+    await chat(); await stays()
+    assert.doesNotMatch(await readFile(fixture.modelPath, 'utf8'), /draft-three/)
+
+    // Saving from the notice writes the file and the Session can pick the model.
+    reject = false
+    await manage(); await addModel('draft-four')
+    await chat(); await click('[data-models-draft-notice-save]')
+    await hidden(notice)
+    await until(async () => (await readFile(fixture.modelPath, 'utf8')).includes('draft-four'), 'saved from the notice')
+    await click('.foxwarm-model-selector-trigger')
+    await page.waitForFunction(() => document.querySelector('[data-model-selector-popup]')?.textContent.includes('draft-four'))
+    await page.keyboard.press('Escape')
+
+    // Beside another page Models stays visible, so there is nothing to say.
+    await manage(); await addModel('draft-five')
+    await click('[data-management-open-beside]'); await visible(`${detached} ${dirty}`)
+    await chooseManagementSection(page, 'appearance')
+    await stays()
   } finally { await fixture.cleanup() }
 })

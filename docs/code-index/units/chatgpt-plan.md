@@ -53,6 +53,8 @@ Temporary outages (`usage_unavailable`, `user_unavailable`, 503) keep the [ordin
 
 `useChatGptAccount` reads status, opens the browser and polls while it waits. An account signed in without a provider is shown on the offer, with sign-out and another account. `AddProviderDialog` offers the plan before the API-key services, in first run and Management; `ModelsOverview` shows the account, new models, reconnection, usage link and sign-out; `ModelPicker` shows a plan line when the current model uses it. The sign-in button keeps OpenAI's black, inverted in dark mode, in every theme.
 
+Signing in adds no model: the success panel says the account is signed in and that models become selectable once added and saved (**Save and continue** on first run), never that the plan is already in use. Leaving or closing before that follows [the Models draft rules](./webui-setup-view.md#d-setup-save-feedback) (2026-12-25).
+
 ## Tests
 
 `dotnet/Foxwarm.Tests/ChatGpt` and `packages/webui/test/mainHostChatGpt.e2e.mjs` share the stand-in `Fixtures/chatgpt-peer.mjs`. A Debug Main uses it through `FOXWARM_TEST_CHATGPT_ORIGIN` (loopback only); Release builds ignore the variable. `FOXWARM_SCREENSHOT_DIR` also writes the browser test's screens.
