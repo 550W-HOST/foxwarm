@@ -36,6 +36,9 @@ before(async () => {
       if (index % 4 === 2) return { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + turn, name: 'exec', response: { output: 'Result ' + turn } } }], __meta }
       return { role: 'model', parts: [{ text: 'Reply ' + turn + '. ' + 'Enough text to take a few lines. '.repeat(12) }], __meta }
     })
+    // One long unloaded message with many matches of a common character.
+    const commas = Number(new URLSearchParams(location.search).get('commas'))
+    if (commas) all[299].parts = [{ text: 'x,'.repeat(commas) }]
     const card = (blockId, level, sourceKind, start, end, sources) => ({ role: 'model', parts: [{ text: '[CTX-BLOCK B#' + blockId + '] Summary' }],
       __meta: { timestamp: 1765000000000, contextBlock: { id: blockId, level, sourceKind, sourceStart: sources?.[0] ?? start, sourceEnd: sources?.[1] ?? end, rawStartSeq: start, rawEndSeq: end } } })
     const leaves = [card(1, 1, 'message', 1, 200), card(2, 1, 'message', 201, KEPT - 1)]
@@ -251,7 +254,8 @@ test('a dropped jump whose page fails leaves no failed state', async () => {
 })
 
 // Find over the whole Session (D-webui-find-whole-session).
-const FIND = '[data-chat-search]', NOTE = '[data-chat-search-note]'
+const FIND = '[data-chat-search]', NOTE = '[data-chat-search-note]', HIDDEN = '[data-chat-search-hidden]'
+const VIEWPORTS = [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]
 const findState = page => page.evaluate((find, note) => ({ count: document.querySelector(find + ' [data-chat-search-count]')?.textContent, note: document.querySelector(note + ' [role="status"]')?.textContent ?? null }), FIND, NOTE)
 const findReads = (page, count, note) => page.waitForFunction((find, note, count, text) => document.querySelector(find + ' [data-chat-search-count]')?.textContent === count && (document.querySelector(note + ' [role="status"]')?.textContent ?? null) === text, { timeout: 10_000 }, FIND, NOTE, count, note)
   .catch(async error => { throw new Error(`expected ${count} / ${note}, got ${JSON.stringify(await findState(page))}`, { cause: error }) })
@@ -369,6 +373,7 @@ test('the whole-Session scope stays while Find is open, and a new query drops th
   await page.evaluate(() => { window.failFinds = false })
   await noteAction(page, 'Retry')
   await findReads(page, '1/1', '1 message matches in the whole session')
+  await findShows(page, 485)
   await noteAction(page, 'Only loaded messages')
   await findReads(page, '1/1', 'Only searched loaded messages')
   await noteAction(page, 'Search the whole session')
@@ -391,13 +396,107 @@ test('a match the view cannot show leaves the timeline alone and offers Search',
   await findShows(page, 501)
   const top = await rowTop(page, 501)
   await previous(page)
-  await findReads(page, '6/11', 'This message isn’t shown in the current view')
+  await page.waitForSelector(HIDDEN)
+  await findReads(page, '6/11', '11 messages match in the whole session')
   assert.equal(await rowTop(page, 501), top)
   assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
-  await noteAction(page, 'View in Search')
+  await page.click(HIDDEN + ' button')
   assert.deepEqual(await page.evaluate(() => window.fallbacks), ['msg#497'])
   await next(page)
   await findReads(page, '5/11', '11 messages match in the whole session')
   await findShows(page, 501)
+  assert.equal(await page.$(HIDDEN), null)
+  await page.close()
+})
+
+for (const [name, viewport] of VIEWPORTS) {
+  test(`scope and progress actions stay beside a match the view cannot show (${name})`, async () => {
+    const page = await openAtLatest('?view=grouped', viewport)
+    // Every match, 21 and 201 to 237, is compacted.
+    await openFind(page, 'Question 5')
+    await page.evaluate(() => { window.hold.find = true })
+    await noteAction(page, 'Search the whole session')
+    const answer = () => page.evaluate(() => window.held.find.shift()())
+    for (let step = 0; step < 2; step += 1) { await page.waitForFunction(() => window.held.find?.length === 1); await answer() }
+    await page.waitForSelector(HIDDEN)
+    await findReads(page, '1/10+', 'Searching the whole session…')
+    const actions = () => page.$$eval(`${FIND} button:not([aria-label])`, buttons => buttons.map(button => button.textContent))
+    assert.deepEqual(await actions(), ['Cancel', 'View in Search'])
+    // Two lines under the box, each with its action, inside the pane.
+    const lines = await page.evaluate((note, hidden) => [note, hidden].map(selector => {
+      const line = document.querySelector(selector), text = line.querySelector('[role="status"]').getBoundingClientRect(), button = line.querySelector('button').getBoundingClientRect()
+      return { height: line.getBoundingClientRect().height, beside: text.right <= button.left && Math.abs((text.top + text.bottom) / 2 - (button.top + button.bottom) / 2) <= 2, inside: button.right <= innerWidth }
+    }), NOTE, HIDDEN)
+    for (const line of lines) assert.ok(line.height <= 48 && line.beside && line.inside, JSON.stringify(lines))
+    // The last request fails while the match is hidden: it can run again.
+    await page.waitForFunction(() => window.held.find?.length === 1)
+    await page.evaluate(() => { window.failFinds = true; window.release('find') })
+    await findReads(page, '1/10', 'Couldn’t search the whole session')
+    assert.deepEqual(await actions(), ['Retry', 'View in Search'])
+    await page.evaluate(() => { window.failFinds = false })
+    await noteAction(page, 'Retry')
+    await findReads(page, '1/11', '11 messages match in the whole session')
+    await page.waitForSelector(HIDDEN)
+    await noteAction(page, 'Only loaded messages')
+    await findReads(page, '0/0', 'Only searched loaded messages')
+    assert.equal(await page.$(HIDDEN), null)
+    await page.close()
+  })
+}
+
+for (const [name, leave] of [
+  ['another query', async page => { await page.$eval(FIND + ' input', input => input.select()); await page.keyboard.type('xyz'); await findReads(page, '0/0', 'No messages match in the whole session') }],
+  ['closing Find', async page => { await page.keyboard.press('Escape'); await page.waitForFunction(find => !document.querySelector(find), {}, FIND) }],
+  ['leaving the whole Session', async page => { await noteAction(page, 'Only loaded messages'); await findReads(page, '0/0', 'Only searched loaded messages') }],
+]) test(`${name} drops the jump of the old match`, async () => {
+  const page = await openAtLatest('', { width: 1440, height: 900 })
+  await page.evaluate(() => { window.hold.page = true })
+  await openFind(page, 'Question 5')
+  await noteAction(page, 'Search the whole session')
+  await findReads(page, '1/11', '11 messages match in the whole session')
+  await heldRead(page, 'page')
+  await leave(page)
+  await frames(page, 5)
+  const before = await rowTop(page, 597)
+  assert.notEqual(before, null)
+  await page.evaluate(() => window.release('page'))
+  await frames(page, 30)
+  assert.equal(await rowTop(page, 237), null, 'the old match is not shown')
+  // The row that loads newer messages leaves with the dropped page.
+  assert.ok(Math.abs(await rowTop(page, 597) - before) <= 20, 'the reader stays in place')
+  await page.close()
+})
+
+test('closing Find keeps a quote jump that replaced its own', async () => {
+  const page = await openAtLatest('', { width: 1440, height: 900 })
+  await page.evaluate(() => { window.hold.page = true })
+  await openFind(page, 'Question 5')
+  await noteAction(page, 'Search the whole session')
+  await heldRead(page, 'page')
+  await openQuote(page, 5)
+  await page.focus(FIND + ' input')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(find => !document.querySelector(find), {}, FIND)
+  await frames(page, 20)
+  await page.evaluate(() => window.release('page'))
+  await page.waitForFunction((selector, row) => document.querySelector(selector + ' ' + row), {}, SCROLLER, '[data-chat-message-anchor-key="seq-local-5"]')
+  await page.close()
+})
+
+for (const count of [1000, 6000]) test(`a message with ${count} matches is read once, not once per match`, async context => {
+  const page = await openAtLatest('?commas=' + count, { width: 1440, height: 900 })
+  await page.evaluate(() => {
+    window.walks = 0
+    const create = document.createTreeWalker.bind(document)
+    document.createTreeWalker = (...args) => { window.walks += 1; return create(...args) }
+  })
+  await openFind(page, ',')
+  await page.evaluate(() => { window.started = performance.now() })
+  await noteAction(page, 'Search the whole session')
+  await findShows(page, 300)
+  const { size, walks, ms } = await page.evaluate(() => ({ ms: Math.round(performance.now() - window.started), walks: window.walks, size: [...CSS.highlights].find(([name]) => name.startsWith('foxwarm-chat-search-'))[1].size }))
+  context.diagnostic(`${count} matches: ${ms}ms to the highlight, ${walks} walks`)
+  assert.equal(size, count)
+  assert.ok(walks < 20, `${walks} walks`)
   await page.close()
 })

@@ -68,6 +68,13 @@ test('active contents and absence own current scope, including oldest and newest
   assert.equal(originals[4].parts[0].text, 'Original 5', 'projection never rewrites Archive')
 })
 
+test('a block compacted across deleted rows shows them again, as Find over the whole Session finds them', () => {
+  // 3 and 4 were deleted before 1-2 and 5-6 were compacted into one block.
+  const originals = Array.from({ length: 7 }, (_, i) => raw(i + 1))
+  assert.deepEqual(projectContinuousHistory(originals, [raw(1), raw(2), raw(5), raw(6), raw(7)]).map(message => message.__meta.seq), [1, 2, 5, 6, 7])
+  assert.deepEqual(projectContinuousHistory(originals, [block(1, 6), raw(7)]).map(message => message.__meta.seq), [1, 2, 3, 4, 5, 6, 7])
+})
+
 test('clear and a new active run do not reveal the previous Archive', () => {
   const originals = [raw(1), raw(2), raw(3)]
   assert.deepEqual(projectContinuousHistory(originals, []), [])

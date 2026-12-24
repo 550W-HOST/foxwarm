@@ -167,36 +167,39 @@ export function findSessionSearchMatches(fields: readonly SearchField[], query: 
   return matches
 }
 
-/** A DOM Range across syntax/Markdown spans, without changing any React-managed text nodes. */
-export function findRenderedMatchRange(surface: Element, query: string, ordinal: number): Range | null {
+/** DOM Ranges of the matches in a surface, across syntax/Markdown spans and without changing any
+ * React-managed text nodes: all of them, or only the one at `ordinal`. The surface is walked and
+ * matched once, so the cost doesn't multiply with the number of matches. */
+export function findRenderedMatchRanges(surface: Element, query: string, ordinal?: number): Range[] {
   const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT)
-  const nodes: Text[] = []
-  let joined = ''
+  const nodes: Array<{ node: Text; end: number }> = []
+  const texts: string[] = []
+  let length = 0
   let node: Node | null
   while ((node = walker.nextNode())) {
     if (node.parentElement?.closest('[data-search-exclude]')) continue
-    nodes.push(node as Text)
-    joined += node.textContent || ''
+    const text = node.textContent || ''
+    texts.push(text)
+    length += text.length
+    nodes.push({ node: node as Text, end: length })
   }
-  const match = literalOccurrences(joined, query)[ordinal]
-  if (!match) return null
-  const locate = (position: number, edge: 'start' | 'end'): [Text, number] | null => {
-    for (const current of nodes) {
-      const length = current.length
-      // A start exactly at the boundary belongs to the following included
-      // node; otherwise its Range would span excluded DOM between the nodes.
-      if (position < length || (edge === 'end' && position === length)) return [current, position]
-      position -= length
-    }
-    return null
+  const found = literalOccurrences(texts.join(''), query)
+  const ranges: Range[] = []
+  // Matches come in text order, so both edges only move forward through the nodes. A start
+  // exactly at a boundary belongs to the following included node, an end to the one before:
+  // otherwise the Range would span excluded DOM between them.
+  let first = 0
+  let last = 0
+  for (const match of ordinal === undefined ? found : found.slice(ordinal, ordinal + 1)) {
+    const end = match.offset + match.length
+    while (nodes[first].end <= match.offset) first += 1
+    while (nodes[last].end < end) last += 1
+    const range = document.createRange()
+    range.setStart(nodes[first].node, match.offset - nodes[first].end + nodes[first].node.length)
+    range.setEnd(nodes[last].node, end - nodes[last].end + nodes[last].node.length)
+    ranges.push(range)
   }
-  const start = locate(match.offset, 'start')
-  const end = locate(match.offset + match.length, 'end')
-  if (!start || !end) return null
-  const range = document.createRange()
-  range.setStart(...start)
-  range.setEnd(...end)
-  return range
+  return ranges
 }
 
 export function findSearchSurface(timeline: Element, match: SessionSearchMatch): Element | null {
