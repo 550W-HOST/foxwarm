@@ -141,9 +141,11 @@ public sealed partial class ToolAuthorizationEffectsTests
             );
 
     // Settable data properties: the records' facts, not computed members or the record's
-    // equality contract.
+    // equality contract. NodePaths says where the rules' own directories are; like a master
+    // directory it is read again at every check, so an approval binds only the call's paths.
     private static bool Fact(PropertyInfo property) =>
         property.CanWrite
+        && property.Name != nameof(ToolAuthorizationRequest.NodePaths)
         && property.GetIndexParameters().Length == 0
         && property.Name != "EqualityContract"
         && (property.GetMethod?.IsPublic == true || property.GetMethod?.IsAssembly == true);

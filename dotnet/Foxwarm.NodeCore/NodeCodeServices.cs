@@ -25,6 +25,7 @@ internal static class NodeCodeServices
                     case "read-directory":
                         return CodeFileOperations.ReadDirectory(path);
                     case "read-file":
+                        NodePathPolicy.Require(path, Text(args, "expectedPath"), path);
                         return Content(
                             await CodeFileOperations.ReadFileAsync(path, CancellationToken.None)
                         );

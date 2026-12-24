@@ -12,7 +12,8 @@ internal sealed partial class NodeClient
             connection,
             value => connection.Send(value),
             connection.Tunnels,
-            refusal
+            refusal,
+            args => NodePathPolicy.Resolve(paths, nodeId ?? requestedName, args)
         );
 }
 
@@ -28,7 +29,8 @@ internal static class NodeServiceDispatch
         object owner,
         Func<JsonObject, Task> send,
         NodePortTunnel? tunnels = null,
-        Exception? refusal = null
+        Exception? refusal = null,
+        Func<JsonObject, JsonObject>? resolvePaths = null
     )
     {
         var service = Text(frame, "service") ?? "";
@@ -57,6 +59,8 @@ internal static class NodeServiceDispatch
                 else
                     await Reply(await tunnels.Request(operation, frame["args"] as JsonObject ?? new()));
             }
+            else if (service == NodePathProtocol.Service && operation == NodePathProtocol.Resolve && resolvePaths is not null)
+                await Reply(resolvePaths(frame["args"] as JsonObject ?? new()));
             else if (service == "vscode-pty" && pty is not null)
                 await pty.Dispatch(operation, frame["args"] as JsonObject ?? new(), owner, Reply);
             else

@@ -488,7 +488,7 @@ internal sealed partial class SessionManager
     // Why an obligation is not assessed, or null when it can be assessed from facts already
     // admitted. Explaining a call performs no work the explained call's own assessment did not:
     // it never resolves a Provider endpoint (which runs discovery and admits Node metadata),
-    // never inspects a path on master that the probe did not (its path facts are reused, as
+    // never inspects a path, on master or another Node, that the probe did not (its path facts are reused, as
     // `paths`), and never derives facts from file contents.
     private string? Unadmitted(
         ResolvedTool request,
@@ -513,7 +513,7 @@ internal sealed partial class SessionManager
         switch (request)
         {
             case { Source: "node", ExecutionNode: not "master" }:
-                // Remote path facts are lexical.
+                // Remote path facts are lexical, or reused from the probe's record.
                 return null;
             case { Source: "node", Name: "read" or "write" or "edit" or "exec" }:
                 var arg = request.Name == "exec" ? "cwd" : "filePath";

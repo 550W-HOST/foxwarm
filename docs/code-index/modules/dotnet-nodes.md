@@ -33,6 +33,7 @@ Main-owned [authorization forests](../behaviors/nodes-workspaces-and-permissions
 - [External exec authority and Node Session events](../units/remote-exec.md)
 - [Unified tools and Session tool execution](../units/tools-registry.md)
 - [Tool authorization](../units/tool-authorization.md)
+- [Remote directory rules](../units/remote-directory-rules.md)
 - [Node list visibility](../units/node-list-visibility.md)
 
 The System Nodes administrator APIs also expose credential-free restart suggestions, explicit token reissue and confirmed native subtree deletion; see [administrator maintenance](../units/external-nodes.md#administrator-node-maintenance).

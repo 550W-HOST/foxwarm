@@ -330,6 +330,7 @@ internal sealed partial class NodeConnectionHub
             }
             if (currentNode == connection.Id && cwd is not null)
                 request["sessionCwd"] = cwd;
+            ExpectPaths(request, connection, tool, args, owner);
             if (environment is not null)
                 request["env"] = environment.DeepClone();
             if (

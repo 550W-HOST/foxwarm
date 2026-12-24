@@ -51,7 +51,8 @@ internal sealed partial class NodeConnectionHub
         string? cwd,
         ExternalExecOwnership.Record? record,
         Action assertActive,
-        CancellationToken token
+        CancellationToken token,
+        IReadOnlyList<AuthorizationPath>? authorized = null
     )
     {
         Connection connection;
@@ -138,6 +139,13 @@ internal sealed partial class NodeConnectionHub
             };
             if (cwd is not null)
                 request["sessionCwd"] = cwd;
+            if (tool != "exec")
+                ExpectPaths(request, connection, (authorized ?? []).Select(path => (path.Raw, path.Resolved)));
+            else if (authorized?.FirstOrDefault()?.Resolved is { } directory)
+            {
+                RequireResolver(connection);
+                request["expectedCwd"] = directory;
+            }
             if (record is not null)
             {
                 request["backgroundExecId"] = record.Id;

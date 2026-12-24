@@ -666,7 +666,8 @@ internal sealed partial class NodeClient
                         frame["args"] as JsonObject,
                         agent,
                         Text(frame, "sessionCwd"),
-                        NodeFileTools.Flag(frame, "programmatic")
+                        NodeFileTools.Flag(frame, "programmatic"),
+                        ExpectedPaths.Parse(frame["expectedPaths"])
                     );
                 response = new JsonObject
                 {
@@ -691,7 +692,8 @@ internal sealed partial class NodeClient
                         agent,
                         restrict,
                         connection.ApprovalStop.Token,
-                        Text(frame, "sessionCwd")
+                        Text(frame, "sessionCwd"),
+                        Text(frame, "expectedPath")
                     );
                     if (file is null)
                         return;
@@ -721,7 +723,8 @@ internal sealed partial class NodeClient
                             NodeFileTools.Flag(frame, "overwrite"),
                             length,
                             connection.ApprovalStop.Token,
-                            Text(frame, "sessionCwd")
+                            Text(frame, "sessionCwd"),
+                            Text(frame, "expectedPath")
                         ),
                     };
                 }
@@ -735,7 +738,8 @@ internal sealed partial class NodeClient
                         Text(frame, "filePath") ?? "",
                         agent,
                         NodeFileTools.Flag(frame, "restrictToAgentDir"),
-                        Text(frame, "sessionCwd")
+                        Text(frame, "sessionCwd"),
+                        Text(frame, "expectedPath")
                     ),
                 };
             else
@@ -749,7 +753,8 @@ internal sealed partial class NodeClient
                         Text(frame, "dataBase64") ?? "",
                         NodeFileTools.Flag(frame, "overwrite"),
                         NodeFileTools.Flag(frame, "restrictToAgentDir"),
-                        Text(frame, "sessionCwd")
+                        Text(frame, "sessionCwd"),
+                        Text(frame, "expectedPath")
                     ),
                 };
             await connection.Send(response);

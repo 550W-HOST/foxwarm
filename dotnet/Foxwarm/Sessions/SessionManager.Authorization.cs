@@ -211,6 +211,8 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException(
                 "Tool source is no longer the current Session owner."
             );
+        if (ToolApprovalScope.Current is { } admitting && ReferenceEquals(admitting.Owner, owner))
+            admitting.Admit(assessment.Request, assessment.RemoteCwd);
     }
 
     // The denial of a request: the existing message, then which rule denied which obligation of
@@ -512,10 +514,31 @@ internal sealed partial class SessionManager
         )
             request = await Catalog.QueryAsync(() => PopulateSessionTargets(request, owner, policies, concreteTarget));
         request = await PopulateTaskTargetAsync(request, policies);
+        // Directory rules over paths on other Nodes, relative to the working directory the effect
+        // will use. An exec that names no directory has one only operation rules can see.
+        var placement =
+            ToolApprovalScope.Current is { Placement: { } captured } running && ReferenceEquals(running.Owner, owner)
+                ? captured
+                : ExecutionPlacement(owner);
+        AuthorizationPath? remoteCwd =
+            hasOperationRules
+            && resolved is { Source: "node", Name: "exec" }
+            && RemotePaths.IsRemote(resolved.ExecutionNode)
+            && request.Paths.Count == 0
+                ? new("cwd", "", null, resolved.ExecutionNode)
+                : null;
+        (request, remoteCwd) = await RemotePaths.ResolveAsync(
+            Nodes,
+            policies,
+            request,
+            node => node == placement.Node ? placement.Cwd : null,
+            token,
+            remoteCwd
+        );
         if (operations is not null)
             request = request with { Operations = operations };
         else if (hasOperationRules)
-            request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy) };
+            request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy, remoteCwd) };
         var assessment = new AuthorizationAssessment(
             request,
             layers
@@ -528,6 +551,7 @@ internal sealed partial class SessionManager
         )
         {
             SecretsUnknown = secretsUnknown,
+            RemoteCwd = remoteCwd,
         };
         if (assessment.Denied is null && resolved is { Source: "builtin", Name: "set_agent_rules" })
             return await AssessRuleReplacementAsync(owner, assessment, replacement, token);
@@ -1058,7 +1082,7 @@ internal sealed partial class SessionManager
                 paths.Add(
                     new(
                         key,
-                        resolved.Name is "run_script" or "start_toolscript_run"
+                        resolved.Name is "run_script" or "start_toolscript_run" or "send_file"
                             ? SessionGoal.Trim(raw)
                             : raw,
                         null,

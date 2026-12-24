@@ -5,6 +5,7 @@ Part of the [tool dispatch](./tool-dispatch.md) thread. Covers how a resolved ta
 ## Key units
 
 - [tool-authorization](../units/tool-authorization.md)
+- [remote-directory-rules](../units/remote-directory-rules.md)
 - [isolation-migration](../units/isolation-migration.md)
 - [tool-operation-authorization](../units/tool-operation-authorization.md): operation rules, effects and obligations, delivery phases
 - [tool-operation-catalog](../units/tool-operation-catalog.md)

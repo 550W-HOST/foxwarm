@@ -712,7 +712,7 @@ internal sealed partial class SessionToolExecutor(
             invocation.Value = current;
             using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
             // Each invocation gets its own approval scope; nested calls never inherit a grant.
-            var scope = new ToolApprovalScope(hosted);
+            var scope = new ToolApprovalScope(hosted) { Placement = (captured.Node, captured.Cwd) };
             if (approved?.Grant is { } prepared)
                 scope.Add(prepared);
             using var approvalScope = ToolApprovalScope.Enter(scope);

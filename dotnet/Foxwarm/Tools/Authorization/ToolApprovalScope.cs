@@ -67,6 +67,63 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
     // reading again. Keyed by input kind and path.
     internal Dictionary<string, byte[]> Inputs { get; } = new(StringComparer.Ordinal);
 
+    // The Node and working directory the invocation captured, which its relative remote paths use.
+    internal (string Node, string? Cwd)? Placement { get; init; }
+
+    // Remote paths a check of this invocation resolved on their Node, by Node, effect and path
+    // text. The effect sends the location along, so the Node refuses if it has changed.
+    private readonly Dictionary<(string Node, string Effect, string Raw), string?> admitted = [];
+
+    internal void Admit(ToolAuthorizationRequest request, AuthorizationPath? defaultCwd)
+    {
+        if (request.NodePaths is null)
+            return;
+        lock (grants)
+            foreach (var path in request.Paths.Concat(defaultCwd is null ? [] : [defaultCwd]))
+                if (RemotePaths.IsRemote(path.Node))
+                    admitted[(path.Node, Effect(request.Name, path.Arg), path.Raw)] = path.Resolved;
+    }
+
+    // The same file under the name its Node gave it.
+    internal void AdmitAlias(string node, string effect, string raw, string alias)
+    {
+        lock (grants)
+            if (admitted.TryGetValue((node, effect, raw), out var resolved))
+                admitted[(node, effect, alias)] = resolved;
+    }
+
+    // Null when no directory rule needed the path. An effect of a kind this invocation resolved
+    // paths for must name one of them.
+    internal string? AdmittedPath(string node, string effect, string raw)
+    {
+        lock (grants)
+            return admitted.TryGetValue((node, effect, raw), out var resolved) ? resolved
+                : admitted.Keys.Any(key => key.Node == node && key.Effect == effect)
+                    ? throw new InvalidOperationException("The path of this Node effect was not the one authorized: " + raw)
+                : null;
+    }
+
+    private static string Effect(string name, string arg) =>
+        name switch
+        {
+            "copy_between_nodes" => arg == "sourcePath" ? "read" : "write",
+            "write" or "image_write_to_file" => "write",
+            "edit" => "edit",
+            "exec" => "exec",
+            _ => "read",
+        };
+
+    // For Main work outside a tool call, or with another working directory than the call's: its
+    // checks and effects share one scope. Grants of the current invocation still apply.
+    internal static IDisposable EnterFiles(SessionOwner owner, string node, string? cwd)
+    {
+        var outer = current.Value is { } scope && ReferenceEquals(scope.Owner, owner) ? scope : null;
+        var files = new ToolApprovalScope(owner) { Primary = outer?.Primary, Placement = (node, cwd) };
+        foreach (var grant in outer?.Grants ?? [])
+            files.Add(grant);
+        return Enter(files);
+    }
+
     internal bool Covers(SessionOwner caller, string fingerprint) =>
         ReferenceEquals(owner, caller)
         && Grants.Any(grant => grant.Fingerprints.Contains(fingerprint));
@@ -79,7 +136,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
     {
         if (current.Value is not { } scope || !ReferenceEquals(scope.Owner, owner))
             return null;
-        var detached = new ToolApprovalScope(owner) { Primary = scope.Primary };
+        var detached = new ToolApprovalScope(owner) { Primary = scope.Primary, Placement = scope.Placement };
         foreach (var grant in scope.Grants)
             detached.Add(grant);
         return detached;
