@@ -314,6 +314,24 @@ test('connected, a total of the shown sessions stands beside the time in view', 
   }
 })
 
+test('a time in view across days is shown in full with its dates', async () => {
+  const now = Date.now()
+  const events = [call('lead', 1, now - 13 * 1440 * MINUTE, now - 13 * 1440 * MINUTE + 20_000), call('lead', 2, now - 12 * 1440 * MINUTE, now - 12 * 1440 * MINUTE + 10_000)]
+  respond = body => body.after ? answer(now, [], { sessions: [], range: undefined }) : answer(now, events, { sessions: [{ id: 'lead', tokenUsage: { inputTokens: 5, cost: 4.1 } }] })
+  for (const [options, locale] of [[{ width: 952 }, 'zh-CN'], [{ width: 952 }, 'en'], [{ width: 700 }, 'en'], [{ phone: true }, 'zh-CN'], [{ phone: true }, 'en']]) {
+    const page = await open({ current: 'lead', locale, ...options })
+    const { text, clipped } = await page.$eval('[data-waterfall-stat]', item => {
+      const value = item.children[1], box = value.getBoundingClientRect(), cell = item.getBoundingClientRect()
+      const parts = [...value.querySelectorAll('span')].map(part => part.getBoundingClientRect())
+      return { text: value.textContent, clipped: !parts.length || value.scrollWidth > value.clientWidth || parts.some(part => part.right > cell.right || part.bottom > box.bottom + 1) }
+    })
+    assert.match(text, locale === 'en' ? /^[A-Z][a-z]{2} \d+ \d\d:\d\d(:\d\d)?–[A-Z][a-z]{2} \d+ \d\d:\d\d(:\d\d)?$/ : /^\d+月\d+日 \d\d:\d\d(:\d\d)?–\d+月\d+日 \d\d:\d\d(:\d\d)?$/)
+    assert.equal(clipped, false, `${JSON.stringify(options)} ${locale}: ${text}`)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.close()
+  }
+})
+
 test('a long wait for approval folds like any time in which nothing ran', async () => {
   const now = Date.now()
   const held = { state: 'running-tool', busy: true, queueLength: 0, awaitingApproval: true, approvalWaits: [{ start: now - 600 * MINUTE }], tool: { name: 'exec', argsPreview: 'Deploy', startedAt: now - 600 * MINUTE } }

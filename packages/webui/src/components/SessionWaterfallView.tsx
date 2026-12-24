@@ -53,11 +53,11 @@ const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Dat
 const partialSum = (text: string, recorded: number, missing: number) => recorded ? `${text}${missing ? '+' : ''}` : ''
 const costText = (totals: WaterfallTotals) => partialSum(formatUsdCostCompact(totals.cost), totals.withCost, totals.withoutCost)
 
-function Stat({ label, value, note, tone, divided }: { label: string; value: string; note?: string; tone?: 'danger'; divided: boolean }) {
+function Stat({ label, value, note, tone, divided, wrap }: { label: string; value: string; note?: string; tone?: 'danger'; divided: boolean; wrap?: readonly string[] }) {
   return (
     <div className={`min-w-0 border-fw-border-muted px-3 py-2 ${divided ? 'border-l first:border-l-0' : ''}`} data-waterfall-stat>
       <div className="truncate text-fw-small text-fw-text-muted">{label}</div>
-      <div className={`truncate text-fw-title font-semibold tabular-nums ${tone === 'danger' ? 'text-fw-danger' : 'text-fw-text-strong'}`} title={value}>{value}</div>
+      <div className={`${wrap ? '' : 'truncate'} text-fw-title font-semibold tabular-nums ${tone === 'danger' ? 'text-fw-danger' : 'text-fw-text-strong'}`} title={value}>{wrap ? wrap.map((part, index) => <span key={index} className="inline-block whitespace-nowrap">{part}</span>) : value}</div>
       <div className={`${divided ? 'min-h-4' : ''} truncate text-fw-caption text-fw-text-muted`} title={note}>{note}</div>
     </div>
   )
@@ -552,7 +552,8 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   const viewTo = scale ? Math.min(now, scale.time(left + laneWidth)) : now
   const seconds = viewTo - viewFrom < 10 * MINUTE && span <= 2 * MINUTE
   const day = formatDateTime(viewFrom, { month: 'short', day: 'numeric' })
-  const range = `${sameDay(viewFrom, now) ? '' : `${day} `}${clock(viewFrom, seconds)}–${sameDay(viewFrom, viewTo) ? '' : `${formatDateTime(viewTo, { month: 'short', day: 'numeric' })} `}${clock(viewTo, seconds)}`
+  // Always shown in full: in a narrow column the end moves to its own line.
+  const range = [`${sameDay(viewFrom, now) ? '' : `${day} `}${clock(viewFrom, seconds)}–`, `${sameDay(viewFrom, viewTo) ? '' : `${formatDateTime(viewTo, { month: 'short', day: 'numeric' })} `}${clock(viewTo, seconds)}`]
   const activeMs = intervalsMs(busyIntervals(viewCalls, viewFrom, viewTo))
   const missing = (key: 'waterfall.withoutCost' | 'waterfall.withoutTokens', count: number) => count ? t(key, { count }) : totals.running ? t('waterfall.soFar') : undefined
   const firstRow = Math.max(0, Math.floor((view.top - padRef.current) / rowHeight) - 6)
@@ -583,15 +584,17 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
       </div>
       {error ? <div role="alert" className="rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-small text-fw-danger">{error}</div> : null}
       <div className="relative overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface">
-        <div className={`grid border-b border-fw-border-muted ${phone ? 'grid-cols-3' : lifetime ? 'grid-cols-[1.4fr_1fr_1fr_1fr_1fr_1fr_1.2fr]' : 'grid-cols-[1.4fr_1fr_1fr_1fr_1fr_1fr]'}`} aria-label={t('waterfall.totals')} role="group" data-waterfall-totals>
-          <Stat divided={!phone} label={t('waterfall.inView')} value={range} note={t('waterfall.active', { duration: formatSpanDuration(activeMs) })} />
+        <div className={`grid border-b border-fw-border-muted ${phone ? 'grid-cols-3' : lifetime ? 'grid-cols-[minmax(min-content,2.5fr)_repeat(5,minmax(0,1fr))_minmax(0,1.2fr)]' : 'grid-cols-[minmax(min-content,2.5fr)_repeat(5,minmax(0,1fr))]'}`} aria-label={t('waterfall.totals')} role="group" data-waterfall-totals>
+          <div className={phone ? 'col-span-3 border-b border-fw-border-muted' : 'min-w-0'}>
+            <Stat divided={false} label={t('waterfall.inView')} value={range.join('')} wrap={range} note={t('waterfall.active', { duration: formatSpanDuration(activeMs) })} />
+          </div>
           <Stat divided={!phone} label={t('waterfall.cost')} value={costText(totals) || '—'} note={missing('waterfall.withoutCost', totals.withoutCost)} />
           <Stat divided={!phone} label={t('waterfall.tokens')} value={partialSum(formatCompactCount(totals.tokens), totals.withTokens, totals.withoutTokens) || '—'} note={totals.withoutTokens ? missing('waterfall.withoutTokens', totals.withoutTokens) : totals.cachedTokens ? t('waterfall.cached', { tokens: formatCompactCount(totals.cachedTokens) }) : undefined} />
           <Stat divided={!phone} label={t('waterfall.modelCallsTotal')} value={formatCount(totals.modelCalls)} />
           <Stat divided={!phone} label={t('waterfall.toolCallsTotal')} value={formatCount(totals.toolCalls)} />
           <Stat divided={!phone} label={t('waterfall.errors')} value={formatCount(totals.failed)} tone={totals.failed ? 'danger' : undefined} />
           {lifetime ? (
-            <div className={phone ? 'col-span-3 border-t border-fw-border-muted' : 'min-w-0 border-l border-fw-border-muted bg-fw-surface-muted'} title={t('waterfall.sessionTotalTitle')} data-waterfall-lifetime>
+            <div className={phone ? 'min-w-0 bg-fw-surface-muted' : 'min-w-0 border-l border-fw-border-muted bg-fw-surface-muted'} title={t('waterfall.sessionTotalTitle')} data-waterfall-lifetime>
               <Stat divided={false} label={lifetime.sessions > 1 ? t('waterfall.sessionsTotal', { count: lifetime.sessions }) : t('waterfall.sessionTotal')}
                 value={lifetime.cost || t('waterfall.tokenCount', { tokens: formatCompactCount(lifetime.tokens) })} note={lifetime.cost ? t('waterfall.tokenCount', { tokens: formatCompactCount(lifetime.tokens) }) : undefined} />
             </div>
