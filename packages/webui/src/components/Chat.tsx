@@ -17,7 +17,7 @@ import TimelineSelectionBar from './SelectionActionBar'
 import { formatQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
-import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
+import { findRenderedMatchRanges, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
 import { useMessageRevealRequests } from '../globalSearch'
 import { useSessionFind } from './useSessionFind'
@@ -1630,16 +1630,24 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!searchOpen || !selectedSearchMatch || selectedSearchMatch.id !== searchMatchId) return
     const timeline = committedTimelineRef.current
     const surface = timeline ? findSearchSurface(timeline, selectedSearchMatch) : null
-    const range = surface ? findRenderedMatchRange(surface, selectedSearchMatch.query, selectedSearchMatch.ordinal) : null
-    if (!range) return
     // The whole-Session count is of messages, so every match in the current one is marked.
-    const others = findWholeSession ? searchMatches.filter(match => match !== selectedSearchMatch && match.sourceIndex === selectedSearchMatch.sourceIndex) : []
-    const marked = [range, ...others.flatMap(match => {
-      const element = findSearchSurface(timeline!, match)
-      const other = element && findRenderedMatchRange(element, match.query, match.ordinal)
-      return other ? [other] : []
-    })]
-    if (registry && typeof Highlight === 'function') registry.set(searchHighlightName, new Highlight(...marked))
+    const ranges = surface ? findRenderedMatchRanges(surface, selectedSearchMatch.query, findWholeSession ? undefined : selectedSearchMatch.ordinal) : []
+    const range = ranges[findWholeSession ? selectedSearchMatch.ordinal : 0]
+    if (!range) return
+    if (registry && typeof Highlight === 'function') {
+      const highlight = new Highlight()
+      // Each surface is read once, whatever its number of matches: its first match stands for it.
+      const surfaces = new Set<Element | null>([surface])
+      if (findWholeSession) for (const match of searchMatches) {
+        if (match.ordinal !== 0 || match.sourceIndex !== selectedSearchMatch.sourceIndex) continue
+        const other = findSearchSurface(timeline!, match)
+        if (!other || surfaces.has(other)) continue
+        surfaces.add(other)
+        for (const item of findRenderedMatchRanges(other, match.query)) highlight.add(item)
+      }
+      for (const item of ranges) highlight.add(item)
+      registry.set(searchHighlightName, highlight)
+    }
     if (searchNavigation !== searchAppliedNavigationRef.current) {
       const container = messagesContainerRef.current
       if (container) {
@@ -2017,6 +2025,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [wholeFindSeq, setWholeFindSeq] = useState<number | null>(null)
   const [wholeFindHidden, setWholeFindHidden] = useState(false)
   const wholeFindSeqRef = useRef<number | null>(null)
+  // The jump this Find started, while it loads; a quote's or the scrollbar's isn't Find's to drop.
+  const wholeFindJumpRef = useRef<typeof pendingTurnNavigationRef.current>(null)
   const wholeFindIndex = wholeFindSeq === null ? -1 : wholeFind.seqs.indexOf(wholeFindSeq)
   const showLoadedFindRef = useRef<(seq: number) => boolean>(() => false)
   showLoadedFindRef.current = seq => {
@@ -2040,8 +2050,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       if (shown) showLoadedFindRef.current(seq)
       else setWholeFindHidden(true)
     })
+    wholeFindJumpRef.current = pendingTurnNavigationRef.current
   }, [revealMessage, searchNavigation])
+  // Another query or view, closing Find and leaving the whole-Session scope end this Find.
   useLayoutEffect(() => {
+    if (wholeFindJumpRef.current && pendingTurnNavigationRef.current === wholeFindJumpRef.current) pendingTurnNavigationRef.current = null
+    wholeFindJumpRef.current = null
     wholeFindSeqRef.current = null
     setWholeFindSeq(null)
     setWholeFindHidden(false)
@@ -2070,18 +2084,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     ? !archivePage.loaded || archivePage.hasEarlier || archivePage.hasLater
     : activeMessages.some(message => !!message.__meta?.contextBlock))
   const findNoteText = !findWholeSession ? t('chat.search.loadedOnly')
-    : wholeFindHidden ? t('chat.search.notInView')
     : findSearching ? t('chat.search.searchingSession')
     : wholeFind.status === 'error' ? t('chat.search.sessionFailed')
     : wholeFind.status === 'done' ? wholeFind.capped ? t('chat.search.sessionMatchesCapped', { count: formatCount(wholeFind.seqs.length) })
       : wholeFind.seqs.length ? t('chat.search.sessionMatches', { count: wholeFind.seqs.length }) : t('chat.search.sessionNone')
     : t('chat.search.sessionScope')
   const findInput = () => searchInputRef.current?.focus({ preventScroll: true })
-  const findNoteAction: { label: string; run: () => void } | null = !findWholeSession
+  const findNoteAction = !findWholeSession
     ? { label: t('chat.search.wholeSession'), run: () => { recordSearchHistory(searchQuery); setFindWholeSession(true); findInput() } }
-    : wholeFindHidden ? onOpenHistoryReference && wholeFindSeq !== null ? { label: t('chat.search.openInSearch'), run: () => onOpenHistoryReference(viewportSessionId, `msg#${wholeFindSeq}`) } : null
     : wholeFind.status === 'error' ? { label: t('common.retry'), run: wholeFind.flush }
     : { label: findSearching ? t('common.cancel') : t('chat.search.loadedScope'), run: () => { setFindWholeSession(false); findInput() } }
+  const findNoteButton = mobileUi ? 'fw-button fw-button-ghost min-h-11 shrink-0' : 'fw-button fw-button-secondary fw-button-compact shrink-0'
 
   // Quotes (D-webui-message-quote): the timeline puts them in the composer; a quote, in the draft
   // or in a sent message, leads back to its source like a global search hit.
@@ -2517,9 +2530,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             <button type="button" onClick={() => findStep(1)} disabled={!findHasMatches} aria-label={t('chat.search.next')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronDown size={16} /></button>
             <button type="button" onClick={closeSearch} aria-label={t('chat.search.close')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover"><X size={16} /></button>
           </div>
-          {(findWholeSession || findIncomplete) && <div className={`flex min-w-0 flex-wrap items-center justify-between gap-x-3 text-fw-small text-fw-text-muted ${mobileUi ? 'mt-2 rounded-fw-md border border-fw-border bg-fw-surface py-1 pl-3 pr-1' : 'mt-2 pl-1'}`} data-chat-search-note>
-            <span role="status">{findNoteText}</span>
-            {findNoteAction && <button type="button" onClick={findNoteAction.run} className={mobileUi ? 'fw-button fw-button-ghost min-h-11' : 'fw-button fw-button-secondary fw-button-compact'}>{findNoteAction.label}</button>}
+          {(findWholeSession || findIncomplete) && <div className={`text-fw-small text-fw-text-muted ${mobileUi ? 'mt-2 rounded-fw-md border border-fw-border bg-fw-surface pl-3 pr-1' : 'mt-2 space-y-2 pl-1'}`}>
+            <div className="flex min-w-0 items-center justify-between gap-3" data-chat-search-note>
+              <span role="status" className="min-w-0">{findNoteText}</span>
+              <button type="button" onClick={findNoteAction.run} className={findNoteButton}>{findNoteAction.label}</button>
+            </div>
+            {findWholeSession && wholeFindHidden && <div className={`flex min-w-0 items-center justify-between gap-3 ${mobileUi ? 'min-h-11 border-t border-fw-border' : ''}`} data-chat-search-hidden>
+              <span role="status" className="min-w-0">{t('chat.search.notInView')}</span>
+              {onOpenHistoryReference && <button type="button" onClick={() => onOpenHistoryReference(viewportSessionId, `msg#${wholeFindSeq}`)} className={findNoteButton}>{t('chat.search.openInSearch')}</button>}
+            </div>}
           </div>}
           </div>
         ) : undefined}

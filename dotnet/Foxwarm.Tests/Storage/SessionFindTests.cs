@@ -72,6 +72,15 @@ public abstract partial class ArchiveStoreContractTests
         Assert.Equal([10L, 8, 7, 4, 3], Find(store, snapshot, "nEEDLE"));
         Assert.Empty(Find(store, snapshot, "needle 1x"));
 
+        // 5-6 deleted, then not compacted: not found. One block compacted across them stands for
+        // its whole range, which Conversation shows, so Find agrees.
+        JsonObject[] Around(params long[] seqs) => seqs.Select(seq => Said("user", seq, Text("Needle " + seq))).ToArray();
+        var deleted = SessionAuthorityContractTests.Snapshot("parent", SessionAuthorityContractTests.History(Around(3, 4, 7, 8)), 11);
+        Assert.Equal([8L, 7, 4, 3], Find(store, deleted, "needle"));
+        store.WriteBlocks([Block("parent", 4, 1, "message", 3, 8)]);
+        var across = SessionAuthorityContractTests.Snapshot("parent", SessionAuthorityContractTests.History(Card(4, "message", 3, 8)), 11);
+        Assert.Equal([8L, 7, 6, 5, 4, 3], Find(store, across, "needle"));
+
         // A cleared Session finds nothing it said before, though the Archive keeps it.
         var cleared = SessionAuthorityContractTests.Snapshot("parent", SessionAuthorityContractTests.History(), 11);
         Assert.Empty(Find(store, cleared, "needle"));
