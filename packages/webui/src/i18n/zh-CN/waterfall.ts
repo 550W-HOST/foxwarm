@@ -10,7 +10,7 @@ const zh: Translation<typeof en> = {
   'waterfall.inView': '当前时段',
   'waterfall.active': '运行 {duration}',
   'waterfall.cost': '费用',
-  'waterfall.tokens': 'Token',
+  'waterfall.tokens': 'token',
   'waterfall.modelCallsTotal': '模型调用',
   'waterfall.toolCallsTotal': '工具调用',
   'waterfall.errors': '错误',
