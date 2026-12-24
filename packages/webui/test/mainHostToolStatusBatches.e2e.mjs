@@ -102,8 +102,8 @@ try {
     const session = await create('tool-cut', 'cut/wire')
     await open(session, 'detailed')
     await session.send('RUN-CUT')
-    const running = await until(async () => { const list = await cards(); return list.some(card => card.status === 'running') && list }, 'cut batch running')
-    assert.deepEqual(running.map(card => card.status), ['running', 'running', 'pending'], 'statuses while the cut batch runs')
+    // The cards appear, and the first two calls start, one after another.
+    await until(async () => (await cards()).map(card => card.status).join() === 'running,running,pending', 'statuses while the cut batch runs')
     assert((await page.$eval('[data-chat-timeline="committed"]', node => node.textContent)).includes('output limit'), 'the notice stays visible')
     await session.settled('CUT-DONE'); await sleep(800)
     assert.deepEqual((await cards()).map(card => card.status).filter(Boolean), [], 'no status once the Session is idle')
