@@ -1,0 +1,60 @@
+---
+// Three shorter features: a script over many logs, a chart the reader can smooth, and memory as a file.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+import { smooth, checkoutTimes, linePath } from '../../scripts/smoothing';
+
+interface Props { t: FeaturesStrings['more'] }
+const { t: { script, artifacts, memory } } = Astro.props;
+const late = [11, 12, 27];
+---
+<article class="more-script">
+  <div class="more-art">
+    <div class="logs">
+      <svg viewBox="0 0 200 200" preserveAspectRatio="none" aria-hidden="true">
+        {Array.from({ length: 40 }, (_, i) => <path class:list={{ hit: late.includes(i) }} d={`M0 ${3 + i * 4.970}H70C140 ${3 + i * 4.970} 130 ${80 + i} 200 ${80 + i}`} />)}
+      </svg>
+      <small>{script.logs}</small>
+      <pre class="ui">for log in logs:
+  out = call_tool("read", &#123;"filePath": log&#125;)
+  if "timeout" in str(out):
+    late.append(log)</pre>
+    </div>
+    <p class="ui logs-answer">{script.answer}</p>
+  </div>
+  <div><h3>{script.title}</h3><p>{script.body}</p></div>
+</article>
+
+<article class="more-chart">
+  <div class="more-art">
+    <div class="ui chart" data-chart data-days={artifacts.days}>
+      <p>{artifacts.before}</p>
+      <svg viewBox="0 0 480 190" role="img" aria-label={artifacts.chart}>
+        {[200, 300, 400, 500].map(value => <g><path class="grid" d={`M36 ${linePath.y(value)}H476`} /><text x="28" y={linePath.y(value) + 4}>{value}</text></g>)}
+        <path class="raw" d={linePath(checkoutTimes)} /><path class="smoothed" d={linePath(smooth(checkoutTimes, 7))} data-line />
+      </svg>
+      <label><span>{artifacts.smooth}</span><input type="range" min="1" max="20" value="7" data-window /><output data-window-text>{artifacts.days.replace('{n}', '7')}</output></label>
+      <p>{artifacts.after}</p>
+    </div>
+  </div>
+  <div><h3>{artifacts.title}</h3><p>{artifacts.body} <small>{artifacts.limits}</small></p></div>
+</article>
+
+<article class="more-memory">
+  <div class="more-art notebook">
+    <div class="page"><code>memory/MEMORY.md</code><p class="h"># {memory.heading}</p>{memory.keep.map(line => <p>- {line}</p>)}<p><del>- {memory.wrong}</del></p><p class="new">- {memory.right}</p></div>
+    <div class="skills"><p>{memory.skills}</p>{memory.list.map(([id, text], i) => <div class:list={{ open: i === 2 }}><code>{id}</code><span>{text}</span>{i === 2 && <ol>{memory.steps.map(step => <li>{step}</li>)}</ol>}</div>)}</div>
+  </div>
+  <div><h3>{memory.title}</h3><p>{memory.body}</p></div>
+</article>
+
+<script>
+  import { smooth, checkoutTimes, linePath } from '../../scripts/smoothing';
+  const chart = document.querySelector<HTMLElement>('[data-chart]')!;
+  const input = chart.querySelector<HTMLInputElement>('[data-window]')!;
+  input.addEventListener('input', () => {
+    chart.querySelector('[data-line]')!.setAttribute('d', linePath(smooth(checkoutTimes, Number(input.value))));
+    const label = chart.dataset.days!.replace('{n}', input.value);
+    chart.querySelector('[data-window-text]')!.textContent = label;
+    input.setAttribute('aria-valuetext', label);
+  });
+</script>

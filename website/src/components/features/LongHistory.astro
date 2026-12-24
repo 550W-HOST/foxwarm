@@ -1,16 +1,25 @@
 ---
-// The long-session story: a tree computed from the compaction rule that the reader can grow and open.
-// The build renders one readable state, so the picture works without scripting.
+// The long-session story: the context window fills and shrinks while the archive only grows. Both are computed
+// from the compaction rule. The build renders one readable state, so the picture works without scripting.
 import type { FeaturesStrings } from '../../i18n/features.zh';
-import { contextBlocks, drawTree, growTree, recentShare, rowsFor } from '../../scripts/summaryTree';
+import { blockShare, budget, cellShare, contextBlocks, drawTree, fill, growTree, rowsFor } from '../../scripts/summaryTree';
 
 interface Props { t: FeaturesStrings['history']; speakers: FeaturesStrings['speakers'] }
 const { t, speakers } = Astro.props;
 const start = 22;
 const all = growTree();
 const blocks = contextBlocks(all, start);
-const size = { width: 1120, height: 300 };
-const svg = drawTree(all.filter(block => block.born <= start), { n: start, from: 0, to: start, rows: rowsFor(blocks) }, size);
+const now = fill(blocks);
+const share = (value: number) => value / budget.limit * 100;
+const size = { width: 1120, height: 280 };
+const view = { n: start, from: 0, to: (start + now.recent) * 1.12, recent: now.recent, rows: rowsFor(blocks) };
+const svg = drawTree(all.filter(block => block.born <= start), view, size);
+const lead = (row: number, summary: number) => `M${share(budget.fixed)} 0L0 100M${share(budget.fixed + summary)} 0L${row} 100`;
+
+// One round in three stills, with the archive under each.
+const full = fill(blocks, 'grow', 1);
+const writing = fill(blocks, 'write', 1);
+const rounds = [{ ...full, archive: 78 }, { ...writing, archive: 83 }, { ...now, summary: now.summary + 2.2, archive: 83 }];
 
 // Blocks in context against compactions, for the small curve.
 const curve = Array.from({ length: 101 }, (_, i) => i * 10).map(n => [n, contextBlocks(all, n).length]);
@@ -19,8 +28,21 @@ const cy = (count: number) => 96 - count * 3.4;
 const line = curve.map(([n, count], i) => `${i ? 'L' : 'M'}${cx(n).toFixed(1)} ${cy(count).toFixed(1)}`).join('');
 const marks = [100, 1000].map(n => ({ n, count: contextBlocks(all, n).length }));
 const decay = Array.from({ length: 14 }, (_, i) => 78 / (i + 1) ** .8);
-const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.samples, count: t.count, play: t.controls.play, pause: t.controls.pause, speakers };
+const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.oldest, newest: t.newest, count: t.count, play: t.controls.play, pause: t.controls.pause, speakers };
 ---
+<ol class="rounds">
+  {rounds.map((round, i) => (
+    <li>
+      <div class="ctx" aria-hidden="true">
+        <span class="c-fixed" style={`width:${share(budget.fixed)}%`}></span><span class="c-sum" style={`width:${share(round.summary)}%`}></span>
+        <span class="c-pending" style={`width:${share(round.pending)}%`}></span><span class="c-raw" style={`width:${share(round.raw)}%`}></span><i class="c-line"></i>
+      </div>
+      <div class="round-archive" aria-hidden="true"><span style={`width:${round.archive}%`}></span></div>
+      <p><b>{t.rounds[i][0]}</b>{t.rounds[i][1]}</p>
+    </li>
+  ))}
+</ol>
+
 <div class="tree-figure" data-tree data-strings={JSON.stringify(messages)}>
   <div class="tree-bar">
     <p class="tree-count" aria-live="polite" data-count>{t.count[0]}<b>{start}</b>{t.count[1]}<b>{blocks.length}</b>{t.count[2]}</p>
@@ -35,18 +57,28 @@ const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.sam
   </div>
 
   <div class="tree-stage">
-    <p class="tree-label">{t.contextLabel}</p>
-    <div class="tree-strip" data-strip style={`--recent:${recentShare(blocks.length)}`}>
-      {blocks.map(block => <button type="button" data-block={block.id} aria-label={t.open.block.replace('{id}', String(block.id)).replace('{level}', String(block.level))}><i>L</i>{block.level}</button>)}
-      <span class="tree-recent">{t.recent}</span>
+    <p class="tree-label"><span>{t.contextLabel}</span><b data-phase>{t.phases.rest}</b></p>
+    <div class="ctx is-main" data-ctx aria-hidden="true">
+      <span class="c-fixed" style={`width:${share(budget.fixed)}%`}></span>
+      <span class="c-blocks" data-blocks>{blocks.map(block => <i style={`width:${blockShare(block)}cqw;--l:${block.level}`}></i>)}</span>
+      <span class="c-pending" data-pending style="width:0"><em>{t.pending}</em></span>
+      <span class="c-raw" data-raw style={`width:${share(now.raw)}%`}><em>{t.recent}</em></span>
+      <span class="c-free"><em>{t.free}</em></span>
+      <i class="c-line"></i><small class="c-mark">{t.line}</small>
     </div>
-    <svg viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true" data-svg set:html={svg} />
-    <p class="tree-axis" aria-hidden="true"><span data-from>{t.oldest}</span><span>{t.archiveLabel}</span><span data-to>{t.newest}</span></p>
+    <div class="tree-lead" aria-hidden="true">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d={lead(cellShare(blocks.length) * blocks.length, now.summary)} data-lead /></svg><span>{t.zoom}</span>
+    </div>
+    <div class="tree-strip" data-strip style={`--cell:${cellShare(blocks.length)}%`}>
+      {blocks.map(block => <button type="button" data-block={block.id} style={`--l:${block.level}`} aria-label={t.open.block.replace('{id}', String(block.id)).replace('{level}', String(block.level))}><i>L</i>{block.level}</button>)}
+    </div>
+    <svg class="tree-svg" viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true" data-svg set:html={svg} />
+    <p class="tree-axis" aria-hidden="true"><span data-from>{t.oldest}</span><span>{t.archiveLabel}</span><span data-to style={`margin-right:${(1 - 1 / 1.12) * 100}%`}>{t.newest}</span></p>
   </div>
 
   <div class="tree-open" data-open aria-live="polite"><p class="tree-hint">{t.open.hint}</p></div>
   <ul class="tree-legend">
-    <li class="is-live">{t.legend.live}</li><li class="is-old">{t.legend.old}</li><li class="is-raw">{t.legend.raw}</li>
+    <li class="is-fixed">{t.legend.fixed}</li><li class="is-live">{t.legend.live}</li><li class="is-old">{t.legend.old}</li><li class="is-recent">{t.legend.recent}</li><li class="is-raw">{t.legend.raw}</li>
   </ul>
 </div>
 
@@ -82,20 +114,27 @@ const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.sam
 
 <div class="tree-own">
   <div><h3>{t.own.title}</h3><p>{t.own.body}</p></div>
-  <div class="own-strip" role="img" aria-label={t.own.label + t.own.levels.map(level => `L${level}`).join(' ')}>
-    {t.own.levels.map(level => <span style={`--h:${level}`}><b>{level}</b></span>)}
-    <span class="own-recent"></span>
+  <div class="own" role="img" aria-label={t.own.label + t.own.levels.map(level => `L${level}`).join(' ')}>
+    {t.own.bars.map(([label, total]) => (
+      <div class="own-row">
+        <small>{label}</small>
+        <div class="ctx" style={`width:${Number(total) / 267 * 100}%`}><span class="c-blocks" style={`width:${22 / Number(total) * 100}%`}>{t.own.levels.map(level => <i style={`flex:1;--l:${level}`}></i>)}</span><span class="c-raw" style="flex:1"></span></div>
+      </div>
+    ))}
+    <div class="tree-lead"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d={`M0 0V100M${22 / 116 * 116 / 267 * 100} 0L100 100`} /></svg><span>{t.zoom}</span></div>
+    <div class="own-zoom">{t.own.levels.map(level => <i style={`--l:${level}`}>{level}</i>)}</div>
   </div>
 </div>
 
 <script>
-  import { contextBlocks, drawTree, geometry, growTree, maxCompactions, recentShare, rowsFor, type Block, type View } from '../../scripts/summaryTree';
+  import { blockShare, budget, cellShare, contextBlocks, drawTree, fill, geometry, growTree, maxCompactions, rowsFor, type Block, type Phase, type View } from '../../scripts/summaryTree';
 
   const root = document.querySelector<HTMLElement>('[data-tree]')!;
   const find = <T extends Element>(name: string) => root.querySelector<T>(`[data-${name}]`)!;
   const text = JSON.parse(root.dataset.strings!);
   const [svg, strip, opened, slider, play, count] = [find<SVGSVGElement>('svg'), find<HTMLElement>('strip'), find<HTMLElement>('open'),
     find<HTMLInputElement>('slider'), find<HTMLButtonElement>('play'), find<HTMLElement>('count')];
+  const [bar, pending, raw, lead, phaseText] = [find<HTMLElement>('blocks'), find<HTMLElement>('pending'), find<HTMLElement>('raw'), find('lead'), find('phase')];
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const all = growTree();
   const byId = (id: number) => all[id - 1];
@@ -105,39 +144,66 @@ const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.sam
     node.textContent = content;
     return node;
   };
+  const share = (value: number) => value / budget.limit * 100;
 
   // The slider is logarithmic: the first compactions explain the rule, the later ones the growth.
   const toCount = (value: number) => Math.round(maxCompactions ** (value / 1000));
-  const toSlider = (n: number) => Math.round(1000 * Math.log(n) / Math.log(maxCompactions));
+  const toSlider = (n: number) => Math.round(1000 * Math.log(Math.max(1, n)) / Math.log(maxCompactions));
 
+  /** `n` has a fraction only while the merges of one compaction are shown one by one. */
   let n = 22;
-  let view: View = { n, from: 0, to: n, rows: 4 };
-  let frame = 0;
-  let playing = 0;
+  let blocks = contextBlocks(all, n);
+  let recent = fill(blocks).recent;
+  // The archive grows inside this range; when it runs out, the picture zooms out.
+  let range = (n + recent) * 1.12;
+  let view: View = { n, from: 0, to: range, recent, rows: rowsFor(blocks) };
+  let touched = false;
+  // Every action gets a new number, which ends whatever was still moving.
+  let action = 0;
+  let playing = false;
 
   const paint = () => {
     const width = svg.clientWidth;
     const height = svg.clientHeight;
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.innerHTML = drawTree(all, view, { width, height });
+    // "Now" stands at the end of the archive.
+    find<HTMLElement>('to').style.marginRight = `${Math.max(0, 1 - (Math.floor(view.n + .5) + view.recent) / view.to) * 100}%`;
   };
-
-  function moveTo(target: View, duration = 420) {
-    cancelAnimationFrame(frame);
-    const from = { ...view };
-    if (calm.matches || !duration) { view = target; return paint(); }
-    const began = performance.now();
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - began) / duration);
-      const ease = 1 - (1 - t) ** 3;
-      const mix = (a: number, b: number) => a + (b - a) * ease;
-      view = { ...target, from: mix(from.from, target.from), to: mix(from.to, target.to), rows: mix(from.rows, target.rows) };
-      paint();
-      if (t < 1) frame = requestAnimationFrame(tick);
-      else view = target;
-    };
-    frame = requestAnimationFrame(tick);
+  /** Calls `draw` with 0 to 1 over `duration`; resolves false when another action took over. */
+  function animate(duration: number, draw: (t: number) => void) {
+    const mine = action;
+    return new Promise<boolean>(resolve => {
+      const began = performance.now();
+      const tick = (now: number) => {
+        if (mine !== action) return resolve(false);
+        const t = Math.min(1, Math.max(0, now - began) / duration);
+        draw(t);
+        if (t < 1) requestAnimationFrame(tick);
+        else resolve(true);
+      };
+      requestAnimationFrame(tick);
+    });
   }
+  const ease = (t: number) => 1 - (1 - t) ** 3;
+  function moveTo(target: View, duration = 420) {
+    const from = { ...view };
+    if (calm.matches || !duration) { view = target; paint(); return Promise.resolve(true); }
+    const mix = (a: number, b: number, t: number) => a + (b - a) * ease(t);
+    return animate(duration, t => {
+      view = t === 1 ? target : { ...target, from: mix(from.from, target.from, t), to: mix(from.to, target.to, t), rows: mix(from.rows, target.rows, t) };
+      paint();
+    });
+  }
+
+  /** The window at one moment of a round. */
+  function drawWindow(phase: Phase = 'grow', t = 0) {
+    const state = fill(blocks, phase, t);
+    pending.style.width = `${share(state.pending)}%`;
+    raw.style.width = `${share(state.raw)}%`;
+    recent = state.recent;
+  }
+  const say = (phase: string) => { phaseText.textContent = text.phases[phase]; };
 
   const name = (block: Block) => text.block.replace('{id}', block.id).replace('{level}', block.level);
   const blockButton = (block: Block) => {
@@ -145,58 +211,119 @@ const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.sam
     button.type = 'button';
     button.dataset.block = String(block.id);
     button.setAttribute('aria-label', name(block));
-    button.append(el('b', '', `L${block.level}`), el('code', '', `B#${block.id}`), el('span', '', range(block)));
+    button.append(el('b', '', `L${block.level}`), el('code', '', `B#${block.id}`), el('span', '', covered(block)));
     return button;
   };
-  const range = (block: Block) => (block.end - block.start === 1 ? text.coversOne : text.covers)
+  const covered = (block: Block) => (block.end - block.start === 1 ? text.coversOne : text.covers)
     .replace('{a}', String(block.start + 1)).replace('{b}', String(block.end));
 
-  function drawStrip() {
-    const blocks = contextBlocks(all, n);
-    strip.style.setProperty('--recent', String(recentShare(blocks.length)));
-    const recent = strip.querySelector('.tree-recent')!;
-    strip.querySelectorAll('button').forEach(button => button.remove());
-    for (const block of blocks) {
+  /** Everything that depends on which blocks are in context. */
+  function drawBlocks() {
+    blocks = contextBlocks(all, n);
+    const cell = cellShare(blocks.length);
+    strip.style.setProperty('--cell', `${cell}%`);
+    strip.replaceChildren(...blocks.map(block => {
       const button = el('button') as HTMLButtonElement;
       button.type = 'button';
       button.dataset.block = String(block.id);
+      button.style.setProperty('--l', String(block.level));
       button.setAttribute('aria-label', name(block));
       const holds = !!view.open && block.start <= view.open.start && block.end >= view.open.end;
       button.setAttribute('aria-pressed', String(holds));
       button.append(el('i', '', 'L'), String(block.level));
-      recent.before(button);
-    }
+      return button;
+    }));
+    bar.replaceChildren(...blocks.map(block => {
+      const part = el('i');
+      part.style.cssText = `width:${blockShare(block)}cqw;--l:${block.level}`;
+      return part;
+    }));
+    lead.setAttribute('d', `M${share(budget.fixed)} 0L0 100M${share(budget.fixed + fill(blocks).summary)} 0L${cell * blocks.length} 100`);
     strip.classList.toggle('is-dense', blocks.length > 14);
     const [a, b, c] = text.count;
-    count.replaceChildren(a, el('b', '', n.toLocaleString('en-US')), b, el('b', '', String(blocks.length)), c);
-    slider.value = String(toSlider(n));
+    const whole = Math.floor(n + .5);
+    count.replaceChildren(a, el('b', '', whole.toLocaleString('en-US')), b, el('b', '', String(blocks.length)), c);
+    slider.value = String(toSlider(whole));
     slider.setAttribute('aria-valuetext', count.textContent!);
     // The ends of the time axis, or of the opened block.
     find('from').textContent = view.open ? '' : text.oldest;
     find('to').textContent = view.open ? '' : text.newest;
   }
+  const whole = (): View => ({ n, from: 0, to: range, recent, rows: rowsFor(blocks) });
+  const closeBlock = () => {
+    if (!view.open) return;
+    view = { ...view, open: undefined };
+    opened.replaceChildren(el('p', 'tree-hint', text.hint));
+  };
 
-  function grow(next: number, duration = 420) {
+  /** Shows the moment right after compaction `next`. */
+  function settle(next: number, duration = 420) {
     n = Math.max(1, Math.min(maxCompactions, next));
-    const target: View = { n, from: 0, to: n, rows: rowsFor(contextBlocks(all, n)) };
-    if (view.open) opened.replaceChildren(el('p', 'tree-hint', text.hint));
-    view = { ...view, n, open: undefined };
-    drawStrip();
-    moveTo(target, duration);
+    closeBlock();
+    drawBlocks();
+    drawWindow();
+    say('rest');
+    range = (n + recent) * 1.12;
+    view = { ...view, n, recent };
+    return moveTo(whole(), duration);
+  }
+
+  /** One round: messages fill the window, a summary is written while more arrive, and it moves in. */
+  async function round(speed = 1) {
+    if (n >= maxCompactions) return true;
+    n = Math.floor(n);
+    closeBlock();
+    drawBlocks();
+    if (n + 2.2 > range) range = (n + 2.2) * 1.35;
+    if (!await moveTo(whole(), 260 / speed)) return false;
+    const mine = action;
+    const show = (phase: Phase) => (t: number) => { drawWindow(phase, t); view.recent = recent; paint(); };
+    const part = async (phase: Phase, label: string, duration: number) => {
+      say(label);
+      if (!calm.matches) return animate(duration / speed, show(phase));
+      show(phase)(1);
+      await new Promise(resolve => setTimeout(resolve, 1300));
+      return mine === action;
+    };
+    if (!await part('grow', 'grow', 1900)) return false;
+    if (!await part('write', 'write', 1700)) return false;
+    // The new block moves in; then levels with a fourth block merge, one after another.
+    const births = [...new Set(all.filter(block => block.born > n && block.born <= n + 1).map(block => block.born))];
+    for (const born of births) {
+      n = born;
+      drawBlocks();
+      view = { ...view, n };
+      if (born === births[0]) {
+        if (!await part('swap', 'swap', 750)) return false;
+      } else {
+        say('merge');
+        if (!await moveTo(whole(), 520 / speed)) return false;
+      }
+      if (births.length > 1 && !await animate(420 / speed, () => {})) return false;
+    }
+    n = Math.round(n + .25);
+    drawBlocks();
+    drawWindow();
+    say('rest');
+    return moveTo(whole(), 200 / speed);
   }
 
   function open(block?: Block) {
     stop();
+    // A round in progress ends here, at the nearest compaction.
+    n = Math.floor(n + .5);
+    blocks = contextBlocks(all, n);
+    drawWindow();
+    say('rest');
     if (!block) {
-      moveTo({ n, from: 0, to: n, rows: rowsFor(contextBlocks(all, n)) });
-      opened.replaceChildren(el('p', 'tree-hint', text.hint));
-      view.open = undefined;
-      return drawStrip();
+      closeBlock();
+      drawBlocks();
+      return moveTo(whole());
     }
-    const target: View = { n, from: block.start, to: block.end, rows: Math.max(block.level, 3), open: block };
+    const target: View = { n, from: block.start, to: block.end, recent, rows: Math.max(block.level, 3), open: block };
     moveTo(target);
     view.open = block;
-    drawStrip();
+    drawBlocks();
 
     const path = el('p', 'tree-path');
     const crumb = (label: string, id: string) => {
@@ -209,7 +336,7 @@ const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.sam
     const above: Block[] = [];
     for (let up = block.parent; up && up.born <= n; up = up.parent) above.unshift(up);
     for (const up of above) path.append(' › ', crumb(`B#${up.id}`, String(up.id)));
-    path.append(' › ', el('b', '', `B#${block.id}`), el('span', '', ` L${block.level} · ${range(block)}`));
+    path.append(' › ', el('b', '', `B#${block.id}`), el('span', '', ` L${block.level} · ${covered(block)}`));
 
     const body = el('div', 'tree-body');
     if (block.children) {
@@ -220,62 +347,68 @@ const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.sam
       const sample = text.samples[(block.end * 3 + 1) % text.samples.length];
       const summary = el('p', 'tree-summary');
       summary.append(el('b', '', text.summary), sample.summary);
-      const raw = el('div', 'tree-raw');
-      raw.append(el('p', '', text.raw), ...sample.raw.map((line: { who: string; text: string }) => {
+      const original = el('div', 'tree-raw');
+      original.append(el('p', '', text.raw), ...sample.raw.map((line: { who: string; text: string }) => {
         const row = el('p', `raw-${line.who}`);
         row.append(el('b', '', text.speakers[line.who]), line.text);
         return row;
       }));
-      body.append(summary, raw);
+      body.append(summary, original);
     }
     opened.replaceChildren(path, body);
   }
 
-  const stop = () => {
-    clearTimeout(playing);
-    cancelAnimationFrame(playing);
-    playing = 0;
+  function stop() {
+    action++;
+    touched = true;
+    playing = false;
     play.textContent = text.play;
     count.setAttribute('aria-live', 'polite');
-  };
-  function start() {
-    if (n >= 1000) grow(1, 0);
+  }
+  async function start() {
+    const fresh = !touched || n >= 1000;
+    stop();
+    const mine = action;
+    playing = true;
     play.textContent = text.pause;
     count.setAttribute('aria-live', 'off');
+    if (fresh) settle(2, 0);
     if (calm.matches) {
-      const stills = [4, 10, 22, 100, 1000].filter(still => still > n);
-      const show = () => {
-        grow(stills.shift()!);
-        if (stills.length) playing = window.setTimeout(show, 1800);
-        else stop();
-      };
-      return show();
+      if (!await round()) return;
+      for (const still of [10, 100, 1000].filter(still => still > n)) {
+        await settle(still);
+        await new Promise(resolve => setTimeout(resolve, 1800));
+        if (mine !== action) return;
+      }
+      return stop();
     }
-    // One compaction at a time while each merge can be followed, then ever faster up to a thousand.
-    const slow = () => {
-      grow(n + 1, 380);
-      if (n < 13) playing = window.setTimeout(slow, 760);
-      else fast(performance.now(), n);
-    };
-    const fast = (began: number, first: number) => {
-      const tick = (now: number) => {
-        const next = Math.min(1000, Math.round(first * Math.exp((now - began) / 2000)));
-        if (next !== n) grow(next, 0);
-        if (next < 1000) playing = requestAnimationFrame(tick);
-        else stop();
-      };
-      playing = requestAnimationFrame(tick);
-    };
-    playing = window.setTimeout(slow, 200);
+    // Three rounds to follow, a few quicker ones, then only the sawtooth and the growing tree.
+    for (const speed of [1, 1, 1.2, 2, 3, 4, 5, 6]) if (!await round(speed)) return;
+    say('fast');
+    const first = Math.floor(n);
+    const last = 1000;
+    const span = 2300 * Math.log(last / first);
+    const done = first >= last || await animate(span, t => {
+      const next = Math.min(last, Math.round(first * (last / first) ** t));
+      if (next !== n) { n = next; drawBlocks(); }
+      const saw = t * span / 750 % 1;
+      drawWindow(saw < .8 ? 'grow' : 'swap', saw < .8 ? saw / .8 : (saw - .8) / .2);
+      range = (n + recent) * 1.12;
+      view = whole();
+      paint();
+    });
+    if (done) { await settle(Math.max(n, last), 0); stop(); }
   }
 
-  play.addEventListener('click', () => playing ? stop() : start());
-  find('step').addEventListener('click', () => { stop(); grow(n + 1); });
-  slider.addEventListener('input', () => { stop(); grow(toCount(Number(slider.value)), 0); });
+  play.addEventListener('click', () => playing ? settleHere() : start());
+  // Pausing or a new action in the middle of a round finishes at the nearest compaction.
+  const settleHere = () => { stop(); return settle(Math.floor(n + .5)); };
+  find('step').addEventListener('click', () => { stop(); n = Math.floor(n + .5); round(); });
+  slider.addEventListener('input', () => { stop(); settle(toCount(Number(slider.value)), 0); });
   root.addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLElement>('[data-jump], [data-block]');
     if (!button) return;
-    if (button.dataset.jump) { stop(); return grow(Number(button.dataset.jump)); }
+    if (button.dataset.jump) { stop(); return settle(Number(button.dataset.jump)); }
     // The controls are redrawn, so keyboard focus moves to the opened block's path.
     const inside = opened.contains(button);
     open(button.dataset.block === 'all' ? undefined : byId(Number(button.dataset.block)));
@@ -293,5 +426,5 @@ const messages = { ...t.open, oldest: t.oldest, newest: t.newest, samples: t.sam
     if (block) open(block);
   });
   new ResizeObserver(paint).observe(svg);
-  drawStrip();
+  drawBlocks();
 </script>

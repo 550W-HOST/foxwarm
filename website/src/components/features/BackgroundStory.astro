@@ -1,0 +1,35 @@
+---
+// An hour-long command under a sleeping session, then what arrives when it ends and the question it leads to.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+import foxDrawing from '../../../../packages/webui/src/components/foxDrawing.json';
+
+interface Props { art: FeaturesStrings['background']['art'] }
+const { art } = Astro.props;
+const { eyeLeft, eyeRight, back, haunch, tailTop, tailTip, head, chest } = foxDrawing.paths;
+---
+<div class="nap">
+  <div class="nap-lanes">
+    <span class="nap-name">{art.session}</span>
+    <div class="nap-lane">
+      <b class="nap-on">{art.awake}</b>
+      <span class="nap-off"><svg viewBox={foxDrawing.viewBox} aria-hidden="true">{[eyeLeft, eyeRight, back, haunch, tailTop, tailTip, head, chest].map(d => <path d={d} />)}</svg>{art.asleep}</span>
+      <b class="nap-on">{art.again}</b>
+    </div>
+    <span class="nap-name">{art.command}</span>
+    <div class="nap-lane"><i></i><code>npm run package</code><i></i></div>
+    <div class="nap-times" aria-hidden="true"><time>14:02</time><time>15:03</time></div>
+  </div>
+  <div class="nap-after">
+    <div class="ui nap-event">
+      <p><strong>{art.doneTitle}</strong><small>{art.doneMeta}</small></p>
+      <pre>{art.tail.join('\n')}</pre>
+      <small>{art.tailNote}</small>
+    </div>
+    <div class="phone"><div class="ui phone-screen">
+      <p class="ask-head"><span>?</span>{art.waiting}</p>
+      <p class="ask-text">{art.question}</p>
+      {art.options.map(option => <p class="ask-option"><i class:list={{ on: option.recommended }}></i><span>{option.label}{option.recommended && <em>{art.recommended}</em>}<small>{option.note}</small></span></p>)}
+      <p class="ask-foot"><span>{art.skip}</span><b>{art.submit}</b></p>
+    </div></div>
+  </div>
+</div>

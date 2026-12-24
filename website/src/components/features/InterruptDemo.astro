@@ -99,7 +99,10 @@ const { ui, script } = t;
           list.append(button);
         };
         const modes: [Delivery, string][] = [['now', ui.sendNow], ['when-idle', ui.whenIdle], ['no-wake', ui.noWake]];
-        for (const [mode, label] of modes) choose(label, () => { item.delivery = mode; }, '', item.delivery === mode);
+        for (const [mode, label] of modes) choose(label, () => {
+          item.delivery = mode;
+          if (finished && mode !== 'no-wake') wake();
+        }, '', item.delivery === mode);
         choose(ui.remove, () => {
           queue = queue.filter(other => other !== item);
           enable(item.id, true);
@@ -129,7 +132,7 @@ const { ui, script } = t;
     if (items.length) { menu = undefined; drawQueue(); live.textContent = announce.read; }
     return items;
   }
-  const work = (item: Item): Step[] => item.id === 'now'
+  const work = (item: Item): Step[] => item.id === 'quiet' ? [{ say: script.noted, time: 700 }] : item.id === 'now'
     ? [{ say: script.heard, time: 700 }, { tool: script.euro, time: 2600 }]
     : [{ tool: script.changelog, time: 2200 }, { say: script.changelogDone, time: 300 }];
 
@@ -141,7 +144,8 @@ const { ui, script } = t;
     const closing = steps.findIndex(step => step.say === script.done);
     for (const item of joined) {
       const extra = work(item);
-      if (item.id !== 'now') steps.push(...extra);
+      if (item.id === 'quiet' && closing >= 0) steps.unshift(...extra);
+      else if (item.id !== 'now') steps.push(...extra);
       else if (closing >= 0) steps.unshift(...extra);
       else steps.unshift(...extra, { say: script.doneEuro, time: 700 });
     }
@@ -155,7 +159,8 @@ const { ui, script } = t;
       stopMark.hidden = true;
       again.hidden = false;
       live.textContent = announce.done;
-      root.querySelectorAll<HTMLButtonElement>('[data-send]').forEach(button => { button.disabled = true; });
+      // An idle session still takes a message that won't wake it.
+      root.querySelectorAll<HTMLButtonElement>('[data-send]:not([data-send="quiet"])').forEach(button => { button.disabled = true; });
       return;
     }
     if (step.tool) add(toolRow(step.tool));
@@ -172,6 +177,13 @@ const { ui, script } = t;
       else next();
     };
     timer = window.setTimeout(tick, 100);
+  }
+
+  function wake() {
+    finished = false;
+    stopMark.hidden = false;
+    again.hidden = true;
+    wait(300);
   }
 
   function reset() {
@@ -191,11 +203,11 @@ const { ui, script } = t;
 
   root.addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-send]');
-    if (!button || button.disabled || finished) return;
+    if (!button || button.disabled) return;
     const id = button.dataset.send!;
     const send = sends.find((item: { id: string }) => item.id === id);
     button.disabled = true;
-    if (!started) { started = true; wait(3600); }
+    if (!started && !finished) { started = true; wait(3600); }
     if (id === 'btw') {
       const current = run;
       window.setTimeout(() => {
@@ -207,8 +219,8 @@ const { ui, script } = t;
       }, 1300);
       return;
     }
-    queue.push({ id, text: send.text, delivery: id === 'idle' ? 'when-idle' : 'now' });
-    live.textContent = announce.queued;
+    queue.push({ id, text: send.text, delivery: id === 'idle' ? 'when-idle' : id === 'quiet' ? 'no-wake' : 'now' });
+    live.textContent = finished ? announce.asleep : announce.queued;
     drawQueue();
   });
   root.addEventListener('keydown', event => {

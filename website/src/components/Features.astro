@@ -3,7 +3,12 @@ import HomeFrame from './HomeFrame.astro';
 import LongHistory from './features/LongHistory.astro';
 import InterruptDemo from './features/InterruptDemo.astro';
 import NightWatch from './features/NightWatch.astro';
-import Sketch from './features/Sketch.astro';
+import SmallPicture from './features/SmallPicture.astro';
+import BackgroundStory from './features/BackgroundStory.astro';
+import CrossReview from './features/CrossReview.astro';
+import ForkPicture from './features/ForkPicture.astro';
+import SandboxPlan from './features/SandboxPlan.astro';
+import MoreFeatures from './features/MoreFeatures.astro';
 import { docsPath, featuresPath, strings, type Lang } from '../i18n/home';
 import { featuresZh } from '../i18n/features.zh';
 import { featuresEn } from '../i18n/features.en';
@@ -14,13 +19,17 @@ interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = lang === 'en' ? featuresEn : featuresZh;
 const gap = lang === 'en' ? ' ' : '';
-const { history, interrupt, background, watch, review } = t;
+const { history, keep, interrupt, background, watch, review, fork, sandbox, redo } = t;
 ---
 <HomeFrame lang={lang} meta={t.meta} paths={{ en: featuresPath('en'), zh: featuresPath('zh') }} current="features">
   <header class="container features-head">
     <h1>{t.title[0]}<br />{t.title[1]}</h1>
     <p>{t.lede}</p>
   </header>
+
+  <nav class="page-toc" aria-label={t.toc.label} data-toc>
+    <div class="container">{t.toc.items.map(item => <a href={`#${item.id}`}>{item.label}</a>)}</div>
+  </nav>
 
   <section class="story story-history" id={history.id} aria-labelledby="history-title">
     <div class="container">
@@ -34,6 +43,12 @@ const { history, interrupt, background, watch, review } = t;
         <p>{history.tested + gap + history.limits}</p>
         <p class="story-links">{history.links.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</p>
       </div>
+      <div class="habits" id={keep.id}>
+        <h3>{keep.title}</h3>
+        <div class="small-list">
+          {keep.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h4>{item.title}</h4><p>{item.body}</p>{item.limits && <p class="story-note">{item.limits}</p>}</article>)}
+        </div>
+      </div>
     </div>
   </section>
 
@@ -46,9 +61,10 @@ const { history, interrupt, background, watch, review } = t;
     <p class="story-note">{interrupt.limits + gap + interrupt.example}</p>
   </section>
 
-  <section class="story container story-side" id={background.id} aria-labelledby="background-title">
-    <div><h2 id="background-title">{background.title}</h2><p class="deck">{background.lede}</p><p class="story-note">{background.limits}</p></div>
-    <Sketch id="background" label={t.sketchLabel} alt={background.sketch} />
+  <section class="story container" id={background.id} aria-labelledby="background-title">
+    <div class="story-head"><h2 id="background-title">{background.title}</h2><p class="deck">{background.lede}</p></div>
+    <BackgroundStory art={background.art} />
+    <p class="story-note">{background.limits}</p>
   </section>
 
   <section class="story story-watch" id={watch.id} aria-labelledby="watch-title">
@@ -64,20 +80,32 @@ const { history, interrupt, background, watch, review } = t;
 
   <section class="story container story-side is-flipped" id={review.id} aria-labelledby="review-title">
     <div><h2 id="review-title">{review.title}</h2><p class="deck">{review.lede}</p><p class="story-note">{review.limits}</p></div>
-    <Sketch id="review" label={t.sketchLabel} alt={review.sketch} />
+    <CrossReview art={review.art} />
   </section>
 
-  <section class="story container story-more" aria-labelledby="more-title">
-    <h2 id="more-title">{t.moreTitle}</h2>
-    <div class="more-list">
-      {t.more.map(item => (
-        <article id={item.id}>
-          <Sketch id={item.id} label={t.sketchLabel} alt={item.sketch} />
-          <h3>{item.title}</h3>
-          <p>{item.body}</p>
-          {item.limits && <p class="story-note">{item.limits}</p>}
-        </article>
-      ))}
+  <section class="story container story-side" id={fork.id} aria-labelledby="fork-title">
+    <div><h2 id="fork-title">{fork.title}</h2><p class="deck">{fork.lede}</p><p class="story-note">{fork.limits}</p></div>
+    <ForkPicture art={fork.art} />
+  </section>
+
+  <section class="story story-sandbox" id={sandbox.id} aria-labelledby="sandbox-title">
+    <div class="container story-side is-flipped">
+      <div><h2 id="sandbox-title">{sandbox.title}</h2><p class="deck">{sandbox.lede}</p><p class="story-note">{sandbox.limits}</p></div>
+      <SandboxPlan art={sandbox.art} />
+    </div>
+  </section>
+
+  <section class="story container" id={redo.id} aria-labelledby="redo-title">
+    <h2 id="redo-title">{redo.title}</h2>
+    <div class="small-list is-three">
+      {redo.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h3>{item.title}</h3><p>{item.body}</p>{item.limits && <p class="story-note">{item.limits}</p>}</article>)}
+    </div>
+  </section>
+
+  <section class="story story-more" id="more" aria-labelledby="more-title">
+    <div class="container">
+      <h2 id="more-title">{t.moreTitle}</h2>
+      <MoreFeatures t={t.more} />
     </div>
   </section>
 
@@ -89,3 +117,19 @@ const { history, interrupt, background, watch, review } = t;
     </div>
   </section>
 </HomeFrame>
+
+<script>
+  // Marks the part of the page being read. The list order is the page order.
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc] a')];
+  const parts = links.map(link => document.getElementById(link.hash.slice(1))!);
+  let current = -1;
+  const mark = () => {
+    const next = parts.findLastIndex(part => part.getBoundingClientRect().top < innerHeight * .4);
+    if (next === current) return;
+    links[current]?.removeAttribute('aria-current');
+    links[next]?.setAttribute('aria-current', 'true');
+    current = next;
+  };
+  addEventListener('scroll', mark, { passive: true });
+  mark();
+</script>
