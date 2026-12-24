@@ -25,9 +25,9 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(journal)}, JSON.stringify({args, backend:process.env.FOXWARM_TEST_BACKEND}) + '\\n');
 if (args[0] === 'test') console.log('Passed! - Failed: 0, Passed: 1, Skipped: 0, Total: 1, Duration: 1 ms - Fixture.Tests.dll (net10.0)');
 `, { mode: 0o755 })
-  async function run({ filter, postgres = '', s3 = '' } = {}) {
+  async function run({ filter, options = [], postgres = '', s3 = '' } = {}) {
     try {
-      const result = await execFileAsync(process.execPath, ['scripts/test/run-tests.mjs', 'managed', ...(filter ? [`--filter=${filter}`] : [])], {
+      const result = await execFileAsync(process.execPath, ['scripts/test/run-tests.mjs', 'managed', ...(filter ? [`--filter=${filter}`] : []), ...options], {
         cwd: repo, timeout: 20_000,
         env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH,
           NODE_OPTIONS: '',
@@ -79,4 +79,22 @@ test('a managed selection with a PostgreSQL fixture reruns its neutral part on t
   assert.equal(first.args[first.args.indexOf('--filter') + 1], '(Backend=postgres|Backend=neutral)&Backend!=s3')
   assert.equal(second.args[second.args.indexOf('--filter') + 1], '(Backend=postgres|Backend=neutral)&Backend=neutral')
   assert.equal(second.backend, 'postgres')
+})
+
+test('--neutral=hosted runs the neutral classes on the hosted stores only', unix, async t => {
+  const f = await fixture(t)
+  const result = await f.run({ filter: 'Backend=postgres|Backend=neutral', options: ['--neutral=hosted'], postgres: '/fixture/postgres', s3: '/fixture/versitygw' })
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  const [, first, second] = await f.calls()
+  assert.equal(first.args[first.args.indexOf('--filter') + 1], '(Backend=postgres|Backend=neutral)&Backend!=neutral')
+  assert.equal(second.args[second.args.indexOf('--filter') + 1], '(Backend=postgres|Backend=neutral)&Backend=neutral')
+  assert.equal(second.backend, 'postgres')
+})
+
+test('--neutral=hosted without PostgreSQL still runs the neutral classes on the file stores', unix, async t => {
+  const f = await fixture(t)
+  const result = await f.run({ options: ['--neutral=hosted'] })
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  const [, first] = await f.calls()
+  assert.equal(first.args[first.args.indexOf('--filter') + 1], 'Backend!=postgres&Backend!=s3')
 })
