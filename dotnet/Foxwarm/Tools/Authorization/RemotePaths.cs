@@ -24,7 +24,7 @@ internal static class RemotePaths
 
     // A directory a Node could contain. Agent and workspace variables name directories of the
     // Main server, and a relative directory is relative to Main.
-    private static bool Literal(string root) =>
+    internal static bool Literal(string root) =>
         !root.Contains("${", StringComparison.Ordinal)
         && (NodePathText.IsAbsolute(root) || root.StartsWith(@"\\", StringComparison.Ordinal));
 
@@ -63,22 +63,40 @@ internal static class RemotePaths
         path.Equals(root, comparison)
         || path.StartsWith(root.EndsWith(separator) ? root : root + separator, comparison);
 
-    // The directories of the enabled rules that can match this request, per layer.
-    private static IEnumerable<string> Roots(ToolAuthorizationPolicy policy, ToolAuthorizationRequest request) =>
-        policy.Value["rules"]!
-            .AsArray()
-            .OfType<JsonObject>()
-            .Where(rule => rule["enabled"]!.GetValue<bool>())
-            .SelectMany(rule =>
+    // A whole-call rule selects paths by argument. An operation rule selects an endpoint
+    // through the operation on it (for example, only the source of a copy for env.read).
+    private static IEnumerable<string> Roots(
+        IEnumerable<ToolAuthorizationPolicy> policies,
+        ToolAuthorizationRequest request,
+        string node
+    )
+    {
+        IReadOnlyList<AuthorizationOperation>? operations = null;
+        foreach (var policy in policies)
+        foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
+        {
+            if (!rule["enabled"]!.GetValue<bool>())
+                continue;
+            JsonObject selector;
+            if (rule["resources"]?["path"] is JsonObject resource)
             {
-                var selector = (rule["match"]?["path"] ?? rule["resources"]?["path"]) as JsonObject;
-                if (selector is null || !ToolAuthorizationEvaluation.CanMatch(rule, request))
-                    return Enumerable.Empty<string>();
-                return new[] { "allWithin", "anyNotWithin", "within", "notWithin" }
-                    .Select(key => SessionWait.Text(selector[key]))
-                    .OfType<string>()
-                    .Where(Literal);
-            });
+                if (!ToolAuthorizationEvaluation.Identity(rule["match"]!.AsObject(), request)
+                    || rule["resources"]!["node"] is { } target && !ToolAuthorizationEvaluation.NodeMatches(target, node, request))
+                    continue;
+                operations ??= OperationEvaluation.Operations(request);
+                if (!operations.Any(op => op.Path?.Node == node && OperationRules.Covers(rule, op.Op)))
+                    continue;
+                selector = resource;
+            }
+            else if (rule["match"]?["path"] is JsonObject path && ToolAuthorizationEvaluation.SelectsNodePath(rule, request, node))
+                selector = path;
+            else
+                continue;
+            foreach (var (key, value) in selector)
+                if (key != "arg" && SessionWait.Text(value) is { } root && Literal(root))
+                    yield return root;
+        }
+    }
 
     /// <summary>
     /// The request with its remote paths and the rule directories resolved on their Nodes. A Node
@@ -103,16 +121,14 @@ internal static class RemotePaths
             .ToArray();
         if (nodes.Length == 0)
             return (request, defaultCwd);
-        var roots = policies
-            .SelectMany(policy => Roots(policy, request))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        if (roots.Length == 0)
-            return (request, defaultCwd);
+        var layers = policies.ToArray();
         var paths = request.Paths.ToArray();
         var facts = (request.NodePaths ?? []).ToList();
         foreach (var node in nodes)
         {
+            var roots = Roots(layers, request, node).Distinct(StringComparer.Ordinal).ToArray();
+            if (roots.Length == 0)
+                continue;
             var asked = Enumerable.Range(0, paths.Length)
                 .Where(index => paths[index].Node == node && paths[index].Resolved is null)
                 .ToArray();
@@ -130,6 +146,6 @@ internal static class RemotePaths
             facts.RemoveAll(item => item.Node == node);
             facts.Add(answer.Facts);
         }
-        return (request with { Paths = paths, NodePaths = facts }, defaultCwd);
+        return facts.Count == 0 ? (request, defaultCwd) : (request with { Paths = paths, NodePaths = facts }, defaultCwd);
     }
 }

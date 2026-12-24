@@ -498,7 +498,8 @@ internal static class OperationRules
         foreach (var (name, rootValue) in matcher)
         {
             var text = SessionWait.Text(rootValue)!;
-            var root = ToolAuthorizationEvaluation.PolicyRoot(text, request);
+            var root = RemotePaths.IsRemote(path.Node) && RemotePaths.Literal(text)
+                ? text : ToolAuthorizationEvaluation.PolicyRoot(text, request);
             var store = ToolAuthorizationEvaluation.PolicyStoreRoot(text, request);
             // A root the Agent store can't decide is unknown, so a restrictive rule applies.
             if (ToolAuthorizationEvaluation.StoreRootRefused(text, request))

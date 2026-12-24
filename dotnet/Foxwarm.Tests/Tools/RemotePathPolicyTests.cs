@@ -1,4 +1,8 @@
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
 using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using System.Text.Json.Nodes;
 using Foxwarm.CliNode;
 using Foxwarm.Models;
@@ -14,6 +18,36 @@ namespace Foxwarm.Tests;
 // Directory rules over paths on another Node, against a real Node client.
 public sealed class RemotePathPolicyTests
 {
+    // Observe the actual Main-to-Node messages, including the final dispatch after approval.
+    private sealed class RecordingFeature(IHttpWebSocketFeature inner, Action<JsonObject> observe) : IHttpWebSocketFeature
+    {
+        public bool IsWebSocketRequest => inner.IsWebSocketRequest;
+        public async Task<WebSocket> AcceptAsync(WebSocketAcceptContext context) =>
+            new RecordingSocket(await inner.AcceptAsync(context), observe);
+    }
+
+    private sealed class RecordingSocket(WebSocket inner, Action<JsonObject> observe) : WebSocket
+    {
+        public override WebSocketCloseStatus? CloseStatus => inner.CloseStatus;
+        public override string? CloseStatusDescription => inner.CloseStatusDescription;
+        public override string? SubProtocol => inner.SubProtocol;
+        public override WebSocketState State => inner.State;
+        public override void Abort() => inner.Abort();
+        public override void Dispose() => inner.Dispose();
+        public override Task CloseAsync(WebSocketCloseStatus status, string? description, CancellationToken token) =>
+            inner.CloseAsync(status, description, token);
+        public override Task CloseOutputAsync(WebSocketCloseStatus status, string? description, CancellationToken token) =>
+            inner.CloseOutputAsync(status, description, token);
+        public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken token) =>
+            inner.ReceiveAsync(buffer, token);
+        public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType type, bool end, CancellationToken token)
+        {
+            if (type == WebSocketMessageType.Text && end)
+                observe(JsonNode.Parse(buffer.AsSpan())!.AsObject());
+            return inner.SendAsync(buffer, type, end, token);
+        }
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         internal readonly TempDirectory Temp = new();
@@ -22,6 +56,8 @@ public sealed class RemotePathPolicyTests
         private ToolRegistry registry = null!;
         private WebApplication app = null!;
         private readonly List<NodeCoreClient> clients = [];
+        internal readonly ConcurrentQueue<(string Node, JsonObject Frame)> Sent = new();
+        internal Action<JsonObject>? BeforeSend;
 
         // On disk under the real path, since the Node reports resolved locations.
         internal string Root => CanonicalPaths.Potential(Temp.Path);
@@ -43,7 +79,18 @@ public sealed class RemotePathPolicyTests
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             f.app = builder.Build();
             f.app.UseWebSockets();
-            f.app.Map("/node_ws", f.Manager.Nodes.HandleAsync);
+            f.app.Map("/node_ws", (HttpContext context) =>
+            {
+                var node = context.Request.Query["id"].ToString();
+                context.Features.Set<IHttpWebSocketFeature>(new RecordingFeature(
+                    context.Features.Get<IHttpWebSocketFeature>()!, frame =>
+                    {
+                        f.Sent.Enqueue((node, frame));
+                        f.BeforeSend?.Invoke(frame);
+                    }
+                ));
+                return f.Manager.Nodes.HandleAsync(context);
+            });
             f.Manager.Nodes.RegisterFileStreamRoutes(f.app);
             await f.app.StartAsync();
             var definitions = WorkspaceTools.Definitions();
@@ -129,6 +176,21 @@ public sealed class RemotePathPolicyTests
             );
             executor.BeginTurn();
             return await executor.ExecuteAsync(new JsonObject { ["name"] = name, ["args"] = args }, default);
+        }
+
+        internal async Task<JsonNode?> Decide(Task<JsonNode?> call, bool approve, Action beforeDecision)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            string? id;
+            while ((id = Owner.Entry.WithState(state =>
+                SessionApprovals.Pending(state.Meta).FirstOrDefault()?["id"]?.GetValue<string>())) is null)
+            {
+                Assert.False(call.IsCompleted, "Call finished without asking for approval.");
+                await Task.Delay(25, timeout.Token);
+            }
+            beforeDecision();
+            await Manager.DecideToolApprovalAsync(Owner, id, approve, null, new JsonObject { ["kind"] = "administrator" });
+            return await call.WaitAsync(TimeSpan.FromSeconds(30));
         }
 
         internal Task<JsonNode?> Write(string path) =>
@@ -227,6 +289,136 @@ public sealed class RemotePathPolicyTests
         Assert.Equal(size, new FileInfo(Path.Combine(f.Docs, "b")).Length);
     }
 
+    [Fact]
+    public async Task Copies_disclose_only_each_endpoints_roots_and_require_approval_for_production()
+    {
+        await using var f = await Fixture.Create();
+        await f.Connect("build-box");
+        await f.Connect("qa-laptop");
+        await f.Connect("prod");
+        var build = Directory.CreateDirectory(Path.Combine(f.Root, "dist")).FullName;
+        var qa = Directory.CreateDirectory(Path.Combine(f.Root, "qa")).FullName;
+        var prod = Directory.CreateDirectory(Path.Combine(f.Root, "prod")).FullName;
+        await f.Policy($$"""
+            version: 1
+            defaultAction: deny
+            rules:
+              - {op: env.read, node: {exact: build-box}, path: {within: '{{build}}'}, action: allow}
+              - {op: env.write, node: {exact: qa-laptop}, path: {within: '{{qa}}'}, action: allow}
+              - {op: env.write, node: {exact: prod}, path: {within: '{{prod}}'}, action: ask}
+              - {op: env.exec, path: {within: '{{f.Outside}}'}, action: deny}
+              - {op: env.write, node: {exact: build-box}, path: {within: '{{f.Outside}}'}, action: deny}
+            """);
+        var source = Path.Combine(build, "pkg");
+        var outside = Path.Combine(f.Outside, "pkg");
+        var qaFile = Path.Combine(qa, "pkg");
+        var prodFile = Path.Combine(prod, "pkg");
+        await File.WriteAllTextAsync(source, "release");
+        await File.WriteAllTextAsync(outside, "other");
+        Task<JsonNode?> Copy(string from, string to, string target = "qa-laptop", string origin = "build-box") =>
+            f.Call("copy_between_nodes", new()
+            {
+                ["sourceNode"] = origin, ["sourcePath"] = from, ["targetNode"] = target, ["targetPath"] = to,
+            });
+        Failed(await Copy(outside, qaFile));
+        var invalid = Path.Combine(f.Outside, "copy");
+        Failed(await Copy(source, invalid));
+        Failed(await Copy(source, qaFile, origin: "remote"));
+        Assert.False(File.Exists(invalid));
+        Assert.False(File.Exists(qaFile));
+        Success(await Copy(source, qaFile));
+        Assert.Equal("release", await File.ReadAllTextAsync(qaFile));
+        void Pending() => Assert.False(File.Exists(prodFile));
+        Failed(await f.Decide(Copy(source, prodFile, "prod"), false, Pending));
+        Assert.False(File.Exists(prodFile));
+        Success(await f.Decide(Copy(source, prodFile, "prod"), true, Pending));
+        Assert.Equal("release", await File.ReadAllTextAsync(prodFile));
+        var allowed = new Dictionary<string, string> { ["build-box"] = build, ["qa-laptop"] = qa, ["prod"] = prod };
+        var queries = f.Sent.Where(item => item.Frame["args"]?["roots"] is JsonArray).ToArray();
+        Assert.Equal(allowed.Keys.Order(), queries.Select(item => item.Node).Distinct().Order());
+        foreach (var (node, frame) in queries)
+            Assert.Equal(allowed[node], Assert.Single(frame["args"]!["roots"]!.AsArray())!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Whole_call_rules_send_roots_only_for_selected_arguments()
+    {
+        await using var f = await Fixture.Create();
+        await f.Connect("second");
+        await f.Policy($$"""
+            version: 1
+            rules:
+              - {action: deny, match: {path: {arg: sourcePath, anyNotWithin: '{{f.Docs}}' } } }
+              - {action: deny, match: {args: {sourceNode: other}, path: {allWithin: '{{f.Outside}}' } } }
+            """);
+        var source = Path.Combine(f.Docs, "file");
+        await File.WriteAllTextAsync(source, "ok");
+        Success(await f.Call("copy_between_nodes", new()
+        {
+            ["sourceNode"] = "remote", ["sourcePath"] = source,
+            ["targetNode"] = "second", ["targetPath"] = Path.Combine(f.Outside, "file"),
+        }));
+        var queries = f.Sent.Where(item => item.Frame["args"]?["roots"] is JsonArray).ToArray();
+        Assert.NotEmpty(queries);
+        foreach (var (node, frame) in queries)
+        {
+            Assert.Equal("remote", node);
+            Assert.Equal(f.Docs, Assert.Single(frame["args"]!["roots"]!.AsArray())!.GetValue<string>());
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Direct_calls_send_authorized_locations_even_after_approval(bool ask)
+    {
+        await using var f = await Fixture.Create();
+        await f.Policy($$"""
+            version: 1
+            defaultAction: deny
+            rules:
+              - {op: [env.read, env.write, env.exec], path: {within: '{{f.Docs}}'}, action: {{(ask ? "ask" : "allow")}}}
+            """);
+        var link = Path.Combine(f.Root, "alias");
+        Directory.CreateSymbolicLink(link, f.Docs);
+        var raw = Path.Combine(link, "file");
+        var actual = Path.Combine(f.Docs, "file");
+        async Task Run(string tool, JsonObject args)
+        {
+            f.Sent.Clear();
+            var call = f.Call(tool, args);
+            Success(ask ? await f.Decide(call, true, () => Assert.DoesNotContain(f.Sent, item => item.Frame["tool"] is not null)) : await call);
+            var frame = Assert.Single(f.Sent, item => item.Frame["tool"]?.GetValue<string>() == tool).Frame;
+            if (tool == "exec")
+                Assert.Equal(f.Docs, frame["expectedCwd"]!.GetValue<string>());
+            else
+            {
+                var path = Assert.Single(frame["expectedPaths"]!.AsArray())!;
+                Assert.Equal(raw, path["path"]!.GetValue<string>());
+                Assert.Equal(actual, path["resolved"]!.GetValue<string>());
+            }
+        }
+        await Run("write", new() { ["filePath"] = raw, ["content"] = "start middle end" });
+        await Run("read", new() { ["filePath"] = raw });
+        await Run("exec", new() { ["command"] = "pwd", ["summary"] = "cwd", ["cwd"] = link });
+        JsonObject Edit() => new() { ["filePath"] = raw, ["oldText"] = "start", ["oldTextEnd"] = "end", ["newText"] = "changed" };
+        await Run("edit", Edit());
+        Assert.Equal("changed", await File.ReadAllTextAsync(actual));
+        var outside = Path.Combine(f.Outside, "file");
+        await File.WriteAllTextAsync(outside, "start outside end");
+        f.BeforeSend = frame =>
+        {
+            if (frame["tool"]?.GetValue<string>() != "edit")
+                return;
+            Directory.Delete(link);
+            Directory.CreateSymbolicLink(link, f.Outside);
+        };
+        var edit = f.Call("edit", Edit());
+        Failed(ask ? await f.Decide(edit, true, () => { }) : await edit);
+        Assert.Equal(f.Outside, Directory.ResolveLinkTarget(link, true)!.FullName);
+        Assert.Equal("start outside end", await File.ReadAllTextAsync(outside));
+    }
+
     [Theory]
     [InlineData("send_file")]
     [InlineData("image_write_to_file")]
@@ -311,23 +503,8 @@ public sealed class RemotePathPolicyTests
         await using var f = await Fixture.Create();
         await f.Policy($"version: 1\ndefaultAction: deny\nrules:\n- {{action: ask, match: {{path: {{allWithin: '{f.Docs}'}}}}}}\n");
         Directory.CreateDirectory(Path.Combine(f.Docs, "sub"));
-        async Task<JsonNode?> Approved(Action meanwhile)
-        {
-            var call = f.Write(Path.Combine(f.Docs, "sub", "a.md"));
-            JsonObject? pending = null;
-            for (var attempt = 0; pending is null && attempt < 400; attempt++)
-            {
-                pending = f.Owner.Entry.WithState(state =>
-                    SessionApprovals.Pending(state.Meta).FirstOrDefault()?.DeepClone() as JsonObject
-                );
-                await Task.Delay(25);
-            }
-            meanwhile();
-            await f.Manager.DecideToolApprovalAsync(
-                f.Owner, pending!["id"]!.GetValue<string>(), true, null, new JsonObject { ["kind"] = "administrator" }
-            );
-            return await call.WaitAsync(TimeSpan.FromSeconds(30));
-        }
+        Task<JsonNode?> Approved(Action meanwhile) =>
+            f.Decide(f.Write(Path.Combine(f.Docs, "sub", "a.md")), true, meanwhile);
         Failed(
             await Approved(() =>
             {
@@ -444,6 +621,33 @@ public sealed class RemotePathPolicyTests
         Assert.Equal(Path.Combine(root, "other", "file"), CanonicalPaths.Potential(Path.Combine(root, "docs", "escape")));
         File.CreateSymbolicLink(Path.Combine(root, "loop"), "loop");
         Assert.Throws<IOException>(() => CanonicalPaths.Potential(Path.Combine(root, "loop")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_remote_root_does_not_follow_a_same_named_link_on_master(bool operations)
+    {
+        using var temp = new TempDirectory();
+        var root = Path.Combine(temp.Path, "loop");
+        Directory.CreateSymbolicLink(root, root);
+        var path = Path.Combine(root, "file");
+        var rule = operations
+            ? new JsonObject { ["op"] = "env.read", ["path"] = new JsonObject { ["within"] = root } }
+            : new JsonObject { ["match"] = new JsonObject { ["path"] = new JsonObject { ["allWithin"] = root } } };
+        rule["action"] = "allow";
+        var policy = ToolAuthorizationPolicy.Normalize(new JsonObject
+        {
+            ["version"] = 1, ["defaultAction"] = "deny", ["rules"] = new JsonArray(rule),
+        });
+        var request = new ToolAuthorizationRequest(
+            "node", "read", null, new() { ["filePath"] = path }, [new("filePath", path, path, "remote")],
+            "alpha", "alpha/main", "remote", temp.Path, temp.Path, temp.Path
+        )
+        {
+            NodePaths = [new("remote", Path.DirectorySeparatorChar, false, new Dictionary<string, string?> { [root] = root })],
+        };
+        Assert.True(ToolAuthorizationEvaluation.Evaluate(policy, request).Allowed);
     }
 
     [Fact]

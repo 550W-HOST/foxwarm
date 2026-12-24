@@ -166,6 +166,7 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException(
                 "Tool source is no longer the current Session owner."
             );
+        scope?.Admit(primary.Request, primary.RemoteCwd);
     }
 
     private List<ApprovalCheck> Uncovered(

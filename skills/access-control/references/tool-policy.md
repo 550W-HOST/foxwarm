@@ -277,7 +277,20 @@ For a path on another Node, that Node resolves both the path and the directory (
 - {agent: writer, op: [env.read, env.write], node: sandboxed-master, path: {within: /srv/project/docs}, action: allow}
 ```
 
-Breaking change (2026-12): directory rules used to see every path on another Node as outside. Before upgrading Main, review rules with an absolute directory and no Node condition: they now also apply on other Nodes, and a `deny` or `ask` among them applies to every file call on a Node that can't resolve paths. An `allow` with `anyNotWithin` or `notWithin` no longer covers such Nodes.
+For example, this standalone policy allows `ctl node copy build-box /srv/build/dist/pkg qa-laptop /srv/qa/pkg`. Copying the same file to `prod /srv/prod/pkg` asks for approval. Each copy needs both the source read and the destination write. `exact` selects just the named Node; a bare Node ID also covers descendants.
+
+```yaml
+version: 1
+defaultAction: deny
+rules:
+  - {op: env.read,  node: {exact: build-box}, path: {within: /srv/build/dist}, action: allow}
+  - {op: env.write, node: {exact: qa-laptop}, path: {within: /srv/qa},         action: allow}
+  - {op: env.write, node: {exact: prod},      path: {within: /srv/prod},       action: ask}
+```
+
+These operation rules also allow separate reads from the build directory and writes to QA, and ask for separate writes to production. They cannot restrict transfers to a single source/destination pair. The example applies to every caller; scope it to the intended Agent and check rule order and other layers before use. External MCP callers are denied when a rule asks.
+
+Breaking change (2026-12): directory rules used to see every path on another Node as outside. Before upgrading the Main server, review absolute directories in global and Agent rules, including broad Node selectors. They now apply on every matching Node. Use `node: {exact: master}` for master alone. Upgrade the resident Node clients too: when a location is unknown, a matching directory condition passes for `deny` and `ask` and fails for `allow`, including `anyNotWithin` and `notWithin`.
 
 Even a permitted `exec` with a matched cwd can execute commands that access other paths or the network. Path containment is not an OS sandbox and does not promise protection against concurrent symlink replacement between authorization and the filesystem effect.
 

@@ -892,15 +892,14 @@ internal static class ToolAuthorizationEvaluation
     // Version-1 rules; operation rules are decided by OperationEvaluation.
     private static bool Version1(JsonObject rule) => !OperationRules.IsOperationRule(rule);
 
-    // Whether a directory rule could decide something about this request: its caller, tool and
-    // Node selectors hold. A rule that cannot needs no path facts.
-    internal static bool CanMatch(JsonObject rule, ToolAuthorizationRequest request) =>
-        Identity(rule["match"]!.AsObject(), request, deny: Restrictive(rule))
-        && (
-            rule["resources"]?["node"] is not { } node
-            || request.Paths.Any(path => NodeMatches(node, path.Node, request))
-            || request.TargetNode is { } target && NodeMatches(node, target, request)
-        );
+    internal static bool SelectsNodePath(JsonObject rule, ToolAuthorizationRequest request, string node)
+    {
+        var match = rule["match"]!.AsObject();
+        return Identity(match, request, deny: Restrictive(rule))
+            && Arguments(match["args"] as JsonObject, request)
+            && (Ordinary(match) || SecretNames(match["secrets"]!, request, Restrictive(rule)))
+            && SelectedPaths(match["path"]!.AsObject(), request).Any(path => path.Node == node);
+    }
 
     // Whether a version-1 rule without `secrets` matches the whole call.
     internal static bool MatchesCall(JsonObject rule, ToolAuthorizationRequest request)
@@ -1109,23 +1108,31 @@ internal static class ToolAuthorizationEvaluation
         );
     }
 
+    private static IReadOnlyList<AuthorizationPath> SelectedPaths(JsonObject match, ToolAuthorizationRequest request)
+    {
+        var names =
+            match["arg"] is JsonArray list ? list.Select(SessionWait.Text).ToArray()
+            : SessionWait.Text(match["arg"]) is string name ? [name]
+            : null;
+        return names is null
+            ? request.Paths
+            : request
+                .Paths.Where(path => names.Contains(path.Arg, StringComparer.Ordinal))
+                .ToArray();
+    }
+
     // restrictive: the rule denies or asks, so a root the Agent store can't interpret makes
     // it apply rather than vanish.
     private static bool Paths(JsonObject? match, ToolAuthorizationRequest request, bool restrictive = false)
     {
         if (match is null)
             return true;
-        var names =
-            match["arg"] is JsonArray list ? list.Select(SessionWait.Text).ToArray()
-            : SessionWait.Text(match["arg"]) is string name ? [name]
-            : null;
-        var paths = names is null
-            ? request.Paths
-            : request
-                .Paths.Where(path => names.Contains(path.Arg, StringComparer.Ordinal))
-                .ToArray();
+        var paths = SelectedPaths(match, request);
         if (paths.Count == 0)
             return false;
+        // Literal roots on other Nodes need no filesystem inspection on master.
+        string? Root(string text) => RemotePaths.Literal(text) && paths.All(path => RemotePaths.IsRemote(path.Node))
+            ? text : Base(text, request);
         if (
             new[] { match["allWithin"], match["anyNotWithin"] }.Any(value =>
                 SessionWait.Text(value) is string text && StoreRootRefused(text, request)
@@ -1134,7 +1141,7 @@ internal static class ToolAuthorizationEvaluation
             return restrictive;
         if (SessionWait.Text(match["allWithin"]) is string all)
         {
-            var root = Base(all, request);
+            var root = Root(all);
             var store = StoreBase(all, request);
             if (
                 root is null && store is null
@@ -1144,7 +1151,7 @@ internal static class ToolAuthorizationEvaluation
         }
         if (SessionWait.Text(match["anyNotWithin"]) is string any)
         {
-            var root = Base(any, request);
+            var root = Root(any);
             var store = StoreBase(any, request);
             if (
                 root is null && store is null
