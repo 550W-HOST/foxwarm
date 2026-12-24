@@ -66,7 +66,7 @@ export async function replayCursorWindow<T>(options: {
       pages.push(page)
       items.push(...page.items)
       cursor = page.nextCursor
-      if (!cursor || page.items.length === 0) return { items: items.slice(0, target), nextCursor: cursor, pages, revision }
+      if (!cursor) return { items: items.slice(0, target), nextCursor: cursor, pages, revision }
     }
     if (!restart) return { items: items.slice(0, target), nextCursor: cursor, pages, revision }
   }
@@ -179,7 +179,7 @@ export async function replayCursorBranches<T>(options: {
             if (!state.done && options.independentWindows) { state.items = []; state.cursor = null }
             continue
           }
-          state.done = state.items.length >= state.target || !state.cursor || group.items.length === 0
+          state.done = state.items.length >= state.target || !state.cursor
         }
       }
       if (restart) break

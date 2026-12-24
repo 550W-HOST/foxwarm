@@ -127,7 +127,7 @@ internal sealed partial class SessionListQueries
 
     // Tree-mode Sidebar rows rank by subtree activity (own time or any descendant's, whichever
     // is newest); Flat and Architecture rank by the row's own last message time.
-    private static JsonArray Key(JsonObject row, bool child = false, bool activity = false)
+    private static JsonArray Key(JsonObject row, bool child, bool activity, double? catalogTime = null)
     {
         var key = new JsonArray();
         if (!child)
@@ -137,9 +137,9 @@ internal sealed partial class SessionListQueries
         key.Add(
             (System.Text.Json.Nodes.JsonNode?)(
                 -(
-                    activity
+                    catalogTime ?? (activity
                         ? Math.Max(own, SessionCatalog.Number(row["subtreeActivityTime"]) ?? 0)
-                        : own
+                        : own)
                 )
             )
         );
@@ -244,13 +244,7 @@ internal sealed partial class SessionListQueries
         }
     }
 
-    private string Cursor(
-        JsonObject last,
-        string mode,
-        string scope,
-        bool child,
-        bool activity = false
-    ) =>
+    private string Cursor(JsonArray key, string mode, string scope) =>
         Encode(
             new JsonObject
             {
@@ -259,9 +253,43 @@ internal sealed partial class SessionListQueries
                 ["mode"] = mode,
                 ["scope"] = scope,
                 ["revision"] = Revision,
-                ["key"] = Key(last, child, activity),
+                ["key"] = key,
             }
         );
+
+    // A local projection can already have been emitted ahead of its persisted position.
+    // If a seek loses rows, don't fill the gaps with locals beyond the scanned range:
+    // unseen catalog rows may come first. Even an empty result can advance to its end.
+    private async Task<(JsonObject[] Rows, JsonArray? Next)> SelectPageAsync(
+        JsonObject[] scanned, bool hasMore, JsonObject[] ordered, int limit,
+        JsonArray? after, bool child, bool activity
+    )
+    {
+        if (limit == 0)
+            return ([], null);
+        if (hasMore && scanned.Length > 0)
+        {
+            var ids = ordered.Select(Id).ToHashSet(StringComparer.Ordinal);
+            if (scanned.Any(row => !ids.Contains(Id(row))))
+            {
+                var last = scanned[^1];
+                // Scoped seeks already use the visible forest's keys. Global seeks use
+                // persisted activity, which can differ from the overlaid DTO's time.
+                double? time = visible is not null ? null
+                    : activity ? await Catalog.QueryAsync(() => Catalog.SubtreeTimes([Id(last)]).GetValueOrDefault(Id(last)))
+                    : SessionCatalog.Number(last["meta"]?["lastMessageTime"]) ?? 0;
+                var end = Key(last, child, activity, time);
+                if (after is null || Compare(end, after) > 0)
+                {
+                    var rows = ordered.Take(limit).TakeWhile(row => Compare(Key(row, child, activity), end) <= 0).ToArray();
+                    return (rows, rows.Length < limit ? end : Key(rows[^1], child, activity));
+                }
+            }
+        }
+        var selected = ordered.Take(limit).ToArray();
+        return (selected, (hasMore || ordered.Length > limit) && selected.Length > 0
+            ? Key(selected[^1], child, activity) : null);
+    }
 
     public async Task<JsonObject> PageAsync(
         string mode,
@@ -309,7 +337,10 @@ internal sealed partial class SessionListQueries
         var reset = decoded is not null && SessionCatalog.Text(decoded["revision"]) != Revision;
         if (reset)
             result = await ReadAsync(null);
-        var selected = result.Candidates.Take(limit).ToArray();
+        var (selected, next) = await SelectPageAsync(
+            result.Page.Rows, result.Page.HasMore, result.Candidates, limit,
+            reset ? null : decoded?["key"] as JsonArray, false, activity
+        );
         return new JsonObject
         {
             ["version"] = 1,
@@ -318,10 +349,7 @@ internal sealed partial class SessionListQueries
             ["scope"] = scope,
             ["sessions"] = Array(selected),
             ["reset"] = reset,
-            ["nextCursor"] =
-                (result.Page.HasMore || result.Candidates.Length > limit) && selected.Length > 0
-                    ? Cursor(selected[^1], mode, scope, false, activity)
-                    : null,
+            ["nextCursor"] = next is null ? null : Cursor(next, mode, scope),
         };
     }
 
@@ -382,50 +410,35 @@ internal sealed partial class SessionListQueries
                 .ToArray(),
             true
         );
-        return baseRows
-            .Select(
-                (group, index) =>
-                {
-                    var after = reset ? null : decoded[index]?["key"] as JsonArray;
-                    var take = limits.GetValueOrDefault(group.Parent, limit);
-                    var all = candidates
-                        .Where(row =>
-                            SessionCatalog.Text(row["parentSessionId"]) == group.Parent
-                            && (
-                                agent is null
-                                    ? !SessionCatalog.Flag(row["pinned"])
-                                    : SessionCatalog.Text(row["agent"]) == agent
-                            )
-                        )
-                        .Where(row =>
-                            after is null || Compare(Key(row, true, activity), after) > 0
-                        )
-                        .OrderBy(
-                            row => Key(row, true, activity),
-                            Comparer<JsonArray>.Create(Compare)
-                        )
-                        .ToArray();
-                    var selected = all.Take(take).ToArray();
-                    var total = previews ? Math.Max(group.Total, selected.Length) : group.Total;
-                    return new JsonObject
-                    {
-                        ["parentSessionId"] = group.Parent,
-                        ["sessions"] = Array(selected),
-                        ["total"] = total,
-                        ["reset"] = reset,
-                        ["nextCursor"] =
-                            (
-                                previews
-                                    ? total > selected.Length
-                                    : group.HasMore || all.Length > take
-                            )
-                            && selected.Length > 0
-                                ? Cursor(selected[^1], mode, Scope(group.Parent), true, activity)
-                                : null,
-                    };
-                }
-            )
-            .ToArray();
+        var pages = new List<JsonObject>();
+        foreach (var (index, group) in baseRows.Index())
+        {
+            var after = reset ? null : decoded[index]?["key"] as JsonArray;
+            var take = limits.GetValueOrDefault(group.Parent, limit);
+            var all = candidates
+                .Where(row =>
+                    SessionCatalog.Text(row["parentSessionId"]) == group.Parent
+                    && (agent is null
+                        ? !SessionCatalog.Flag(row["pinned"])
+                        : SessionCatalog.Text(row["agent"]) == agent)
+                )
+                .Where(row => after is null || Compare(Key(row, true, activity), after) > 0)
+                .OrderBy(row => Key(row, true, activity), Comparer<JsonArray>.Create(Compare))
+                .ToArray();
+            var (selected, next) = await SelectPageAsync(
+                group.Rows, group.HasMore, all, take, after, true, activity
+            );
+            var total = previews ? Math.Max(group.Total, selected.Length) : group.Total;
+            pages.Add(new JsonObject
+            {
+                ["parentSessionId"] = group.Parent,
+                ["sessions"] = Array(selected),
+                ["total"] = total,
+                ["reset"] = reset,
+                ["nextCursor"] = next is null ? null : Cursor(next, mode, Scope(group.Parent)),
+            });
+        }
+        return pages.ToArray();
     }
 
     // Window sizes for parents showing their initial child page: the number of unpinned,

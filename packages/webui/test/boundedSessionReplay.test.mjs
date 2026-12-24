@@ -7,6 +7,19 @@ const source = await readFile(new URL('../src/boundedSessionReplay.ts', import.m
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText
 const replay = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`)
 
+test('root and branch windows follow an advancing cursor across filtered pages', async () => {
+  const page = cursor => cursor === 'end'
+    ? { items: ['tail'], nextCursor: null }
+    : cursor === 'first' ? { items: [], nextCursor: 'end' } : { items: ['first'], nextCursor: 'first' }
+  const roots = await replay.replayCursorWindow({ targetCount: 2, pageCap: 1, fetchPage: page })
+  const branches = await replay.replayCursorBranches({
+    targets: new Map([['parent', 2]]), pageCap: 1, parentBatchCap: 1,
+    fetchBatch: async ([{ parentSessionId, cursor }]) => ({ groups: [{ parentSessionId, total: 2, ...page(cursor) }] }),
+  })
+  assert.deepEqual(roots.items, ['first', 'tail'])
+  assert.deepEqual(branches.get('parent').items, ['first', 'tail'])
+})
+
 test('newer SSE deltas and tombstones win over older HTTP rows', () => {
   const state = replay.createEpochRows()
   const start = state.epoch

@@ -161,18 +161,16 @@ internal sealed partial class SessionListQueries
                 )
                 .OrderBy(row => Key(row, true, tree), Comparer<JsonArray>.Create(Compare))
                 .ToArray();
-            var selected = members.Take(read.Take).ToArray();
-            var more = read.Page.HasMore || members.Length > read.Take;
+            var (selected, next) = await SelectPageAsync(
+                read.Page.Rows, read.Page.HasMore, members, read.Take, read.After, true, tree
+            );
             groups.Add(
                 new JsonObject
                 {
                     ["key"] = read.Key,
                     ["sessions"] = Array(selected),
                     ["total"] = counts.GetValueOrDefault(read.Key),
-                    ["nextCursor"] =
-                        more && selected.Length > 0
-                            ? Cursor(selected[^1], mode, Scope(read.Key), true, tree)
-                            : null,
+                    ["nextCursor"] = next is null ? null : Cursor(next, mode, Scope(read.Key)),
                 }
             );
         }
