@@ -153,8 +153,9 @@ test('totals cover the time in view, and missing costs never look complete', asy
   const now = Date.now()
   respond = body => waterfallResponse(body, now, { running: false })
   const page = await open({ span: 60 })
-  await page.waitForFunction(() => document.querySelectorAll('[data-waterfall-stat]')[3].textContent.includes('76') || document.querySelector('[data-waterfall-stat]').textContent.length < 0, { timeout: 8000 }).catch(() => {})
   const all = waterfallData(now, { running: false }).events
+  // Older pages of the hour arrive after the first rows: wait until every model call is counted.
+  await page.waitForFunction(count => document.querySelectorAll('[data-waterfall-stat]')[3].children[1].textContent === count, { timeout: 8000 }, String(all.filter(event => event.kind === 'llm').length))
   const [range, cost, tokens, models, tools, errors] = await stats(page)
   const priced = all.filter(event => event.usage?.cost !== undefined).reduce((sum, event) => sum + event.usage.cost, 0)
   // A range that crosses local midnight names both days.
