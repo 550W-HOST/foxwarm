@@ -1,6 +1,6 @@
 import { setScopedChatDefault } from './chatPreferences'
 import { enterMember, isMember, sameAccess, ScopedWebUiContext, type MemberAccess } from './memberAccess'
-import { renewAuthenticatedBrowserCookie, watchBrowserLogin } from './browserAuth'
+import { discardSignInLinks, renewAuthenticatedBrowserCookie, watchBrowserLogin } from './browserAuth'
 import { accountLoginId, setAccountLogin } from './accountLogin'
 import { webUiRealtime } from './realtime'
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
@@ -91,6 +91,7 @@ function AuthenticatedWebUiRoot() {
       return response.json()
     }).then(data => {
       if (!active) return
+      discardSignInLinks()
       if (data?.role !== 'admin') setScopedChatDefault(data?.sendKeyDefault)
       if (Array.isArray(data?.sessionIds) && (data.role === 'webui' && typeof data.identityId === 'string' || data.role === 'guest' && typeof data.accountId === 'string')) {
         renewAuthenticatedBrowserCookie()

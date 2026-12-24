@@ -31,6 +31,17 @@ export function existingBrowserAuthToken(): string | null {
   } catch { return null }
 }
 
+// A sign-in link opened by a signed-in browser has nothing left to do: its token is dropped from the
+// address and the current history entry, and the app routes it like the root address. Listening
+// before the app does also covers a link opened in the tab already showing the WebUI.
+export function discardSignInLinks() {
+  const discard = () => {
+    if (location.hash.startsWith('#token=')) history.replaceState(history.state, '', location.pathname + location.search)
+  }
+  discard()
+  window.addEventListener('hashchange', discard)
+}
+
 // Only migrate the credential already sent successfully as a cookie, never a stale
 // localStorage token. HttpOnly cookies remain owned by their original writer.
 export function renewAuthenticatedBrowserCookie() {
