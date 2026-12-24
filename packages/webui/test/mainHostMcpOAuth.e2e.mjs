@@ -48,7 +48,7 @@ async function start() {
 }
 async function stop() {
   assert.equal((await api('POST', '/admin/shutdown')).status, 202)
-  const code = host.child.exitCode ?? await Promise.race([once(host.child, 'exit').then(([code]) => code), sleep(15000).then(() => 'timeout')])
+  const code = host.child.exitCode ?? await once(host.child, 'exit', { signal: AbortSignal.timeout(15000) }).then(([code]) => code, () => 'timeout')
   assert.equal(code, 0, host.output)
 }
 async function pageApi(page, path, body, method = 'POST', headers = {}) {

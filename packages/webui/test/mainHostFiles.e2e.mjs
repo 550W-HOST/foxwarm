@@ -75,7 +75,7 @@ try {
   }
   async function stopHost() {
     assert.equal((await request(hostPort, 'POST', '/admin/shutdown')).status, 202)
-    const code = host.child.exitCode ?? await Promise.race([once(host.child, 'exit').then(([code]) => code), sleep(18000).then(() => 'timeout')])
+    const code = host.child.exitCode ?? await once(host.child, 'exit', { signal: AbortSignal.timeout(18000) }).then(([code]) => code, () => 'timeout')
     assert.equal(code, 0, `Host stop failed: ${host.output}`)
   }
   async function create() {
