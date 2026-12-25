@@ -87,12 +87,14 @@ test('a result marks its Session until it is seen, on every device of the viewer
   await phone.bringToFront()
   if (!await phone.$(`[data-session-id="${ids.report}"]`)) await phone.evaluate(() => history.back())
   await becomes(phone, ids.report, true, 'the phone marks it too')
-  assert.equal(await marked(phone, ids.reading), false, 'seen on the desktop')
+  await becomes(phone, ids.reading, false, 'seen on the desktop')
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await shot(phone, { journey: 'J02', step: 'sidebar', caption: 'New results on a phone', name: `15-phone-${locale}` })
   await becomes(sam, ids.report, true, 'the member has not seen it')
 
-  await phone.tap(`[data-session-id="${ids.report}"]`)
+  // The list re-sorts as activity arrives, and a tap goes to a position: click the row itself.
+  await phone.$eval(`[data-session-id="${ids.report}"]`, item => item.click())
+  await until(async () => (await seenDocument()).instance.seen[ids.report], 'the phone reports the result it opened')
   await desktop.bringToFront()
   await becomes(desktop, ids.report, false, 'seen on the phone clears the desktop')
   assert.equal(await marked(desktop, ids.audit), true)
