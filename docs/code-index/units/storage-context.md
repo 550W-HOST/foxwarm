@@ -63,7 +63,7 @@ File members that exist only for inspection, fixtures and test hooks (the SQLite
 
 ### ToolScript run records
 
-`IToolScriptRunStore` covers the per-run lane, existence, read, owner listing and atomic replace of run records under the run's data budget. `ToolScriptRunStore` (`state/toolscript-runs/<runId>.json`) implements it in file mode; `PgToolScriptRunStore` implements it in [hosted mode](./hosted-tasks-and-toolscript.md#toolscript-run-records). `MainToolScript` receives the store from the context ([ToolScript](./toolscript.md)). The record path and the write-stage hook stay on the file class for tests.
+`IToolScriptRunStore` covers the per-run lane, existence, read, owner listing, atomic replace and [retention sweeps](./toolscript-retention.md) of run records under the run's data budget. `ToolScriptRunStore` (`state/toolscript-runs/<runId>.json`) implements it in file mode; `PgToolScriptRunStore` implements it in [hosted mode](./hosted-tasks-and-toolscript.md#toolscript-run-records). `MainToolScript` receives the store from the context ([ToolScript](./toolscript.md)). The record path and the write-stage hook stay on the file class for tests.
 
 ### State documents
 

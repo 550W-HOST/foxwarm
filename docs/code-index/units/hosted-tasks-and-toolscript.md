@@ -1,6 +1,6 @@
 # Unit: Hosted Task rows and ToolScript run records
 
-Files: `dotnet/Foxwarm/Hosted/Postgres/Tasks/PgTaskRowStore.cs`, `dotnet/Foxwarm/Hosted/Postgres/ToolScriptRuns/PgToolScriptRunStore.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Tasks.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.ToolScriptRuns.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0400_tasks.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0401_toolscript_runs.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0403_granted_runs.sql`, `dotnet/Foxwarm.Tests/Storage/PostgresTaskRowStoreTests.cs`, `dotnet/Foxwarm.Tests/ToolScript/PostgresToolScriptRunStoreTests.cs`
+Files: `dotnet/Foxwarm/Hosted/Postgres/Tasks/PgTaskRowStore.cs`, `dotnet/Foxwarm/Hosted/Postgres/ToolScriptRuns/PgToolScriptRunStore.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Tasks.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.ToolScriptRuns.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0400_tasks.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0401_toolscript_runs.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0403_granted_runs.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/1308_toolscript_retention.sql`, `dotnet/Foxwarm.Tests/Storage/PostgresTaskRowStoreTests.cs`, `dotnet/Foxwarm.Tests/ToolScript/PostgresToolScriptRunStoreTests.cs`
 
 ## Task rows
 
@@ -23,6 +23,8 @@ Migration 0403 adds the grant runner, requester, deadline and tenant-led indexes
 An earlier owner could continue a granted snapshot as an ordinary runner-owned script. The database uses the file backend’s `grants/` key prefix, outside the public run ID grammar, and leaves `owner` null. Earlier lookups and owner lists therefore cannot return grants; an earlier exporter refuses the slash in the key. Current import, verification and export map these keys to `state/toolscript-runs/grants`. The additive migration has schema floor 1 and leaves tenant reader levels unchanged.
 
 Both stores are built by [the hosted storage context](./hosted-runtime.md#d-hosted-storage-context) and write behind the [tenant epoch fence](./hosted-database.md#d-hosted-write-fence). A ToolScript replacement can verify a lost commit by comparing the saved bytes. Task callbacks verify the PostgreSQL transaction ID, so a lost reply never causes the callback to replay.
+
+Migration 1308 grants tenant-fenced deletes and adds nullable `finished_at` for [run retention](./toolscript-retention.md). `PgToolScriptRunStore.SweepAsync` pages through terminal and expiring grant candidates. It uses the bytea record to recheck the end time under the run lane and backfills retained legacy records during the sweep. The migration leaves older readers and import/export record formats unchanged.
 
 [Listening runs](./toolscript-receive.md) retain reservations in the parent Session authority and checkpoint acknowledgements in the run record. The same file-mode ordering applies to Postgres. `RuntimeWakeups.NextDueAsync` includes receive deadlines in the tenant hand-back.
 

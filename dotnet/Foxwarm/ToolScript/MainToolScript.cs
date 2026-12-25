@@ -168,8 +168,9 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     ? (int)Math.Clamp(Math.Truncate(count), 1, 200)
                     : 20;
                 var status = Text(args["status"]);
-                // Filter and project against the same deadline even during a long scan.
+                // Filter and project against the same grant deadline.
                 var asOf = Now();
+                var indexing = store.IsIndexing;
                 var rows = await store.ListAsync(
                     context.LiteralOwner,
                     limit,
@@ -215,7 +216,10 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                             summary[key] = value.DeepClone();
                     output.Add(summary);
                 }
-                return new JsonObject { ["runs"] = output };
+                var list = new JsonObject { ["runs"] = output };
+                if (indexing)
+                    list["notice"] = "Older runs are still being indexed.";
+                return list;
             case "cancel_toolscript_run":
                 return await CancelAsync(Required(args, "runId"), context, token);
             default:

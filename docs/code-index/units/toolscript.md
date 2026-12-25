@@ -43,6 +43,8 @@ These budgets account for allocations Foxwarm materializes or retains; they do n
 
 Recorded durations are whole milliseconds (rounded half away from zero) where they are produced: `subCalls[].durationMs`, `lastHostCall.durationMs` and `waiting.timeout.elapsedMs`. Existing stored records keep their earlier fractional values; they are read as binary64. Host-call and subcall durations leave out approval waits, including nested ones, and their `startedAt` moves later by the wait ([D-tool-execution-timing](./tools-registry.md#d-tool-execution-timing)); a slice's time limit likewise excludes approval waits of nested runs.
 
+See [run list indexing and retention](./toolscript-retention.md).
+
 ## Detached background runs
 
 Contract: [background mode](../behaviors/automation-and-scheduled-work.md#pause-and-resume-the-run) (user, 2026-11-12). `SessionToolExecutor.ExecuteToolScriptAsync` supplies a `ToolScriptDetach` only for a top-level attended `run_script`/`continue_script`; timer and webhook dispatchers and nested calls get none, so they keep the slice contract. `StartAsync` marks such a background record `detachable` and records the wait (`DetachWait`: default 15 s, capped at 60 s with a warning) as its `timeoutSecs`; `continue_script` of a `detachable` record reuses the contract.

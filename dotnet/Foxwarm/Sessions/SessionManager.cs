@@ -733,6 +733,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (row["meta"]?[SessionSaveLane.Listeners] is JsonObject runs)
                 foreach (var (runId, _) in runs)
                     ObserveListener(SessionCatalog.Text(row["id"])!, runId, true);
+        if (startMainServices)
+            scriptRunSweep ??= Task.Run(() => RunScriptSweepAsync(admissionStop.Token));
         foreach (var row in catalogRows)
             waitTimeouts.Transition(SessionCatalog.Text(row["id"])!);
         foreach (
@@ -1285,6 +1287,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         );
         if (toolOutputSweep is not null)
             await toolOutputSweep;
+        if (scriptRunSweep is not null)
+            await scriptRunSweep;
         phases?.Mark("turnDrain");
         await webhookDrain;
         phases?.Mark("webhooks");

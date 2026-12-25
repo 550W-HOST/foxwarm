@@ -46,6 +46,7 @@ internal sealed class PgToolScriptRunStore(TenantDb database, string scratchRoot
             async (tx, cancel) =>
             {
                 var records = new List<JsonObject>();
+                var retained = new ToolScriptDataBudget();
                 var offset = 0;
                 while (records.Count < limit)
                 {
@@ -67,11 +68,13 @@ internal sealed class PgToolScriptRunStore(TenantDb database, string scratchRoot
                     {
                         seen++;
                         var budget = new ToolScriptDataBudget();
-                        foreach (var retained in records)
-                            budget.JsonValue(retained);
+                        budget.Charge(retained.Used);
                         try
                         {
-                            records.Add(await ReadRecordAsync(rows, budget, cancel));
+                            var record = await ReadRecordAsync(rows, budget, cancel);
+                            records.Add(record);
+                            if (records.Count < limit)
+                                retained.JsonValue(record);
                         }
                         catch (Exception error) when (error is JsonException or InvalidDataException) { }
                     }
@@ -85,6 +88,51 @@ internal sealed class PgToolScriptRunStore(TenantDb database, string scratchRoot
             snapshot: true,
             token: token
         );
+
+    public async Task SweepAsync(long cutoff, CancellationToken token, IReadOnlySet<string>? listeners = null)
+    {
+        // Older writers only stored the end time inside the bytea. Backfill each such row
+        // under its run lane. An expired grant still has a raw 'waiting' status.
+        string? after = null;
+        while (true)
+        {
+            var keys = await database.ReadAsync(async (tx, cancel) =>
+            {
+                using var cmd = tx.Command("""
+                    SELECT run_id FROM toolscript_runs
+                    WHERE (status IN ('completed','failed','cancelled') OR (status='waiting' AND grant_deadline IS NOT NULL))
+                      AND (finished_at IS NULL OR finished_at <= $1) AND ($2::text IS NULL OR run_id > $2)
+                    ORDER BY run_id LIMIT 64
+                    """, cutoff, after);
+                await using var rows = await cmd.ExecuteReaderAsync(cancel);
+                var batch = new List<string>();
+                while (await rows.ReadAsync(cancel))
+                    batch.Add(rows.GetString(0));
+                return batch;
+            }, token: token);
+            if (keys.Count == 0)
+                return;
+            foreach (var key in keys)
+            {
+                var id = key.StartsWith("grants/", StringComparison.Ordinal) ? key[7..] : key;
+                if (listeners?.Contains(id) == true)
+                    continue;
+                using var lane = await AcquireAsync(id, token);
+                JsonObject? record;
+                try { record = await ReadAsync(id, token); }
+                catch (Exception error) when (error is JsonException or InvalidDataException or ToolScriptDataLimitException) { continue; }
+                if (record is null || Text(record, "runId") != id || ToolScriptRunStore.RecordKey(id) != key
+                    || ToolScriptRunStore.FinishedAt(record) is not { } finished)
+                    continue;
+                await database.WriteAsync((tx, cancel) => finished <= cutoff
+                    ? tx.ExecuteAsync("DELETE FROM toolscript_runs WHERE run_id=$1", cancel, key)
+                    : tx.ExecuteAsync("UPDATE toolscript_runs SET finished_at=$2 WHERE run_id=$1 AND finished_at IS NULL",
+                        cancel, key, finished), token: token);
+            }
+            after = keys[^1];
+            await Task.Delay(25, token);
+        }
+    }
 
     public async Task WriteAsync(JsonObject record, CancellationToken token, ToolScriptDataBudget? activity = null)
     {
@@ -129,13 +177,15 @@ internal sealed class PgToolScriptRunStore(TenantDb database, string scratchRoot
         await database.WriteAsync(
             (tx, cancel) => tx.ExecuteAsync(
                 """
-                INSERT INTO toolscript_runs (run_id, owner, status, updated_at, record, grant_runner, grant_requester, grant_deadline)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                INSERT INTO toolscript_runs (run_id, owner, status, updated_at, record, grant_runner, grant_requester, grant_deadline, finished_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 ON CONFLICT (tenant_id, run_id) DO UPDATE SET owner = excluded.owner,
                     status = excluded.status, updated_at = excluded.updated_at, record = excluded.record,
-                    grant_runner = excluded.grant_runner, grant_requester = excluded.grant_requester, grant_deadline = excluded.grant_deadline
+                    grant_runner = excluded.grant_runner, grant_requester = excluded.grant_requester, grant_deadline = excluded.grant_deadline,
+                    finished_at = excluded.finished_at
                 """,
-                cancel, key, grant is null ? owner : null, status, updatedAt, Bytea(payload), grant is null ? null : owner, requester, deadline
+                cancel, key, grant is null ? owner : null, status, updatedAt, Bytea(payload), grant is null ? null : owner, requester, deadline,
+                ToolScriptRunStore.FinishedAt(record)
             ),
             new PgWriteOptions(Verify: tx =>
             {

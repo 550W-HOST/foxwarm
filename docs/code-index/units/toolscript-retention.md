@@ -1,0 +1,9 @@
+# Unit: ToolScript list indexing and retention
+
+Files: `dotnet/Foxwarm/ToolScript/ToolScriptRunStore.Index.cs`, `dotnet/Foxwarm.Tests/ToolScript/ToolScriptRetentionTests.cs`
+
+## Lists and retention
+
+`SessionManager.RunScriptSweepAsync` starts with Main services, outside the startup path, and runs hourly. Both backends remove records 30 days after `completedAt` (completed or failed) or `cancelledAt`. An irreversibly expired waiting grant ends at `skillRunGrant.deadlineAt`. Ordinary waiting snapshots, running records and records without a usable end time stay. The startup sweep begins after listener registration and skips outstanding listeners, including terminal runs still settling a parent's queue. The sweep rechecks the authoritative record under its run lane before deletion. Grants and snapshots are embedded in their respective run documents. Session history, tool calls, activity and the request journal have independent lifetimes.
+
+File mode keeps a disposable list index in `state/.temp/toolscript-runs.sqlite`, separate from Agent export and the Session catalog. `IndexCommitted` follows the JSON rename. `ReconcileAsync` lists filenames at startup, including `grants/`. Terminal runs are immutable after their run lane is released; their JSON needs no stat or read. New and nonterminal runs are read in batches, newest creation time in the ID first, unknown IDs last. When the ID is old enough to suggest expiry the read runs under the per-run lane and can serve as the deletion check. A missing, partial or corrupt index rebuilds in the background. Lists return the rows indexed so far with a `notice` during the initial build; committed batches survive restarts. Lists order by update time then ID, filter on owner/requester and effective status, and verify access on the selected JSON. ID reads, resume and cancellation use the JSON directly. See [hosted storage](./hosted-tasks-and-toolscript.md) for PostgreSQL.

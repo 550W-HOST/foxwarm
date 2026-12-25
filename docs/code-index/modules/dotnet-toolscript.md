@@ -12,6 +12,7 @@ Managed ToolScript/controller execution is excluded from this delivery; ordinary
 
 - [Main ToolScript runtime](../units/toolscript.md)
 - [Child reply collection](../units/toolscript-receive.md)
+- [Run lists and retention](../units/toolscript-retention.md)
 
 ## Tests and callers
 

@@ -34,6 +34,11 @@ internal interface IToolScriptRunStore
         SkillRunRequester? requester = null
     );
 
+    /// <summary>Reconcile the derived index and remove expired terminal runs in batches.</summary>
+    Task SweepAsync(long cutoff, CancellationToken token, IReadOnlySet<string>? listeners = null);
+
+    bool IsIndexing => false;
+
     /// <summary>Replaces the record named by its <c>runId</c> atomically.</summary>
     Task WriteAsync(
         JsonObject record,
@@ -43,7 +48,7 @@ internal interface IToolScriptRunStore
 }
 
 /// <summary>File-mode run records: <c>state/toolscript-runs/&lt;runId&gt;.json</c>.</summary>
-internal sealed class ToolScriptRunStore(string root) : IToolScriptRunStore
+internal sealed partial class ToolScriptRunStore(string root) : IToolScriptRunStore
 {
     private readonly string directory = Path.Combine(
         Path.GetFullPath(root),
@@ -98,46 +103,40 @@ internal sealed class ToolScriptRunStore(string root) : IToolScriptRunStore
         SkillRunRequester? requester = null
     )
     {
-        if (!Directory.Exists(directory))
-            return [];
+        // A partial index is usable immediately, including after an interrupted rebuild.
+        _ = IndexReady();
         var records = new List<JsonObject>();
-        var files = Directory.EnumerateFiles(directory, "*.json");
-        var grants = Path.Combine(directory, "grants");
-        if (requester is not null && Directory.Exists(grants))
-            files = files.Concat(Directory.EnumerateFiles(grants, "*.json"));
-        foreach (var file in files)
+        var retained = new ToolScriptDataBudget();
+        var offset = 0;
+        while (records.Count < limit)
         {
-            token.ThrowIfCancellationRequested();
-            try
+            var take = limit - records.Count;
+            var ids = ListIds(owner, requester, status, asOf, take, offset);
+            foreach (var id in ids)
             {
-                var budget = new ToolScriptDataBudget();
-                foreach (var retained in records)
-                    budget.JsonValue(retained);
-                var record = await budget.ReadRecordAsync(file, token);
-                if (
-                    (
-                        record["ownerSessionId"]?.GetValue<string>() != owner
-                        && (requester is null || !GrantedToolScript.MayAccess(record, requester))
-                    )
-                    || status is not null && GrantedToolScript.EffectiveStatus(record, asOf) != status
-                )
-                    continue;
-                records.Add(record);
-                records.Sort(
-                    (left, right) =>
-                        MainToolScript
-                            .Number(right["updatedAt"], 0)
-                            .CompareTo(MainToolScript.Number(left["updatedAt"], 0))
-                );
-                if (records.Count > limit)
-                    records.RemoveAt(records.Count - 1);
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    var budget = new ToolScriptDataBudget();
+                    budget.Charge(retained.Used);
+                    var record = await budget.ReadRecordAsync(PathFor(id), token);
+                    // The index can lag a rename or a downgrade. Never use it for authorization.
+                    if (SessionWait.Text(record["runId"]) != id
+                        || (record["skillRunGrant"] is not null && requester is null)
+                        || (SessionWait.Text(record["ownerSessionId"]) != owner
+                            && (requester is null || !GrantedToolScript.MayAccess(record, requester)))
+                        || status is not null && GrantedToolScript.EffectiveStatus(record, asOf) != status)
+                        continue;
+                    records.Add(record);
+                    if (records.Count < limit)
+                        retained.JsonValue(record);
+                }
+                catch (Exception error) when (error is JsonException or InvalidDataException
+                    or FileNotFoundException or DirectoryNotFoundException) { }
             }
-            catch (ToolScriptDataLimitException)
-            {
-                throw;
-            }
-            catch (Exception error)
-                when (error is JsonException or InvalidDataException or FileNotFoundException) { }
+            if (ids.Count < take)
+                break;
+            offset += ids.Count;
         }
         return records;
     }
@@ -167,13 +166,18 @@ internal sealed class ToolScriptRunStore(string root) : IToolScriptRunStore
         );
         await Task.Run(
             () =>
-                writer.WriteStreamPayload(
-                    stream =>
-                    {
-                        ToolScriptRecordJson.Write(stream, record, budget);
-                    },
-                    token
-                ),
+            {
+                try
+                {
+                    writer.WriteStreamPayload(stream => ToolScriptRecordJson.Write(stream, record, budget), token);
+                }
+                catch (AuthorityCommittedException)
+                {
+                    IndexCommitted(id, record);
+                    throw;
+                }
+                IndexCommitted(id, record);
+            },
             CancellationToken.None
         );
     }

@@ -78,6 +78,28 @@ public sealed class PostgresToolScriptRunStoreTests
     }
 
     [Fact]
+    public async Task Sweep_backfills_legacy_completion_times_and_is_fenced()
+    {
+        var server = await PostgresServer.SharedAsync();
+        await using var database = await server.CreateDatabaseAsync();
+        using var scratch = new TempDirectory();
+        var id = await database.TenantIdAsync();
+        var epoch = await database.TakeLeaseAsync(id);
+        var tenant = new TenantDb(database.OpenApp(), id, epoch);
+        var store = new PostgresStorageContext(tenant, scratch.Path).ToolScriptRuns;
+        var record = Record("old", 1);
+        record["completedAt"] = 50;
+        await store.WriteAsync(record, default);
+        tenant.Write(tx => tx.Execute("UPDATE toolscript_runs SET finished_at=NULL"));
+        await store.SweepAsync(49, default);
+        Assert.Equal(50d, tenant.Read(tx => tx.Scalar("SELECT finished_at FROM toolscript_runs")));
+        var next = await database.TakeLeaseAsync(id, "new-owner");
+        await Assert.ThrowsAsync<TenantFencedException>(() => store.SweepAsync(50, default));
+        var current = new PostgresStorageContext(new TenantDb(database.OpenApp(), id, next), scratch.Path);
+        Assert.True(current.ToolScriptRuns.Exists("old"));
+    }
+
+    [Fact]
     public async Task Fenced_inserts_and_replacements_preserve_the_committed_run()
     {
         var server = await PostgresServer.SharedAsync();
