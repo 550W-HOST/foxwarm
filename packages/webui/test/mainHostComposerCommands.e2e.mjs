@@ -248,10 +248,21 @@ test('New topic in Simple mode does not reuse another empty Session that holds a
     assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).segments[0].text, 'composer_draft_v1_' + drafty), 'half-written thought', 'the draft stays with its Session')
 
     // /session new opens the new Session as the topic.
+    const sent = []
+    page.on('request', request => { if (request.url().endsWith('/message')) sent.push(['sent', request.url().split('/api/')[1], request.postData()]) })
+    page.on('response', async response => { if (response.url().endsWith('/message')) sent.push(['answered', response.status(), await response.text().catch(() => '')]) })
     await page.click('[data-simple-app] [contenteditable="true"]')
     await page.keyboard.type('/session new')
     await page.keyboard.press('Enter')
-    const newTopic = await until(async () => { const id = await current(); return id && id !== next ? id : null }, '/session new opens a new topic')
+    const newTopic = await until(async () => { const id = await current(); return id && id !== next ? id : null }, '/session new opens a new topic').catch(async error => {
+      console.error('/session new: ' + JSON.stringify({ next, sent, page: await page.evaluate(() => ({
+        topic: document.querySelector('[data-simple-app] .foxwarm-chat-root')?.dataset.chatSessionId,
+        composer: document.querySelector('[data-simple-app] [contenteditable="true"]')?.textContent,
+        focus: document.activeElement?.outerHTML.slice(0, 160),
+        menu: document.querySelector('[data-slash-command-overlay]')?.textContent.slice(0, 200) ?? null,
+      })) }))
+      throw error
+    })
     assert.notEqual(newTopic, drafty)
     await page.waitForFunction(id => document.activeElement?.isContentEditable && document.activeElement.closest(`[data-chat-session-id="${id}"]`), {}, newTopic)
     assert.ok((await host.api('GET', '/api/sessions')).body.sessions.some(row => row.id === newTopic && !row.parentSessionId))
