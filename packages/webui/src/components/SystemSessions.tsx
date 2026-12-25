@@ -11,7 +11,7 @@ import Select from './Select'
 import WaitReasonText from './WaitReasonText'
 import { getRuntimePhaseLabel, getRuntimeStateLabel, getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import { getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
-import { SYSTEM_INSPECTOR_HEADING_CLASS, UsagePie, formatBusyDuration, getStatusTone, renderMetaBadge } from './SystemShared'
+import { SYSTEM_INSPECTOR_HEADING_CLASS, RunningDuration, UsagePie, getStatusTone, renderMetaBadge } from './SystemShared'
 import { formatCompactCount, formatRelativeTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
@@ -24,7 +24,7 @@ export const sessionShortName = (session: Session) => {
 }
 
 /** Runtime state and duration, shown only while the Session isn't idle. */
-export function SessionStateText({ session, now, className = '' }: { session: Session; now: number; className?: string }) {
+export function SessionStateText({ session, className = '' }: { session: Session; className?: string }) {
   const { t } = useI18n()
   const state = getSessionRuntimeStateName(session)
   const queueLength = session.runtimeState?.queueLength ?? session.queueLength ?? 0
@@ -32,7 +32,7 @@ export function SessionStateText({ session, now, className = '' }: { session: Se
   if (state === 'llm-failed') return <span className={`whitespace-nowrap font-medium text-fw-danger ${className}`}>{getRuntimeStateSummary(session.runtimeState, false)}</span>
   if (isRuntimeStateInactiveName(state)) return queueLength > 0 ? <span className={`whitespace-nowrap font-medium text-fw-warning ${className}`}>{t('system.sessions.queued', { count: queueLength })}</span> : null
   const summary = getRuntimeStateSummary(session.runtimeState, !!session.busy)
-  const duration = formatBusyDuration(session.runtimeState?.since || session.busyStartedAt, now)
+  const duration = <RunningDuration since={session.runtimeState?.since || session.busyStartedAt} />
   // A wait's stated reason replaces the wait summary, which leads the tooltip.
   const reason = getSessionWaitReason(session)
   if (reason) return <span className={`inline-flex min-w-0 max-w-[60%] whitespace-nowrap font-medium text-fw-accent ${className}`} title={`${summary} · ${reason}`}>
@@ -59,11 +59,10 @@ function UnarchiveButton({ sessionId, onUnarchive, className = '' }: { sessionId
   </>
 }
 
-export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, selection, onLongPress }: {
+export function SessionRows({ sessions, selectedId, currentId, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, selection, onLongPress }: {
   sessions: Session[]
   selectedId: string | null
   currentId?: string
-  now: number
   nodeLabels: Map<string, string>
   onSelect: (sessionId: string) => void
   onOpen: (sessionId: string) => void
@@ -105,7 +104,7 @@ export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, 
                     {session.id === currentId ? renderMetaBadge(t('system.sessions.badge.current'), 'active') : null}
                     {/* Every row of the Archived list is archived; its button says so. */}
                     {session.archived && !onUnarchive ? renderMetaBadge(t('system.sessions.badge.archived'), 'muted') : null}
-                    <SessionStateText session={session} now={now} className="text-[11px]" />
+                    <SessionStateText session={session} className="text-[11px]" />
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[session.agent || 'main', nodeId && nodeId !== 'master' ? t('system.sessions.row.onNode', { node: nodeLabels.get(nodeId) || nodeId }) : '', session.parentSessionId ? t('system.sessions.row.child') : ''].filter(Boolean).join(' · ')}</div>
                 </div>
@@ -130,13 +129,12 @@ const InspectorField = ({ label, value, mono = false }: { label: string; value: 
   </div>
 )
 
-export function SessionInspector({ session, parent, children, childTotal, hasMoreChildren, now, current, node, onInspect, onOpen, onUnarchive, onLoadMoreChildren, extra }: {
+export function SessionInspector({ session, parent, children, childTotal, hasMoreChildren, current, node, onInspect, onOpen, onUnarchive, onLoadMoreChildren, extra }: {
   session: Session | null
   parent: Session | null
   children: Session[]
   childTotal: number
   hasMoreChildren: boolean
-  now: number
   current: boolean
   node: WebUiNodeTarget | null
   onInspect: (sessionId: string) => void
@@ -187,7 +185,7 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <span className={`h-2 w-2 rounded-full ${getStatusTone(session)}`} />
           <span className="font-medium text-fw-text-strong">{getRuntimeStateSummary(runtime, !!session.busy)}</span>
-          {!isRuntimeStateInactiveName(state) ? <span className="text-fw-text-muted">{t('system.sessions.inspector.for', { duration: formatBusyDuration(runtime?.since || session.busyStartedAt, now) })}</span> : null}
+          {!isRuntimeStateInactiveName(state) ? <span className="text-fw-text-muted"><RunningDuration since={runtime?.since || session.busyStartedAt} format={duration => t('system.sessions.inspector.for', { duration })} /></span> : null}
           {session.archived && onUnarchive ? <UnarchiveButton key={session.id} sessionId={session.id} onUnarchive={onUnarchive} className="ml-auto" /> : null}
         </div>
       </div>
@@ -333,7 +331,7 @@ export function SessionFilterBar({ filters, onChange, statusOptions, agents, tot
 }
 
 /** System › Sessions list view: the filters, the Session rows and the inspected Session. */
-export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, selectedId, currentId, now, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, selection, detail }: {
+export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, selectedId, currentId, nodeLabels, onSelect, onOpen, footer, onUnarchive, notice, empty, selection, detail }: {
   phone: boolean
   /** A new value opens the inspected Session's details on a narrow pane. */
   detailRequest: number
@@ -341,7 +339,6 @@ export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, se
   sessions: Session[]
   selectedId: string | null
   currentId?: string
-  now: number
   nodeLabels: Map<string, string>
   onSelect: (sessionId: string) => void
   onOpen: (sessionId: string) => void
@@ -358,7 +355,7 @@ export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, se
   useEffect(() => { if (detailRequest) split.open() }, [detailRequest])
   return (
     <SystemSplit split={split} name="sessions" backLabel={t('system.section.sessions')} detailWidth="minmax(340px,400px)" toolbar={toolbar}
-      list={<>{selection?.active ? <SessionSelectionBar selection={selection} phone={phone} /> : null}<SessionRows sessions={sessions} selectedId={split.narrow ? null : selectedId} currentId={currentId} now={now} nodeLabels={nodeLabels} onSelect={id => { onSelect(id); split.open() }} onOpen={onOpen} footer={footer} onUnarchive={onUnarchive} notice={notice} empty={empty}
+      list={<>{selection?.active ? <SessionSelectionBar selection={selection} phone={phone} /> : null}<SessionRows sessions={sessions} selectedId={split.narrow ? null : selectedId} currentId={currentId} nodeLabels={nodeLabels} onSelect={id => { onSelect(id); split.open() }} onOpen={onOpen} footer={footer} onUnarchive={onUnarchive} notice={notice} empty={empty}
         selection={selection} onLongPress={phone && selection ? selection.enter : undefined} />{phone && selection?.active ? <SessionSelectionActions selection={selection} /> : null}</>}
       detail={detail} />
   )

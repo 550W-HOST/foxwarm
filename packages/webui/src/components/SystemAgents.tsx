@@ -154,7 +154,7 @@ function useAgentSessions(agent: AgentRegistryEntry, live: Session[]) {
   }, [rows, live])
 }
 
-function AgentSessionList({ sessions, total, now, onInspect, onOpen, onShowAll }: { sessions: Session[] | null; total: number; now: number; onInspect: (id: string) => void; onOpen: (id: string) => void; onShowAll: () => void }) {
+function AgentSessionList({ sessions, total, onInspect, onOpen, onShowAll }: { sessions: Session[] | null; total: number; onInspect: (id: string) => void; onOpen: (id: string) => void; onShowAll: () => void }) {
   const { t } = useI18n()
   const [all, setAll] = useState(false)
   if (!sessions) return <div className="text-xs text-fw-text-muted">{t('common.loading')}</div>
@@ -167,7 +167,7 @@ function AgentSessionList({ sessions, total, now, onInspect, onOpen, onShowAll }
           <li key={session.id} className="flex min-w-0 items-center gap-2 py-1.5 text-xs" data-agent-session-id={session.id}>
             <span className={`h-2 w-2 shrink-0 rounded-full ${getStatusTone(session)}`} aria-hidden />
             <button type="button" onClick={() => onInspect(session.id)} className="min-w-0 flex-1 truncate text-left font-medium text-fw-text-strong hover:text-fw-accent" title={session.id}>{sessionShortName(session)}</button>
-            <SessionStateText session={session} now={now} />
+            <SessionStateText session={session} />
             <span className="shrink-0 text-fw-text-muted">{session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : '—'}</span>
             <button type="button" onClick={() => onOpen(session.id)} aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
           </li>
@@ -240,7 +240,6 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
 
 export type SystemAgentsProps = {
   phone: boolean
-  now: number
   agents: AgentRegistryEntry[]
   error: string
   /** Every loaded Session, for live state in an Agent's Session list. */
@@ -327,7 +326,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
       <div className="p-4" role="tabpanel" data-agent-tab-panel={tab}>
         {tab === 'overview' ? (
           <div className="space-y-5">
-            <section><h3 className={systemHeading}>{t('systemAgents.inspector.sessions')}</h3><div className="mt-1.5"><AgentSessionList sessions={sessions} total={agent.sessionCount} now={props.now} onInspect={props.onInspectSession} onOpen={props.onOpenSession} onShowAll={() => props.onShowAgentSessions(agent.id)} /></div></section>
+            <section><h3 className={systemHeading}>{t('systemAgents.inspector.sessions')}</h3><div className="mt-1.5"><AgentSessionList sessions={sessions} total={agent.sessionCount} onInspect={props.onInspectSession} onOpen={props.onOpenSession} onShowAll={() => props.onShowAgentSessions(agent.id)} /></div></section>
             <section data-agent-access>
               <h3 className={systemHeading}>{t('systemAgents.inspector.access')}</h3>
               <p className="mt-1.5 text-xs leading-5 text-fw-text">

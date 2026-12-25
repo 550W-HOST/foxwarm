@@ -23,7 +23,7 @@ import { useSessionSelection } from './SessionSelection'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
-import { getSessionRuntimeStateName, isSessionRuntimeActive, isSessionTurnActive } from '../sessionRuntimeState'
+import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { AGENTS_CHANGED_EVENT } from '../agentTransfers'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -167,7 +167,6 @@ export default function SystemView({
     setSection('timers')
   }
   const [agentRegistryError, setAgentRegistryError] = useState('')
-  const [now, setNow] = useState(Date.now())
   const generationRef = useRef(0)
   const rowStoreRef = useRef(createEpochRows<Session>())
   const branchTargetsRef = useRef(new Map<string, number>())
@@ -283,14 +282,6 @@ export default function SystemView({
     })
     return () => { scheduler.dispose(); unsubscribe() }
   }, [visible, selectedAgent, architectureSubscriptionIds.join('\0')])
-
-  useEffect(() => {
-    const hasBusySession = sessions.some(session => isSessionTurnActive(session))
-    if (!visible || !hasBusySession) return
-
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [sessions, visible])
 
   // Archived Sessions sit anywhere in the tree, so their filter has its own server list.
   const archivedShown = statusFilter === 'archived'
@@ -543,7 +534,6 @@ export default function SystemView({
     children={detachedSession ? detached?.children ?? [] : inspectedChildren}
     childTotal={detachedSession ? detached?.childTotal ?? 0 : inspectedChildTotal}
     hasMoreChildren={!!(inspectedSession && childCursors.get(inspectedSession.id))}
-    now={now}
     current={!!inspectedSession && inspectedSession.id === currentSession}
     node={inspectedNode}
     onInspect={id => sessionMap.has(id) ? inspectSession(id) : onSelectSession(id)}
@@ -657,7 +647,6 @@ export default function SystemView({
             sessions={visibleSessions}
             selectedId={inspectedSessionId}
             currentId={currentSession}
-            now={now}
             nodeLabels={nodeLabels}
             onSelect={inspectSession}
             onOpen={onSelectSession}
@@ -672,7 +661,6 @@ export default function SystemView({
     ) : section === 'agents' ? (
       <SystemAgents
         phone={phone}
-        now={now}
         agents={agentRegistry}
         error={agentRegistryError}
         sessions={sessions}

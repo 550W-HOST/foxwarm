@@ -56,7 +56,7 @@ The system sections of [Management](./webui-management.md) explain how Foxwarm i
 - Filters: search (ID/name, Agent, effective node, model, active tool, wait kind), status (all, active, waiting, queued, and [archived](./webui-session-archive.md), a server list), Agent (backend-owned, reloads the window), effective node and model (local over loaded rows; the node menu offers the directory Nodes, the effective Nodes of loaded Sessions and the current filter, so a selected ID stays shown after it leaves the other two). The trailing global usage pie uses catalog summary totals and is labelled Conversation turns; its popover states that it covers conversation turns of existing sessions and that Management › Usage counts every model request.
 - The global usage pie splits cached/input/output tokens and opens a viewport-bounded detail popover that follows the pie while open and closes on outside press, Escape, resize and focus into a frame, not on scroll ([D-webui-menu-anchoring](./webui-small-components.md#d-webui-menu-anchoring)). Rows carry no usage pies; the inspector shows the Session's tokens.
 - Clicking a row inspects it in the detail pane without navigation; Open enters the Session. The inspector shows runtime state/phase/model/queue, active tool and arguments, wait condition, Agent/node/CWD, messages/activity/tokens and parent/child relationships.
-- The current Session is exact-loaded and initially inspected. A one-second clock runs only while a loaded Session is actively working.
+- The current Session is exact-loaded and initially inspected. `RunningDuration` (`SystemShared.tsx`) counts each running time in its own text, once a second while it shows, so the section around it doesn't render again.
 
 ### Overview section
 
