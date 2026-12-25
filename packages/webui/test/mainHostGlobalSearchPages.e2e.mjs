@@ -322,11 +322,16 @@ test('a jump from search keeps an unsaved Models draft', { timeout: 120_000 }, a
       await page.$eval('#mobile-panel-search [data-history-query-input]', input => { input.focus(); input.select() })
       await page.keyboard.type(query)
       await page.waitForSelector(`#mobile-panel-search [data-page-key="${key}"]`)
+      // Leaving Models raises the unsaved notice 150 ms later, and on a phone that moves the page down:
+      // a tap aimed before it has moved lands on something else.
+      await page.waitForFunction(() => document.querySelector('[data-models-draft-notice]') && parseFloat(document.documentElement.style.getPropertyValue('--foxwarm-notice-space')) > 0)
       await page.tap(`#mobile-panel-search [data-page-key="${key}"]`)
       if (query === 'language') await visible('[data-management-center="phone"][data-management-section="appearance"] [data-setup-section="appearance"]')
     }
     await visible('[data-management-center="phone"][data-management-section="models"] [data-setup-section="models"]')
     await kept()
+    // Back on Models the notice goes, and the page moves up again.
+    await page.waitForFunction(() => !(parseFloat(document.documentElement.style.getPropertyValue('--foxwarm-notice-space')) > 0))
     await page.click('[data-models-save-bar] [data-save-bar-cancel]')
     await page.waitForSelector(dirty, { hidden: true })
 
