@@ -9,7 +9,7 @@ History responsibility within [WebUI Chat](./webui-chat.md).
 
 [2026-12-25] Conversation keeps about 400 rows of a Session in memory: the 200-row source window plus one page on each side. Every streamed piece and every rebuild reads all of them, so without a bound a long read upward slowed the page. Rows past an end are read again when the reader gets there; `hasEarlier` and `hasLater` say so. `continuousHistory.ts` owns the rules for both kinds of Session:
 
-- `pageChatHistory` adds a page and drops rows from the other end, never the messages in view and their 500px buffer (`ReaderRange`). A folded run of tools can span more rows than the bound, so the loaded part can be longer around it.
+- `pageChatHistory` adds a page and drops rows from the other end, never the messages in view and their 500px buffer (`ReaderRange`). A folded run of tools can span more rows than the bound, so the loaded part can be longer around it. The same holds for the rows [mounted while the reader scrolls down](./webui-chat-viewport.md#who-writes-the-scroll-position), until the next page after a pause, or the next message once the reader follows the end.
 - `extendArchiveHistory` adds live commits to an ordinary Session. A reader following the end drops the oldest page. Any other reader gets new rows up to the bound, then pages to the rest.
 - Following is that of the Conversation reader. While Detailed or Grouped shows, its saved position decides, so new messages there don't drop the rows it returns to.
 - After a reconnect, a reader away from the end keeps its rows. A reader following the end asks for the missed ones, and for the latest page instead when they are more than one page and it still follows once that page is here.

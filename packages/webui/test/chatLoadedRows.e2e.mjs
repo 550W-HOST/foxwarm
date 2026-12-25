@@ -182,12 +182,13 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
   await page.waitForSelector(row(LAST + 155))
   for (let step = 0; step < 10; step += 1) { await page.mouse.wheel({ deltaY: 700 }); await pause(40) }
   await atBottom(page)
-  const down = await loaded(page)
-  assert.ok(down.whole && down.count <= LIMIT && down.last === LAST + 155, JSON.stringify(down))
-  // Back at the end, the timeline follows again.
+  // Back at the end, the timeline follows again. The next message drops what a scroll without a
+  // pause kept above.
   await page.evaluate(() => window.commit(1))
   await page.waitForSelector(row(LAST + 156))
   await atBottom(page)
+  const down = await loaded(page)
+  assert.ok(down.whole && down.count <= LIMIT && down.last === LAST + 156, JSON.stringify(down))
   await page.close()
 })
 
@@ -343,5 +344,43 @@ test('the turn index is read again after a failed read', async () => {
   await page.evaluate(() => window.commit(100))
   await pause(200)
   assert.equal(await reads(), start + 2)
+  await page.close()
+})
+
+test('scrolling down adds rows below, and the rows above leave once the reader is still', async () => {
+  const page = await open()
+  await scroll(page, -700, at => at.seq <= LAST - 330)
+  await pause(400)
+  await page.evaluate(() => {
+    const scrollBy = Element.prototype.scrollBy
+    window.large = 0
+    Element.prototype.scrollBy = function (x, y) {
+      const from = this.scrollTop
+      scrollBy.call(this, x, y)
+      const to = this.scrollTop
+      if (Math.abs(to - from) < 2000) return
+      window.large += 1
+      // Safari can report the old position for a few frames more, here past the end of the new rows.
+      queueMicrotask(() => Object.defineProperty(this, 'scrollTop', { configurable: true, get: () => from, set() {} }))
+      const report = left => {
+        if (!left) delete this.scrollTop
+        this.dispatchEvent(new Event('scroll'))
+        if (!left) return
+        this.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
+        requestAnimationFrame(() => report(left - 1))
+      }
+      requestAnimationFrame(() => report(3))
+    }
+  })
+  const mounted = () => page.$$eval('[data-chat-message-anchor-key^="seq-local-"]', rows => rows.length)
+  await scroll(page, 500, at => at.seq >= LAST - 60)
+  assert.equal(await page.evaluate(() => window.large), 0, 'nothing moves the reader while scrolling')
+  const before = await place(page), rows = await mounted()
+  await page.waitForFunction(() => window.large)
+  await pause(600)
+  const after = await place(page)
+  assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
+  assert.ok(await mounted() < rows, 'the rows above left')
+  assert.ok(await page.$(bottomButton), 'the reader is not taken for one at the end')
   await page.close()
 })

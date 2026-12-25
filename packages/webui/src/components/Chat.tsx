@@ -403,6 +403,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (latest) onLatestUserInput(latest)
   }, [activeMessages, onLatestUserInput])
   const [continuousWindowKey, setContinuousWindowKey] = useState<string | null>(null)
+  // Rows mounted from `continuousWindowKey` on while the reader scrolls down, beyond the usual window.
+  const [continuousWindowHold, setContinuousWindowHold] = useState<{ key: string; count: number } | null>(null)
+  const heldRowCount = continuousWindowHold && continuousWindowHold.key === continuousWindowKey ? continuousWindowHold.count : 0
   const [continuousProtectedRange, setContinuousProtectedRange] = useState<ProtectedHistoryRange | null>(null)
   // The window belongs to one Session and history mode; a change mounts the newest items in
   // the same render, before any restore reads the new timeline.
@@ -833,7 +836,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const container = messagesContainerRef.current
     // A window that ends before the latest row has no bottom to rejoin; active history always
     // reaches it unless the render window ends earlier.
-    const distanceFromBottom = !continuousWindowAtLatestRef.current ? Number.POSITIVE_INFINITY : container
+    // A position from before the last large write can lie past the end of the new rows; it isn't the bottom either.
+    const distanceFromBottom = !continuousWindowAtLatestRef.current || container && isScrollReportStale(container) ? Number.POSITIVE_INFINITY : container
       ? container.scrollHeight - container.scrollTop - container.clientHeight
       : Number.POSITIVE_INFINITY
     const next = updateChatBottomFollow({
@@ -844,7 +848,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
     setBottomFollow(next.following, next.pendingUserLeave)
     return next
-  }, [setBottomFollow])
+  }, [isScrollReportStale, setBottomFollow])
 
   const captureCurrentViewportState = useCallback((): ChatViewportState | null => {
     const container = messagesContainerRef.current
@@ -1253,6 +1257,31 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }, [historyFollowing, loadArchivePage, showContinuousWindow])
 
+  // Rows leaving above a moving reader need a large scroll write, and Safari can return to the old
+  // position after it: that lies past the new end, so its bounce runs from there. While the reader
+  // scrolls, newer rows only join below; the rows above leave once the reader is still.
+  const holdContinuousWindow = useCallback((added: number): ReaderRange | null => {
+    const { start, count } = continuousWindowRangeRef.current
+    const loaded = currentHistoryRef.current.messages
+    const first = loaded[start]
+    const key = getMessageStableKey(first, 0)
+    continuousPagingIntentRef.current = null
+    setContinuousProtectedRange(null)
+    setContinuousWindowKey(key)
+    setContinuousWindowHold({ key, count: count + added })
+    return first.__meta?.seq ? { start: first.__meta.seq, end: Infinity } : null
+  }, [])
+  useEffect(() => {
+    if (!heldRowCount) return
+    const timer = window.setInterval(() => {
+      if (isReaderScrolling() || jumpRef.current || archiveLoadingRef.current || pendingViewportRestoreRef.current?.kind === 'state') return
+      const { start, count } = continuousWindowRangeRef.current
+      setContinuousWindowHold(null)
+      showContinuousWindow(getMessageStableKey(currentHistoryRef.current.messages[Math.max(start, start + count - CONTINUOUS_HISTORY_WINDOW_SIZE)], 0))
+    }, READER_SCROLL_IDLE_MS)
+    return () => window.clearInterval(timer)
+  }, [heldRowCount, isReaderScrolling, showContinuousWindow])
+
   const showNewerHistory = useCallback(() => {
     const { start, count } = continuousWindowRangeRef.current
     const loaded = currentHistoryRef.current.messages
@@ -1260,11 +1289,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // Keep one page of overlap for the reader. Advance within loaded rows before asking
     // for another page; its insertion may evict the previous window's starting key.
     const first = loaded[Math.max(start, end - CONTINUOUS_HISTORY_PAGE_SIZE)]
-    if (end < loaded.length) showContinuousWindow(getMessageStableKey(first, 0))
-    else void loadArchivePage('later', rows => {
+    if (end < loaded.length) {
+      if (isReaderScrolling()) holdContinuousWindow(CONTINUOUS_HISTORY_PAGE_SIZE)
+      else showContinuousWindow(getMessageStableKey(first, 0))
+    } else void loadArchivePage('later', rows => {
+      if (rows.length && count && isReaderScrolling()) return holdContinuousWindow(rows.length)
       if (rows.length) return showContinuousWindow(getMessageStableKey(first ?? rows[0], 0))
     })
-  }, [loadArchivePage, showContinuousWindow])
+  }, [holdContinuousWindow, isReaderScrolling, loadArchivePage, showContinuousWindow])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -1564,7 +1596,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const { start: continuousWindowStart, end: continuousWindowEnd } = useMemo(() => {
     let start = continuousWindowKey === null ? Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
       : Math.max(0, messages.findIndex(message => getMessageStableKey(message, 0) === continuousWindowKey))
-    let end = Math.min(messages.length, start + CONTINUOUS_HISTORY_WINDOW_SIZE)
+    let end = Math.min(messages.length, start + Math.max(CONTINUOUS_HISTORY_WINDOW_SIZE, heldRowCount))
     if (historyMode === 'continuous' && continuousProtectedRange) {
       const protectedStart = messages.findIndex(message => getMessageViewportAnchorKey(message) === continuousProtectedRange.startKey)
       const protectedEnd = messages.findIndex(message => getMessageViewportAnchorKey(message) === continuousProtectedRange.endKey) + 1
@@ -1576,7 +1608,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
     }
     return { start, end }
-  }, [continuousWindowKey, continuousProtectedRange, historyMode, messages])
+  }, [continuousWindowKey, continuousProtectedRange, heldRowCount, historyMode, messages])
   const snapshotSystemMessage = sourceMode === 'continuous' || windowedHistory && (archivePage.hasEarlier || continuousWindowStart > 0) ? null : persistentSnapshotMessage
   continuousWindowRangeRef.current = { start: continuousWindowStart, count: continuousWindowEnd - continuousWindowStart }
   const visibleMessages = useMemo(() => {
