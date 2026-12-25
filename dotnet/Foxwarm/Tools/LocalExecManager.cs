@@ -123,6 +123,9 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
     {
         internal string? Cwd;
         internal Task<JsonObject?>? Poll;
+
+        // When reconciliation last asked, as a Stopwatch timestamp.
+        internal long? ScheduledPoll;
     }
 
     internal LocalExecManager(
