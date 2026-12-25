@@ -80,6 +80,8 @@ test('Enter runs a whole slash command and applies a suggestion otherwise; /sess
     await page.waitForFunction(selector => document.querySelector(selector)?.dataset.slashCommandKeys === 'run', {}, `${overlay} [data-slash-command-keys]`)
     await page.keyboard.press('Enter')
     await until(async () => await composerText(page, 'main') === '', 'Enter runs /session list')
+    // Until the send is answered, Enter leaves the next one in the composer.
+    await page.waitForSelector('[data-chat-session-id="main"] form[aria-busy="true"]', { hidden: true })
     await page.waitForFunction(() => document.querySelector('[data-chat-session-id="main"] [data-chat-timeline="committed"]')?.textContent.includes('main'))
 
     // A suggestion chosen with the arrow keys is applied by Enter, and Tab always applies.
