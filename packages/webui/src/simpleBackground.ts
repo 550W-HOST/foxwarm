@@ -58,6 +58,24 @@ export async function readTopicWork(topicId: string, busy: number, waiting: numb
   return sessions
 }
 
+/**
+ * Reads other topics' work one topic after another, each result applied as it arrives, so this
+ * reader has one subtree request in flight and a failed topic keeps what it had without holding
+ * up the rest. `first` is read before the others: the topic the page has just left.
+ */
+export function topicWorkReader(topics: () => readonly TopicActivityRow[], apply: (topicId: string, sessions: SubtreeSession[]) => void, first: string | null) {
+  return coalescedRead(async signal => {
+    const rows = [...topics()].sort((a, b) => Number(b.id === first) - Number(a.id === first))
+    for (const topic of rows) {
+      if (signal.aborted) return
+      try {
+        const sessions = await readTopicWork(topic.id, topic.backgroundBusy ?? 0, topic.backgroundWaiting ?? 0, signal)
+        if (!signal.aborted) apply(topic.id, sessions)
+      } catch { /* A failed read keeps what the last one found. */ }
+    }
+  }, () => {}, () => {}, 0)
+}
+
 /** Fired after a Stop, so the page reads the work's state again at once. */
 export const WORK_CHANGED_EVENT = 'foxwarm:simple-work-changed'
 
@@ -80,23 +98,22 @@ export function useBackgroundWork(topics: readonly TopicActivityRow[], openTopic
   const unresolved = active.some(topic => !others[topic.id] || workMissing(others[topic.id], ...counts(topic)))
   // While a read is unresolved, every activity read (a new `topics`) tries again.
   const retry = unresolved ? topics : null
-  // One read of the other topics at a time; what changes meanwhile is read once after it.
+  // One other topic is read at a time; what changes meanwhile is read once after the round.
+  // Another open topic changes which ones are "other": the stale round is aborted.
   const activeRef = useRef(active)
   activeRef.current = active
   const readerRef = useRef<CoalescedRead | null>(null)
+  const openRef = useRef(openTopicId)
   useEffect(() => {
-    const reader = readerRef.current = coalescedRead(async signal => {
-      const rows = activeRef.current
-      return { rows, results: await Promise.all(rows.map(topic => readTopicWork(topic.id, ...counts(topic), signal).catch(() => undefined))) }
-    }, ({ rows, results }) => {
-        // A failed read keeps what the last one found.
-      setOthers(previous => Object.fromEntries(rows.flatMap((topic, index) => {
-        const sessions = results[index] ?? previous[topic.id]
-        return sessions ? [[topic.id, sessions]] : []
-      })))
-    }, () => {}, 0)
+    const left = openRef.current === openTopicId ? null : openRef.current
+    openRef.current = openTopicId
+    const reader = readerRef.current = topicWorkReader(() => activeRef.current, (topicId, sessions) => {
+      const listed = new Set(activeRef.current.map(topic => topic.id))
+      setOthers(previous => Object.fromEntries(Object.entries({ ...previous, [topicId]: sessions }).filter(([id]) => listed.has(id))))
+    }, left)
+    reader.request()
     return () => { reader.stop(); readerRef.current = null }
-  }, [])
+  }, [openTopicId])
   useEffect(() => { readerRef.current?.request() }, [key, nonce, retry])
   // The open topic's work beyond the page the page reads.
   const [openBusy, openWaiting] = counts(topics.find(topic => topic.id === openTopicId))

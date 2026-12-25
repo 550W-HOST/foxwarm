@@ -54,7 +54,7 @@ A presentation mode for non-technical users: one conversation, with longer work 
 | `SimpleApp` | SimpleApp.tsx | Sidebar, rail or phone drawer with its history entry, header, the topic's Chat (`surface="simple"`, never full width), progress cards and dock above its input, the background-work view, the search palette, the Settings overlay |
 | `progressState` / `orderProgressCards` / `fetchTopicSubtree` / `fetchTopics` / `createTopic` / `chooseTopic` | simpleTopic.ts | Card states and order, subtree and topic reads, topic creation and choice |
 | `useSessionSubtree` | useSessionSubtree.ts | Reads the subtree on list-stream notices for the Session and its descendants, coalesced, with a visible-page poll as backstop; one read in flight at a time, a change of Session aborts it; shared with the [Session panel](./webui-session-panel.md) |
-| `coalescedRead` | coalescedRead.ts | One read at a time, requests during it merged into one after it; also the sidebar's other-topic background reads |
+| `coalescedRead` | coalescedRead.ts | One read at a time, requests during it merged into one after it; also the sidebar's [other-topic background reads](./webui-simple-sidebar.md) |
 | `subtreeWatchKey` | simpleTopic.ts | The subscribed Session IDs, sorted, so reordering descendants doesn't resubscribe |
 | `partitionProgressCards` / `loadCardMemory` / `storeCardMemory` | simpleTopic.ts | Strip versus collapsed finished cards, and the browser-local memory behind it |
 | `PlainPresentationContext` / `usePlainPresentation` | plainPresentation.ts | Plain progress for Simple mode's Chat, timeline and status |

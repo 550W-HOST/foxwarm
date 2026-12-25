@@ -27,9 +27,11 @@ internal sealed partial class WebUIChannel
                         view = await sessions.SubtreeViewAsync(requested, limit, offset, token);
                     else
                     {
-                        using var snapshot = await sessions.OpenListSnapshotAsync();
-                        view = await (await ListViewAsync(request, snapshot))
-                            .MemberSubtreeAsync(requested, limit, offset, token);
+                        Func<Task<JsonObject>> loadRequests;
+                        using (var snapshot = await sessions.OpenListSnapshotAsync())
+                            loadRequests = await (await ListViewAsync(request, snapshot))
+                                .MemberSubtreeAsync(requested, limit, offset, token);
+                        view = await loadRequests();
                     }
                     foreach (
                         var group in (view["requests"] as JsonArray ?? []).OfType<JsonObject>()

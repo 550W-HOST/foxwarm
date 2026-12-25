@@ -13,7 +13,8 @@ public sealed class WebUiAccessTests
         ConfigurationYaml.Parse("access:\n  identities: " + identities + "\n", "app config");
 
     private const string Alice =
-        "{alice: {token: synthetic-alice, surfaces: {webui: {sessions: [chat]}, mcp: {}}}}";
+        "{alice: {token: synthetic-alice, surfaces: {webui: {sessions: [chat]}, mcp: {}}}, "
+        + "bob: {token: synthetic-bob, surfaces: {webui: {role: member, agents: [main]}}}}";
 
     [Fact]
     public async Task Scoped_http_command_guard_matches_Source_whitespace_without_management_effects()
@@ -115,6 +116,25 @@ public sealed class WebUiAccessTests
             Assert.Equal(ordinary.Length, queue.Count);
             for (var index = 0; index < queue.Count; index++)
                 Assert.Contains(ordinary[index], SessionWait.Text(queue[index].Parts![0]["system"]));
+
+            // A member's subtree read returns the open requests of the Sessions they see.
+            var question = SessionQuestions.NewId();
+            await chat.Entry.SaveLane.MutateQuestionsAsync(meta =>
+            {
+                SessionQuestions.Add(
+                    meta,
+                    question,
+                    SessionQuestions.ParseQuestions(new JsonArray(new JsonObject { ["question"] = "Which?" })),
+                    null,
+                    false
+                );
+                return question;
+            });
+            http.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-bob");
+            var subtree = (await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/subtree"))!;
+            var group = Assert.Single(subtree["requests"]!.AsArray())!;
+            Assert.Equal("chat", SessionWait.Text(group["sessionId"]));
+            Assert.Equal(question, SessionWait.Text(Assert.Single(group["questions"]!.AsArray())!["id"]));
 
             http.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
             using var deleted = await http.PostAsJsonAsync(

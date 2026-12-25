@@ -16,7 +16,7 @@ const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule(
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
 const { groupTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
 const { cronRepeat, repeatText, reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
-const { backgroundItems, orderBackgroundItems, workMissing, readTopicWork, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
+const { backgroundItems, orderBackgroundItems, workMissing, readTopicWork, topicWorkReader, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
 const { plainCommunicationText } = await loadTypeScriptModule('../src/components/sessionCommunications.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
@@ -261,6 +261,42 @@ test('one Stop per piece of work and turn: stopped, nothing to stop, or failed',
     globalThis.fetch = answer(500, {})
     await stopWork('trip_prices', 3)
     assert.deepEqual(stopState('trip_prices', 3), { stopping: false, failed: true })
+  } finally { globalThis.fetch = realFetch }
+})
+
+test('other topics are read one at a time, and switching from A to B reads A next', async () => {
+  const realFetch = globalThis.fetch
+  const reads = []
+  globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(url.match(/sessions\/([^/]+)\/subtree/)[1])
+    reads.push({ id, signal: init.signal, fail: () => reject(new Error('offline')),
+      finish: () => resolve({ ok: true, status: 200, json: async () => ({ sessionId: id, root: { id }, sessions: [{ id: `${id}-work` }], total: 1, truncated: false, requests: [] }) }) })
+  })
+  const tick = () => new Promise(resolve => setTimeout(resolve, 5))
+  const rows = ids => () => ids.map(id => ({ id, backgroundBusy: 1 }))
+  const applied = []
+  const apply = id => applied.push(id)
+  try {
+    // A is open: B and C are the other topics, and B's read is slow.
+    const withAOpen = topicWorkReader(rows(['b', 'c']), apply, null)
+    withAOpen.request()
+    await tick()
+    assert.deepEqual(reads.map(read => read.id), ['b'])
+    // The page opens B.
+    withAOpen.stop()
+    const withBOpen = topicWorkReader(rows(['c', 'a']), apply, 'a')
+    withBOpen.request()
+    await tick()
+    assert.equal(reads[0].signal.aborted, true)
+    assert.deepEqual(reads.map(read => read.id), ['b', 'a'])
+    reads[0].finish()
+    reads[1].fail()
+    await tick()
+    assert.deepEqual(reads.map(read => read.id), ['b', 'a', 'c'], 'a failed topic does not hold up the next')
+    reads[2].finish()
+    await tick()
+    assert.deepEqual(applied, ['c'])
+    withBOpen.stop()
   } finally { globalThis.fetch = realFetch }
 })
 

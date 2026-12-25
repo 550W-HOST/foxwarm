@@ -146,18 +146,31 @@ internal sealed partial class SessionListQueries
         return await PresentAsync([.. ids]);
     }
 
-    internal async Task<JsonObject> MemberSubtreeAsync(
+    /// <summary>
+    /// A member's subtree view. Every presentation is read before this returns, so the caller can
+    /// close its catalog snapshot; the returned step then loads owners for their open requests.
+    /// </summary>
+    internal async Task<Func<Task<JsonObject>>> MemberSubtreeAsync(
         string id, int limit, int offset, CancellationToken token = default
     )
     {
         var result = await DescendantsAsync(id, limit, offset, token);
+        token.ThrowIfCancellationRequested();
         var root = SessionCatalog.Text(result["sessionId"])!;
         result["root"] = (await PresentAsync([root])).FirstOrDefault();
         result["truncated"] = (SessionCatalog.Number(result["total"]) ?? 0) > offset + limit;
         var requests = offset > 0 ? [] : Descendants(root).Prepend(visible![root])
             .Where(row => row.Waiting).Take(SessionManager.SubtreeRequestLimit).Select(row => row.Id).ToArray();
-        result["requests"] = await runtime.Manager.SubtreeRequestsAsync(requests,
-            async candidate => (await PresentAsync([candidate])).FirstOrDefault(), token);
-        return result;
+        var presented = (await PresentAsync(requests)).ToDictionary(Id, StringComparer.Ordinal);
+        return async () =>
+        {
+            result["requests"] = await runtime.Manager.SubtreeRequestsAsync(requests, candidate =>
+            {
+                // Access is checked again after the owner has loaded.
+                check!(candidate);
+                return Task.FromResult(presented.GetValueOrDefault(candidate));
+            }, token);
+            return result;
+        };
     }
 }
