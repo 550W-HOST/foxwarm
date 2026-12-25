@@ -25,7 +25,7 @@ before(async () => {
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const params = new URLSearchParams(location.search)
-    const view = params.get('view') || 'conversation', pageDelay = Number(params.get('page') || 150), live = params.has('live')
+    const view = params.get('view') || 'conversation', pageDelay = Number(params.get('page') || 150), live = params.has('live'), images = params.get('images') !== 'none'
     const LAST = 900, id = 'fixture/chat-scroll'
     // Rows from one line to several screens, with tool runs, code, images and a compacted start.
     const all = Array.from({ length: LAST }, (_, index) => {
@@ -33,8 +33,8 @@ before(async () => {
       const image = { inlineDataRef: { blobId: 'image-' + seq, mimeType: 'image/png', apiPath: '/blobs/image-' + seq } }
       if (index % 6 === 0) return { role: 'user', parts: [{ text: 'Question ' + turn + '. ' + 'More detail. '.repeat(turn * 7 % 40) }], __meta }
       if (index % 6 === 1 || index % 6 === 3) return { role: 'model', parts: [{ thinking: 'Considering ' + turn }, { functionCall: { id: 'call-' + seq, name: 'exec', args: { command: 'check ' + turn } } }], __meta }
-      if (index % 6 === 2 || index % 6 === 4) return { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + (seq - 1), name: 'exec', response: { output: ('Result ' + turn + '\\n').repeat(turn % 9 + 1) } } }, ...(turn % 3 === 1 ? [{ ...image, toolUseId: 'call-' + (seq - 1) }] : [])], __meta }
-      return { role: 'model', parts: [{ text: 'Reply ' + turn + '.\\n\\n' + Array.from({ length: turn * 5 % 14 + 1 }, (_, line) => (line % 4 === 3 ? '\`\`\`js\\nconst value = ' + line + '\\nrun(value)\\n\`\`\`' : 'Paragraph ' + line + ' has some text to read. '.repeat(turn % 5 + 2))).join('\\n\\n') }, ...(turn % 2 ? [image] : [])], __meta }
+      if (index % 6 === 2 || index % 6 === 4) return { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + (seq - 1), name: 'exec', response: { output: ('Result ' + turn + '\\n').repeat(turn % 9 + 1) } } }, ...(images && turn % 3 === 1 ? [{ ...image, toolUseId: 'call-' + (seq - 1) }] : [])], __meta }
+      return { role: 'model', parts: [{ text: 'Reply ' + turn + '.\\n\\n' + Array.from({ length: turn * 5 % 14 + 1 }, (_, line) => (line % 4 === 3 ? '\`\`\`js\\nconst value = ' + line + '\\nrun(value)\\n\`\`\`' : 'Paragraph ' + line + ' has some text to read. '.repeat(turn % 5 + 2))).join('\\n\\n') }, ...(images && turn % 2 ? [image] : [])], __meta }
     })
     const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] ' + 'Summary of the start. '.repeat(20) }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 300, rawStartSeq: 1, rawEndSeq: 300 } } }
     const active = [card, ...all.slice(300)]
@@ -200,3 +200,36 @@ for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'
     await page.close()
   })
 }
+
+const firstMounted = page => page.evaluate(() => Number(document.querySelector('[data-chat-message-anchor-key^="seq-local-"]').dataset.chatMessageAnchorKey.split('-').at(-1)))
+
+// Reaching the top again right after rows landed above: the position is then nearer to where it
+// was before they did than to where they put it, and no scroll event follows at the top.
+for (const [name, toTop] of [
+  ['Home', page => page.keyboard.press('Home')],
+  ['one large wheel step', page => page.mouse.wheel({ deltaY: -60000 })],
+  ['a swipe', async (page, client) => {
+    const touch = (type, y) => client.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 180, y, id: 1 }] })
+    for (let step = 0; step < 60 && await page.$eval('.foxwarm-chat-messages', element => element.scrollTop) > 0; step += 1) {
+      await touch('touchStart', 150)
+      for (let y = 350; y <= 750; y += 200) await touch('touchMove', y)
+      await touch('touchEnd')
+    }
+  }],
+]) test(`${name} keeps loading older messages as soon as the last ones landed`, async () => {
+  const page = await browser.newPage()
+  const touch = name === 'a swipe'
+  await page.setViewport(touch ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1200, height: 900 })
+  await page.goto(`${fixtureUrl}/?images=none&page=50`, { waitUntil: 'load' })
+  await page.evaluate(() => window.ready())
+  const client = await page.createCDPSession()
+  // Scroll keys go to the part of the page last clicked.
+  if (!touch) await page.mouse.click(700, 400)
+  for (let step = 1; await page.evaluate(() => window.pages) < (touch ? 2 : 5); step += 1) {
+    const before = await firstMounted(page)
+    await toTop(page, client)
+    await page.waitForFunction(before => Number(document.querySelector('[data-chat-message-anchor-key^="seq-local-"]').dataset.chatMessageAnchorKey.split('-').at(-1)) < before, { polling: 'raf', timeout: 4000 }, before)
+      .catch(async () => assert.fail(`step ${step} stopped at message ${before}: ` + JSON.stringify(await page.$eval('.foxwarm-chat-messages', element => [element.scrollTop, window.pages]))))
+  }
+  await page.close()
+})

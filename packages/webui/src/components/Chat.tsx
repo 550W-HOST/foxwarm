@@ -108,6 +108,7 @@ const TIMELINE_WINDOW_TARGET_BEFORE_ITEMS = 12
 const INITIAL_TIMELINE_WINDOW: TimelineRenderWindow = { key: null, before: TIMELINE_WINDOW_INITIAL_ITEMS }
 // Longer than the gap between the scroll events of a wheel, trackpad or touch scroll.
 const READER_SCROLL_IDLE_MS = 150
+const STALE_SCROLL_MS = 300
 const SEARCH_HISTORY_STORAGE_KEY = 'foxwarm.chat.search-history'
 const SEARCH_HISTORY_LIMIT = 20
 
@@ -552,8 +553,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // The reader is scrolling: a touch or pointer is down, or input or its momentum moved the
   // timeline this recently.
   const readerScrollUntilRef = useRef(0)
-  // The last large relative write. Safari can report the position from before it once more while
-  // momentum runs; taken at face value, that is the edge of the mounted rows and mounts more.
+  // A large relative write no scroll event has confirmed yet. Safari can first report the position
+  // from before it once more while momentum runs; taken at face value, that is the edge of the
+  // mounted rows and mounts more. The event at the new position ends the wait, and so does a key,
+  // touch or pointer press; a report left out is looked at again if neither comes.
   const placedScrollRef = useRef<{ from: number; to: number; at: number } | null>(null)
   const scrollTimelineBy = useCallback((container: HTMLElement, distance: number) => {
     const from = container.scrollTop
@@ -565,9 +568,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [])
   // Every other scroll write starts the place anew.
   const forgetReadingPlace = useCallback(() => { readingPlaceRef.current = null; placedScrollRef.current = null }, [])
+  const staleScrollTimerRef = useRef<number | null>(null)
+  const handleScrollRef = useRef(() => {})
+  useEffect(() => () => { if (staleScrollTimerRef.current !== null) window.clearTimeout(staleScrollTimerRef.current) }, [])
   const isScrollReportStale = useCallback((container: HTMLElement) => {
     const placed = placedScrollRef.current
-    return !!placed && performance.now() - placed.at < READER_SCROLL_IDLE_MS * 2
+    return !!placed && performance.now() - placed.at < STALE_SCROLL_MS
       && Math.abs(container.scrollTop - placed.from) < Math.abs(container.scrollTop - placed.to)
   }, [])
   const isReaderScrolling = useCallback(() => pointerScrollInteractionRef.current || touchScrollStartYRef.current !== null
@@ -1245,7 +1251,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useEffect(() => {
     const handleScroll = () => {
       const container = messagesContainerRef.current
-      if (!container || isScrollReportStale(container)) return
+      if (!container) return
+      if (staleScrollTimerRef.current !== null) window.clearTimeout(staleScrollTimerRef.current)
+      staleScrollTimerRef.current = null
+      if (isScrollReportStale(container)) {
+        staleScrollTimerRef.current = window.setTimeout(() => {
+          placedScrollRef.current = null
+          handleScrollRef.current()
+        }, placedScrollRef.current!.at + STALE_SCROLL_MS - performance.now())
+        return
+      }
+      placedScrollRef.current = null
 
       keepReaderInPlace()
       const scrollTop = container.scrollTop
@@ -1306,6 +1322,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         }
       }
     }
+    handleScrollRef.current = handleScroll
 
     const container = messagesContainerRef.current
     if (container) {
@@ -1329,6 +1346,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           || event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight < HISTORY_PRELOAD_DISTANCE_PX)) handleScroll()
       }
       const handleTouchStart = (event: TouchEvent) => {
+        placedScrollRef.current = null
         markReaderScroll()
         touchScrollStartYRef.current = event.touches[0]?.clientY ?? null
       }
@@ -1350,6 +1368,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         touchScrollStartYRef.current = null
       }
       const handlePointerDown = () => {
+        placedScrollRef.current = null
         markReaderScroll()
         // A fresh pointer gesture supersedes an unfinished earlier wheel leave.
         if (pendingUserLeaveBottomRef.current) setBottomFollow(false)
@@ -1370,6 +1389,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         }
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
           const leavesBottom = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)
+          placedScrollRef.current = null
           markReaderScroll()
           if (leavesBottom) leaveBottomFollow()
           else markUserViewportInteraction()
