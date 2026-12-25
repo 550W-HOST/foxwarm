@@ -25,8 +25,15 @@ before(async () => {
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     localStorage.setItem('foxwarm.turnRail.range', 'all')
     const id = 'fixture/chat-loaded'
+    const folded = location.search === '?folded'
     const message = seq => {
       const __meta = { seq, timestamp: 1765000000000 + seq * 7000 }
+      // With ?folded, a turn is 100 messages and folds into a question, a line of work and an answer.
+      const at = seq % 100
+      if (folded && at > 1) return at % 2 === 0
+        ? { role: 'model', parts: [{ functionCall: { id: 'call-' + seq, name: 'exec', args: { command: 'check ' + seq } } }], __meta }
+        : { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + (seq - 1), name: 'exec', response: { output: 'Result' } } }], __meta }
+      if (folded) return at === 1 ? { role: 'user', parts: [{ text: 'Question at ' + seq }], __meta } : { role: 'model', parts: [{ text: 'Reply at ' + seq + '.' }], __meta }
       // One turn runs tools for 500 messages, folded into one row.
       if (seq > 1200 && seq <= 1700) return seq % 2
         ? { role: 'model', parts: [{ functionCall: { id: 'call-' + seq, name: 'exec', args: { command: 'check ' + seq } } }], __meta }
@@ -133,10 +140,10 @@ const place = page => page.evaluate(selector => {
   return { seq: Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)), top: Math.round(first.getBoundingClientRect().top - top) }
 }, SCROLLER)
 
-async function open() {
+async function open(query = '') {
   const page = await browser.newPage()
   await page.setViewport({ width: 1200, height: 900 })
-  await page.goto(fixtureUrl, { waitUntil: 'load' })
+  await page.goto(fixtureUrl + query, { waitUntil: 'load' })
   await page.waitForSelector(row(LAST))
   await atBottom(page)
   await page.mouse.move(500, 400)
@@ -488,5 +495,22 @@ test('a long task while scrolling down does not pass for a pause', async () => {
     return counts
   })(), SCROLLER)
   assert.ok(counts.every(count => count > 0), `rows left while scrolling: ${counts}`)
+  await page.close()
+})
+
+test('folded work shorter than the screen reads back page by page', async () => {
+  const page = await open('/?folded')
+  let first = LAST
+  for (let step = 0; step < 190; step += 1) {
+    await page.mouse.wheel({ deltaY: step < 120 ? -5 : -40 })
+    await pause(40)
+    const at = await place(page)
+    assert.ok(at.seq <= first, `scrolling up went from message ${first} to ${at.seq}`)
+    first = at.seq
+  }
+  assert.ok((await loaded(page)).first <= 1301, JSON.stringify(await loaded(page)))
+  const count = await page.evaluate(() => window.requests.length)
+  await pause(1000)
+  assert.equal(await page.evaluate(() => window.requests.length), count, 'no page is asked for after the reader stops')
   await page.close()
 })

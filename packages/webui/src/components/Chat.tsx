@@ -574,16 +574,19 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // mounted rows and mounts more. The event at the new position ends the wait, and so does a key,
   // touch or pointer press; a report left out is looked at again if neither comes.
   const placedScrollRef = useRef<{ from: number; to: number; at: number } | null>(null)
+  // Where the timeline was last put to hold the row being read.
+  const writtenScrollTopRef = useRef<number | null>(null)
   const scrollTimelineBy = useCallback((container: HTMLElement, distance: number) => {
     const from = container.scrollTop
     // Unlike setting scrollTop, this keeps a smooth scroll going in Firefox.
     container.scrollBy(0, distance)
     const to = container.scrollTop
+    if (to !== from) writtenScrollTopRef.current = to
     if (Math.abs(to - from) > container.clientHeight) placedScrollRef.current = { from, to, at: performance.now() }
     return to - from
   }, [])
   // Every other scroll write starts the place anew.
-  const forgetReadingPlace = useCallback(() => { readingPlaceRef.current = null; placedScrollRef.current = null }, [])
+  const forgetReadingPlace = useCallback(() => { readingPlaceRef.current = null; placedScrollRef.current = null; writtenScrollTopRef.current = null }, [])
   const staleScrollTimerRef = useRef<number | null>(null)
   const handleScrollRef = useRef(() => {})
   useEffect(() => () => { if (staleScrollTimerRef.current !== null) window.clearTimeout(staleScrollTimerRef.current) }, [])
@@ -840,7 +843,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // A window that ends before the latest row has no bottom to rejoin; active history always
     // reaches it unless the render window ends earlier.
     // A position from before the last large write can lie past the end of the new rows; it isn't the bottom either.
-    const distanceFromBottom = !continuousWindowAtLatestRef.current || container && isScrollReportStale(container) ? Number.POSITIVE_INFINITY : container
+    // Nor is a place the timeline was put to hold the row being read: rows that arrive above a short
+    // timeline can leave it exactly at the end, without the reader having gone there.
+    const held = userIntent === 'none' && !shouldAutoScrollRef.current && container?.scrollTop === writtenScrollTopRef.current
+    const distanceFromBottom = !continuousWindowAtLatestRef.current || held || container && isScrollReportStale(container) ? Number.POSITIVE_INFINITY : container
       ? container.scrollHeight - container.scrollTop - container.clientHeight
       : Number.POSITIVE_INFINITY
     const next = updateChatBottomFollow({
@@ -2040,6 +2046,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!container) return
     container.scrollTop = pending.scrollTop + (container.scrollHeight - pending.scrollHeight)
     forgetReadingPlace()
+    writtenScrollTopRef.current = container.scrollTop
     pendingViewportRestoreRef.current = null
     setBottomFollow(false)
 
