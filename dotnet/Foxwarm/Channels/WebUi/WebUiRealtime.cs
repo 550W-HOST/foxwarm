@@ -127,9 +127,22 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             return false;
         }
         static int Size(JsonObject data) => 96 + Encoding.UTF8.GetByteCount(data.ToJsonText());
+        // A notice that something happened or changed. No later initialization sends a snapshot in
+        // its place, so a newer subscription revision must not drop one that is still queued.
+        static bool Notice(JsonObject data) =>
+            SessionCatalog.Text(data["type"])
+                is "session-seen"
+                    or "session-list-invalidated"
+                    or "timers-changed"
+                    or "webhooks-changed"
+                    or "usage-changed"
+                    or "activity-changed"
+                    or "proposals-changed"
+                    or "nodes-changed";
         void Queue(long? expected, JsonObject data, string? topic = null, string? projection = null, string? overviewTopic = null)
         {
             if (lifetime.IsCancellationRequested) return;
+            if (Notice(data)) expected = null;
             var bytes = Size(data);
             if (!Fits(Interlocked.Add(ref queuedBytes, bytes) + Interlocked.Read(ref pendingBytes)))
             {

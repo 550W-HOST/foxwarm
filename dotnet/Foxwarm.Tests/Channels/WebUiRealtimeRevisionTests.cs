@@ -176,6 +176,59 @@ public sealed class WebUiRealtimeRevisionTests
         finally { deadline.Cancel(); await next; }
     }
 
+    [Fact]
+    public async Task A_queued_notice_survives_a_newer_subscription_revision()
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "current", null, null);
+        var principal = new BrowserPrincipal("identity", "synthetic", "admin", [], "synthetic");
+        var viewer = principal.Viewer!;
+        manager.Seen.Read(viewer, _ => true);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ProbeSocket();
+        var held = Signal();
+        var release = Signal();
+        var server = new WebUiRealtime(new SessionRuntime(manager))
+        {
+            // Holds the sender on the first notice, so the second one is still queued.
+            BeforeQueuedSend = async (frame, token) =>
+            {
+                if (SessionWait.Text(frame["type"]) != "session-seen" || held.Task.IsCompleted)
+                    return;
+                held.SetResult();
+                await release.Task.WaitAsync(token);
+            },
+        };
+        var running = server.RunAsync(socket, deadline.Token, principal: principal);
+        try
+        {
+            bool Received(string type, long revision) =>
+                socket.Frames.Any(frame => SessionWait.Text(frame["type"]) == type && frame["revision"]?.GetValue<long>() == revision);
+            socket.SetSubscriptions(1, null);
+            await Until(() => Received("subscriptions-applied", 1), deadline.Token);
+            var first = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1000;
+            manager.Seen.Mark(viewer, owner.Id, first);
+            await held.Task.WaitAsync(deadline.Token);
+            manager.Seen.Mark(viewer, owner.Id, first + 1);
+            socket.SetSubscriptions(2, null);
+            await Until(() => Received("subscriptions-accepted", 2), deadline.Token);
+            release.SetResult();
+            await Until(() => Received("subscriptions-applied", 2), deadline.Token);
+            await Until(
+                () => socket.Frames.Count(frame => SessionWait.Text(frame["type"]) == "session-seen") == 2,
+                deadline.Token
+            );
+        }
+        finally
+        {
+            deadline.Cancel();
+            await running;
+        }
+    }
+
     private static TaskCompletionSource Signal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
