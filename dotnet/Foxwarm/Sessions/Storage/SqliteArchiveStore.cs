@@ -104,10 +104,11 @@ internal sealed class SqliteArchiveStore(string dataRoot) : IArchiveStore
 WITH requested(session_id) AS (VALUES {string.Join(
                     ',',
                     parameters.Select(parameter => "(" + parameter + ")")
-                )}),
-local_max AS (SELECT messages.session_id,MAX(messages.seq) max_seq FROM archive_messages messages INNER JOIN requested ON requested.session_id=messages.session_id GROUP BY messages.session_id)
-SELECT requested.session_id,COALESCE(local_max.max_seq,0),branches.parent_session_id,branches.fork_message_seq
-FROM requested LEFT JOIN local_max ON local_max.session_id=requested.session_id LEFT JOIN archive_branches branches ON branches.session_id=requested.session_id
+                )})
+SELECT requested.session_id,
+       COALESCE((SELECT MAX(seq) FROM archive_messages WHERE session_id=requested.session_id),0),
+       branches.parent_session_id,branches.fork_message_seq
+FROM requested LEFT JOIN archive_branches branches ON branches.session_id=requested.session_id
 """;
             using var reader = command.ExecuteReader();
             while (reader.Read())

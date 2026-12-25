@@ -487,6 +487,15 @@ public sealed partial class SqliteArchiveMessageStore
         return ReadMessageRows(command, canonical);
     }
 
+    // Keep optional bounds in the primary-key search, not behind an IS NULL disjunction.
+    private static string Filter(SqliteCommand command, string comparison, string name, object? value)
+    {
+        if (value is null)
+            return "";
+        command.Parameters.AddWithValue(name, value);
+        return $" AND {comparison} {name}";
+    }
+
     internal IReadOnlyList<ArchiveMessageRecord> ReadMessagesNumericRange(
         double? startSeq,
         double? endSeq,
@@ -504,18 +513,20 @@ public sealed partial class SqliteArchiveMessageStore
         var canonical = ResolveReadOnly(connection, sessionId);
         using var command = connection.CreateCommand();
         command.CommandText =
-            $"SELECT agent,seq,timestamp,role,message_json FROM archive_messages WHERE session_id=$session AND ($first IS NULL OR seq >= $first) AND ($last IS NULL OR seq <= $last){(substantiveWindow ? " AND role IN ('user','model') AND coalesce(json_extract(message_json,'$.modelVisible'),1)!=0" : "")} AND ($startTime IS NULL OR timestamp >= $startTime) AND ($endTime IS NULL OR timestamp < $endTime) AND ($role IS NULL OR role = $role) ORDER BY seq {(descending ? "DESC" : "ASC")}";
+            "SELECT agent,seq,timestamp,role,message_json FROM archive_messages WHERE session_id=$session"
+            + Filter(command, "seq >=", "$first", startSeq)
+            + Filter(command, "seq <=", "$last", endSeq)
+            + (substantiveWindow ? " AND role IN ('user','model') AND coalesce(json_extract(message_json,'$.modelVisible'),1)!=0" : "")
+            + Filter(command, "timestamp >=", "$startTime", startTime)
+            + Filter(command, "timestamp <", "$endTime", endTime)
+            + Filter(command, "role =", "$role", role)
+            + $" ORDER BY seq {(descending ? "DESC" : "ASC")}";
         if (limit is int boundedLimit)
         {
             command.CommandText += " LIMIT $limit";
             command.Parameters.AddWithValue("$limit", boundedLimit);
         }
         command.Parameters.AddWithValue("$session", canonical);
-        command.Parameters.AddWithValue("$first", (object?)startSeq ?? DBNull.Value);
-        command.Parameters.AddWithValue("$last", (object?)endSeq ?? DBNull.Value);
-        command.Parameters.AddWithValue("$startTime", (object?)startTime ?? DBNull.Value);
-        command.Parameters.AddWithValue("$endTime", (object?)endTime ?? DBNull.Value);
-        command.Parameters.AddWithValue("$role", (object?)role ?? DBNull.Value);
         return ReadMessageRows(command, canonical);
     }
 

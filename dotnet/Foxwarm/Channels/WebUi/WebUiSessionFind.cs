@@ -164,7 +164,7 @@ internal static partial class WebUiSessionFind
         }
         var merged = new List<(long First, long Last)>();
         foreach (var range in ranges.OrderByDescending(range => range.Last))
-            if (merged.Count > 0 && range.Last >= merged[^1].First)
+            if (merged.Count > 0 && range.Last >= merged[^1].First - 1)
                 merged[^1] = (Math.Min(merged[^1].First, range.First), merged[^1].Last);
             else
                 merged.Add(range);

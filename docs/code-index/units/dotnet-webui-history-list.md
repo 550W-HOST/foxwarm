@@ -32,7 +32,7 @@ For native Sessions, `GET /api/sessions/{id}/history/continuous` resolves the li
 
 - **Rows.** `WebUiSessionFind` reads what the Chat can show: the current context's rows with their current content, and Archive originals under its CTX-BLOCKs, resolved to message-backed blocks through `EffectiveBlockTopology`. ACP uses `AcpHistory.Page`. Cleared and deleted history isn't read.
 - **Text.** Literal and case-insensitive, on the source text or on it without emphasis and code marks. `conversation` covers people's, other Sessions' and the assistant's words, and messages sent to Sessions; `detailed` adds reasoning, tool arguments and results, and runtime notices. Framing tags, field names, senders and provider metadata are never matched.
-- **Bounds.** A request examines at most 2,000 messages and returns at most 500 matches; `nextBeforeSeq` continues. It reads sequence ranges of 200 through `ReadEffectiveMessagesRange`, whose cost follows the range and not the Session, so SQLite and PostgreSQL share the matcher, and an aborted request stops between messages. No table, column or index was added.
+- **Bounds.** A request examines at most 2,000 messages and returns at most 500 matches; `nextBeforeSeq` continues. Find merges overlapping and adjacent message ranges, preserving gaps, then reads pages of 200 through `ReadEffectiveMessagesRange`. SQLite and PostgreSQL share the matcher, and an aborted request stops between messages.
 
 `SessionFindTests` runs on both Archives.
 
