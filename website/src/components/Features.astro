@@ -8,18 +8,24 @@ import SmallPicture from './features/SmallPicture.astro';
 import BackgroundStory from './features/BackgroundStory.astro';
 import CrossReview from './features/CrossReview.astro';
 import TransferPicture from './features/TransferPicture.astro';
+import Screenshot from './Screenshot.astro';
 import ForkPicture from './features/ForkPicture.astro';
 import SandboxPlan from './features/SandboxPlan.astro';
 import MoreFeatures from './features/MoreFeatures.astro';
-import { docsPath, featuresPath, strings, type Lang } from '../i18n/home';
+import { demoLinks, docsPath, featuresPath, strings, type Lang } from '../i18n/home';
 import { featuresZh } from '../i18n/features.zh';
 import { featuresEn } from '../i18n/features.en';
+import { landingZh } from '../i18n/landing.zh';
+import { landingEn } from '../i18n/landing.en';
+import teamLight from '../assets/screens/team-light.png';
+import teamDark from '../assets/screens/team-dark.png';
 import '../styles/landing.css';
 import '../styles/features.css';
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = lang === 'en' ? featuresEn : featuresZh;
+const { team } = lang === 'en' ? landingEn : landingZh;
 const gap = lang === 'en' ? ' ' : '';
 const { history, keep, interrupt, background, watch, review, transfer, fork, sandbox, redo } = t;
 ---
@@ -76,12 +82,33 @@ const { history, keep, interrupt, background, watch, review, transfer, fork, san
     <InterruptDemo t={interrupt} />
   </section>
 
-  <section class="story container" id={fork.id} aria-labelledby="fork-title">
-    <p class="part-lead">{fork.lead.body} <a class="more" href={`${strings[lang].path}#hands`}>{fork.lead.link} →</a></p>
-    <div class="story-side is-flipped">
+  <section class="story story-team" id="collaboration" aria-labelledby="team-title">
+    <div class="container">
+      <div class="story-head">
+        <h2 id="team-title">{team.title}</h2>
+        <p class="deck">{team.lede} <a class="more" href={`${strings[lang].path}#swarm`}>{fork.lead} →</a></p>
+      </div>
+      <div class="feature-split team">
+        <div>
+          <ol class="points">{team.points.map(point => <li><h3>{point.title}</h3><p>{point.body}</p>{point.links?.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</li>)}</ol>
+          <a class="more" href={team.docs.href}>{team.docs.label} →</a>
+        </div>
+        <figure>
+          <a href={demoLinks.team} aria-label={team.shot.link}>
+            <Screenshot light={teamLight} dark={teamDark} alt={team.shot.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1200px) 720px, (min-width: 980px) 58vw, 100vw" />
+          </a>
+          <figcaption>
+            <p>{team.shot.caption}</p>
+            <div class="shot-meta"><small>{team.shot.note}</small><a class="more" href={demoLinks.team}>{team.shot.link} ↗</a></div>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="story container story-side is-flipped" id={fork.id} aria-labelledby="fork-title">
     <div><h2 id="fork-title">{fork.title}</h2><p class="deck">{fork.lede}</p></div>
     <ForkPicture art={fork.art} />
-    </div>
   </section>
 
   <section class="story container story-side" id={review.id} aria-labelledby="review-title">

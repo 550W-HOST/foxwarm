@@ -1,4 +1,4 @@
-import { demoLinks, docsPath, githubUrl, hostedGuide } from './home';
+import { docsPath, featuresPath, githubUrl, hostedGuide } from './home';
 
 const docs = (page: string) => docsPath('zh', page);
 
@@ -7,7 +7,7 @@ export const landingZh = {
     title: 'Foxwarm — 出门前交代一句，几台机器接着干',
     description: 'Foxwarm 是开源、自部署的 AI Agent 平台。一台电脑就能跑，也能接上你的几台机器；用手机派活，Agent 在各台机器上动手，你设为需要批准的操作会停下来等你。'
   },
-  nav: { features: '工作方式', devices: '设备', collaboration: '协作', permissions: '权限', secrets: '密钥' },
+  nav: { swarm: '分工', features: '工作方式', devices: '设备', permissions: '权限', secrets: '密钥' },
   hero: {
     eyebrow: '开源、自部署的 AI Agent 平台',
     title: ['出门前交代一句，', '几台机器', '接着干。'],
@@ -22,8 +22,20 @@ export const landingZh = {
     note: '真实运行，等待部分已加速。Tidepool 是虚构项目。',
     description: '录屏：在手机上发出“官网报 502，查一下原因。顺便在构建机上把 1.8 的测试跑一遍。”Foxwarm 开了两个子会话，一个在 web-server 上查日志和配置，另一个同时在 build-box 上跑测试。查到原因后，需要在线上服务器运行重启命令，会话停下来等批准；在手机上点“批准”后，命令执行，手机收到原因、处理结果和测试结果。'
   },
+  swarm: {
+    title: '任务可以层层分，权限也能越分越小。',
+    lede: 'Foxwarm 的名字来自 fox swarm，一群狐狸。一台电脑、一个 Agent 就能开工。可假如有一百个 Agent 同时干活，你不可能盯着每一条命令。所以分工也能往下交：你授权后，Agent 可以创建子 Agent，给它任务，指定它能用的机器。往下每一层，都得遵守上面定的工具规则。',
+    ask: '比如，测试脚本清错了目录。你愿意让它碰到哪些文件？',
+    release: { title: '准备发布', agent: '发布 Agent', where: '构建机、测试机', stamp: '上线前先问我' },
+    pack: { title: '打包', agent: '构建 Agent', where: '构建机', may: '运行构建命令' },
+    verify: { title: '验证安装包', agent: '测试 Agent', where: '测试机', may: '创建临时容器' },
+    install: { title: '试装', agent: '试装 Agent', where: '临时容器', may: '只放一份测试副本' },
+    original: '原始安装包', copy: '测试副本', safe: '还在', wrong: '清理脚本误删了测试副本',
+    play: '看一次误删过程', again: '再看一次',
+    close: '工具规则决定谁能在哪儿运行命令。容器里只放副本，清理脚本就碰不到外面的原件。',
+    link: '看看工具规则怎么判'
+  },
   scale: {
-    eyebrow: '部署规模',
     heading: ['从一台电脑，', '到你自己的 AI 云。'],
     lede: '在电脑上运行 Agent，或部署到服务器，用手机调度多台设备。你还可以为团队和客户搭建自己的多租户平台。',
     label: '选择规模',
@@ -35,6 +47,7 @@ export const landingZh = {
         name: '单机',
         title: '一台电脑就够了。',
         body: '安装桌面版，接入模型，Agent 就能访问本机文件、运行命令。',
+        action: '下载桌面版',
         description: '示意图：一台笔记本电脑里运行着 Foxwarm，它连接模型服务，并使用这台电脑上的文件和命令。'
       },
       {
@@ -42,6 +55,7 @@ export const landingZh = {
         name: '多设备',
         title: '一条消息，两台机器一起开工。',
         body: '手机发来任务，服务器分给 Linux 和 Windows，再把结果发回手机。',
+        action: '部署服务器',
         description: '示意图：Foxwarm 运行在一台常开的服务器上。电脑、手机、聊天软件和 Webhook 向它发来任务；Linux、Windows、Mac、Android、浏览器和 NAS 作为节点执行工作。一条消息从手机发出，服务器把任务分给 Linux 和 Windows，再把结果送回手机。'
       },
       {
@@ -49,6 +63,7 @@ export const landingZh = {
         name: '云平台',
         title: '运营你自己的 Agent 服务。',
         body: '每个租户都有自己的空间和子域名。你统一管理账户、模型和每周预算。',
+        action: '自建 Cloud 模式',
         description: '示意图：Foxwarm 部署成一个平台，里面有三个租户空间，各自带着子域名、Agent 和每周模型预算；平台统一管理账户、模型和预算，数据存放在 PostgreSQL 和对象存储里。每个空间连接自己的执行节点。'
       }
     ],
@@ -88,12 +103,6 @@ export const landingZh = {
       alt: '左图：开发机和构建机里各有一个 Agent、一份模型与 MCP 配置和一份会话记录，密钥想留在外面可以另设代理，消息和文件传输也要另接。右图：两个 Agent、模型与 MCP 配置、工具规则与审批都在 Foxwarm 服务器上，两台机器里各只有一个节点，一台改代码，一台跑测试，21 项测试通过的结果回到服务器上的会话里。'
     }
   },
-  strip: [
-    { label: '模型', items: ['OpenAI 兼容 API', 'Anthropic', '本地网关'] },
-    { label: '渠道', items: ['Telegram', 'Matrix', 'QQ', '微信', '企业微信'] },
-    { label: '接入', items: ['MCP', 'Webhook'] },
-    { label: '平台', items: ['Windows', 'macOS', 'Linux', 'Android', 'Docker'] }
-  ],
   reach: {
     eyebrow: '入口与执行',
     title: '在习惯的地方说，在合适的机器上做。',
@@ -165,12 +174,9 @@ export const landingZh = {
   },
   rules: {
     eyebrow: '权限与规则',
-    title: '你的 Agent。你的机器。你的规则。',
-    lede: '哪些工具可以直接用，哪些操作需要你批准？给每个 Agent 分别设定。下级 Agent 的权限受上级约束。',
-    scene: {
-      title: '刚才重启服务，为什么要等你点头？',
-      body: '重启服务也是在机器上运行命令。下面这组示例规则只看两件事：谁在运行，在哪台机器上运行。'
-    },
+    title: '同一条命令，谁能直接跑？',
+    lede: '录屏里重启线上服务，为什么要等你点头？重启也是在机器上运行命令。下面这组示例规则只看两件事：谁在运行，在哪台机器上运行。',
+    presets: ['录屏里的重启', '网页夹带的命令', '在容器里跑测试'],
     agentLabel: '选择 Agent',
     example: '规则示例',
     nodeLabel: '在哪个节点上',
@@ -180,7 +186,7 @@ export const landingZh = {
     agents: [
       { id: 'frontend', name: '前端', parent: 'dev' },
       { id: 'qa', name: '测试', parent: 'dev' },
-      { id: 'support', name: '客服', parent: 'admin' }
+      { id: 'research', name: '调研', parent: 'admin' }
     ],
     nodes: [
       { id: 'dev-sandbox', name: '开发容器' },
@@ -195,13 +201,14 @@ export const landingZh = {
       'qa/dev-sandbox': '测试可以在开发容器上运行命令。',
       'qa/test-win': '测试 Agent 已获准在这台机器上运行命令。',
       'qa/production': '测试 Agent 无权在生产服务器上运行命令。',
-      'support/dev-sandbox': '客服只能用工单系统的 MCP 工具，没有节点命令权限。',
-      'support/test-win': '客服只能用工单系统的 MCP 工具，没有节点命令权限。',
-      'support/production': '客服只能用工单系统的 MCP 工具，没有节点命令权限。'
+      'research/dev-sandbox': '调研 Agent 只管上网查资料，没有节点命令权限。',
+      'research/test-win': '调研 Agent 只管上网查资料，没有节点命令权限。',
+      'research/production': '查资料时，网页让它去生产机跑命令。这个 Agent 没有权限，调用被拒绝。'
     },
     approval: { reason: '理由：生产服务器上的命令' },
     note: 'Foxwarm 按规则决定工具能不能调用。命令在那台机器上以节点账户的权限运行，文件和网络能访问到哪儿，由执行环境决定。',
-    link: { label: '访问控制', href: docs('access-control/') }
+    link: { label: '访问控制', href: docs('access-control/') },
+    sessions: { body: '同一个 Agent 也能开几个会话分头做，沿用同一套工具规则。', label: '看一次真实的分工', href: `${featuresPath('zh')}#collaboration` }
   },
   secrets: {
     eyebrow: '密钥与脱敏',
@@ -238,7 +245,6 @@ export const landingZh = {
   },
   download: {
     eyebrow: '下载与部署',
-    title: '从一台电脑开始，按需扩展。',
     desktop: '桌面版', server: '服务器', cloudName: '云平台', android: 'Android 节点',
     cloud: {
       title: '多租户服务',
@@ -254,7 +260,7 @@ export const landingZh = {
     sub: '从今天的一台电脑开始。',
     steps: [
       { title: '安装', body: '下载桌面版，或在服务器上运行一行安装命令。' },
-      { title: '添加模型', body: '首次打开时选择服务商并填写 API Key，之后可在「管理 › 模型」中修改。' },
+      { title: '添加模型', body: '首次打开时选择服务商并填写 API Key。OpenAI 兼容 API、Anthropic 和本地网关都能接，之后可在「管理 › 模型」中修改。' },
       { title: '开始会话', body: '和默认 Agent 对话；需要时再添加节点、渠道和更多 Agent。' }
     ],
     actions: { download: '下载 Foxwarm', docs: '阅读文档', github: 'GitHub' }

@@ -1,4 +1,4 @@
-import { demoLinks, docsPath, githubUrl, hostedGuide } from './home';
+import { docsPath, featuresPath, githubUrl, hostedGuide } from './home';
 import type { LandingStrings } from './landing.zh';
 
 const docs = (page: string) => docsPath('en', page);
@@ -8,7 +8,7 @@ export const landingEn: LandingStrings = {
     title: 'Foxwarm — Step away. Your machines keep working.',
     description: 'An open-source, self-hosted AI agent platform. Start on one computer, connect more machines and hand out work from your phone. Actions you set to require approval wait for your OK.'
   },
-  nav: { features: 'How it works', devices: 'Devices', collaboration: 'Teamwork', permissions: 'Permissions', secrets: 'Secrets' },
+  nav: { swarm: 'Delegation', features: 'How it works', devices: 'Devices', permissions: 'Permissions', secrets: 'Secrets' },
   hero: {
     eyebrow: 'An open-source, self-hosted AI agent platform',
     title: ['Step away.', 'Your machines ', 'keep working.'],
@@ -24,8 +24,20 @@ export const landingEn: LandingStrings = {
     note: 'A real run, with the waiting sped up. Tidepool is a fictional project.',
     description: 'Screen recording: a phone sends “The site is returning 502. Find out why. And run the 1.8 tests on the build box.” Foxwarm opens two child sessions. One reads logs and configuration on web-server while the other runs the tests on build-box. Once the cause is known, the restart command on the live server stops and waits for approval. After a tap on Approve it runs, and the phone receives the cause, the fix and the test result.'
   },
+  swarm: {
+    title: 'Delegate in layers. Narrow access as you go.',
+    lede: 'Foxwarm takes its name from a swarm of foxes. One agent on one computer is enough to start. But picture a hundred agents at work, and nobody can watch every command. So delegation can be handed down too. With your permission, an agent can create others, give them jobs and choose which machines they use. The tool rules set above them still apply, all the way down.',
+    ask: 'Say a test script cleans up the wrong directory. Which files should it be able to reach?',
+    release: { title: 'Prepare a release', agent: 'Release agent', where: 'Build and test machines', stamp: 'Ask me before deploying' },
+    pack: { title: 'Build the package', agent: 'Build agent', where: 'Build machine', may: 'Run the build' },
+    verify: { title: 'Verify the package', agent: 'Test agent', where: 'Test machine', may: 'Create a temporary container' },
+    install: { title: 'Try the installer', agent: 'Install agent', where: 'Temporary container', may: 'A test copy only' },
+    original: 'Original package', copy: 'Test copy', safe: 'Intact', wrong: 'The cleanup script deleted the test copy',
+    play: 'Watch the cleanup go wrong', again: 'Watch again',
+    close: 'Tool rules decide who can run commands where. The container holds only a copy, so the cleanup script can’t reach the original outside.',
+    link: 'See how tool rules work'
+  },
   scale: {
-    eyebrow: 'Deployment',
     heading: ['From your laptop ', 'to your own AI cloud.'],
     lede: 'Run agents on your laptop, connect your devices to a server, or host workspaces for teams and customers.',
     label: 'Choose a deployment',
@@ -36,18 +48,21 @@ export const landingEn: LandingStrings = {
         id: 'solo', name: 'Desktop',
         title: 'One computer is enough.',
         body: 'Install the app and connect a model. Your agent can work with local files and run commands.',
+        action: 'Get the desktop app',
         description: 'Illustration: Foxwarm runs on a laptop, connects to a model API and uses the laptop’s files and command line.'
       },
       {
         id: 'multi', name: 'Devices',
         title: 'One message. Two machines at work.',
         body: 'Send a task from your phone. The server splits it between Linux and Windows, then sends the results back.',
+        action: 'Set up a server',
         description: 'Illustration: an always-on Foxwarm server takes requests from computers, phones, chat apps and webhooks. Linux, Windows, Mac, Android, a browser and a NAS can all run tools.'
       },
       {
         id: 'cloud', name: 'Cloud',
         title: 'Run your own agent service.',
         body: 'Give each tenant a space and a subdomain. Manage accounts, models and weekly budgets in one place.',
+        action: 'Host Cloud mode yourself',
         description: 'Illustration: three tenant spaces, each with agents, a model budget and execution nodes. The platform uses PostgreSQL and object storage.'
       }
     ],
@@ -75,12 +90,6 @@ export const landingEn: LandingStrings = {
       alt: 'First picture: a dev machine and a build machine each hold an agent, model and MCP settings and a session history. A proxy is an option for keeping keys off both, and messaging and file transfers are set up separately. Second picture: two agents, the model and MCP settings, and tool rules and approvals are on the Foxwarm server. Each machine holds only a Node. One edits code, the other runs tests, and the result, 21 tests passed, returns to the conversation on the server.'
     }
   },
-  strip: [
-    { label: 'Models', items: ['OpenAI-compatible APIs', 'Anthropic', 'Local gateways'] },
-    { label: 'Chat', items: ['Telegram', 'Matrix', 'QQ', 'WeChat', 'WeCom'] },
-    { label: 'Integrations', items: ['MCP', 'Webhooks'] },
-    { label: 'Platforms', items: ['Windows', 'macOS', 'Linux', 'Android', 'Docker'] }
-  ],
   reach: {
     eyebrow: 'From request to result',
     title: 'Ask from anywhere. Work on the right machine.',
@@ -152,12 +161,9 @@ export const landingEn: LandingStrings = {
   },
   rules: {
     eyebrow: 'Permissions',
-    title: 'Your agents. Your machines. Your rules.',
-    lede: 'Decide which tools each agent can use and which calls need your approval. A child agent can only work within its parent’s permissions.',
-    scene: {
-      title: 'Why did that restart wait for you?',
-      body: 'Restarting a service means running a command on a machine. These example rules look at two things: which agent runs it, and on which machine.'
-    },
+    title: 'Same command. Who can just run it?',
+    lede: 'Why did the restart in the recording wait for approval? Restarting a service means running a command on a machine. These example rules look at two things: which agent runs it, and on which machine.',
+    presets: ['The restart in the recording', 'A command planted in a web page', 'Tests in a container'],
     agentLabel: 'Choose an agent',
     example: 'Example rule',
     nodeLabel: 'Choose a Node',
@@ -166,7 +172,7 @@ export const landingEn: LandingStrings = {
     agents: [
       { id: 'frontend', name: 'Frontend', parent: 'dev' },
       { id: 'qa', name: 'QA', parent: 'dev' },
-      { id: 'support', name: 'Support', parent: 'admin' }
+      { id: 'research', name: 'Research', parent: 'admin' }
     ],
     nodes: [
       { id: 'dev-sandbox', name: 'Dev container' },
@@ -181,13 +187,14 @@ export const landingEn: LandingStrings = {
       'qa/dev-sandbox': 'QA can run commands in the dev container.',
       'qa/test-win': 'QA can run commands on this machine.',
       'qa/production': 'QA cannot run commands on the production server.',
-      'support/dev-sandbox': 'Support can use the ticketing system’s MCP tools, but has no shell access.',
-      'support/test-win': 'Support can use the ticketing system’s MCP tools, but has no shell access.',
-      'support/production': 'Support can use the ticketing system’s MCP tools, but has no shell access.'
+      'research/dev-sandbox': 'The research agent looks things up online. It can’t run commands on any Node.',
+      'research/test-win': 'The research agent looks things up online. It can’t run commands on any Node.',
+      'research/production': 'A web page tells the agent to run a command in production. This agent has no permission to, so the call is denied.'
     },
     approval: { reason: 'Reason: Command on the production server' },
     note: 'Foxwarm’s rules decide which calls can run. A command runs with the permissions of the account the Node uses, and that environment determines which files and services it can reach.',
-    link: { label: 'Access control', href: docs('access-control/') }
+    link: { label: 'Access control', href: docs('access-control/') },
+    sessions: { body: 'One agent can also split work across several sessions. The same tool rules apply to all of them.', label: 'See a real example', href: `${featuresPath('en')}#collaboration` }
   },
   secrets: {
     eyebrow: 'Secrets and redaction',
@@ -224,7 +231,6 @@ export const landingEn: LandingStrings = {
   },
   download: {
     eyebrow: 'Downloads and deployment',
-    title: 'Start small. Expand when you’re ready.',
     desktop: 'Desktop', server: 'Server', cloudName: 'Cloud', android: 'Android Node',
     cloud: {
       title: 'Multi-tenant service',
@@ -240,7 +246,7 @@ export const landingEn: LandingStrings = {
     sub: 'Start with one computer.',
     steps: [
       { title: 'Install Foxwarm', body: 'Get the desktop app or run the install command on your server.' },
-      { title: 'Connect a model', body: 'On first launch, choose a provider and enter your API key. Change models later in Management › Models.' },
+      { title: 'Connect a model', body: 'On first launch, choose a provider and enter your API key. OpenAI-compatible APIs, Anthropic and local gateways all work. Change models later in Management › Models.' },
       { title: 'Start a session', body: 'Talk to the default agent. Add Nodes, chat channels and more agents as you go.' }
     ],
     actions: { download: 'Download Foxwarm', docs: 'Read the docs', github: 'GitHub' }

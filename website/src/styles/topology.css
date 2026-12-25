@@ -110,6 +110,7 @@
 .tp-cap { display: none; animation: tp-caption .48s ease both; }
 @keyframes tp-caption { from { opacity: .1; transform: translateY(5px); } }
 .tp:has(#tp-solo:checked) [data-cap=solo], .tp:has(#tp-multi:checked) [data-cap=multi], .tp:has(#tp-cloud:checked) [data-cap=cloud] { display: block; }
+.tp-cap .cta { min-height: 42px; margin-top: 12px; }
 .tp-cap-title { font-size: 1.03rem; font-weight: 600; }
 .tp-cap-body { margin-top: 3px; font-size: .91rem; color: var(--muted); text-wrap: pretty; }
 :lang(en) .tp-cap-body { text-wrap: balance; }

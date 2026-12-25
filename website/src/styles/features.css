@@ -239,8 +239,7 @@
 .watch-awake { display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 28px; border-radius: 16px; box-shadow: var(--shadow); }
 .landing main .watch-awake h3 { color: var(--ui-strong); font-size: 1.2rem; }
 
-.part-lead { max-width: 60em; margin-bottom: clamp(44px, 5vw, 72px); color: var(--ink-soft); font-size: clamp(1rem, 1.35vw, 1.14rem); }
-.part-lead .more { margin-left: 8px; }
+.story-team { border-block: 1px solid var(--line); background: var(--bg-alt); }
 .story-side { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 7%; align-items: center; }
 .story-side.is-flipped > :first-child { order: 2; }
 

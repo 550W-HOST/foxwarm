@@ -15,7 +15,7 @@ export const featuresZh = {
   toc: {
     label: '本页内容',
     items: [
-      { id: 'long-sessions', label: '聊得久' }, { id: 'watch', label: '不用守着' }, { id: 'fork', label: '分头做' },
+      { id: 'long-sessions', label: '聊得久' }, { id: 'watch', label: '不用守着' }, { id: 'collaboration', label: '分头做' },
       { id: 'redo', label: '少返工' }, { id: 'more', label: '日常用法' }
     ]
   },
@@ -201,7 +201,7 @@ export const featuresZh = {
 
   fork: {
     id: 'fork',
-    lead: { body: '几个 Agent 在同一台 Foxwarm 服务器上协作，改代码、跑测试可以分到不同机器。', link: '看看它们怎么连起来' },
+    lead: '任务和权限怎么往下分',
     title: '分身以后，两边都知道自己是谁。',
     lede: '在这里分出一个子会话，它带着此刻的上下文，之前压成摘要的部分也能沿着归档查回去。巧在同一次调用会返回两回：这边收到「你是父会话」，那边收到「你是子会话」，于是各做各的。这个办法学自操作系统里的进程 fork。',
     art: {
@@ -213,8 +213,8 @@ export const featuresZh = {
   sandbox: {
     id: 'sandbox',
     title: '想要什么样的沙箱，让 Agent 去搭。',
-    lede: '让有权限的 Agent 开一个临时容器，只挂载项目目录，不放密钥。容器的网络只通测试站；工具规则另行决定谁能在里面跑命令。测完拆掉。',
-    art: { network: '网络：只通测试站', files: '文件：只有 /work', secrets: '密钥：不放进来', life: '做完就拆', alt: '一只狐狸拿着铅笔画图纸，图纸上是一间小屋，另一只狐狸在里面安睡。' }
+    lede: '给试装开个临时容器：只放安装包的副本，不联网，用完就拆。有权限的 Agent 可以调用你接好的环境服务创建容器，再把试装交给下级 Agent。',
+    art: { network: '网络：断开', files: '文件：只有副本', secrets: '密钥：不放进来', life: '做完就拆', alt: '一只狐狸拿着铅笔画图纸，图纸上是一间小屋，另一只狐狸在里面安睡。' }
   },
 
   redo: {

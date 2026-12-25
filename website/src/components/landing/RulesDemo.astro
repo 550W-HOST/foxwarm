@@ -6,10 +6,11 @@ const { t } = Astro.props;
 const policies: Record<string, { node: string; action: 'allow' | 'ask' }[]> = {
   frontend: [{ node: 'dev-sandbox', action: 'allow' }, { node: 'production', action: 'ask' }],
   qa: [{ node: 'dev-sandbox', action: 'allow' }, { node: 'test-win', action: 'allow' }],
-  support: []
+  research: []
 };
-// The hero's restart: a command from the frontend Agent on the production server. Its outcome comes from the rules above.
-const initial = { agent: 'frontend', node: 'production' };
+// Cases to try; their outcomes come from the rules above. The first is the hero's restart, shown at the start.
+const cases = [{ agent: 'frontend', node: 'production' }, { agent: 'research', node: 'production' }, { agent: 'qa', node: 'dev-sandbox' }];
+const [initial] = cases;
 const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
   const id = `${agent.id}/${node.id}`;
   const action = policies[agent.id].find(rule => rule.node === node.id)?.action ?? 'deny';
@@ -17,7 +18,6 @@ const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
   return { agent, node, id, action, css };
 }));
 ---
-<div class="policy-scene"><h3>{t.scene.title}</h3><p>{t.scene.body}</p></div>
 <div class="policy">
   <style is:inline set:html={outcomes.map(item => item.css).join('\n')} />
   <fieldset class="tree">
@@ -52,4 +52,19 @@ const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
     ))}
   </div>
 </div>
+<div class="rx-presets policy-cases" hidden>
+  {cases.map(({ agent, node }, i) => <button type="button" data-agent={agent} data-node={node}>{t.presets[i]} →</button>)}
+</div>
 <p class="policy-note">{t.note} <a class="more" href={t.link.href}>{t.link.label} →</a></p>
+<p class="policy-note">{t.sessions.body} <a class="more" href={t.sessions.href}>{t.sessions.label} →</a></p>
+<script>
+  import { reveal } from '../../scripts/reveal';
+  const cases = document.querySelector<HTMLElement>('.policy-cases')!;
+  cases.hidden = false;
+  cases.addEventListener('click', event => {
+    const { agent, node } = (event.target as Element).closest('button')?.dataset ?? {};
+    if (!agent) return;
+    for (const id of [`agent-${agent}`, `node-${node}`]) (document.getElementById(id) as HTMLInputElement).checked = true;
+    reveal(document.querySelector('.policy .verdict')!);
+  });
+</script>

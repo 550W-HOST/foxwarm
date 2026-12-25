@@ -13,7 +13,7 @@ export const featuresEn: FeaturesStrings = {
   toc: {
     label: 'On this page',
     items: [
-      { id: 'long-sessions', label: 'Going long' }, { id: 'watch', label: 'Hands off' }, { id: 'fork', label: 'Teamwork' },
+      { id: 'long-sessions', label: 'Going long' }, { id: 'watch', label: 'Hands off' }, { id: 'collaboration', label: 'Teamwork' },
       { id: 'redo', label: 'Less redoing' }, { id: 'more', label: 'Day to day' }
     ]
   },
@@ -198,7 +198,7 @@ export const featuresEn: FeaturesStrings = {
 
   fork: {
     id: 'fork',
-    lead: { body: 'Agents work together on one Foxwarm server. They can edit code on one machine and run tests on another.', link: 'See how they connect' },
+    lead: 'How work and access are handed down',
     title: 'It splits in two, and each half knows which one it is.',
     lede: 'Fork a child session here and it starts with the context as it stands. Parts already turned into summaries can still be looked up in the archive. The trick is that one call returns twice. Here the answer is “you are the parent”, there it is “you are the child”, so each gets on with its own part. Operating systems have forked processes this way for decades.',
     art: {
@@ -210,8 +210,8 @@ export const featuresEn: FeaturesStrings = {
   sandbox: {
     id: 'sandbox',
     title: 'Describe the sandbox. An agent builds it.',
-    lede: 'Have an agent with the authority start a temporary container. It mounts only the project folder and holds no keys. The container’s network reaches the test site and nothing else, while tool rules decide who may run commands inside. When the tests are done, it’s gone.',
-    art: { network: 'Network: test site only', files: 'Files: /work only', secrets: 'Secrets: none inside', life: 'Gone when done', alt: 'A fox with a pencil draws a plan of a small house. Another fox sleeps inside it.' }
+    lede: 'Give the install test a temporary container. It holds only a copy of the package, stays offline and goes away afterwards. An agent with permission can create it through an environment service you’ve connected, then hand the test to an agent below it.',
+    art: { network: 'Network: off', files: 'Files: a copy only', secrets: 'Secrets: none inside', life: 'Gone when done', alt: 'A fox with a pencil draws a plan of a small house. Another fox sleeps inside it.' }
   },
 
   redo: {
