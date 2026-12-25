@@ -2977,39 +2977,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     </SessionQuestionsContext.Provider>
     </WebUiImageSessionContext.Provider>
   )
-}, (prev, next) => (
-  prev.sessionId === next.sessionId &&
-  prev.searchShortcutActive === next.searchShortcutActive &&
-  prev.sessionDisplayName === next.sessionDisplayName &&
-  Boolean(prev.onBack) === Boolean(next.onBack) &&
-  Boolean(prev.onNewSession) === Boolean(next.onNewSession) &&
-  prev.onOpenTerminal === next.onOpenTerminal
-  && prev.onOpenCode === next.onOpenCode
-  && prev.onOpenCodeFile === next.onOpenCodeFile
-  && prev.onOpenCodeCommit === next.onOpenCodeCommit
-  && prev.briefActions === next.briefActions
-  && prev.onOpenModelSettings === next.onOpenModelSettings
-  && prev.onOpenConnections === next.onOpenConnections
-  && prev.onOpenHistoryReference === next.onOpenHistoryReference
-  && prev.sendKeyMode === next.sendKeyMode
-  && prev.historyMode === next.historyMode
-  && prev.timelineView === next.timelineView
-  && prev.showUsageBadge === next.showUsageBadge
-  && prev.webUiIdentityMode === next.webUiIdentityMode
-  && prev.surface === next.surface
-  && prev.aboveInput === next.aboveInput
-  && prev.onLatestUserInput === next.onLatestUserInput
-  && prev.showInterAgentMessages === next.showInterAgentMessages
-  && prev.showCommentary === next.showCommentary
-  && prev.onShowInterAgentMessagesChange === next.onShowInterAgentMessagesChange
-  && prev.onShowCommentaryChange === next.onShowCommentaryChange
-  && prev.fullWidth === next.fullWidth
-  && prev.onFullWidthChange === next.onFullWidthChange
-  && prev.showUserMessageMetadata === next.showUserMessageMetadata
-  && prev.onSendKeyModeChange === next.onSendKeyModeChange
-  && prev.onTimelineViewChange === next.onTimelineViewChange
-  && prev.onShowUsageBadgeChange === next.onShowUsageBadgeChange
-  && prev.onShowUserMessageMetadataChange === next.onShowUserMessageMetadataChange
-))
+})
 
 export default Chat

@@ -12,7 +12,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useS
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DropAnimation, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
-import Chat from './components/Chat'
+import WorkbenchChat from './components/WorkbenchChat'
 import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
@@ -532,6 +532,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const boundedSessions = useBoundedSessionList({ focusIds: currentContextSessionId ? [currentContextSessionId] : [], exactIds: exactSessionIds, includeGlobalSummary: true, groupable: true, childWindow: 'recent' })
   const sessions = boundedSessions.knownSessions
   const sidebarSessions = boundedSessions.sessions
+  // Every change of any Session makes a new list; the names change only with a name.
+  const sessionNamesKey = JSON.stringify(sessions.map(session => [session.id, session.displayName, session.aliases]).sort())
+  const communicationNames = useMemo(() => Object.fromEntries(sessions.flatMap(session => [session.id, ...(session.aliases || [])].map(id => [id, session.displayName || session.id]))), [sessionNamesKey])
+  const nodeLookup = useMemo(() => ({ nodeTargets, nodeTargetsLoaded }), [nodeTargets, nodeTargetsLoaded])
   const notificationOpenSessionRef = useRef<((sessionId: string) => void) | null>(null)
   const { idleNotificationModes, toggleIdleNotificationMode, closeNotification } = useSessionIdleNotifications(sessions, {
     visibleSessionIds,
@@ -1928,8 +1932,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (tab.type === 'chat') {
       const sessionRecord = sessions.find((session) => session.id === tab.sessionId || session.aliases?.includes(tab.sessionId))
       return (
-        <Chat
+        <WorkbenchChat
           key={`chat:${tab.sessionId}`}
+          sessionNames={communicationNames}
+          nodeTargets={nodeLookup}
           webUiIdentityMode={!canWork(sessionRecord?.agent)}
           sessionId={tab.sessionId}
           searchShortcutActive={tab.id === focusedActiveTabId && (!isMobile || !showSessionList)}
@@ -2304,7 +2310,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // State that places the content slots; the content hosts reposition when it changes.
   const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe],
     [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe])
-  const communicationNames = useMemo(() => Object.fromEntries(sessions.flatMap(session => [session.id, ...(session.aliases || [])].map(id => [id, session.displayName || session.id]))),[sessions])
   const renderStableContent = () => <WorkbenchContentLayer>{allTabs.map(tab => {
     const pane = findPaneContainingTab(root, tab.id)
     if (!pane) return null
