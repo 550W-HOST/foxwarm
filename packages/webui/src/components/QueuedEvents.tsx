@@ -15,9 +15,12 @@ const ICONS: Record<QueuedEventKind, LucideIcon> = {
 const focusClass = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring'
 
 /** No-wake input waits for another turn only while none runs; a running one reads it at its next step. */
-function DeliveryNote({ event, running }: { event: Pick<QueuedEvent, 'delivery' | 'sentToModel'>; running: boolean }) {
+function DeliveryNote({ event, running }: { event: Pick<QueuedEvent, 'delivery' | 'sentToModel' | 'waitingForScript'>; running: boolean }) {
   const { t } = useI18n()
   if (event.sentToModel) return <span className="shrink-0">{t('timeline.delivery.sentToModel')}</span>
+  if (event.waitingForScript) return <span data-queued-delivery="script" className="inline-flex shrink-0 items-center gap-1">
+    <ScrollText size={12} aria-hidden="true" />{t('timeline.delivery.waitingForScript')}
+  </span>
   if (!event.delivery || event.delivery === 'no-wake' && running) return null
   const Icon = event.delivery === 'when-idle' ? Hourglass : BellOff
   return <span data-queued-delivery={event.delivery} className="inline-flex shrink-0 items-center gap-1">
@@ -79,7 +82,8 @@ export const QueuedEvents = memo(function QueuedEvents({ messages, total, omitte
   }
   const summary = summarizeQueuedEvents(events, omitted)
   // One note for the whole line only when it holds for everything in it.
-  const shared = events.every(event => event.delivery === events[0].delivery && !event.sentToModel) && !omitted && total === events.length ? events[0] : null
+  const shared = events.every(event => event.delivery === events[0].delivery && event.waitingForScript === events[0].waitingForScript && !event.sentToModel) && !omitted && total === events.length ? events[0] : null
+  const scriptWaiting = events.find(event => event.waitingForScript)
   const singleText = single && [single.kind.startsWith('task') ? '' : single.source, single.text].filter(Boolean).join(' · ')
   const runLabel = t('status.queue.run')
   return <div data-queued-events className="mt-1.5 w-full min-w-0 text-fw-small text-fw-text-muted">
@@ -92,6 +96,7 @@ export const QueuedEvents = memo(function QueuedEvents({ messages, total, omitte
           : single ? <span className="min-w-0 truncate" title={singleText!}>{t('status.queue.one', { event: singleText! })}</span>
           : <span className="min-w-0">{t(total > events.length + omitted ? 'status.queue.including' : 'status.queue.many', { count: total, summary })}</span>}
         {shared && <DeliveryNote event={shared} running={running} />}
+        {!shared && scriptWaiting && <DeliveryNote event={scriptWaiting} running={running} />}
         </span>
         <ChevronRight size={14} aria-hidden="true" className={`shrink-0 transition-transform duration-fw ${expanded ? 'rotate-90' : ''}`} />
       </button>

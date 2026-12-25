@@ -38,6 +38,7 @@ export interface QueuedEvent {
   time: number | null
   delivery: Exclude<SendDelivery, 'now'> | null
   sentToModel: boolean
+  waitingForScript: boolean
 }
 
 /** Queued input that Conversation has no bubble for: Session messages, Task notices and events. */
@@ -155,6 +156,7 @@ export function describeQueuedEvents(messages: readonly Message[], names: Record
       time: typeof meta?.queuedAt === 'number' ? meta.queuedAt : envelopeTime(sourceTag(message)?.attrs.time),
       delivery: isHeldDelivery(meta?.delivery) ? meta!.delivery as QueuedEvent['delivery'] : null,
       sentToModel: !!meta?.sentToModel,
+      waitingForScript: !!meta?.scriptRunId,
     }
   })
   return [...events.filter(event => event.delivery !== 'when-idle'), ...events.filter(event => event.delivery === 'when-idle')]

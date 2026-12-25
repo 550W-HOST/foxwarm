@@ -171,6 +171,7 @@ internal sealed partial class SessionCatalog
         var inputMeta = raw["meta"] as JsonObject;
         CheckNumber(inputMeta?["messageCount"], "messageCount");
         Copy(inputMeta, meta, "messageCount");
+        Copy(inputMeta, meta, SessionSaveLane.Listeners);
         foreach (var field in SessionDisplayFields.Nested)
         {
             if (field.Type == SessionDisplayFields.Kind.ZeroDefault)

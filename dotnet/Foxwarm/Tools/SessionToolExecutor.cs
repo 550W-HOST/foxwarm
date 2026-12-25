@@ -1551,7 +1551,8 @@ internal sealed partial class SessionToolExecutor(
                 : null,
             // A call of an attended script that has not detached runs under the model call
             // that started the script, which is still the last row of the history.
-            !unattended && !ScriptDetached ? scriptScope.Value?.RootCallId : null
+            !unattended && !ScriptDetached ? scriptScope.Value?.RootCallId : null,
+            scriptScope.Value?.WaitScope.Listener
         );
         if (
             !unattended

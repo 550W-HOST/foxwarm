@@ -24,6 +24,8 @@ An earlier owner could continue a granted snapshot as an ordinary runner-owned s
 
 Both stores are built by [the hosted storage context](./hosted-runtime.md#d-hosted-storage-context) and write behind the [tenant epoch fence](./hosted-database.md#d-hosted-write-fence). A ToolScript replacement can verify a lost commit by comparing the saved bytes. Task callbacks verify the PostgreSQL transaction ID, so a lost reply never causes the callback to replay.
 
+[Listening runs](./toolscript-receive.md) retain reservations in the parent Session authority and checkpoint acknowledgements in the run record. The same file-mode ordering applies to Postgres. `RuntimeWakeups.NextDueAsync` includes receive deadlines in the tenant hand-back.
+
 ## Tests
 
 The Task contract reuses the same action sequence as the SQLite and in-memory stores. It also checks transaction boundaries, ordering and stale-epoch rejections for inserts, updates, notification settlement and note appends. The ToolScript contract checks reopened records, filtered ordering and stale-epoch rejection for both inserting and replacing a run. Backend-neutral runtime tests exercise the Task and ToolScript callers with real Postgres stores; file-stage and old SQLite schema tests stay file-only.

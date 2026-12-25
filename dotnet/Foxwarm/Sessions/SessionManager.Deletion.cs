@@ -507,6 +507,10 @@ internal sealed partial class SessionManager
         Overview.SessionChanged(id);
         briefFiles.TryRemove(id, out _);
         Seen.Forget(id);
+        if (owner.Entry.Snapshot().Meta[SessionSaveLane.Listeners] is JsonObject listening)
+            foreach (var (runId, _) in listening)
+                SignalListener(runId);
+        await NotifyListenerStoppedAsync(owner, "deleted");
         owner.NotifyDeleted();
         Changed?.Invoke(new(id, SessionEventKind.Deleted, null));
         waitLiveness.Transition(id);

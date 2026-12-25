@@ -225,7 +225,8 @@ internal sealed class TaskService : IDisposable
                     taskId!,
                     "note",
                     "note",
-                    TaskDelivery(delivered, taskId!, "note", title, "note")
+                    TaskDelivery(delivered, taskId!, "note", title, "note"),
+                    Text(result.Payload["task"]?["status"])
                 );
                 receipt.Count++;
             }
@@ -389,7 +390,8 @@ internal sealed class TaskService : IDisposable
                     plan.NewOwner is null ? "released" : "transferred",
                     title,
                     "previous"
-                )
+                ),
+                Text(task["status"])
             );
         if (plan.NewOwner is { } next)
             newOwnerDelivered = await DeliverAsync(
@@ -410,7 +412,8 @@ internal sealed class TaskService : IDisposable
                     plan.PreviousOwner is null ? "assigned" : "transferred",
                     title,
                     "new"
-                )
+                ),
+                Text(task["status"])
             );
         return newOwnerDelivered;
     }
@@ -423,12 +426,14 @@ internal sealed class TaskService : IDisposable
     /// creator once, like a completion. Self-created and user-created Tasks notify nobody; the
     /// Task's status and owner don't change.
     /// </summary>
-    internal async Task NotifyOwnerInterruptedAsync(
+    internal async Task<bool> NotifyOwnerInterruptedAsync(
         string ownerSessionId,
         bool failed,
-        string? error
+        string? error,
+        string? parent = null
     )
     {
+        var notified = false;
         var owner = await resolveSessionId(ownerSessionId) ?? ownerSessionId;
         foreach (var task in await store.OpenOwnedTasksAsync(owner))
         {
@@ -450,8 +455,11 @@ internal sealed class TaskService : IDisposable
                     true,
                     taskId,
                     failed ? "failed" : "stopped",
-                    "completion"
+                    "completion",
+                    status: Text(task["status"])
                 );
+                if (parent is not null && (await resolveSessionId(creator) ?? creator) == parent)
+                    notified = true;
             }
             catch (Exception failure)
             {
@@ -462,6 +470,8 @@ internal sealed class TaskService : IDisposable
                 );
             }
         }
+
+        return notified;
 
         static string Bounded(string? text)
         {
@@ -510,7 +520,7 @@ internal sealed class TaskService : IDisposable
             {
                 await manager.SendTaskNotificationAsync(
                     source, target, text, trigger, taskId, "cancelled", recipient,
-                    TaskDelivery(delivered, taskId, "cancelled", title, recipient)
+                    TaskDelivery(delivered, taskId, "cancelled", title, recipient), "cancelled"
                 );
                 receipt.Count++;
             }
@@ -562,7 +572,8 @@ internal sealed class TaskService : IDisposable
             receipt,
             "completion",
             "completed",
-            TaskDelivery(delivered, taskId, "completed", Text(task["title"]) ?? taskId, "completion")
+            TaskDelivery(delivered, taskId, "completed", Text(task["title"]) ?? taskId, "completion"),
+            "completed"
         );
     }
 
@@ -601,7 +612,8 @@ internal sealed class TaskService : IDisposable
         NotificationReceipt receipt,
         string recipient,
         string eventName,
-        Action<SessionDelivery>? delivered
+        Action<SessionDelivery>? delivered,
+        string? status
     )
     {
         var canonicalTarget = await resolveSessionId(target) ?? target;
@@ -620,7 +632,8 @@ internal sealed class TaskService : IDisposable
                 taskId,
                 eventName,
                 recipient,
-                delivered
+                delivered,
+                status
             );
             receipt.Count++;
             await store.MarkNotificationAsync(taskId, field, "sent", revision);

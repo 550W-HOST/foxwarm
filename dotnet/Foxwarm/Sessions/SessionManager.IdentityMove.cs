@@ -404,6 +404,10 @@ internal sealed partial class SessionManager
                 ownedAgentCreation!.Release();
             identityMoveGate.Release();
         }
+        // Run ownership is literal. Release reservations on the moved parent promptly.
+        if (owner.Entry.Snapshot().Meta[SessionSaveLane.Listeners] is JsonObject listening)
+            foreach (var (id, _) in listening)
+                SignalListener(id);
         if (briefFiles.TryRemove(old, out var previousBrief)
             && SessionWait.Text(Catalog.Get(owner.Id)?["briefPath"]) is { } briefPath)
         {

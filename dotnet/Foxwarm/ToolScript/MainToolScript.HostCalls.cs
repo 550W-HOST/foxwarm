@@ -492,6 +492,7 @@ internal sealed partial class MainToolScript
                 var key in new[]
                 {
                     "ownerSessionId",
+                    "received",
                     "agentName",
                     "scriptPath",
                     "filePath",

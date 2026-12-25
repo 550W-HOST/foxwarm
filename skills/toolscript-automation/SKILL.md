@@ -190,6 +190,39 @@ A real script host call may use `send_to_session` to queue a message to its own 
 
 To run periodic checks without first asking a model, load `timer-automation` and create an `action: "toolscript"` timer. Scheduled invocations keep ordinary explicit tools and model requests, but have no calling model turn: a terminal nested `wait` cannot arm the owner's Session wait, and returned send/task controls are not consumed as caller-turn actions. Source files are reauthorized and reread each tick; failures/pauses remain run diagnostics unless the script explicitly notifies a Session.
 
+### Collect child replies
+
+Call `listen()` before `create_child_session` to receive replies from the children you create, including those created by nested scripts on this call stack. Use `receive()` to collect them. Only the outer script can call them, and only in a background run you start; timers, webhooks and granted runs cannot.
+
+`receive(timeoutSecs=3600)` returns the next child-to-parent message, Task notification or stop event, or `None` on timeout. Use zero to check without waiting. With no children and no messages it raises an error. Each event has `id`, `sourceSessionId`, `type` (`message`, `task`, `stopped`), `event`, `taskId`, `status`, `text` and `time` (Unix milliseconds). A child's question is a message: answer with `send_to_session`, or call `ask_agent` for help.
+
+This example expects one final message per child; it reuses each Node once its child has reported:
+
+```python
+listen()
+jobs, free = list(args['jobs']), list(args['nodes'])
+busy, saved = {}, []
+while jobs or busy:
+    while jobs and free:
+        job, node = jobs.pop(), free.pop()
+        child = call_tool('create_child_session', {'suffix': job, 'node': node, 'message': args['instructions'][job]})
+        busy[child['sessionId']] = [job, node]
+    m = receive()
+    if m is None:
+        ask_agent('Still waiting for ' + str(list(busy)))
+        continue
+    job, node = busy.pop(m['sourceSessionId'])
+    call_tool('write', {'filePath': job + '.txt', 'content': m['text']})
+    call_tool('run_script', {'filePath': args['release'], 'args': {'node': node}})
+    free.append(node)
+    saved.append([job, m['event']])
+return saved
+```
+
+If children may ask questions first, check `m['type']` and `m['event']` before treating a message as final.
+
+While it waits, `run_script` returns `running` with the run ID. End your turn or wait on that ID; the script resumes by itself, also after a restart. The run record lists every message under `received`. When the run ends, unread messages go to you as usual. If Main stops abruptly while the script is working, the run fails and the message it was handling is delivered to you again, so its effects may already have happened.
+
 ### Ending the caller turn with `wait`
 
 A nested `call_tool("wait", ...)` pauses the calling Session only if it remains the last host call when the script completes normally. Finish other tool calls first. Computation, `print` and an ordinary `return` may follow; another host call, including a nested script or a failed call, invalidates the pending wait. Return the data you want to keep, not a special control object: lookalike dictionaries are ordinary result data.

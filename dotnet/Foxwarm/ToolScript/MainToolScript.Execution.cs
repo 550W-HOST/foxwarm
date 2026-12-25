@@ -56,7 +56,10 @@ internal sealed partial class MainToolScript
         var oldSnapshot = Text(record["snapshotBase64"]);
         var persistenceFailure = false;
         var slice = Stopwatch.StartNew();
-        var pauseAtSliceLimit = detach is null && context.Grant is null;
+        var pauseAtSliceLimit = detach is null && context.Grant is null && context.Automatic is null;
+        if (record["listening"] is not null)
+            context.WaitScope.Listener = id;
+        bool SaveForRestart() => detachedClosing && context.WaitScope.Listener == id;
         // Time spent waiting for approval decisions does not count toward the slice limit.
         var approvalWait = new ToolApprovalWaitMeter();
         using var approvalMeter = ToolApprovalWaitMeter.Enter(approvalWait);
@@ -67,12 +70,19 @@ internal sealed partial class MainToolScript
         JsonObject ProjectSlice()
         {
             context.Progress?.Invoke((JsonArray)record["subCalls"]!.DeepClone());
+            if (Text(record["status"]) == "waiting" && Text(record["waiting"]?["reason"]) is "receive" or "restart")
+                return new JsonObject { ["runId"] = id, ["status"] = "running", ["stdout"] = stdout.Delta(offset) };
             return Project(record, true, stdout.Delta(offset));
         }
         async Task CommitAsync()
         {
             var budget = Budget();
             budget.Charge(2 * stdout.Bytes);
+            if (context.Automatic?.Message is { } message && Text(record["status"]) is "completed" or "waiting")
+            {
+                var received = (JsonArray)(record["received"] ??= new JsonArray());
+                received.Add(message.DeepClone());
+            }
             record["stdout"] = stdout.Text();
             record["updatedAt"] = Now();
             try
@@ -273,11 +283,11 @@ internal sealed partial class MainToolScript
                     context.WaitScope.Pending = null;
                     var until = sleepUntil ?? DateTimeOffset.UtcNow + TimeSpan.FromSeconds(delay);
                     sleepUntil = null;
-                    var slept = await SleepAsync(until);
+                    var slept = SaveForRestart() ? null : await SleepAsync(until);
                     if (slept is null)
                     {
                         await WaitAsync(
-                            "timeout",
+                            SaveForRestart() ? "restart" : "timeout",
                             null,
                             new JsonObject
                             {
@@ -371,18 +381,49 @@ internal sealed partial class MainToolScript
                     ReadArguments();
                     if (context.Grant is { } grant)
                         await grant.RequireAsync(run.Token);
-                    var value = await HostCallAsync(
-                        call.FunctionName,
-                        positional,
-                        kwargs,
-                        run,
-                        hostBudget
-                    );
+                    JsonNode? value = null;
+                    if (call.FunctionName is "listen" or "receive")
+                    {
+                        run.RequireHostAdmission();
+                        if (context.Sessions is null || context.Grant is not null || context.Nested
+                            || detach is null && context.Automatic is null)
+                            throw new InvalidDataException("listen and receive require a top-level background script started by the model.");
+                        if (call.FunctionName == "listen")
+                        {
+                            if (positional.Count + kwargs.Count != 0)
+                                throw new InvalidDataException("listen takes no arguments.");
+                            if (context.WaitScope.Listener is null)
+                            {
+                                await context.Owner.Entry.SaveLane.BindScriptAsync(id);
+                                context.WaitScope.Listener = id;
+                                record["listening"] = true;
+                            }
+                        }
+                        else
+                        {
+                            if (context.WaitScope.Listener != id)
+                                throw new InvalidDataException("Call listen() before creating child Sessions.");
+                            var seconds = positional.Count + kwargs.Count == 0 ? 3600
+                                : Number(positional.Count == 1 ? positional[0] : kwargs["timeoutSecs"], double.NaN);
+                            if (positional.Count + kwargs.Count > 1 || !double.IsFinite(seconds) || seconds < 0
+                                || seconds > (DateTimeOffset.MaxValue - DateTimeOffset.UtcNow).TotalSeconds)
+                                throw new InvalidDataException("receive takes one nonnegative timeoutSecs.");
+                            if (!context.Owner.Entry.WithState(s =>
+                                s.Meta[SessionSaveLane.Listeners]?[id] is JsonObject { Count: > 0 }
+                                || s.Queue.Any(item => item.ScriptRunId == id
+                                    && Text(item.ScriptEvent?["id"]) != Text(context.Automatic?.Message?["id"]))))
+                                throw new InvalidDataException("No child Sessions or pending messages for this run.");
+                            await WaitAsync("receive", new JsonObject { ["deadline"] = Now() + (long)Math.Ceiling(seconds * 1000) }, null);
+                            return ProjectSlice();
+                        }
+                    }
+                    else
+                        value = await HostCallAsync(call.FunctionName, positional, kwargs, run, hostBudget);
                     hostBudget.JsonValue(value);
                     outcome = new JsonObject { ["mode"] = "return", ["value"] = value };
                 }
                 catch (Exception error)
-                    when (error
+                    when (!persistenceFailure && error
                             is not OperationCanceledException
                                 and not ToolScriptHostFatalException
                                 and not ToolScriptDataLimitException
@@ -396,11 +437,11 @@ internal sealed partial class MainToolScript
                 context.Owner.Entry.RequireIdentityAuthority();
                 // Detachable segments do not pause at the time limit; only their caller's wait ends.
                 if (
-                    pauseAtSliceLimit
+                    SaveForRestart() || pauseAtSliceLimit
                     && Elapsed().TotalSeconds >= Number(record["timeoutSecs"], 30)
                 )
                 {
-                    await WaitAsync("timeout", null, outcome);
+                    await WaitAsync(SaveForRestart() ? "restart" : "timeout", null, outcome);
                     return ProjectSlice();
                 }
                 progressBudget = Budget();

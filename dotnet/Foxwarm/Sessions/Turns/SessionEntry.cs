@@ -67,6 +67,7 @@ public sealed class SessionEntry
 
     // Input rows the current turn has committed; one busy period can run several turns.
     internal List<JsonObject> TurnInputs { get; } = [];
+    internal Func<Task>? TurnIdle { get; set; }
     internal Func<Task>? TurnStopped { get; set; }
 
     /// <summary>Runs after a turn's release committed the <c>llm-failed</c> state.</summary>

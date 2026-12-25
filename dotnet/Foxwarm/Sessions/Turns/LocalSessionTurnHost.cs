@@ -723,6 +723,9 @@ public sealed partial class LocalSessionTurnHost
         entry.InvokeCommitted(entry.Snapshot());
         if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
             await turnFailed().ConfigureAwait(false);
+        else if (releaseHeld && entry.TurnIdle is { } idle && entry.WithState(s =>
+            !s.Stopping && SessionWait.Current(s.Meta) is null && !s.Queue.Any(SessionTurnRunner.Deliverable)))
+            await idle().ConfigureAwait(false);
     }
 
     // Undoes an uncommitted release: each released item that is still queued becomes held again.
@@ -756,7 +759,7 @@ public sealed partial class LocalSessionTurnHost
             // A call may stop its segment, but cannot consume unrelated waiting work.
             return entry.Foreground.StoppingDelegatedWork
                 ? state.Queue.Where(item => item.SentToModel).ToArray()
-                : state.Queue.ToArray();
+                : state.Queue.Where(item => item.ScriptRunId is null).ToArray();
         });
         foreach (var item in items.Where(item => item.Type != QueueItemType.CompactCommit))
             SessionIngress.EnsureSupportedForRunner(item);
@@ -786,7 +789,7 @@ public sealed partial class LocalSessionTurnHost
     )
     {
         var available = finalizing
-            ? state.Queue.ToArray()
+            ? state.Queue.Where(item => item.ScriptRunId is null).ToArray()
             : state.Queue.Where(SessionTurnRunner.Deliverable).ToArray();
         // Input a user withdrew or replaced after selection is skipped; the replacement stays queued.
         selectedItems = selectedItems.Where(item => !item.Withdrawn).ToArray();

@@ -38,6 +38,7 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         internal readonly CancellationToken Token;
         internal readonly string RecordOwner;
         internal volatile string? CommittedStatus;
+        internal readonly TaskCompletionSource Settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal ActiveRun(JsonObject record, ToolScriptContext context, CancellationToken token)
         {
@@ -80,6 +81,7 @@ internal sealed partial class MainToolScript : IAsyncDisposable
 
         public void Dispose()
         {
+            Settled.TrySetResult();
             hostCancellation.Dispose();
             Cancel.Dispose();
         }
@@ -366,6 +368,14 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         return normalized;
     }
 
+    internal static bool Compatible(JsonObject record) =>
+        record["vmRuntime"] is JsonObject identity
+        && Text(identity["engine"]) == "@pydantic/monty"
+        && Text(identity["version"]) == MontyWorker.Version
+        && Text(identity["snapshotFormat"]) == MontyWorker.SnapshotFormat;
+
+    internal static JsonObject ListenerOutcome(JsonObject record) => Project(record, true, "");
+
     private async Task<JsonObject> ContinueAsync(
         JsonObject args,
         ToolScriptContext context,
@@ -403,26 +413,27 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                 throw new InvalidDataException(
                     "continuationId does not match the pending ToolScript continuation."
                 );
-            var identity = record["vmRuntime"] as JsonObject;
-            if (
-                identity is null
-                || Text(identity["engine"]) != "@pydantic/monty"
-                || Text(identity["version"]) != MontyWorker.Version
-                || Text(identity["snapshotFormat"]) != MontyWorker.SnapshotFormat
-            )
+            var automatic = Text(waiting["reason"]) is "receive" or "restart";
+            if (automatic != (context.Automatic is not null))
+                throw new InvalidDataException("A receive checkpoint resumes automatically.");
+            if (record["listening"] is not null && !automatic && context.Detach is null)
+                throw new InvalidDataException("Continue a listening script from a model turn.");
+            if (!Compatible(record))
                 throw new NotSupportedException(
                     "ToolScript snapshot runtime is incompatible. The historical record and snapshot were retained."
                 );
             _ = new ToolScriptStdout(Text(record["stdout"]) ?? ""); // Reject over-budget old output before record mutation.
             JsonObject resume;
-            if (Text(waiting["reason"]) == "agent")
+            if (Text(waiting["reason"]) == "receive")
+                resume = new JsonObject { ["mode"] = "return", ["value"] = context.Automatic!.Message?.DeepClone() };
+            else if (Text(waiting["reason"]) == "agent")
                 resume = new JsonObject
                 {
                     ["mode"] = "return",
                     ["value"] = args["input"]?.DeepClone(),
                 };
             else if (
-                Text(waiting["reason"]) == "timeout"
+                Text(waiting["reason"]) is "timeout" or "restart"
                 && waiting["timeout"]?["pendingResume"] is JsonObject pending
             )
                 resume = (JsonObject)pending.DeepClone();
@@ -470,12 +481,15 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     snapshot
                 );
             }
-            if (context.Grant is null)
+            if (context.Grant is null && !automatic)
                 record["timeoutSecs"] = Timeout(
                     args["timeoutSecs"],
                     Number(record["timeoutSecs"], 30)
                 );
-            return await RunAsync(record, context, token, null, null, resume, snapshot);
+            token.ThrowIfCancellationRequested();
+            // Shutdown can interrupt scheduling and approval. Once admitted, a listening
+            // slice settles its host call within the shared shutdown grace window.
+            return await RunAsync(record, context, automatic ? CancellationToken.None : token, null, null, resume, snapshot);
         }
         finally
         {
@@ -559,6 +573,8 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         record["updatedAt"] = Now();
         record["cancelledAt"] = Now();
         await store.WriteAsync(record, token);
+        if (record["listening"] is not null)
+            context.Sessions!.SignalListener(id);
         return Project(record, false);
     }
 

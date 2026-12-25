@@ -338,7 +338,8 @@ internal sealed partial class SessionManager
         string? creatorCallId = null,
         JsonObject? model = null,
         string? scriptRootCallId = null,
-        Action<SessionDelivery>? delivered = null
+        Action<SessionDelivery>? delivered = null,
+        string? listener = null
     )
     {
         var instructed = !string.IsNullOrEmpty(initialMessage);
@@ -484,6 +485,8 @@ internal sealed partial class SessionManager
                     );
                 }
             }
+            if (listener is not null)
+                await parent.Entry.SaveLane.BindScriptAsync(listener, child.Id);
         }
         finally
         {
@@ -616,6 +619,11 @@ internal sealed partial class SessionManager
             delivery,
             trigger
         );
+        var candidate = sourceParent == target.Id && HasListeners(target)
+            ? ChildEvent(source, taskNotification is null ? "message" : "task", taskEvent, message, taskNotification)
+            : null;
+        if (candidate is not null)
+            item = item with { Candidate = candidate };
         deliveredNow ??= new StrongBox<bool>();
         try
         {
@@ -624,7 +632,7 @@ internal sealed partial class SessionManager
         catch (AuthorityCommittedException)
         {
             if (
-                (item.Trigger || deliveredNow.Value)
+                candidate?.ReservedFor is null && (item.Trigger || deliveredNow.Value)
                 && Accepting
                 && !target.Entry.WithState(state => state.Busy || state.Stopping)
                 && target.Registry.HasRunnableWork(target.Entry)
@@ -632,8 +640,13 @@ internal sealed partial class SessionManager
                 target.Registry.Trigger(target.Id);
             throw;
         }
+        finally
+        {
+            if (candidate?.ReservedFor is { } listener)
+                SignalListener(listener);
+        }
         if (
-            (item.Trigger || deliveredNow.Value)
+            candidate?.ReservedFor is null && (item.Trigger || deliveredNow.Value)
             && Accepting
             && !target.Entry.WithState(state => state.Busy || state.Stopping)
             && target.Registry.HasRunnableWork(target.Entry)

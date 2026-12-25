@@ -64,7 +64,7 @@ internal sealed partial class MainToolScript
                     detach
                 );
         });
-        var settled = ObserveDetachedAsync(id, work, detach, activity);
+        var settled = ObserveDetachedAsync(id, work, detach, activity, context);
         using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(caller))
         {
             var delay = Task.Delay(TimeSpan.FromSeconds(seconds), waiting.Token);
@@ -90,7 +90,7 @@ internal sealed partial class MainToolScript
                 result["warning"] = warning;
             return result;
         }
-        if (detachedClosing && active.TryGetValue(id, out var run))
+        if (detachedClosing && active.TryGetValue(id, out var run) && run.Context.WaitScope.Listener is null)
             run.RequestCancel();
         var receipt = new JsonObject { ["status"] = "running", ["runId"] = id };
         if (printed.Length > 0)
@@ -110,7 +110,8 @@ internal sealed partial class MainToolScript
         string id,
         Task<JsonObject> work,
         ToolScriptDetach detach,
-        TaskCompletionSource activity
+        TaskCompletionSource activity,
+        ToolScriptContext context
     )
     {
         try
@@ -129,7 +130,13 @@ internal sealed partial class MainToolScript
                     ["error"] = error.Message,
                 };
             }
-            if (await detach.Decision && detach.Finished is { } finished)
+            var detachedRun = await detach.Decision;
+            if (context.WaitScope.Listener == id)
+            {
+                context.Sessions!.ObserveListener(context.Owner.Id, id, detachedRun || outcome["status"]?.ToString() == "running");
+                return;
+            }
+            if (detachedRun && detach.Finished is { } finished)
                 try
                 {
                     JsonObject[] deliveries;
@@ -167,15 +174,29 @@ internal sealed partial class MainToolScript
         )
         && run.Context.Detach?.Detached == true;
 
-    /// <summary>
-    /// Cancels detached runs at the start of shutdown, including segments that detach later.
-    /// They are not resumed after restart.
-    /// </summary>
+    // Listening runs get the same grace window as foreground work, concurrently. Only a
+    // completed host call can be checkpointed; never replay an interrupted effect.
+    internal async Task DrainListeningAsync()
+    {
+        var pending = active.Values.Where(run => run.Context.WaitScope.Listener is not null).ToArray();
+        if (pending.Length == 0)
+            return;
+        try
+        {
+            await Task.WhenAll(pending.Select(run => run.Settled.Task)).WaitAsync(SessionTurnRunner.ShutdownGrace);
+        }
+        catch (TimeoutException)
+        {
+            foreach (var run in pending)
+                run.RequestCancel();
+        }
+    }
+
     internal void CancelDetached()
     {
         detachedClosing = true;
         foreach (var run in active.Values)
-            if (run.Context.Detach?.Detached == true)
+            if (run.Context.Detach?.Detached == true && run.Context.WaitScope.Listener is null)
                 run.RequestCancel();
     }
 
@@ -191,7 +212,7 @@ internal sealed partial class MainToolScript
         foreach (var run in active.Values)
             if (
                 ReferenceEquals(run.Context.Owner.Entry, owner)
-                && run.Context.Detach?.Detached == true
+                && (run.Context.Detach?.Detached == true || run.Context.Automatic is not null)
             )
                 run.RequestCancel();
         await Task.WhenAll(pending);

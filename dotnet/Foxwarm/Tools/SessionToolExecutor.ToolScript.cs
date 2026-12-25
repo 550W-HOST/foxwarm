@@ -32,6 +32,7 @@ internal sealed partial class SessionToolExecutor
     }
     internal bool Programmatic => scriptScope.Value is not null;
     internal CancellationToken ScriptShutdown { get; init; }
+    internal ScriptResume? ScriptResume { get; init; }
 
     // The gate of a ToolScript model request, in its own approval scope like a nested call: an
     // outer approval never covers it, and a wait keeps the slice's deadline and wait accounting.
@@ -458,6 +459,8 @@ internal sealed partial class SessionToolExecutor
         )
         {
             Shutdown = ScriptShutdown,
+            Sessions = sessions,
+            Automatic = nested ? null : ScriptResume,
             WaitScope = waitScope,
             Detach = detach,
             SourceSkill = skill,

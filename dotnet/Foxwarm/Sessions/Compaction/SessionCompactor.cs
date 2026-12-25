@@ -647,7 +647,7 @@ internal sealed partial class SessionCompactor
     private static bool SupportsBackground(string? model, HostModels catalog) =>
         !ModelRoutingFingerprint.False(catalog.Resolve(model).Configuration["asyncCompact"]);
 
-    internal static bool Ordinary(QueueItem item) => item.Type != QueueItemType.CompactCommit;
+    internal static bool Ordinary(QueueItem item) => item.Type != QueueItemType.CompactCommit && item.ScriptRunId is null;
 
     private async Task PreparePlanAsync(CompactRun run, string? guidance)
     {

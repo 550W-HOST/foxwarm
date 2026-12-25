@@ -214,6 +214,12 @@ public sealed partial class SessionSaveLane
                     }
                     item = shaped with { Trigger = item.Trigger };
                 }
+                if (item.Candidate is { } candidate)
+                {
+                    if (ReserveForScript(meta, item with { Candidate = null }, candidate) is not { } routed)
+                        return (Snapshot: (SessionSnapshot?)null, Items: (IReadOnlyList<QueueItem>)[]);
+                    item = routed;
+                }
                 item = ShapeDelivery(state, meta, item, deliveredNow);
                 // Question answers resolve in the same staged meta as the wait they release.
                 item = SessionQuestions.ApplyAdmission(meta, item);
@@ -466,7 +472,7 @@ public sealed partial class SessionSaveLane
                     .Select(item => SessionWait.Text(item.OpenFields?["execId"]))
                     .OfType<string>()
                     .ToHashSet(StringComparer.Ordinal);
-                var retained = ids.Where(id => !LostAfterRestart(id) || queued.Contains(id))
+                var retained = ids.Where(id => !LostAfterRestart(id) || queued.Contains(id) || meta[Listeners]?[id] is not null)
                     .ToArray();
                 if (wait is null || retained.Length == ids.Length)
                     return null;
@@ -690,7 +696,7 @@ public sealed partial class SessionSaveLane
     private static void PublishMeta(JsonObject target, JsonObject source)
     {
         foreach (
-            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, "questions" }
+            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, "questions", Listeners }
         )
         {
             if (source.TryGetPropertyValue(key, out var value))

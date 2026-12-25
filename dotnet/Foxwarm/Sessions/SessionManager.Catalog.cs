@@ -91,6 +91,7 @@ internal sealed partial class SessionManager
         };
         SessionCatalog.Copy(snapshot.Meta, meta, "lastChannel");
         SessionCatalog.Copy(snapshot.Meta, meta, "llmFailed");
+        SessionCatalog.Copy(snapshot.Meta, meta, SessionSaveLane.Listeners);
         foreach (var field in SessionDisplayFields.Nested)
             if (field.Type == SessionDisplayFields.Kind.ZeroDefault || snapshot.Meta.ContainsKey(field.Key))
                 meta[field.Key] = snapshot.Meta[field.Key]?.DeepClone();
@@ -103,7 +104,7 @@ internal sealed partial class SessionManager
         raw["stopping"] = snapshot.Stopping;
         if (snapshot.BusyStartedAt is { } started)
             raw["busyStartedAt"] = started;
-        raw["queueLength"] = snapshot.Queue.Count(SessionCompactor.Ordinary);
+        raw["queueLength"] = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit);
         var excerpt = SessionReplyExcerpt.FromHistory(snapshot.History);
         if (excerpt is not null)
             raw["lastReplyExcerpt"] = excerpt;

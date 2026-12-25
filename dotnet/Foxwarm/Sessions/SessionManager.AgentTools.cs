@@ -14,7 +14,8 @@ internal sealed partial class SessionManager
         Action<SessionDelivery>? sessionMessageDelivered = null,
         string? toolScriptRunId = null,
         string? modelCallId = null,
-        string? scriptRootCallId = null
+        string? scriptRootCallId = null,
+        string? listener = null
     )
     {
         var previous = semanticCaller.Value;
@@ -28,7 +29,8 @@ internal sealed partial class SessionManager
                 sessionMessageDelivered,
                 toolScriptRunId,
                 modelCallId,
-                scriptRootCallId
+                scriptRootCallId,
+                listener
             );
         }
         finally
@@ -44,7 +46,8 @@ internal sealed partial class SessionManager
         Action<SessionDelivery>? sessionMessageDelivered,
         string? toolScriptRunId,
         string? modelCallId,
-        string? scriptRootCallId
+        string? scriptRootCallId,
+        string? listener
     )
     {
         try
@@ -438,6 +441,7 @@ internal sealed partial class SessionManager
                             creatorCallId: modelCallId,
                             model: suggestedModel,
                             scriptRootCallId: scriptRootCallId,
+                            listener: listener,
                             delivered: sessionMessageDelivered
                         );
                     if (taskId is null)

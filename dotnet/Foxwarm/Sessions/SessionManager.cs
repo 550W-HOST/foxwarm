@@ -730,6 +730,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
             Console.WriteLine($"Session startup: loadedOwners={sessions.Count}.");
         servicesReady = true;
         foreach (var row in catalogRows)
+            if (row["meta"]?[SessionSaveLane.Listeners] is JsonObject runs)
+                foreach (var (runId, _) in runs)
+                    ObserveListener(SessionCatalog.Text(row["id"])!, runId, true);
+        foreach (var row in catalogRows)
             waitTimeouts.Transition(SessionCatalog.Text(row["id"])!);
         foreach (
             var id in Catalog.RecentWaitIds(
@@ -953,7 +957,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
         if (!Accepting || IsDeletionClaimed(owner.Id))
             return;
         var error = failed ? owner.Entry.LastBackgroundProcessorFailure?.Message : null;
-        var pending = Task.Run(() => Tasks.NotifyOwnerInterruptedAsync(owner.Id, failed, error));
+        var pending = Task.Run(async () =>
+        {
+            var parent = owner.Metadata().ParentSessionId;
+            if (!await Tasks.NotifyOwnerInterruptedAsync(owner.Id, failed, error, parent))
+                await NotifyListenerStoppedAsync(owner, failed ? "llm-failed" : "stopped", error);
+        });
         lock (taskOwnerNotifications)
             taskOwnerNotifications.Add(pending);
         _ = pending.ContinueWith(
@@ -1002,6 +1011,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);
+        owner.Entry.TurnIdle = () => NotifyListenerStoppedAsync(owner, "idle");
         owner.Entry.TurnStopped = async () =>
         {
             await ChannelStoppedAsync(owner);
@@ -1183,7 +1193,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 ? Task.CompletedTask
                 : hosted.Compactor.SafePointAsync(propagateFailure: true);
         registry.OnChildReportMissing = (_, parent, reply) =>
-            DeliverChildReportMissingAsync(hosted.Id, parent, reply);
+            DeliverChildReportMissingAsync(hosted, parent, reply);
         registry.HasCompletedCompact = _ => hosted.Compactor.HasCompletedJob;
         registry.TriggerOverride = _ =>
             Accepting && !IsDeletionClaimed(hosted.Id) && !hosted.Entry.Retired
@@ -1194,21 +1204,23 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     // A persisted runtime event in the parent, like a background completion; it is
     // transparent to the parent's own report boundary and wakes an idle parent.
-    private async Task DeliverChildReportMissingAsync(string childId, string parentId, string reply)
+    private async Task DeliverChildReportMissingAsync(SessionOwner child, string parentId, string reply)
     {
         using var parentUse = await UseRequiredAsync(parentId);
         var parent = parentUse.Owner;
         var item = new QueueItem(
             QueueItemType.Background,
-            [new JsonObject { ["system"] = SessionBoundary.ChildReportMissing(childId, reply) }]
-        );
+            [new JsonObject { ["system"] = SessionBoundary.ChildReportMissing(child.Id, reply) }]
+        ) { Candidate = HasListeners(parent) ? ChildEvent(child, "stopped", "missing-report", reply) : null };
         try
         {
             await parent.Entry.SaveLane.AdmitAsync(item, SaveKind.Strict);
         }
         finally
         {
-            if (
+            if (item.Candidate?.ReservedFor is { } id)
+                SignalListener(id);
+            else if (
                 Accepting
                 && !parent.Entry.WithState(state => state.Busy || state.Stopping)
                 && parent.Registry.HasRunnableWork(parent.Entry)
@@ -1255,6 +1267,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     private async Task DrainForShutdownAsync(MainPhaseTimeline? phases)
     {
         // Deferred recovery stops at BeginShutdown; it loads no owner after this.
+        var listenerDrain = ToolScript.DrainListeningAsync();
         await deferredRecovery;
         SessionOwner[] current;
         lock (lifecycle)
@@ -1304,12 +1317,14 @@ internal sealed partial class SessionManager : IAsyncDisposable
         phases?.Mark("compaction");
         await Task.WhenAll(current.Select(session => session.DrainAsync()));
         phases?.Mark("ownerDrain");
+        await listenerDrain;
         ToolScript.BeginShutdown();
         executor.BeginShutdown();
         mcp.BeginShutdown();
         Nodes.BeginShutdown();
         websockets.BeginShutdown();
         await ToolScript.DrainAsync();
+        await DrainListenersAsync();
         phases?.Mark("toolScript");
         await SaveFinalOwnersAsync(current);
         phases?.Mark("saves");
@@ -1327,7 +1342,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         timers.StopFuture();
         Webhooks.CloseAdmission();
         Proposals.CancelRuns();
-        // Detached runs do not survive the process; end them before draining their owners.
+        listenerStop.Cancel();
         ToolScript.CancelDetached();
         StopIdleRelease();
         SessionOwner[] current;

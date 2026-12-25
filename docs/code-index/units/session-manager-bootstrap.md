@@ -42,6 +42,8 @@ Admitted owners publish bounded local list projections on owner state/message ev
 
 `CaptureLocalProjection` carries the common transient runtime only while the owner has active/waiting/queued/compaction work. Independent background compaction therefore remains visible even with idle foreground state. Visible-signature comparison and ordinary overlay removal retain their bounded lifetime; idle runtime objects are not retained merely to differ from catalog rows. Catalog-only fallback never hydrates all Session histories. Agent removal uses that complete catalog rather than `Owners()`; its bounded membership-changing admission is described in [lifecycle and identity](./session-manager-lifecycle-identity.md#agent-deletion-callers).
 
+`LoadMainHostAsync` discovers [listening runs](./toolscript-receive.md) from the existing catalog pass, before starting recovered turns. Queue and run state remain authoritative; an idle receive does not pin a hot Session.
+
 ## Idle owner release
 
 An admitted owner leaves the resident set when it has been idle and quiet for `OwnerIdleReleaseDelay` (15 minutes, an engineering constant; a one-minute sweep checks it). The next semantic admission hydrates a new owner through the ordinary cold path, so a released Session behaves like one not yet loaded since startup. Contract: [D-session-owner-idle-release](#d-session-owner-idle-release).

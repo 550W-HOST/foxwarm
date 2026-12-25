@@ -3,6 +3,7 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'timeline.delivery.sentToModel': '已发送给模型',
+  'timeline.delivery.waitingForScript': '等待脚本收取',
   'timeline.delivery.queuedWhenIdle': '空闲时发送',
   'timeline.delivery.queuedNoWake': '不唤醒',
   'timeline.delivery.sentWhenIdle': '已在空闲时发送',

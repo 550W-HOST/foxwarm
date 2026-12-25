@@ -1,5 +1,5 @@
 import { createContext, memo, useContext, useState } from 'react'
-import { ArrowUp, BellOff, Ellipsis, Hourglass, Trash2 } from 'lucide-react'
+import { ArrowUp, BellOff, Ellipsis, Hourglass, ScrollText, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { useI18n } from '../i18n/react'
@@ -13,10 +13,12 @@ export const QueuedMessageActionsContext = createContext<((clientMessageId: stri
  * The delivery note under a user message sent without waking or when idle, and, for the viewer's
  * own queued input, the menu that changes its delivery or removes it.
  */
-export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery, queued, sentToModel, clientMessageId, align = 'end' }: {
+export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery, queued, sentToModel, scriptRunId, clientMessageId, align = 'end' }: {
   delivery: unknown
   queued: boolean
   sentToModel?: boolean
+  /** Set on queued previews reserved for a tool script to receive. */
+  scriptRunId?: unknown
   clientMessageId?: string
   /** User bubbles sit on the right; Session messages and events on the left. */
   align?: 'start' | 'end'
@@ -26,8 +28,9 @@ export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery,
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const held = isHeldDelivery(delivery) ? delivery : null
   if (queued && sentToModel) return <div data-search-exclude className="mt-1 text-xs text-fw-text-muted">{t('timeline.delivery.sentToModel')}</div>
+  const script = queued && !!scriptRunId
   const manageable = queued && !!act && !!clientMessageId
-  if (!held && !manageable) return null
+  if (!held && !manageable && !script) return null
   const current: SendDelivery = held || 'now'
   const choose = (next: SendDelivery) => () => { if (next !== current) act!(clientMessageId!, { type: 'delivery', delivery: next }) }
   const entries: ContextMenuEntry[] = [
@@ -37,13 +40,13 @@ export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery,
     { key: 'separator', type: 'separator' },
     { key: 'remove', icon: <Trash2 size={14} />, label: t('timeline.delivery.remove'), danger: true, onSelect: () => act!(clientMessageId!, { type: 'remove' }) },
   ]
-  const label = held === 'when-idle'
+  const label = script ? t('timeline.delivery.waitingForScript') : held === 'when-idle'
     ? t(queued ? 'timeline.delivery.queuedWhenIdle' : 'timeline.delivery.sentWhenIdle')
     : held === 'no-wake' ? t(queued ? 'timeline.delivery.queuedNoWake' : 'timeline.delivery.sentNoWake') : null
   return (
-    <div data-message-delivery={held || 'now'} data-search-exclude className={`mt-1 flex items-center gap-1 text-xs leading-5 text-fw-text-muted ${align === 'end' ? 'justify-end' : 'justify-start'}`}>
+    <div data-message-delivery={script ? 'script' : held || 'now'} data-search-exclude className={`mt-1 flex items-center gap-1 text-xs leading-5 text-fw-text-muted ${align === 'end' ? 'justify-end' : 'justify-start'}`}>
       {label && <span className="inline-flex items-center gap-1">
-        {held === 'when-idle' ? <Hourglass size={12} aria-hidden="true" /> : <BellOff size={12} aria-hidden="true" />}
+        {script ? <ScrollText size={12} aria-hidden="true" /> : held === 'when-idle' ? <Hourglass size={12} aria-hidden="true" /> : <BellOff size={12} aria-hidden="true" />}
         {label}
       </span>}
       {manageable && <button

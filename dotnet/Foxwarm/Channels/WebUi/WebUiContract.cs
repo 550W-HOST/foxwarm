@@ -27,7 +27,7 @@ internal static partial class WebUiContract
         var allowed = model?.AllowedEfforts ?? HostModels.Efforts;
         var defaultEffort = model is null ? "high" : model.DefaultEffort;
         var effectiveEffort = model is null ? defaultEffort : models.EffectiveEffort(model, rawEffort);
-        var queueLength = snapshot.Queue.Count(SessionCompactor.Ordinary);
+        var queueLength = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit);
         var runtime = SessionRuntimeState.Build(
             snapshot.Busy,
             snapshot.Stopping,
@@ -146,7 +146,7 @@ internal static partial class WebUiContract
                 )
                 .ToJson(),
             ["queuedMessages"] = preview,
-            ["queueLength"] = snapshot.Queue.Count(SessionCompactor.Ordinary),
+            ["queueLength"] = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit),
             ["latestSeq"] = snapshot.NextMessageSeq - 1,
             ["nextMessageSeq"] = snapshot.NextMessageSeq,
             ["historyVersion"] = snapshot.HistoryVersion,
@@ -155,7 +155,7 @@ internal static partial class WebUiContract
             ["queuedPreviewLimit"] = 20,
             ["queuedPreviewOmittedCount"] = Math.Max(
                 0,
-                snapshot.Queue.Count(SessionCompactor.Ordinary) - preview.Count
+                snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit) - preview.Count
             ),
         };
         if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
@@ -207,6 +207,8 @@ internal static partial class WebUiContract
                 meta[InputSender.QueuedPurpose] = item.Purpose;
             if (item.SentToModel)
                 meta["sentToModel"] = true;
+            if (item.ScriptRunId is not null)
+                meta["scriptRunId"] = item.ScriptRunId;
             message["__meta"] = meta;
             preview.Add(message);
         }
@@ -286,7 +288,7 @@ internal static partial class WebUiContract
             entry.Snapshot
             ?? throw new InvalidOperationException("Queue append snapshot is missing.");
         var preview = QueuedPreview(snapshot);
-        var queueLength = snapshot.Queue.Count(SessionCompactor.Ordinary);
+        var queueLength = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit);
         var messages = entry.Data?.DeepClone();
         WebUiMessageTransport.ProjectMessages(messages);
         return new JsonObject

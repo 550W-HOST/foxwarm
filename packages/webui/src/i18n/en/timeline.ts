@@ -1,6 +1,7 @@
 // The Chat timeline (ChatTimeline.tsx and its row helpers): usage badges, activity rows, system cards, assistant replies and attachments.
 export default {
   'timeline.delivery.sentToModel': 'Sent to the model',
+  'timeline.delivery.waitingForScript': 'Waiting for a script',
   'timeline.delivery.queuedWhenIdle': 'When idle',
   'timeline.delivery.queuedNoWake': "Won't wake",
   'timeline.delivery.sentWhenIdle': 'Sent when idle',

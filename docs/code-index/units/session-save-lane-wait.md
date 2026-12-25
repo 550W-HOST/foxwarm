@@ -1,6 +1,6 @@
 # Unit: Session wait and queue admission save operations
 
-Files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Wait.cs`
+Files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Wait.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Script.cs`
 
 ## Purpose
 
@@ -25,6 +25,8 @@ Ingress forces trusted trigger state at the boundary; callers cannot smuggle a p
 Stop is intentionally different from queue admission. `SessionControl.StopAsync` takes the immediate owner cancellation/CTS path (`SessionEntry.BeginStop` and `SessionSaveLane` stop state) so the current request can be interrupted before a persistence tail completes; the later save/finalization must not let a stale snapshot overwrite the stopping/queue outcome. Wait clearing can release deferred queue items as one ordered transition. Trusted passive `trigger:false` rows and compact wakes neither clear waits nor satisfy wait-all targets. Task previous-owner notices retain this state and their existing notification deduplication. Explicit dequeue clears the wait through the same lane before starting passive-only work. Stale timeout IDs and diagnostic `waitLivenessWaitId` values remain ineffective, including when queued fast replies are reapplied to a replacement wait; ordinary ingress still forces triggering. Diagnostic admission and fast-reply reapplication also reject a waiter whose authoritative `meta.lastMessageTime` is more than 24 hours old, through the same `SessionWait.Apply` transition. The age rule does not affect ordinary input, exec completion or declared deadlines, and already-admitted queue processing proceeds normally. Historical diagnostic fingerprints do not participate in admission.
 
 A committed wait survives restart through active JSON; transient requesting-model/running-tool phases do not become persisted waits. Persisted/internal `waitAll.sessions` accepts a nonempty single-target list, matching Source's existing wait writer and transition contract. Normal hydration, save and reopen preserve the original wait and absent `declarationVersion`; they do not convert it to wait-any or enroll it in current declaration/quiescence semantics. New model-facing wait-all declarations still require at least two distinct accessible non-self targets through `SessionManager.ValidateWait`, separately from persisted-state validation.
+
+`BindScriptAsync` stores active listener IDs and their child bindings in parent metadata. `ReserveForScript` marks a trusted child event in the strict admission save. The queue item is passive, wait-neutral, visible in previews and excluded from delivery, steering, Stop, Run queued, history clearing and compaction checks. `SettleScriptAsync` removes acknowledged IDs and, on close, restores the original trigger and delivery modes through the wait transition. Script-only stop diagnostics have no ordinary delivery. See [listening runs](./toolscript-receive.md).
 
 ## Design decisions
 

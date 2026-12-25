@@ -50,6 +50,7 @@ internal sealed class RuntimeWakeups(SessionManager sessions, TenantDb database)
                     ? DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Ceiling(millis)) : (DateTimeOffset?)null;
         }, token: token).ConfigureAwait(false);
         Earlier(wait);
+        Earlier(sessions.NextScriptDue());
         Earlier(Journal?.NextRetention);
         Earlier(sessions.Proposals.NextFactPromotion());
         if (sessions.ManagedChannels?.ConfiguredPoller == true)

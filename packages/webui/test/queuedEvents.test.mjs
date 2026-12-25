@@ -25,6 +25,13 @@ test('only input without a bubble counts as an event', () => {
   for (const message of [session('main/worker', 'hi'), task('completed', 'x'), command(0, 'ls')]) assert.equal(isQueuedEvent(message), true)
 })
 
+test('a script reservation stays on its own event in a mixed queue', () => {
+  const row = task('completed', 'Check complete')
+  row.__meta.scriptRunId = 'tsr_collect'
+  const events = describe([row, task('assigned', 'New check')])
+  assert.deepEqual(events.map(event => event.waitingForScript), [true, false])
+})
+
 test('each event names its source and the first line of its content', () => {
   const rows = describe([
     session('main/worker', '\n## Ready for review\nmore'),

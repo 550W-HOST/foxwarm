@@ -24,6 +24,8 @@ internal sealed record ToolScriptContext(
 )
 {
     internal GrantedToolScript? Grant { get; init; }
+    internal SessionManager? Sessions { get; init; }
+    internal ScriptResume? Automatic { get; init; }
     // The unattended delivery owns this cancellation through nested VMs and host effects.
     internal CancellationToken Shutdown { get; init; }
     internal string? ToolScriptRunId { get; set; }
@@ -79,6 +81,7 @@ internal sealed record ToolScriptConversation(
 internal sealed class ToolScriptWaitScope
 {
     internal JsonObject? Pending { get; set; }
+    internal string? Listener { get; set; }
 }
 
 /// <summary>
