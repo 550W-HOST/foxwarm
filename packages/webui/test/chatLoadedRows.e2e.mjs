@@ -25,7 +25,7 @@ before(async () => {
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     localStorage.setItem('foxwarm.turnRail.range', 'all')
     const id = 'fixture/chat-loaded'
-    const folded = location.search === '?folded'
+    const folded = location.search === '?folded', short = location.search === '?short'
     const message = seq => {
       const __meta = { seq, timestamp: 1765000000000 + seq * 7000 }
       // With ?folded, a turn is 100 messages and folds into a question, a line of work and an answer.
@@ -41,8 +41,8 @@ before(async () => {
       if (seq % 4 === 1) return { role: 'user', parts: [{ text: 'Question at ' + seq }], __meta }
       return { role: 'model', parts: [{ text: 'Reply at ' + seq + '. ' + 'Enough text to take a few lines. '.repeat(seq % 7 + 2) }], __meta }
     }
-    const all = Array.from({ length: ${LAST} }, (_, index) => message(index + 1))
-    const active = [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
+    const all = Array.from({ length: short ? 4 : ${LAST} }, (_, index) => message(index + 1))
+    const active = short ? [...all] : [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, historyVersion: 1 }
     window.requests = []; window.turnReads = 0; window.failTurns = false; window.failPages = false
     // Pages matching holdPages answer once released, with the rows there were when asked.
@@ -140,13 +140,13 @@ const place = page => page.evaluate(selector => {
   return { seq: Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)), top: Math.round(first.getBoundingClientRect().top - top) }
 }, SCROLLER)
 
-async function open(query = '') {
+async function open(query = '', touch = false) {
   const page = await browser.newPage()
-  await page.setViewport({ width: 1200, height: 900 })
+  await page.setViewport(touch ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1200, height: 900 })
   await page.goto(fixtureUrl + query, { waitUntil: 'load' })
-  await page.waitForSelector(row(LAST))
+  await page.waitForSelector(row(query === '/?short' ? 4 : LAST))
   await atBottom(page)
-  await page.mouse.move(500, 400)
+  if (!touch) await page.mouse.move(500, 400)
   return page
 }
 /** Scrolls until `done(place)`; the first message in view never moves against the scroll. */
@@ -544,5 +544,30 @@ for (const [name, back] of [
   await page.mouse.wheel({ deltaY: -30 })
   await filled('after scrolling up a little')
   assert.ok((await place(page)).seq <= before.seq)
+  await page.close()
+})
+
+for (const [query, last] of [['/?folded', LAST], ['/?short', 4]]) test(`a swipe down at the end follows again where nothing can scroll (${query.slice(2)})`, async () => {
+  const page = await open(query, true), client = await page.createCDPSession()
+  const touch = (type, y) => client.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 180, y, id: 1 }] })
+  // Slow and held before the finger lifts, so no momentum follows.
+  const swipe = async direction => {
+    await touch('touchStart', 300)
+    for (let step = 1; step <= 3; step += 1) { await touch('touchMove', 300 + direction * step * 24); await pause(80) }
+    await pause(160)
+    await touch('touchEnd')
+    await pause(360)
+  }
+  const position = () => page.$eval(SCROLLER, scroller => [scroller.scrollTop, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight])
+  await swipe(1)
+  if (query === '/?folded') await swipe(1)
+  const before = await position()
+  assert.ok(before[1] <= 1, `the rows added above leave the timeline at its end: ${before}`)
+  assert.ok(await page.$(bottomButton), 'reading back does not follow')
+  await swipe(-1)
+  assert.equal(await page.$(bottomButton), null)
+  await page.evaluate(() => window.commit(100))
+  await shown(page, last + 100)
+  await atBottom(page)
   await page.close()
 })

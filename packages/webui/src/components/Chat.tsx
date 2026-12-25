@@ -1429,9 +1429,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
     const container = messagesContainerRef.current
     if (container) {
+      const isAwayFromBottom = () => container.scrollHeight - container.scrollTop - container.clientHeight > CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX
+      // Scrolling down at the bottom moves nothing, so no scroll event says that the reader is there.
+      const rejoinBottom = () => {
+        updateBottomFollowState('toward-bottom')
+        captureCurrentViewportState()
+      }
       const handleWheel = (event: WheelEvent) => {
         if (event.deltaY) markReaderScroll()
-        const readingAwayFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight > CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX
+        const readingAwayFromBottom = isAwayFromBottom()
         // Reading navigation away from the actual tail outranks pending reflow.
         if (event.deltaY < 0 || (event.deltaY > 0 && readingAwayFromBottom)) {
           leaveBottomFollow()
@@ -1439,8 +1445,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           markUserViewportInteraction()
           if (event.deltaY > 0) {
             // A new downward gesture can finish a tiny leave inside bottom tolerance.
-            updateBottomFollowState('toward-bottom')
-            captureCurrentViewportState()
+            rejoinBottom()
           }
         }
         if (event.deltaY) continuousPagingIntentRef.current = event.deltaY < 0 ? 'earlier' : 'later'
@@ -1459,6 +1464,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         if (typeof currentY === 'number' && typeof startY === 'number' && currentY > startY + 2) {
           leaveBottomFollow()
         }
+        if (typeof currentY === 'number' && typeof startY === 'number' && currentY < startY - 2 && !shouldAutoScrollRef.current && !isAwayFromBottom()) rejoinBottom()
         if (typeof currentY === 'number') {
           if (typeof startY === 'number' && currentY !== startY) continuousPagingIntentRef.current = currentY > startY ? 'earlier' : 'later'
           touchScrollStartYRef.current = currentY
