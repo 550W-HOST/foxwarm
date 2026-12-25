@@ -5,7 +5,7 @@ import { sessionAgent, useAgentFrozen } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { getClientMessageId } from '../chatHistoryState'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
-import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
+import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode, type ReaderRange } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { holdReadingPlace, readingPlaceChange, type MeasuredRow, type ReadingPlace } from '../chatReadingPlace'
 import { findReadingLine, readingLineInPlace, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
@@ -508,7 +508,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Conversation's turn scrollbar replaces the native scrollbar while its index is loading
   // or loaded; with no turns or no index the native scrollbar returns.
   const turnRailEnabled = timelineView === 'conversation' && turnRailSetting
-  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', windowedHistory ? activeMessages : messages, windowedHistory ? sessionRecord?.historyVersion : undefined)
+  // New turns are in the model's context, or among the loaded rows once compacted out of it.
+  const recentMessages = useMemo(() => windowedHistory ? activeMessages : [...activeMessages, ...messages], [activeMessages, messages, windowedHistory])
+  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', recentMessages, windowedHistory ? sessionRecord?.historyVersion : undefined)
   const railTurns = conversationTurns.turns
   const showTurnRail = turnRailEnabled && historyMode === 'continuous' && !conversationTurns.failed && (railTurns === null || railTurns.length > 0)
   const showScrollbar = timelineView === 'conversation' ? !showTurnRail : contextScrollbarSettings.showScrollbar
@@ -1214,7 +1216,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       scrollTop: container.scrollTop, scrollHeight: container.scrollHeight, interactionVersion: userInteractionVersionRef.current }
   }, [isScrollReportStale, keepReaderInPlace, readCurrentViewportState, readProtectedHistoryRange])
 
-  const showContinuousWindow = useCallback((key: string) => {
+  // Returns the messages in view, which the page about to load must leave in place.
+  const showContinuousWindow = useCallback((key: string): ReaderRange | null => {
     const protectedRange = readProtectedHistoryRange()
     continuousPagingIntentRef.current = null
     setContinuousProtectedRange(protectedRange)
@@ -1225,13 +1228,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const keyIndex = loaded.findIndex(message => getMessageStableKey(message, 0) === key)
     const protectedIndex = protectedRange ? loaded.findIndex(message => getMessageViewportAnchorKey(message) === protectedRange.startKey) : -1
     setTimelineWindow({ key: protectedIndex >= 0 && keyIndex >= 0 && protectedIndex < keyIndex ? getMessageStableKey(loaded[protectedIndex], 0) : key, before: 0 })
+    const start = loaded[protectedIndex]?.__meta?.seq
+    const end = protectedRange && loaded.find(message => getMessageViewportAnchorKey(message) === protectedRange.endKey)?.__meta?.seq
+    return start && end ? { start, end } : null
   }, [readProtectedHistoryRange])
 
   const loadEarlierArchivePage = useCallback(() => {
     // Scroll events before the loading state renders must not mount another piece.
     archiveLoadingRef.current = currentHistoryRef.current.mode === 'continuous'
     return loadArchivePage('earlier', rows => {
-      if (currentHistoryRef.current.mode === 'continuous' && rows.length && !shouldAutoScrollRef.current) showContinuousWindow(getMessageStableKey(rows[0], 0))
+      if (currentHistoryRef.current.mode === 'continuous' && rows.length && !shouldAutoScrollRef.current) return showContinuousWindow(getMessageStableKey(rows[0], 0))
     })
   }, [loadArchivePage, showContinuousWindow])
 
@@ -1243,10 +1249,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // for another page; its insertion may evict the previous window's starting key.
     const first = loaded[Math.max(start, end - CONTINUOUS_HISTORY_PAGE_SIZE)]
     if (end < loaded.length) showContinuousWindow(getMessageStableKey(first, 0))
-    else if (windowedHistory) void loadArchivePage('later', rows => {
-      if (rows.length) showContinuousWindow(getMessageStableKey(first ?? rows[0], 0))
+    else void loadArchivePage('later', rows => {
+      if (rows.length) return showContinuousWindow(getMessageStableKey(first ?? rows[0], 0))
     })
-  }, [loadArchivePage, showContinuousWindow, windowedHistory])
+  }, [loadArchivePage, showContinuousWindow])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -1290,7 +1296,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archivePage.loading && !archivePage.error
         && (windowStart > 0 || archivePage.hasEarlier)
       const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < HISTORY_PRELOAD_DISTANCE_PX
-        && (windowStart + windowCount < messages.length || windowedHistory && archivePage.hasLater && !archivePage.loading && !archivePage.error)
+        && (windowStart + windowCount < messages.length || archivePage.hasLater && !archivePage.loading && !archivePage.error)
 
       // Loaded items outside the mounted window are mounted before the window moves. An
       // earlier Archive page is still requested in the same buffer; it mounts whole on arrival.
@@ -2011,7 +2017,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             pending.mounted = false
             wakeJump(pending)
           }
-          void loadArchivePage('around', () => jumpRef.current === pending, seq).then(loaded, loaded)
+          void loadArchivePage('around', () => jumpRef.current === pending ? null : false, seq).then(loaded, loaded)
         }, 120)
         return
       }
@@ -2487,7 +2493,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   // A request failure reads as one card: its own card carries Retry (Continue), and the status row
   // stays quiet while that card is rendered (it may be folded into a collapsed tool run).
-  const lastFailure = getLastSessionFailure(messages)
+  const lastFailure = getLastSessionFailure(archivePage.hasLater ? activeMessages : messages)
   const [failureCardShown, setFailureCardShown] = useState<string | null>(null)
   const showFailureCard = useCallback((noticeId: string) => {
     setFailureCardShown(noticeId)
@@ -2789,6 +2795,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 const interactionVersion = userInteractionVersionRef.current
                 const direction = archivePage.error ? archivePage.direction : archivePage.loaded ? 'earlier' : 'initial'
                 if (direction === 'earlier') { void loadEarlierArchivePage(); return }
+                if (direction === 'later' && archivePage.hasLater) { showNewerHistory(); return }
                 void loadArchivePage(direction).then(rows => {
                   if (interactionVersion !== userInteractionVersionRef.current) return
                   if (state) pendingViewportRestoreRef.current = { kind: 'state', state, interactionVersion }
@@ -2818,7 +2825,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             </HistoryCommit>
             {historyMode === 'continuous' && (archivePage.hasLater || windowedHistory && continuousWindowEnd < messages.length) && (
               <button type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={event => {
-                if (!windowedHistory) { void loadArchivePage('later'); return }
                 // A focused button can be activated again after the previous page pushed it
                 // offscreen. Protect the reader at this page edge, not the previous one.
                 event.currentTarget.scrollIntoView({ block: 'nearest' })

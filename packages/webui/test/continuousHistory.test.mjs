@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 
 const result = await build({ entryPoints: [new URL('../src/continuousHistory.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
-const { pageChatHistory, extendChatHistory, appendContinuousCommits, mergeContinuousHistory, projectContinuousHistory, resolveContinuousContextRanges } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
+const { pageChatHistory, extendChatHistory, extendArchiveHistory, appendContinuousCommits, mergeContinuousHistory, projectContinuousHistory, resolveContinuousContextRanges } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 const raw = (seq, text = `Original ${seq}`) => ({ role: 'user', parts: [{ text }], __meta: { seq } })
 
 
@@ -41,6 +41,31 @@ test('a rolling transcript keeps a bounded live tail or the detached reader, wit
   assert.equal(newer.hasEarlier, true)
   assert.equal(newer.hasLater, true)
   assert.deepEqual(pageChatHistory(newer, page(1901), 'replace'), page(1901))
+})
+
+test('a page never pushes out the messages in view, even in a folded run longer than the window', () => {
+  const rows = (first, count) => Array.from({ length: count }, (_, i) => raw(first + i))
+  const seqs = window => [window.rows[0].__meta.seq, window.rows.at(-1).__meta.seq]
+  const window = { rows: rows(201, 400), latestSeq: 600, hasEarlier: true, hasLater: true }
+  const earlier = { rows: rows(101, 100), latestSeq: 2000, hasEarlier: true, hasLater: false }
+  assert.deepEqual(seqs(pageChatHistory(window, earlier, 'earlier', { start: 210, end: 250 })), [101, 500])
+  assert.deepEqual(seqs(pageChatHistory(window, earlier, 'earlier', { start: 201, end: 590 })), [101, 590])
+  const later = { rows: rows(601, 100), latestSeq: 2000, hasEarlier: false, hasLater: true }
+  assert.deepEqual(seqs(pageChatHistory(window, later, 'later', { start: 580, end: 600 })), [301, 700])
+  assert.deepEqual(seqs(pageChatHistory(window, later, 'later', { start: 220, end: 600 })), [220, 700])
+})
+
+test('live commits keep an ordinary Session bounded without moving a detached reader', () => {
+  const rows = (first, count) => Array.from({ length: count }, (_, i) => raw(first + i))
+  const window = { rows: rows(1, 390), latestSeq: 0, hasEarlier: false, hasLater: false }
+  const near = extendArchiveHistory(window, rows(391, 5), false)
+  assert.equal(near.rows.length, 395)
+  assert.equal(near.hasLater, false, 'a reader near the end still gets new messages')
+  const detached = extendArchiveHistory(near, rows(396, 20), false)
+  assert.deepEqual([detached.rows[0].__meta.seq, detached.rows.at(-1).__meta.seq, detached.hasLater], [1, 400, true])
+  assert.equal(extendArchiveHistory(detached, rows(416, 1), false), detached)
+  const following = extendArchiveHistory(near, rows(396, 20), true)
+  assert.deepEqual([following.rows.length, following.rows.at(-1).__meta.seq, following.hasEarlier, following.hasLater], [300, 415, true, false])
 })
 
 test('a deleted tail does not drop the next live message or re-admit a delayed deleted row', () => {

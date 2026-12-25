@@ -1,0 +1,208 @@
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readdir, readFile } from 'node:fs/promises'
+import { build } from './browserFixtureBundle.mjs'
+import puppeteer from 'puppeteer-core'
+
+// Conversation keeps a bounded part of a long Session in memory. Reading, live commits,
+// reconnecting and jumps work across the ends of that part.
+const webui = new URL('..', import.meta.url).pathname
+const LAST = 2400
+let browser, server, fixtureUrl
+
+before(async () => {
+  const assets = new URL('../dist/assets/', import.meta.url)
+  const cssName = (await readdir(assets)).find(name => /^index-.*\.css$/.test(name))
+  assert.ok(cssName, 'build packages/webui before running this browser test')
+  const css = await readFile(new URL(cssName, assets), 'utf8')
+  const source = `
+    import React from 'react'
+    import { createRoot } from 'react-dom/client'
+    import Chat from './src/components/Chat'
+    import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    initializeThemeRuntime()
+    setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
+    localStorage.setItem('foxwarm.turnRail.range', 'all')
+    const id = 'fixture/chat-loaded'
+    const message = seq => {
+      const __meta = { seq, timestamp: 1765000000000 + seq * 7000 }
+      // One turn runs tools for 500 messages, folded into one row.
+      if (seq > 1200 && seq <= 1700) return seq % 2
+        ? { role: 'model', parts: [{ functionCall: { id: 'call-' + seq, name: 'exec', args: { command: 'check ' + seq } } }], __meta }
+        : { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + (seq - 1), name: 'exec', response: { output: 'Result' } } }], __meta }
+      if (seq % 4 === 1) return { role: 'user', parts: [{ text: 'Question at ' + seq }], __meta }
+      return { role: 'model', parts: [{ text: 'Reply at ' + seq + '. ' + 'Enough text to take a few lines. '.repeat(seq % 7 + 2) }], __meta }
+    }
+    const all = Array.from({ length: ${LAST} }, (_, index) => message(index + 1))
+    const active = [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
+    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, historyVersion: 1 }
+    window.requests = []
+    const json = async body => { await new Promise(resolve => setTimeout(resolve, 20)); return Response.json(body) }
+    window.fetch = async input => {
+      const url = new URL(String(input), location.href), latestSeq = all.length
+      if (url.pathname.endsWith('/history/turns')) return json({ turns: all.filter(row => row.role === 'user').map(row => ({ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: row.parts[0].text })), latestSeq, hasEarlier: false })
+      if (url.pathname.endsWith('/history/continuous')) {
+        const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
+        window.requests.push(url.search)
+        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
+        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
+        return json({ messages, firstSeq, lastSeq, latestSeq, historyVersion: 1, hasMore: after !== null ? (lastSeq ?? after) < latestSeq : firstSeq > 1 })
+      }
+      if (url.pathname.endsWith('/history')) {
+        const after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
+        const messages = after === null ? active : active.filter(row => row.__meta.seq > after)
+        return json({ session: { ...session }, messages, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq, nextMessageSeq: latestSeq + 1, prefixLength: active.length - messages.length, historyComplete: after === null })
+      }
+      if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
+      if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
+      return Response.json({})
+    }
+    class Socket {
+      static CLOSED = 3
+      constructor() { window.socket = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      close() { this.readyState = Socket.CLOSED }
+      emit(payload) { if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(payload) }) }
+      state() { this.emit({ type: 'session-state', sessionId: id, session: { ...session } }) }
+      send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
+        this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { [id]: id } })
+        this.emit({ type: 'subscriptions-applied', revision: payload.revision })
+        this.state()
+      }) }
+    }
+    window.WebSocket = Socket
+    window.commit = async count => {
+      for (let index = 0; index < count; index += 1) {
+        const row = message(all.length + 1)
+        all.push(row); active.push(row)
+        session.messageCount = active.length; session.latestMessageSeq = all.length
+        window.socket.state()
+        window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+        if (index % 10 === 9) await new Promise(requestAnimationFrame)
+      }
+    }
+    // The rows Chat holds, as its timeline receives them.
+    window.loaded = () => {
+      const element = document.querySelector('[data-chat-timeline]')
+      let fiber = element[Object.keys(element).find(key => key.startsWith('__reactFiber$'))]
+      const find = node => { for (; node; node = node.sibling) { if (node.memoizedProps?.historyMessages) return node; const inner = node.child && find(node.child); if (inner) return inner } }
+      while (fiber.return) fiber = fiber.return
+      const seqs = find(fiber.stateNode.current.child).memoizedProps.historyMessages.map(row => row.__meta.seq)
+      return { count: seqs.length, first: seqs[0], last: seqs.at(-1), whole: seqs.every((seq, index) => !index || seq === seqs[index - 1] + 1) }
+    }
+    createRoot(document.getElementById('root')).render(<Chat sessionId={id} canonicalSessionId={id} sessionDisplayName="Loaded rows fixture" timelineView="conversation" />)
+  `
+  const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-loaded-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
+  server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text}</script></body></html>`)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  fixtureUrl = `http://127.0.0.1:${server.address().port}`
+  browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
+})
+after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
+
+const SCROLLER = '.foxwarm-chat-messages'
+const row = seq => `[data-chat-message-anchor-key="seq-local-${seq}"]`
+const pause = ms => new Promise(done => setTimeout(done, ms))
+const loaded = page => page.evaluate(() => window.loaded())
+const atBottom = page => page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight <= 1 }, {}, SCROLLER)
+/** The first message in view and where it is. */
+const place = page => page.evaluate(selector => {
+  const scroller = document.querySelector(selector), { top } = scroller.getBoundingClientRect()
+  const first = [...scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')].find(element => element.getBoundingClientRect().bottom > top)
+  return { seq: Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)), top: Math.round(first.getBoundingClientRect().top - top) }
+}, SCROLLER)
+
+async function open() {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1200, height: 900 })
+  await page.goto(fixtureUrl, { waitUntil: 'load' })
+  await page.waitForSelector(row(LAST))
+  await atBottom(page)
+  await page.mouse.move(500, 400)
+  return page
+}
+/** Scrolls until `done(place)`; the first message in view never moves against the scroll. */
+async function scroll(page, deltaY, done) {
+  let last = await place(page), stuck = 0
+  while (!done(last)) {
+    await page.mouse.wheel({ deltaY })
+    await pause(40)
+    const next = await place(page)
+    assert.ok(deltaY < 0 ? next.seq <= last.seq : next.seq >= last.seq, `scrolling ${deltaY} went from message ${last.seq} to ${next.seq}`)
+    stuck = next.seq === last.seq && next.top === last.top ? stuck + 1 : 0
+    assert.ok(stuck < 60, `stopped at message ${next.seq}: ${JSON.stringify(await loaded(page))}`)
+    last = next
+  }
+}
+// Four pages, and at most the page being read on top of a folded run longer than that.
+const LIMIT = 400
+
+test('reading far up and back keeps a bounded part, while new messages arrive', async () => {
+  const page = await open()
+  let most = 0
+  for (const target of [1900, 1000, 400]) {
+    await scroll(page, -700, at => at.seq <= target)
+    const now = await loaded(page)
+    assert.ok(now.whole, 'the loaded messages have no gap')
+    most = Math.max(most, now.count)
+  }
+  const up = await loaded(page)
+  assert.ok(up.count <= LIMIT && up.last < LAST, JSON.stringify(up))
+  assert.ok(most <= 800, `${most} messages were loaded`)
+  await pause(400)
+  const before = await place(page), held = await loaded(page)
+  await page.evaluate(() => window.commit(150))
+  // Reconnecting after missed messages reads the current context, not the pages in between.
+  await page.evaluate(() => { const socket = window.socket; socket.readyState = 3; window.commit(5); socket.onclose?.({}) })
+  await page.waitForFunction(() => window.socket.readyState === 1, { timeout: 15000 })
+  await pause(1000)
+  assert.deepEqual(await place(page), before, 'the reader stays')
+  assert.deepEqual(await loaded(page), held)
+  await scroll(page, 700, at => at.seq > LAST + 100)
+  await page.waitForSelector(row(LAST + 155))
+  for (let step = 0; step < 10; step += 1) { await page.mouse.wheel({ deltaY: 700 }); await pause(40) }
+  await atBottom(page)
+  const down = await loaded(page)
+  assert.ok(down.whole && down.count <= LIMIT && down.last === LAST + 155, JSON.stringify(down))
+  // Back at the end, the timeline follows again.
+  await page.evaluate(() => window.commit(1))
+  await page.waitForSelector(row(LAST + 156))
+  await atBottom(page)
+  await page.close()
+})
+
+test('following a long run of new messages drops the oldest rows and keeps every turn on the rail', async () => {
+  const page = await open()
+  const turns = () => page.$eval('.foxwarm-turn-rail-focus', element => element.getAttribute('aria-label')).then(label => Number(/of (\d+)/.exec(label)[1]))
+  const start = await turns()
+  await page.evaluate(() => window.commit(600))
+  await page.waitForSelector(row(LAST + 600))
+  await atBottom(page)
+  const now = await loaded(page)
+  assert.ok(now.whole && now.count <= LIMIT && now.last === LAST + 600, JSON.stringify(now))
+  await pause(300)
+  assert.equal(await turns(), start + 150)
+  await page.close()
+})
+
+test('a jump to a dropped message loads it, and the bottom button returns to the latest', async () => {
+  const page = await open()
+  await scroll(page, -700, at => at.seq <= 1100)
+  const rail = async key => { await page.focus('.foxwarm-turn-rail-focus'); await page.keyboard.press(key); await page.keyboard.press('Enter') }
+  await rail('End')
+  await page.waitForSelector(row(LAST - 3))
+  await pause(300)
+  assert.ok((await loaded(page)).count <= LIMIT)
+  await rail('Home')
+  await page.waitForSelector(row(1))
+  await pause(300)
+  assert.ok(Math.abs((await place(page)).seq - 1) <= 1)
+  await page.click('button[aria-label="Scroll to bottom"]')
+  await page.waitForSelector(row(LAST))
+  await atBottom(page)
+  assert.equal((await loaded(page)).last, LAST)
+  await page.close()
+})

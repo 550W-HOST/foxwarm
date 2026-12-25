@@ -29,24 +29,51 @@ export function mergeContinuousHistory(loaded: Message[], incoming: Message[]): 
   return mergeHistoryMessages(loaded, incoming.filter(isRawHistoryMessage).map(withArchiveImageProof))
 }
 
-/** ACP pages already carry the visible payload. Keep the current reader independently of
- * the live tail, with one page of slack on either side of the mounted source window. */
+/** The loaded rows of one conversation: the mounted source window with one page of slack on
+ * either side. Rows past an end are read again when the reader gets there. */
 export type ChatHistoryWindow = { rows: Message[]; hasEarlier: boolean; hasLater: boolean; latestSeq: number }
+/** The messages the reader has in view, which a page never pushes out. One folded run of tools
+ * can span more rows than the window. */
+export type ReaderRange = { start: number; end: number }
 const CACHE_SIZE = CONTINUOUS_HISTORY_WINDOW_SIZE + 2 * CONTINUOUS_HISTORY_PAGE_SIZE
 
-export function pageChatHistory(previous: ChatHistoryWindow | undefined, page: ChatHistoryWindow, direction: 'earlier' | 'later' | 'replace'): ChatHistoryWindow {
+function trimHistory(rows: Message[], from: 'earlier' | 'later', reader?: ReaderRange | null): Message[] {
+  const excess = rows.length - CACHE_SIZE
+  if (excess <= 0) return rows
+  if (from === 'earlier') {
+    const kept = reader ? rows.findIndex(row => row.__meta!.seq! >= reader.start) : -1
+    return rows.slice(kept < 0 ? excess : Math.min(kept, excess))
+  }
+  const kept = reader ? rows.filter(row => row.__meta!.seq! <= reader.end).length : 0
+  return rows.slice(0, Math.max(kept, CACHE_SIZE))
+}
+
+export function pageChatHistory(previous: ChatHistoryWindow | undefined, page: ChatHistoryWindow, direction: 'earlier' | 'later' | 'replace', reader?: ReaderRange | null): ChatHistoryWindow {
   if (!previous || direction === 'replace') {
     const rows = mergeContinuousHistory([], page.rows)
     return { ...page, rows: rows.slice(-CACHE_SIZE), hasEarlier: page.hasEarlier || rows.length > CACHE_SIZE }
   }
-  const rows = mergeContinuousHistory(previous.rows, page.rows)
+  const merged = mergeContinuousHistory(previous.rows, page.rows)
   const earlier = direction === 'earlier'
+  const rows = trimHistory(merged, earlier ? 'later' : 'earlier', reader)
+  const trimmed = rows.length < merged.length
   return {
-    rows: earlier ? rows.slice(0, CACHE_SIZE) : rows.slice(-CACHE_SIZE),
+    rows,
     latestSeq: earlier ? previous.latestSeq : page.latestSeq,
-    hasEarlier: earlier ? page.hasEarlier : previous.hasEarlier || rows.length > CACHE_SIZE,
-    hasLater: earlier ? previous.hasLater || rows.length > CACHE_SIZE : page.hasLater,
+    hasEarlier: earlier ? page.hasEarlier : previous.hasEarlier || trimmed,
+    hasLater: earlier ? previous.hasLater || trimmed : page.hasLater,
   }
+}
+
+/** Adds new commits after the originals of an ordinary Session. A reader following the end drops
+ * the oldest rows, a page at a time; any other reader keeps the loaded rows and pages to the rest. */
+export function extendArchiveHistory(window: ChatHistoryWindow, incoming: Message[], following: boolean): ChatHistoryWindow {
+  if (window.hasLater) return window
+  const rows = appendContinuousCommits(window.rows, incoming)
+  if (rows === window.rows) return window
+  if (rows.length <= CACHE_SIZE) return { ...window, rows }
+  return following ? { ...window, rows: rows.slice(CONTINUOUS_HISTORY_PAGE_SIZE - CACHE_SIZE), hasEarlier: true }
+    : { ...window, rows: rows.slice(0, Math.max(CACHE_SIZE, window.rows.length)), hasLater: true }
 }
 
 export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[], following: boolean): ChatHistoryWindow {

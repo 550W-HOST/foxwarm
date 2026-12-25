@@ -14,7 +14,8 @@ export type EarlierTurnsRequest = 'page' | 'all'
 
 /**
  * The server's tail page of turns once per Session, extended locally from committed rows
- * after its `latestSeq`, so new turns appear without another request. Earlier pages load
+ * after its `latestSeq`, so new turns appear without another request. The tail page is read
+ * again every 100 messages, before the rows of those turns can leave memory. Earlier pages load
  * on request; `hasEarlier` says turns before the first loaded one exist.
  */
 export type ConversationTurnsState = {
@@ -39,9 +40,6 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
   const retryAtRef = useRef(0)
   const indexRef = useRef(index)
   indexRef.current = index
-  // With a bounded live tail, refresh before the first live turns age out of that tail.
-  // Temporary replies and optimistic rows do not move the committed page boundary.
-  const tailPage = windowVersion === undefined ? 0 : Math.floor(getLatestCommittedMessageSeq(messages) / 100)
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
@@ -56,7 +54,22 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
       earlierRef.current?.controller.abort()
       earlierRef.current = null
     }
-  }, [enabled, sessionId, windowVersion, tailPage])
+  }, [enabled, sessionId, windowVersion])
+
+  const behind = !!enabled && index?.sessionId === sessionId && getLatestCommittedMessageSeq(messages) - index.latestSeq >= 100
+  useEffect(() => {
+    if (!behind) return
+    const controller = new AbortController()
+    fetch(turnsUrl(sessionId), { signal: controller.signal })
+      .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
+      .then(data => setIndex(previous => {
+        const turns = readTurns(data)
+        const earlier = previous?.sessionId === sessionId && turns.length ? previous.turns.filter(turn => turn.seq < turns[0].seq) : []
+        return { sessionId, turns: [...earlier, ...turns], latestSeq: Number(data.latestSeq) || 0, hasEarlier: earlier.length ? previous!.hasEarlier : data.hasEarlier === true }
+      }))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [behind, sessionId])
 
   const loadEarlier = useCallback((request: EarlierTurnsRequest) => {
     const current = indexRef.current
@@ -102,7 +115,7 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
     })
     if (live.length === 0) return index.turns
     const seen = new Set(index.turns.map(turn => turn.seq))
-    return [...index.turns, ...live.filter(turn => !seen.has(turn.seq)).sort((a, b) => a.seq - b.seq)]
+    return [...index.turns, ...live.filter(turn => !seen.has(turn.seq) && seen.add(turn.seq)).sort((a, b) => a.seq - b.seq)]
   }, [enabled, index, messages, sessionId])
   const current = !!index && index.sessionId === sessionId
   return { turns, failed: failed === sessionId, hasEarlier: current && enabled && index.hasEarlier, loadEarlier }
