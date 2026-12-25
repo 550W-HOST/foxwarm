@@ -861,6 +861,14 @@ internal sealed class TaskStore : IDisposable
         return result;
     });
 
+    internal Task<bool> HasDelegatedWorkAsync(string creator) => Gated(false, db =>
+    {
+        var ids = References(creator);
+        return db.List(new(null, ids, false), int.MaxValue).Any(row =>
+            Text(row["createdBySessionId"]) is { } source && ids.Contains(source)
+            && Text(row["ownerSessionId"]) is { } owner && !ids.Contains(owner));
+    });
+
     // Status only, for surfaces that must not expose Task content. Unknown IDs are absent.
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids)
     {

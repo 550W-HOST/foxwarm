@@ -38,6 +38,7 @@ internal sealed class TaskService : IDisposable
     internal string? OwnerSessionId(string taskId) => store.OwnerSessionId(taskId);
 
     internal string? CreatorSessionId(string taskId) => store.CreatorSessionId(taskId);
+    internal Task<bool> HasDelegatedWorkAsync(string creator) => store.HasDelegatedWorkAsync(creator);
 
     internal Task<JsonObject> ExecuteAsUserAsync(JsonObject args) => ExecuteAsUserAsync(args, null);
 

@@ -216,6 +216,7 @@ public sealed class SessionTurnRunner
         // The last model turn ended without a wait or failure, so held when-idle input may follow.
         var completed = false;
         Exception? escapingError = null;
+        Exception? turnError = null;
         try
         {
             // A previous processor can have lost its settlement save while the owner stayed hot.
@@ -420,6 +421,7 @@ public sealed class SessionTurnRunner
                     foreground.Seal(ForegroundEnding.Failed);
                     FoxwarmTraces.End(span, "failed", error.GetType().Name);
                     failed = true; // This terminal outcome must not immediately consume/retrigger queued work.
+                    turnError = error;
                     entry.RecordBackgroundProcessorFailure(error);
                     if (registry.OnTurnFailure is not null)
                         await registry.OnTurnFailure(error, true).ConfigureAwait(false);
@@ -467,6 +469,7 @@ public sealed class SessionTurnRunner
                             ForegroundEnding.Refusal,
                         _ => ForegroundEnding.Failed,
                     }, llmFailed);
+                    turnError = error;
                     entry.RecordBackgroundProcessorFailure(error);
                     // Retry-notice persistence is best-effort; an unrepresented model failure uses temporary presentation.
                     if (registry.OnTurnFailure is not null)
@@ -477,6 +480,7 @@ public sealed class SessionTurnRunner
                     {
                         FoxwarmTraces.End(span, "cancelled", error.GetType().Name);
                         llmFailed = false;
+                        turnError = null;
                         if (await ResumeQueuedOverrideAsync(entry).ConfigureAwait(false))
                         {
                             AssertCanContinue();
@@ -533,7 +537,8 @@ public sealed class SessionTurnRunner
                         else
                             await host.ReleaseBusyAsync(
                                     llmFailed,
-                                    releaseHeld: completed && !failed && !llmFailed
+                                    releaseHeld: completed && !failed && !llmFailed,
+                                    turnError: escapingError ?? turnError
                                 )
                                 .ConfigureAwait(false);
                     }

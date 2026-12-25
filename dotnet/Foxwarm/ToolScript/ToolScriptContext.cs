@@ -82,6 +82,7 @@ internal sealed class ToolScriptWaitScope
 {
     internal JsonObject? Pending { get; set; }
     internal string? Listener { get; set; }
+    internal bool NestedInterrupted { get; set; }
 }
 
 /// <summary>

@@ -1011,7 +1011,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);
-        owner.Entry.TurnIdle = () => NotifyListenerStoppedAsync(owner, "idle");
+        owner.Entry.TurnEnded = error => NotifyListenerStoppedAsync(owner, error is null ? "idle" : "failed", error?.Message);
         owner.Entry.TurnStopped = async () =>
         {
             await ChannelStoppedAsync(owner);

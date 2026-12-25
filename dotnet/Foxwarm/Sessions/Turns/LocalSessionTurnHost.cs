@@ -667,7 +667,7 @@ public sealed partial class LocalSessionTurnHost
     /// The turn ended idle (a final answer or an ended turn without a wait), so held when-idle
     /// input is released in the same save and the post-release trigger runs it.
     /// </param>
-    public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
+    public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false, Exception? turnError = null)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var beforeLlmFailed = false;
@@ -723,9 +723,10 @@ public sealed partial class LocalSessionTurnHost
         entry.InvokeCommitted(entry.Snapshot());
         if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
             await turnFailed().ConfigureAwait(false);
-        else if (releaseHeld && entry.TurnIdle is { } idle && entry.WithState(s =>
-            !s.Stopping && SessionWait.Current(s.Meta) is null && !s.Queue.Any(SessionTurnRunner.Deliverable)))
-            await idle().ConfigureAwait(false);
+        else if (entry.TurnEnded is { } ended && entry.WithState(s => !s.Stopping &&
+            (turnError is not null || releaseHeld && SessionWait.Current(s.Meta) is null
+                && !s.Queue.Any(SessionTurnRunner.Deliverable))))
+            await ended(turnError).ConfigureAwait(false);
     }
 
     // Undoes an uncommitted release: each released item that is still queued becomes held again.

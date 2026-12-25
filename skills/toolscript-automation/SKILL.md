@@ -211,6 +211,7 @@ while jobs or busy:
     if m is None:
         ask_agent('Still waiting for ' + str(list(busy)))
         continue
+    if m['sourceSessionId'] not in busy or m['event'] == 'idle': continue
     job, node = busy.pop(m['sourceSessionId'])
     call_tool('write', {'filePath': job + '.txt', 'content': m['text']})
     call_tool('run_script', {'filePath': args['release'], 'args': {'node': node}})
@@ -219,9 +220,9 @@ while jobs or busy:
 return saved
 ```
 
-If children may ask questions first, check `m['type']` and `m['event']` before treating a message as final.
+`idle` means the child ended its turn without reporting; it may still report later. If you assign a Task to each child, treat its `completed` event as final instead. If children may ask questions first, check `m['type']` and `m['event']` before treating a message as final.
 
-While it waits, `run_script` returns `running` with the run ID. End your turn or wait on that ID; the script resumes by itself, also after a restart. The run record lists every message under `received`. When the run ends, unread messages go to you as usual. If Main stops abruptly while the script is working, the run fails and the message it was handling is delivered to you again, so its effects may already have happened.
+While it waits, `run_script` returns `running` with the run ID. End your turn or wait on that ID; the script resumes by itself. On a normal restart it can resume a receive or sleep, or continue after a host call that finishes within about five seconds. An interrupted nested script or a longer call ends the run. The run record lists every message under `received`. When the run ends, unread messages go to you as usual. If Main stops abruptly while the script is working, the run fails and the message it was handling is delivered to you again, so its effects may already have happened.
 
 ### Ending the caller turn with `wait`
 

@@ -3,6 +3,7 @@ using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
 using Foxwarm.ToolScript;
+using static Foxwarm.Tests.ToolScriptRequestModelTests;
 using ScriptFixture = Foxwarm.Tests.MainToolScriptTests.Fixture;
 
 namespace Foxwarm.Tests;
@@ -29,9 +30,9 @@ public sealed class ToolScriptReceiveTests
 
     private const string Dispatch = "listen()\nchild = call_tool('create_child_session', {'suffix':'worker'})['sessionId']\n";
 
-    private static async Task Until(Func<bool> condition)
+    private static async Task Until(Func<bool> condition, int seconds = 15)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         while (!condition())
             await Task.Delay(20, timeout.Token);
     }
@@ -203,6 +204,138 @@ public sealed class ToolScriptReceiveTests
         Assert.True(SessionWait.Text(result["result"]?[0]) == "ready\n", result.ToJsonString());
         Assert.Equal("after restart", SessionWait.Text(result["result"]?[1]));
         Assert.Single(await File.ReadAllLinesAsync(started));
+    }
+
+    [Fact]
+    public async Task Idle_waits_until_background_exec_finishes()
+    {
+        if (!OperatingSystem.IsLinux() || !MontyWorker.IsSupported) return;
+        var (peer, f) = await StartAsync((c, n) => c.Send(n == 1
+            ? Completed(0, FunctionCall("c1", "exec", """{"summary":"build","command":"sleep 5; echo built","timeout":1}"""))
+            : Completed(0, Text("[NO_ACTION]"))));
+        await using var server = peer;
+        await using var fixture = f;
+        var receipt = await Run(f, "listen()\ncall_tool('create_child_session', {'suffix':'worker','message':'build'})\nreturn receive()['event']");
+        var id = SessionWait.Text(receipt["runId"])!;
+        await Until(() => peer.Requests.Count >= 3 || f.Owner.Entry.WithState(s => s.Meta[SessionSaveLane.Listeners]?[id] is null), 40);
+        Assert.True(peer.Requests.Count >= 3, "Idle arrived before the background completion woke the child.");
+        Assert.Equal("idle", SessionWait.Text((await Finish(f, receipt))["result"]));
+    }
+
+    [Fact]
+    public async Task Active_grandchild_and_delegated_task_defer_idle()
+    {
+        if (!MontyWorker.IsSupported) return;
+        await using var f = await ScriptFixture.Create();
+        var receipt = await Run(f, Dispatch + "return receive()['event']");
+        var child = (await f.Manager.GetExistingAsync(f.Owner.Id + "_worker"))!;
+        var (sub, _) = await f.Manager.CreateChildAsync(child, "helper", null, null, null, null);
+        await f.Manager.DeclareWaitAsync(sub, new JsonObject { ["waitForInput"] = true });
+        await child.Entry.TurnEnded!(null);
+        Assert.Empty(f.Owner.Entry.Snapshot().Queue);
+        sub.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await f.Manager.Tasks.ExecuteAsync(new JsonObject
+        {
+            ["action"] = "create", ["title"] = "Check logs", ["ownerSessionId"] = sub.Id,
+        }, child.Id);
+        await sub.Entry.SaveLane.ClearWaitAsync();
+        await child.Entry.TurnEnded!(null);
+        Assert.Empty(f.Owner.Entry.Snapshot().Queue);
+        await f.Manager.SendAsync(child, f.Owner.Id, "done");
+        Assert.Equal("message", SessionWait.Text((await Finish(f, receipt))["result"]));
+    }
+
+    [Fact]
+    public async Task Next_assignment_requires_a_new_report()
+    {
+        if (!MontyWorker.IsSupported) return;
+        var (peer, f) = await StartAsync((c, _) => c.Send(Completed(0, Text("[NO_ACTION]"))));
+        await using var server = peer;
+        await using var fixture = f;
+        var receipt = await Run(f, Dispatch + "receive()\ncall_tool('send_to_session', {'sessionId':child,'message':'next job'})\nreturn receive(timeoutSecs=6)");
+        var child = (await f.Manager.GetExistingAsync(f.Owner.Id + "_worker"))!;
+        await f.Manager.SendAsync(child, f.Owner.Id, "first report");
+        var result = await Finish(f, receipt);
+        Assert.Equal("idle", SessionWait.Text(result["result"]?["event"]));
+    }
+
+    [Fact]
+    public async Task External_runtime_failure_reports_the_error()
+    {
+        if (!MontyWorker.IsSupported) return;
+        await using var f = await ScriptFixture.Create();
+        var receipt = await Run(f, "listen()\ncall_tool('create_child_session', {'suffix':'worker','message':'start','runtime':'claude-code'})\nreturn receive(timeoutSecs=6)");
+        var result = await Finish(f, receipt);
+        Assert.Equal("failed", SessionWait.Text(result["result"]?["event"]));
+        var child = (await f.Manager.GetExistingAsync(f.Owner.Id + "_worker"))!;
+        Assert.Equal(child.Entry.LastBackgroundProcessorFailure!.Message, SessionWait.Text(result["result"]?["text"]));
+    }
+
+    [Fact]
+    public async Task Renamed_parent_gets_failure_and_releases_wait_and_messages()
+    {
+        if (!MontyWorker.IsSupported) return;
+        await using var f = await ScriptFixture.Create();
+        var receipt = await Run(f, Dispatch + "return receive()['text']");
+        var id = SessionWait.Text(receipt["runId"])!;
+        await f.Manager.DeclareWaitAsync(f.Owner, new JsonObject { ["waitExecIds"] = new JsonArray(id), ["wakeIfNoActivityAfterSeconds"] = null });
+        var child = (await f.Manager.GetExistingAsync(f.Owner.Id + "_worker"))!;
+        await f.Manager.MoveIdentityAsync(f.Owner, new JsonObject { ["newSessionId"] = "renamed" });
+        await Until(() => f.Owner.Entry.WithState(s => s.Meta[SessionSaveLane.Listeners]?[id] is null));
+        var record = await f.Manager.ToolScript.Store.ReadAsync(id, default);
+        Assert.Equal("failed", SessionWait.Text(record?["status"]));
+        Assert.Contains("identity", SessionWait.Text(record?["error"]));
+        Assert.Null(f.Owner.WaitSnapshot());
+        Assert.Contains("background-script-finished", Assert.Single(f.Owner.Entry.Snapshot().Queue).Parts![0].ToJsonString());
+        await f.Manager.SendAsync(child, f.Owner.Id, "after rename");
+        Assert.Null(f.Owner.Entry.Snapshot().Queue.Last().ScriptRunId);
+    }
+
+    [Fact]
+    public async Task Sleep_uses_original_end_time_across_shutdown()
+    {
+        if (!MontyWorker.IsSupported) return;
+        await using var f = await ScriptFixture.Create();
+        var run = Run(f, "import time\n" + Dispatch + "time.sleep(9)\nreturn 42");
+        await Until(() => f.Manager.Catalog.Get(f.Owner.Id + "_worker") is not null);
+        await Task.Delay(500);
+        await f.Manager.ShutdownAsync();
+        var receipt = await run;
+        var id = SessionWait.Text(receipt["runId"])!;
+        var record = await f.Manager.ToolScript.Store.ReadAsync(id, default);
+        Assert.Equal("restart", SessionWait.Text(record?["waiting"]?["reason"]));
+        var until = MainToolScript.Number(record!["waiting"]?["timeout"]?["pendingResume"]?["untilUnixMs"], 0);
+        await Reopen(f);
+        var result = await Finish(f, receipt);
+        Assert.Equal(42, MainToolScript.Number(result["result"], 0));
+        Assert.True(MainToolScript.Number(result["completedAt"], 0) >= until);
+    }
+
+    [Fact]
+    public async Task Interrupted_nested_dispatch_fails_before_restart()
+    {
+        if (!OperatingSystem.IsLinux() || !MontyWorker.IsSupported) return;
+        await using var f = await ScriptFixture.Create();
+        var dir = f.Manager.IdentityWorkspace(f.Owner)!.ToolDirectory;
+        var started = Path.Combine(dir, "started");
+        var release = Path.Combine(dir, "release");
+        var command = $"touch '{started}'; for n in $(seq 1 300); do test -f '{release}' && break; sleep 0.04; done";
+        var nested = "call_tool('exec', {'command': " + System.Text.Json.JsonSerializer.Serialize(command)
+            + ", 'timeout': 30})\nreturn call_tool('create_child_session', {'suffix':'worker'})";
+        var run = Run(f, "listen()\ncall_tool('run_script', {'code': " + System.Text.Json.JsonSerializer.Serialize(nested) + "})\nreturn 42");
+        await Until(() => File.Exists(started));
+        f.Manager.BeginShutdown();
+        await File.WriteAllTextAsync(release, "go");
+        var receipt = await run;
+        await f.Manager.ShutdownAsync();
+        var id = SessionWait.Text(receipt["runId"])!;
+        var record = await f.Manager.ToolScript.Store.ReadAsync(id, default);
+        Assert.Equal("failed", SessionWait.Text(record?["status"]));
+        Assert.Contains("restart", SessionWait.Text(record?["error"]));
+        Assert.Null(record?["waiting"]);
+        await Reopen(f);
+        await Until(() => f.Owner.Entry.WithState(s => s.Meta[SessionSaveLane.Listeners]?[id] is null));
+        Assert.Contains("background-script-finished", Assert.Single(f.Owner.Entry.Snapshot().Queue).Parts![0].ToJsonString());
     }
 
     [Fact]

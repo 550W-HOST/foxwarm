@@ -60,6 +60,17 @@ internal sealed partial class MainToolScript
         if (record["listening"] is not null)
             context.WaitScope.Listener = id;
         bool SaveForRestart() => detachedClosing && context.WaitScope.Listener == id;
+        void CheckNestedRestart()
+        {
+            if (!detachedClosing || context.WaitScope.Listener is null)
+                return;
+            // Only the outer worker has a resumable checkpoint. Propagate an interrupted
+            // inner call through the whole stack, even if Python would catch a tool error.
+            if (context.Nested)
+                context.WaitScope.NestedInterrupted = true;
+            if (context.WaitScope.NestedInterrupted)
+                throw new InvalidOperationException("The Main server restart interrupted a nested script.");
+        }
         // Time spent waiting for approval decisions does not count toward the slice limit.
         var approvalWait = new ToolApprovalWaitMeter();
         using var approvalMeter = ToolApprovalWaitMeter.Enter(approvalWait);
@@ -435,6 +446,7 @@ internal sealed partial class MainToolScript
                 }
                 run.Cancel.Token.ThrowIfCancellationRequested();
                 context.Owner.Entry.RequireIdentityAuthority();
+                CheckNestedRestart();
                 // Detachable segments do not pause at the time limit; only their caller's wait ends.
                 if (
                     SaveForRestart() || pauseAtSliceLimit
@@ -476,16 +488,20 @@ internal sealed partial class MainToolScript
                 try
                 {
                     // A timer can fire a little early; a sleep never ends before its time.
+                    using var wake = context.WaitScope.Listener is not null
+                        ? CancellationTokenSource.CreateLinkedTokenSource(run.Token, detachedStop.Token)
+                        : null;
                     var waited = Stopwatch.StartNew();
                     for (var left = rest; left > TimeSpan.Zero; left = rest - waited.Elapsed)
                         await Task.Delay(
                             TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)),
-                            run.Token
+                            wake?.Token ?? run.Token
                         );
                 }
                 catch (OperationCanceledException) when (!run.Cancel.IsCancellationRequested)
                 {
-                    return stopped;
+                    CheckNestedRestart();
+                    return SaveForRestart() ? null : stopped;
                 }
                 return pause ? null : new JsonObject { ["mode"] = "return", ["value"] = null };
             }

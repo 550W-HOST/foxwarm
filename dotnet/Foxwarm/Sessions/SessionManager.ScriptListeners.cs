@@ -27,6 +27,31 @@ internal sealed partial class SessionManager
             ["time"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         });
 
+    private bool HasBackgroundWork(SessionOwner owner)
+    {
+        if (HasListeners(owner) || ToolScript.Holds(owner) || Nodes.HoldsSession(owner)
+            || executor.OwnerIds.Contains(owner.Id) || Timers.HasScheduledWork(owner.Id))
+            return true;
+        lock (copyGate)
+            return copies.Values.Any(transfer => ReferenceEquals(transfer.Owner, owner));
+    }
+
+    private async Task<bool> AwaitingWorkAsync(SessionOwner owner)
+    {
+        if (HasBackgroundWork(owner) || await Tasks.HasDelegatedWorkAsync(owner.Id))
+            return true;
+        foreach (var row in Catalog.IdentityChildren(owner.Id))
+        {
+            if (row["meta"] is JsonObject meta && (SessionWait.Current(meta) is not null || meta[SessionSaveLane.Listeners] is not null))
+                return true;
+            if (SessionWait.Text(row["id"]) is { } id && FindCanonical(id) is { } child
+                && (child.Processing || child.Entry.HasProcessor || HasBackgroundWork(child)))
+                return true;
+        }
+        // The completion may have been admitted while the registries were being checked.
+        return owner.Entry.WithState(s => s.Busy || s.Stopping || s.Queue.Any(SessionTurnRunner.Deliverable));
+    }
+
     private async Task NotifyListenerStoppedAsync(SessionOwner owner, string reason, string? error = null)
     {
         if (!Accepting || owner.Entry.WithState(s => SessionWait.Text(s.AuthorityEnvelope["parentSessionId"])) is not { } parent
@@ -35,6 +60,8 @@ internal sealed partial class SessionManager
         try
         {
             using var use = await UseRequiredAsync(parent);
+            if (reason == "idle" && await AwaitingWorkAsync(owner))
+                return;
             var text = error ?? $"Child Session {owner.Id}: {reason}.";
             var candidate = ChildEvent(owner, "stopped", reason, text) with { ScriptOnly = true };
             var item = new QueueItem(QueueItemType.Background, [new JsonObject { ["system"] = text }])
@@ -154,8 +181,10 @@ internal sealed partial class SessionManager
         using (await ToolScript.Store.AcquireAsync(id, token))
         {
             var record = await ToolScript.Store.ReadAsync(id, token);
-            if (record is null || SessionWait.Text(record["ownerSessionId"]) != owner.Id
-                || record["skillRunGrant"] is not null)
+            var original = SessionWait.Text(record?["ownerSessionId"]);
+            var moved = original != owner.Id;
+            if (record is null || record["skillRunGrant"] is not null || original is null
+                || moved && !entry.WithState(s => SessionWait.Strings(s.AuthorityEnvelope["aliases"]).Contains(original)))
             {
                 await entry.SaveLane.SettleScriptAsync(id, null, true);
                 WakeNodeEventOwner(owner);
@@ -165,7 +194,18 @@ internal sealed partial class SessionManager
             var waiting = record["waiting"];
             var reason = SessionWait.Text(waiting?["reason"]);
             var ack = (record["received"] as JsonArray)?.LastOrDefault()?["id"]?.GetValue<string>();
-            if (status == "running" || status == "waiting" && !MainToolScript.Compatible(record))
+            if (moved && status is "running" or "waiting")
+            {
+                record["status"] = status = "failed";
+                record["error"] = "The listening script stopped because its parent Session changed identity.";
+                record["completedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                record.Remove("waiting");
+                record.Remove("snapshotBase64");
+                waiting = null;
+                listener.Notify = true;
+                await ToolScript.Store.WriteAsync(record, token);
+            }
+            else if (status == "running" || status == "waiting" && !MainToolScript.Compatible(record))
             {
                 record["status"] = status = "failed";
                 record["error"] = waiting is null || MainToolScript.Compatible(record)

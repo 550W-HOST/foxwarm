@@ -16,7 +16,8 @@ internal sealed partial class MainToolScript
     private readonly Dictionary<string, (SessionEntry Owner, Task Settled)> detached = new(
         StringComparer.Ordinal
     );
-    private volatile bool detachedClosing;
+    private readonly CancellationTokenSource detachedStop = new();
+    private bool detachedClosing => detachedStop.IsCancellationRequested;
 
     /// <summary>
     /// Waits for one background segment up to its time limit. A segment that finishes, pauses
@@ -194,7 +195,7 @@ internal sealed partial class MainToolScript
 
     internal void CancelDetached()
     {
-        detachedClosing = true;
+        detachedStop.Cancel();
         foreach (var run in active.Values)
             if (run.Context.Detach?.Detached == true && run.Context.WaitScope.Listener is null)
                 run.RequestCancel();

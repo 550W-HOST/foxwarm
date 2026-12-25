@@ -27,6 +27,23 @@ public sealed partial class SessionSaveLane
             return id;
         });
 
+    internal Task ExpectScriptReportAsync(string child, IReadOnlyList<string> aliases) =>
+        MutateQueueAsync((_, meta, _) =>
+        {
+            if (meta[Listeners] is JsonObject listeners)
+                foreach (var (id, value) in listeners)
+                {
+                    if (value is not JsonObject children)
+                        continue;
+                    var key = children.ContainsKey(child) ? child : aliases.FirstOrDefault(children.ContainsKey);
+                    if (key is null || children[key]?.GetValue<bool>() != true)
+                        continue;
+                    children[key] = false;
+                    return id;
+                }
+            return null;
+        });
+
     private QueueItem? ReserveForScript(JsonObject meta, QueueItem item, ScriptCandidate candidate)
     {
         if (meta[Listeners] is JsonObject listeners)

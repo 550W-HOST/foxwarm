@@ -624,6 +624,9 @@ internal sealed partial class SessionManager
             : null;
         if (candidate is not null)
             item = item with { Candidate = candidate };
+        if (targetParent == source.Id && HasListeners(source) && (taskNotification is null || taskRecipient == "new"))
+            await source.Entry.SaveLane.ExpectScriptReportAsync(target.Id,
+                target.Entry.WithState(s => SessionWait.Strings(s.AuthorityEnvelope["aliases"])));
         deliveredNow ??= new StrongBox<bool>();
         try
         {
