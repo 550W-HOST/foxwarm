@@ -319,7 +319,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     const restoringAnchor = anchorSeq !== undefined
     setArchivePage(previous => ({ ...previous, loading: true, error: false, direction }))
     const windowed = windowedHistoryRef.current
-    const replace = direction === 'initial' || direction === 'latest' || direction === 'around'
+    let replace = direction === 'initial' || direction === 'latest' || direction === 'around'
     if (!windowed) dispatchTimeline({ type: 'archive-start', replace })
     const seq = (direction === 'earlier' ? archiveMessagesRef.current[0] : direction === 'later' ? archiveMessagesRef.current.at(-1) : undefined)?.__meta?.seq
     const query = seq ? `?${direction === 'earlier' ? 'beforeSeq' : 'afterSeq'}=${seq}` : ''
@@ -330,10 +330,10 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       if (windowed && page.historyVersion !== representedHistoryVersionRef.current) throw new Error(t('chat.history.failedShort'))
       return page
     }
-    // Nobody waits for this page any more: keep the loaded rows, with commits held meanwhile.
-    const dropPage = () => {
+    // The page failed or nobody waits for it any more: keep the loaded rows, with commits held meanwhile.
+    const dropPage = (error = false) => {
       if (!windowed) dispatchTimeline({ type: 'archive', following: following.current })
-      setArchivePage(previous => ({ ...previous, loading: false }))
+      setArchivePage(previous => ({ ...previous, loading: false, error }))
     }
     try {
       // Two bounded pages surround the saved row, leaving room to restore its pixel offset.
@@ -348,6 +348,14 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           firstSeq: earlier.firstSeq ?? later.firstSeq, lastSeq: later.lastSeq ?? earlier.lastSeq,
           hasEarlier: earlier.hasMore, hasLater: later.hasMore }
       } else data = await fetchPage(query)
+      // Nobody paging to these rows: they are the ones committed while the live feed was away.
+      let refresh = !windowed && direction === 'later' && !beforePublish
+      if (refresh && data.hasMore && following.current) {
+        // More than a page was missed. A reader following the end goes on from the latest page.
+        data = await fetchPage('')
+        refresh = false
+        replace = true
+      }
       if (controller.signal.aborted) return []
       const rows = Array.isArray(data.messages) ? data.messages as Message[] : []
       const reader = beforePublish?.(rows)
@@ -355,25 +363,23 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         dropPage()
         return []
       }
-      const pageDirection = direction === 'earlier' || direction === 'later' ? direction : 'replace'
+      const pageDirection = !replace && (direction === 'earlier' || direction === 'later') ? direction : 'replace'
       const loaded = {
         page: {
           rows, latestSeq: data.latestSeq,
           hasEarlier: restoringAnchor ? !!data.hasEarlier : !!data.hasMore,
-          hasLater: restoringAnchor ? !!data.hasLater : direction === 'later' && !!data.hasMore,
+          hasLater: restoringAnchor ? !!data.hasLater : pageDirection === 'later' && !!data.hasMore,
         },
         following: following.current, reader: reader || null,
       }
       if (windowed) dispatchTimeline({ type: 'page', direction: pageDirection, ...loaded })
-      // Nobody paging to these rows: they are the ones committed while the live feed was away.
-      else dispatchTimeline({ type: 'archive', direction: direction === 'later' && !beforePublish ? 'refresh' : pageDirection, ...loaded })
+      else dispatchTimeline({ type: 'archive', direction: refresh ? 'refresh' : pageDirection, ...loaded })
       setArchivePage({ loaded: true, loading: false, error: false, direction })
       return rows
     } catch (error) {
       if (!controller.signal.aborted) {
         // A failed page of a dropped jump is dropped the same way.
-        if (direction === 'around' && beforePublish?.([]) === false) dropPage()
-        else setArchivePage(previous => ({ ...previous, loading: false, error: true }))
+        dropPage(direction !== 'around' || beforePublish?.([]) !== false)
         controller.abort()
       }
       return []

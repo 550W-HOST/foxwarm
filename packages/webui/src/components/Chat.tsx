@@ -344,12 +344,20 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const reviewBlock = useMemo(() => webUiIdentityMode || isMember() || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
   const shouldAutoScrollRef = useRef(true)
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
+  // Whether the reader of the continuous history follows its end. While another view shows, new
+  // messages still join that history, and its saved position says where the reader is.
+  const historyFollowing = useMemo(() => ({
+    get current() {
+      return currentHistoryRef.current.mode === 'continuous' ? shouldAutoScrollRef.current
+        : getStoredChatViewportState(viewportSessionId, 'continuous')?.kind !== 'anchor'
+    },
+  }), [viewportSessionId])
   const {
     messages: activeMessages, continuousMessages, continuousHistoryReady, windowedHistory, archivePage, loadArchivePage, queuedMessages, queueFooterCount, queuedOmitted, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
     persistentMemorySnapshot, memorySize, streamingAssistantDraft, toolScriptProgress, toolCallActivity,
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
-  } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, shouldAutoScrollRef)
+  } = useChatConversationSync(sessionId, webUiIdentityMode, sourceMode, initialContinuousAnchorSeq, historyFollowing)
   const memberNode = useMemberNode(sessionId, isMember() && workbench && !noControls && canWork(sessionRecord?.agent) ? sessionRecord?.currentNode : null, sessionRecord?.cwd)
   const headerLaunch = !isMember() ? nodeLaunch : nodeLaunch && memberNode ? {
     ...nodeLaunch, resolveNode: () => memberNode.target, onRefresh: memberNode.refresh,
@@ -1020,7 +1028,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [dropJump, markUserViewportInteraction])
 
   const handleBottomNavigation = useCallback(() => {
-    if (historyMode === 'continuous' && archivePage.hasLater) void loadArchivePage('latest')
+    // The reader may leave the end again before the latest page is here.
+    if (historyMode === 'continuous' && archivePage.hasLater) void loadArchivePage('latest', () => historyFollowing.current ? null : false)
     if (historyMode === 'continuous') {
       setContinuousProtectedRange(null)
       setContinuousWindowKey(null)
@@ -1029,7 +1038,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     pendingScrollToTrueTopRef.current = false
     capturedInteractionVersionRef.current = userInteractionVersionRef.current
     scrollToBottom()
-  }, [archivePage.hasLater, historyMode, loadArchivePage, markReaderScroll, scrollToBottom])
+  }, [archivePage.hasLater, historyFollowing, historyMode, loadArchivePage, markReaderScroll, scrollToBottom])
 
   const leaveBottomFollow = useCallback(() => {
     if (historyMode === 'continuous' && continuousWindowKey === null && messages.length) {
@@ -1236,10 +1245,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const loadEarlierArchivePage = useCallback(() => {
     // Scroll events before the loading state renders must not mount another piece.
     archiveLoadingRef.current = currentHistoryRef.current.mode === 'continuous'
+    const followed = historyFollowing.current
     return loadArchivePage('earlier', rows => {
+      // Back at the end meanwhile, the reader no longer wants a page that would push it out.
+      if (historyFollowing.current) return followed ? { start: 0, end: Infinity } : false
       if (currentHistoryRef.current.mode === 'continuous' && rows.length && !shouldAutoScrollRef.current) return showContinuousWindow(getMessageStableKey(rows[0], 0))
     })
-  }, [loadArchivePage, showContinuousWindow])
+  }, [historyFollowing, loadArchivePage, showContinuousWindow])
 
   const showNewerHistory = useCallback(() => {
     const { start, count } = continuousWindowRangeRef.current
@@ -1591,11 +1603,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Mounting a piece above the reader is a prepend like loading an earlier page.
   const historyRevision = useMemo(() => [historyMode === 'continuous' ? visibleMessages : showFullTimeline, timelineWindowPrepends], [historyMode, visibleMessages, showFullTimeline, timelineWindowPrepends])
 
+  // The reader asked for the end and follows it once its page is here.
+  const loadingLatest = archivePage.loading && archivePage.direction === 'latest'
   useEffect(() => {
-    if (historyMode !== 'continuous' || !archivePage.hasLater) return
+    if (historyMode !== 'continuous' || !archivePage.hasLater || loadingLatest) return
     setBottomFollow(false)
     setContinuousWindowKey(previous => previous ?? (messages.length ? getMessageStableKey(messages[continuousWindowStart], 0) : null))
-  }, [archivePage.hasLater, continuousWindowStart, historyMode, messages, setBottomFollow])
+  }, [archivePage.hasLater, continuousWindowStart, historyMode, loadingLatest, messages, setBottomFollow])
 
   const searchFields = useMemo(() => searchOpen ? projectSessionSearchFields(messages, timelineView, activeMessages, { showInterAgentMessages, showCommentary }) : [], [activeMessages, timelineView, messages, searchOpen, showInterAgentMessages, showCommentary])
   const localSearchQuery = findWholeSession ? searchQuery.trim() : searchQuery
@@ -2796,10 +2810,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 const direction = archivePage.error ? archivePage.direction : archivePage.loaded ? 'earlier' : 'initial'
                 if (direction === 'earlier') { void loadEarlierArchivePage(); return }
                 if (direction === 'later' && archivePage.hasLater) { showNewerHistory(); return }
+                if (direction === 'latest') { handleBottomNavigation(); return }
                 void loadArchivePage(direction).then(rows => {
                   if (interactionVersion !== userInteractionVersionRef.current) return
                   if (state) pendingViewportRestoreRef.current = { kind: 'state', state, interactionVersion }
-                  if (rows.length && direction !== 'later' && direction !== 'latest') {
+                  if (rows.length && direction !== 'later') {
                     setContinuousWindowKey(getMessageStableKey(rows[0], 0))
                     setTimelineWindow({ key: getMessageStableKey(rows[0], 0), before: 0 })
                   }

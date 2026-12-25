@@ -8,7 +8,7 @@ const { outputFiles } = await build({
       export * from './src/messageQuote.ts'
       export * from './src/composerDraft.ts'
       export * from './src/composerEditorModel.ts'
-      export { getTurnPreview } from './src/conversationTurns.ts'
+      export { getTurnPreview, mergeTurnPages } from './src/conversationTurns.ts'
       export { combineQuoteSources, placeSelectionBar } from './src/components/timelineSelection.ts'
       export { undo, history } from '@codemirror/commands'`,
     resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts',
@@ -108,4 +108,13 @@ test('quotes persist, restore after a failed send and undo as whole chips', () =
   assert.equal(state.doc.toString(), 'see  ok')
   quote.undo({ state, dispatch: transaction => { state = transaction.state } })
   assert.deepEqual(quote.documentToDraft(state), draft)
+})
+
+test('a newer page of turns joins the loaded ones only when nothing can be missing between them', () => {
+  const page = (seqs, hasEarlier) => ({ turns: seqs.map(seq => ({ seq, timestamp: seq, kind: 'user', preview: '' })), latestSeq: seqs.at(-1) ?? 0, hasEarlier })
+  const merged = (...pages) => { const { turns, hasEarlier } = quote.mergeTurnPages(...pages); return [turns.map(turn => turn.seq), hasEarlier] }
+  assert.deepEqual(merged(page([1, 5, 9], false), page([5, 9, 13], true)), [[1, 5, 9, 13], false])
+  assert.deepEqual(merged(page([5, 9], true), page([9, 13], true)), [[5, 9, 13], true])
+  assert.deepEqual(merged(page([1, 5], false), page([21, 25], true)), [[21, 25], true], 'the turns between are loaded on request')
+  assert.deepEqual(merged(page([1, 5], false), page([1, 5, 9], false)), [[1, 5, 9], false])
 })

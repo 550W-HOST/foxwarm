@@ -37,16 +37,22 @@ before(async () => {
     const all = Array.from({ length: ${LAST} }, (_, index) => message(index + 1))
     const active = [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, historyVersion: 1 }
-    window.requests = []
+    window.requests = []; window.turnReads = 0; window.failTurns = false; window.failPages = false
+    // Pages matching holdPages answer once released, with the rows there were when asked.
+    window.holdPages = null; window.held = []
+    window.release = () => { window.holdPages = null; for (const resolve of window.held.splice(0)) resolve() }
     const json = async body => { await new Promise(resolve => setTimeout(resolve, 20)); return Response.json(body) }
     window.fetch = async input => {
       const url = new URL(String(input), location.href), latestSeq = all.length
-      if (url.pathname.endsWith('/history/turns')) return json({ turns: all.filter(row => row.role === 'user').map(row => ({ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: row.parts[0].text })), latestSeq, hasEarlier: false })
+      if (url.pathname.endsWith('/history/turns')) window.turnReads += 1
+      if (url.pathname.endsWith('/history/turns')) return window.failTurns ? new Response('', { status: 503 }) : json({ turns: all.filter(row => row.role === 'user').map(row => ({ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: row.parts[0].text })), latestSeq, hasEarlier: false })
       if (url.pathname.endsWith('/history/continuous')) {
         const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
         window.requests.push(url.search)
+        if (window.failPages) return new Response('', { status: 503 })
         const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
         const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
+        if (window.holdPages !== null && url.search.includes(window.holdPages)) await new Promise(resolve => window.held.push(resolve))
         return json({ messages, firstSeq, lastSeq, latestSeq, historyVersion: 1, hasMore: after !== null ? (lastSeq ?? after) < latestSeq : firstSeq > 1 })
       }
       if (url.pathname.endsWith('/history')) {
@@ -90,7 +96,18 @@ before(async () => {
       const seqs = find(fiber.stateNode.current.child).memoizedProps.historyMessages.map(row => row.__meta.seq)
       return { count: seqs.length, first: seqs[0], last: seqs.at(-1), whole: seqs.every((seq, index) => !index || seq === seqs[index - 1] + 1) }
     }
-    createRoot(document.getElementById('root')).render(<Chat sessionId={id} canonicalSessionId={id} sessionDisplayName="Loaded rows fixture" timelineView="conversation" />)
+    // Commits kept aside while a page loads, in the reducer of Chat's history.
+    window.aside = () => {
+      const element = document.querySelector('.foxwarm-chat-root')
+      let fiber = element[Object.keys(element).find(key => key.startsWith('__reactFiber$'))]
+      for (; fiber; fiber = fiber.return) for (let hook = fiber.memoizedState; hook?.next !== undefined; hook = hook.next)
+        if (hook.memoizedState?.archivePendingMessages) return hook.memoizedState.archivePendingMessages.length
+    }
+    // Drops the connection, commits what is missed meanwhile, and lets Chat reconnect.
+    window.reconnect = async missed => { const socket = window.socket; socket.readyState = 3; await window.commit(missed); socket.onclose?.({}) }
+    const root = createRoot(document.getElementById('root'))
+    window.show = view => root.render(<Chat sessionId={id} canonicalSessionId={id} sessionDisplayName="Loaded rows fixture" timelineView={view} />)
+    window.show('conversation')
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-loaded-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -204,5 +221,106 @@ test('a jump to a dropped message loads it, and the bottom button returns to the
   await page.waitForSelector(row(LAST))
   await atBottom(page)
   assert.equal((await loaded(page)).last, LAST)
+  await page.close()
+})
+
+const bottomButton = 'button[aria-label="Scroll to bottom"]'
+const shown = (page, seq) => page.waitForSelector(row(seq), { timeout: 5000 })
+/** The latest message is on screen, and the next one comes into view by itself. */
+async function follows(page, last) {
+  await shown(page, last)
+  await atBottom(page)
+  assert.equal(await page.$(bottomButton), null, 'there is nothing below to go to')
+  await page.evaluate(() => window.commit(1))
+  await shown(page, last + 1)
+  await atBottom(page)
+}
+
+for (const [name, back] of [
+  ['the bottom button', page => page.click(bottomButton)],
+  ['scrolling', async page => { await scroll(page, 1500, at => at.seq >= LAST - 12); for (let step = 0; step < 6; step += 1) { await page.mouse.wheel({ deltaY: 1500 }); await pause(40) } }],
+]) test(`an earlier page that arrives after returning to the end by ${name} is dropped`, async () => {
+  const page = await open()
+  // Four pages reach the end; the fifth is still on its way.
+  await scroll(page, -700, at => at.seq <= LAST - 330)
+  await page.waitForFunction(() => window.loaded().count === 400 && window.loaded().last === 2400)
+  await page.evaluate(() => { window.holdPages = 'beforeSeq' })
+  for (let step = 0; step < 100 && !await page.evaluate(() => window.held.length); step += 1) { await page.mouse.wheel({ deltaY: -700 }); await pause(40) }
+  await back(page)
+  await atBottom(page)
+  await page.evaluate(() => window.release())
+  await pause(300)
+  assert.equal((await loaded(page)).last, LAST)
+  await follows(page, LAST)
+  await page.close()
+})
+
+test('Conversation keeps its reading position while Detailed follows new messages', async () => {
+  const page = await open()
+  await scroll(page, -300, at => at.seq <= LAST - 20)
+  await pause(400)
+  const before = await place(page)
+  await page.evaluate(() => window.show('detailed'))
+  await pause(300)
+  await page.evaluate(() => window.commit(470))
+  await atBottom(page)
+  await page.evaluate(() => window.show('conversation'))
+  await pause(500)
+  const after = await place(page)
+  assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
+  await page.click(bottomButton)
+  await follows(page, LAST + 470)
+  await page.close()
+})
+
+test('a follower that missed more than a page continues at the end after reconnecting', async () => {
+  const page = await open()
+  await page.evaluate(() => window.reconnect(155))
+  await follows(page, LAST + 155)
+  assert.ok((await loaded(page)).whole)
+  await page.close()
+})
+
+test('messages arriving while the bottom button loads the end do not stop it', async () => {
+  const page = await open()
+  await scroll(page, -300, at => at.seq <= LAST - 20)
+  // The loaded rows fill up while the reader is away, and the latest page overlaps their end.
+  await page.evaluate(() => window.commit(250))
+  const { last } = await loaded(page)
+  assert.ok(last > LAST + 150 && last < LAST + 250, `loaded to ${last}`)
+  await page.evaluate(() => { window.holdPages = '' })
+  await scroll(page, 1500, at => at.seq >= last - 12)
+  await page.click(bottomButton)
+  await page.waitForFunction(() => window.held.length === 2)
+  await page.evaluate(() => window.commit(2))
+  await page.evaluate(() => window.release())
+  await follows(page, LAST + 252)
+  await page.close()
+})
+
+test('a failed page does not collect new messages aside', async () => {
+  const page = await open()
+  await scroll(page, -700, at => at.seq <= LAST - 60)
+  await page.evaluate(() => { window.failPages = true })
+  for (let step = 0; step < 100 && !await page.evaluate(() => document.querySelector('[data-continuous-history]').textContent.includes('Retry')); step += 1) { await page.mouse.wheel({ deltaY: -700 }); await pause(40) }
+  await page.evaluate(() => window.commit(60))
+  assert.equal(await page.evaluate(() => window.aside()), 0)
+  const now = await loaded(page)
+  assert.ok(now.whole && now.last === LAST + 60, JSON.stringify(now))
+  await page.close()
+})
+
+test('the turn index is read again after a failed read', async () => {
+  const page = await open()
+  const reads = () => page.evaluate(() => window.turnReads)
+  const start = await reads()
+  await page.evaluate(() => { window.failTurns = true })
+  await page.evaluate(() => window.commit(110))
+  await pause(200)
+  assert.equal(await reads(), start + 1)
+  await page.evaluate(() => { window.failTurns = false })
+  await page.evaluate(() => window.commit(100))
+  await pause(200)
+  assert.equal(await reads(), start + 2)
   await page.close()
 })

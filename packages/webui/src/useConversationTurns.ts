@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { getLatestCommittedMessageSeq } from './chatHistoryState'
 import type { Message } from './components/chatShared'
-import { getConversationTurn, type ConversationTurn } from './conversationTurns'
+import { getConversationTurn, mergeTurnPages, type ConversationTurn, type TurnIndexPage } from './conversationTurns'
 
-type TurnIndex = { sessionId: string; turns: ConversationTurn[]; latestSeq: number; hasEarlier: boolean }
+type TurnIndex = TurnIndexPage & { sessionId: string }
 
 /** The largest page the server returns (`WebUiTurnIndex.MaxLimit`), used to load every earlier turn. */
 export const TURN_PAGE_MAX = 2000
@@ -30,6 +30,8 @@ const RETRY_MS = 5000
 const turnsUrl = (sessionId: string, query = '') => `${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/history/turns${query}`
 
 const readTurns = (data: { turns?: unknown }): ConversationTurn[] => Array.isArray(data.turns) ? data.turns : []
+const readTailPage = (data: { turns?: unknown; latestSeq?: unknown; hasEarlier?: unknown }): TurnIndexPage =>
+  ({ turns: readTurns(data), latestSeq: Number(data.latestSeq) || 0, hasEarlier: data.hasEarlier === true })
 
 export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion?: number): ConversationTurnsState {
   const [index, setIndex] = useState<TurnIndex | null>(null)
@@ -47,7 +49,7 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
     retryAtRef.current = 0
     fetch(turnsUrl(sessionId), { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
-      .then(data => setIndex({ sessionId, turns: readTurns(data), latestSeq: Number(data.latestSeq) || 0, hasEarlier: data.hasEarlier === true }))
+      .then(data => setIndex({ sessionId, ...readTailPage(data) }))
       .catch(() => { if (!controller.signal.aborted) setFailed(sessionId) })
     return () => {
       controller.abort()
@@ -56,17 +58,14 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
     }
   }, [enabled, sessionId, windowVersion])
 
-  const behind = !!enabled && index?.sessionId === sessionId && getLatestCommittedMessageSeq(messages) - index.latestSeq >= 100
+  // Counts the hundreds of messages since the index was read, so a failed read is tried again after the next.
+  const behind = enabled && index?.sessionId === sessionId ? Math.max(0, Math.floor((getLatestCommittedMessageSeq(messages) - index.latestSeq) / 100)) : 0
   useEffect(() => {
     if (!behind) return
     const controller = new AbortController()
     fetch(turnsUrl(sessionId), { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
-      .then(data => setIndex(previous => {
-        const turns = readTurns(data)
-        const earlier = previous?.sessionId === sessionId && turns.length ? previous.turns.filter(turn => turn.seq < turns[0].seq) : []
-        return { sessionId, turns: [...earlier, ...turns], latestSeq: Number(data.latestSeq) || 0, hasEarlier: earlier.length ? previous!.hasEarlier : data.hasEarlier === true }
-      }))
+      .then(data => setIndex(previous => ({ sessionId, ...(previous?.sessionId === sessionId ? mergeTurnPages(previous, readTailPage(data)) : readTailPage(data)) })))
       .catch(() => {})
     return () => controller.abort()
   }, [behind, sessionId])
