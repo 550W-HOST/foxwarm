@@ -380,7 +380,8 @@ Run management uses the `ctl script` commands:
 - `ctl script list` (`list_toolscript_runs`): one summary row per run with `runId`, `status`, `mode`, `scriptPath`, `createdAt` and, once finished, `completedAt`
 - `ctl script get <run-id>` (`get_toolscript_run`): the run's full record, including a waiting run's `continuationId`
 - `ctl script cancel <run-id>` (`cancel_toolscript_run`)
- A run can be inspected or resumed only by its owner session.
+
+A run can be inspected or resumed only by its owner session. Finished run records are kept for 30 days.
 
 ## Execution results and diagnostics
 

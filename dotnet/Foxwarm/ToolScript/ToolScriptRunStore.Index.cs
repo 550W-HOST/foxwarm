@@ -11,7 +11,35 @@ internal sealed partial class ToolScriptRunStore
     private readonly object indexGate = new();
     private readonly SemaphoreSlim reconciliation = new(1, 1);
     private volatile bool reconciled;
-    public bool IsIndexing => !IndexReady();
+    private int exports;
+
+    // An export reads the directory twice, including runs from unrelated Agents.
+    internal IDisposable PauseDeletion()
+    {
+        lock (indexGate)
+            exports++;
+        return new ExportScope(this);
+    }
+
+    private sealed class ExportScope(ToolScriptRunStore store) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (store.indexGate)
+                store.exports--;
+        }
+    }
+
+    private bool TryDelete(string id)
+    {
+        lock (indexGate)
+        {
+            if (exports != 0)
+                return false;
+            File.Delete(PathFor(id));
+            return true;
+        }
+    }
     internal string IndexPath => Path.Combine(Path.GetDirectoryName(directory)!, ".temp", "toolscript-runs.sqlite");
 
     // Only metadata lives here. Never hold this connection across an await or a record read.
@@ -23,7 +51,7 @@ internal sealed partial class ToolScriptRunStore
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using var db = new SqliteConnection(new SqliteConnectionStringBuilder
             {
-                DataSource = path, Pooling = false,
+                DataSource = path, Pooling = false, DefaultTimeout = 1,
             }.ToString());
             db.Open();
             // The JSON writer has already synced the authority. A second fsync here would
@@ -104,7 +132,9 @@ internal sealed partial class ToolScriptRunStore
     {
         var value = SessionWait.Text(record["status"]) switch
         {
-            "completed" or "failed" => record["completedAt"],
+            "completed" => record["completedAt"],
+            // Older writers only stamped updatedAt on failure.
+            "failed" => record["completedAt"] ?? record["updatedAt"],
             "cancelled" => record["cancelledAt"],
             "waiting" when record["skillRunGrant"] is JsonObject grant => grant["deadlineAt"],
             _ => null,
@@ -131,7 +161,8 @@ internal sealed partial class ToolScriptRunStore
             using var cmd = Command(db, """
                 INSERT INTO runs VALUES($0,$1,$2,$3,$4,$5,$6)
                 ON CONFLICT(id) DO UPDATE SET owner=$1,requester=$2,deadline=$3,status=$4,updated=$5,finished=$6
-                WHERE NOT $7 OR (runs.status NOT IN ('completed','failed','cancelled') AND runs.updated <= $5)
+                WHERE NOT $7 OR ((runs.status NOT IN ('completed','failed','cancelled')
+                    OR (runs.status='failed' AND runs.finished IS NULL)) AND runs.updated <= $5)
                 """, Id, Owner, Requester, Deadline, Status, Updated, Finished, backfill);
             cmd.ExecuteNonQuery();
         }
@@ -186,13 +217,16 @@ internal sealed partial class ToolScriptRunStore
         {
             if (IndexReady(checkIntegrity: !reconciled) && reconciled)
                 return;
+            // A concurrent checkpoint can invalidate this pass. Never clear that signal at the end.
+            reconciled = true;
             var known = Index(db =>
             {
-                using var cmd = Command(db, "SELECT id,status FROM runs");
+                using var cmd = Command(db, "SELECT id,status,finished FROM runs");
                 using var rows = cmd.ExecuteReader();
                 var states = new Dictionary<string, bool>(StringComparer.Ordinal);
                 while (rows.Read())
-                    states.Add(rows.GetString(0), rows.GetValue(1) is "completed" or "failed" or "cancelled");
+                    states.Add(rows.GetString(0), rows.GetValue(1) is "completed" or "cancelled"
+                        || rows.GetValue(1) is "failed" && !rows.IsDBNull(2));
                 return states;
             });
             // A single reader, newest first. Each committed batch survives interruption.
@@ -212,11 +246,8 @@ internal sealed partial class ToolScriptRunStore
                         var record = await ReadAsync(id, token);
                         if (record is null || SessionWait.Text(record["runId"]) != id)
                             continue;
-                        if (lane is not null && FinishedAt(record) <= cutoff)
-                        {
-                            File.Delete(PathFor(id));
+                        if (lane is not null && FinishedAt(record) <= cutoff && TryDelete(id))
                             deleted.Add(id);
-                        }
                         else
                             changes.Add(Entry.From(record, id));
                     }
@@ -242,7 +273,11 @@ internal sealed partial class ToolScriptRunStore
             foreach (var missing in known.Keys.Chunk(128))
                 RemoveMissing(missing);
             Index(db => { db.ExecuteNonQuery("PRAGMA user_version=1"); return true; });
-            reconciled = true;
+        }
+        catch
+        {
+            reconciled = false;
+            throw;
         }
         finally { reconciliation.Release(); }
     }
@@ -284,9 +319,9 @@ internal sealed partial class ToolScriptRunStore
                 {
                     if (await ReadAsync(id, token) is { } record && SessionWait.Text(record["runId"]) == id
                         && FinishedAt(record) <= cutoff)
-                        File.Delete(PathFor(id));
+                        TryDelete(id);
                 }
-                catch (Exception error) when (error is JsonException or InvalidDataException or IOException)
+                catch (Exception error) when (error is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
                 {
                     Console.Error.WriteLine("ToolScript record cleanup failed: " + error.Message);
                 }

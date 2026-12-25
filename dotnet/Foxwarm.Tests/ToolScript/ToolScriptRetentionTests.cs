@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Tools;
 using Foxwarm.ToolScript;
+using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Tests;
 
@@ -13,6 +14,94 @@ public sealed class ToolScriptRetentionTests
             ["updatedAt"] = 1000 - time,
             [status == "cancelled" ? "cancelledAt" : "completedAt"] = time,
         };
+
+    [Fact, Trait("Backend", "neutral")]
+    public async Task Legacy_failures_expire_by_update_time_only_when_completion_is_absent()
+    {
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        var store = f.Manager.ToolScript.Store;
+        foreach (var id in new[] { "legacy", "recent", "unknown" })
+        {
+            var row = Record(id, "failed", 51);
+            row["updatedAt"] = 50;
+            if (id != "recent") row.Remove("completedAt");
+            if (id == "unknown") row.Remove("updatedAt");
+            await store.WriteAsync(row, default);
+        }
+        await store.SweepAsync(49, default);
+        Assert.True(store.Exists("legacy"));
+        await store.SweepAsync(50, default);
+        Assert.False(store.Exists("legacy"));
+        Assert.True(store.Exists("recent"));
+        Assert.True(store.Exists("unknown"));
+    }
+
+    [Fact]
+    public async Task Concurrent_exports_protect_both_indexed_and_unindexed_runs_until_the_last_copy_finishes()
+    {
+        using var temp = new TempDirectory();
+        var store = new ToolScriptRunStore(temp.Path);
+        await store.WriteAsync(Record("selected", "completed", 10), default);
+        await File.WriteAllTextAsync(store.PathFor("other"), Record("other", "failed", 5).ToJsonString());
+        using (store.PauseDeletion())
+        {
+            using (store.PauseDeletion())
+                await store.SweepAsync(10, default);
+            await store.SweepAsync(10, default);
+            Assert.True(store.Exists("selected"));
+            Assert.True(store.Exists("other"));
+        }
+        await store.SweepAsync(10, default);
+        Assert.False(store.Exists("selected"));
+        Assert.False(store.Exists("other"));
+    }
+
+    [Fact]
+    public async Task Unreadable_run_does_not_block_the_rest_of_the_batch()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var temp = new TempDirectory();
+        var store = new ToolScriptRunStore(temp.Path);
+        foreach (var id in new[] { "a", "b", "c" })
+            await store.WriteAsync(Record(id, "completed", 10), default);
+        await store.SweepAsync(0, default);
+        var path = store.PathFor("b");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        await store.SweepAsync(10, default);
+        Assert.False(store.Exists("a"));
+        Assert.False(store.Exists("c"));
+        // A privileged test process can still read mode 000.
+        if (store.Exists("b"))
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead);
+            await store.SweepAsync(10, default);
+            Assert.False(store.Exists("b"));
+        }
+    }
+
+    [Fact]
+    public async Task Locked_index_keeps_checkpoint_and_returns_partial_list_until_reconciliation()
+    {
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        var store = Assert.IsType<ToolScriptRunStore>(f.Manager.ToolScript.Store);
+        await store.SweepAsync(0, default);
+        using (var db = new SqliteConnection($"Data Source={store.IndexPath};Pooling=False"))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "BEGIN EXCLUSIVE";
+            cmd.ExecuteNonQuery();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await store.WriteAsync(Record("saved", "completed", 10, f.Owner.Id), default);
+            Assert.True(store.Exists("saved"));
+            var result = await f.Call("list_toolscript_runs", new());
+            Assert.NotNull(result["notice"]);
+            Assert.Empty(result["runs"]!.AsArray());
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(12));
+        }
+        await store.SweepAsync(0, default);
+        Assert.Single(await store.ListAsync(f.Owner.Id, 1, null, 0, default));
+    }
 
     [Fact, Trait("Backend", "neutral")]
     public async Task Sweep_rechecks_under_lane_and_keeps_active_runs_and_live_grants()
@@ -83,7 +172,7 @@ public sealed class ToolScriptRetentionTests
         var reopened = new ToolScriptRunStore(f.Data);
         using (File.Open(store.PathFor("tsr_65_job"), FileMode.Open, FileAccess.Read, FileShare.None))
             await reopened.SweepAsync(1, default);
-        Assert.False(reopened.IsIndexing);
+        Assert.False((await reopened.ListAsync(f.Owner.Id, 1, null, 0, default)).Partial);
         Assert.False(reopened.Exists("tsr_1_job"));
         Assert.Equal(64, (await reopened.ListAsync(f.Owner.Id, 100, null, 0, default)).Count);
     }
@@ -118,9 +207,9 @@ public sealed class ToolScriptRetentionTests
         await File.WriteAllTextAsync(store.IndexPath, "broken cache");
         reopened = new ToolScriptRunStore(temp.Path);
         Assert.Empty(await reopened.ListAsync("someone", 10, null, 0, default));
-        Assert.True(reopened.IsIndexing);
+        Assert.True((await reopened.ListAsync("someone", 1, null, 0, default)).Partial);
         await reopened.SweepAsync(0, default);
-        Assert.False(reopened.IsIndexing);
+        Assert.False((await reopened.ListAsync("someone", 1, null, 0, default)).Partial);
         Assert.Single(await reopened.ListAsync("someone", 10, null, 0, default));
     }
 }

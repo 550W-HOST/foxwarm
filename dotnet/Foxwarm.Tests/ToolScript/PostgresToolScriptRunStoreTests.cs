@@ -90,9 +90,13 @@ public sealed class PostgresToolScriptRunStoreTests
         var record = Record("old", 1);
         record["completedAt"] = 50;
         await store.WriteAsync(record, default);
+        await store.WriteAsync(Record("unknown", 1), default);
+        await store.WriteAsync(Record("legacy", 49, "failed"), default);
         tenant.Write(tx => tx.Execute("UPDATE toolscript_runs SET finished_at=NULL"));
         await store.SweepAsync(49, default);
-        Assert.Equal(50d, tenant.Read(tx => tx.Scalar("SELECT finished_at FROM toolscript_runs")));
+        Assert.False(store.Exists("legacy"));
+        Assert.Equal(50d, tenant.Read(tx => tx.Scalar("SELECT finished_at FROM toolscript_runs WHERE run_id='old'")));
+        Assert.Equal(double.PositiveInfinity, tenant.Read(tx => tx.Scalar("SELECT finished_at FROM toolscript_runs WHERE run_id='unknown'")));
         var next = await database.TakeLeaseAsync(id, "new-owner");
         await Assert.ThrowsAsync<TenantFencedException>(() => store.SweepAsync(50, default));
         var current = new PostgresStorageContext(new TenantDb(database.OpenApp(), id, next), scratch.Path);

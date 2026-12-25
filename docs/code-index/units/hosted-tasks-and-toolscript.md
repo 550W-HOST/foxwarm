@@ -24,7 +24,7 @@ An earlier owner could continue a granted snapshot as an ordinary runner-owned s
 
 Both stores are built by [the hosted storage context](./hosted-runtime.md#d-hosted-storage-context) and write behind the [tenant epoch fence](./hosted-database.md#d-hosted-write-fence). A ToolScript replacement can verify a lost commit by comparing the saved bytes. Task callbacks verify the PostgreSQL transaction ID, so a lost reply never causes the callback to replay.
 
-Migration 1308 grants tenant-fenced deletes and adds nullable `finished_at` for [run retention](./toolscript-retention.md). `PgToolScriptRunStore.SweepAsync` pages through terminal and expiring grant candidates. It uses the bytea record to recheck the end time under the run lane and backfills retained legacy records during the sweep. The migration leaves older readers and import/export record formats unchanged.
+Migration 1308 grants tenant-fenced deletes and adds nullable `finished_at` for [run retention](./toolscript-retention.md). `PgToolScriptRunStore.SweepAsync` pages through terminal and expiring grant candidates. It uses the bytea record to recheck the end time under the run lane and backfills retained legacy records during the sweep. A missing or unusable end time is marked with positive infinity to keep the row without reading its payload every hour; `NULL` means unchecked. The migration leaves older readers and import/export record formats unchanged.
 
 [Listening runs](./toolscript-receive.md) retain reservations in the parent Session authority and checkpoint acknowledgements in the run record. The same file-mode ordering applies to Postgres. `RuntimeWakeups.NextDueAsync` includes receive deadlines in the tenant hand-back.
 

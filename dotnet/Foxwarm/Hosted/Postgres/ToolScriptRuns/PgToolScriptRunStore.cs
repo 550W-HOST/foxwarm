@@ -40,12 +40,12 @@ internal sealed class PgToolScriptRunStore(TenantDb database, string scratchRoot
         );
     }
 
-    public Task<IReadOnlyList<JsonObject>> ListAsync(string owner, int limit, string? status, long asOf,
+    public Task<ToolScriptRunList> ListAsync(string owner, int limit, string? status, long asOf,
         CancellationToken token, SkillRunRequester? requester = null) =>
-        database.ReadAsync<IReadOnlyList<JsonObject>>(
+        database.ReadAsync<ToolScriptRunList>(
             async (tx, cancel) =>
             {
-                var records = new List<JsonObject>();
+                var records = new ToolScriptRunList();
                 var retained = new ToolScriptDataBudget();
                 var offset = 0;
                 while (records.Count < limit)
@@ -120,10 +120,10 @@ internal sealed class PgToolScriptRunStore(TenantDb database, string scratchRoot
                 using var lane = await AcquireAsync(id, token);
                 JsonObject? record;
                 try { record = await ReadAsync(id, token); }
-                catch (Exception error) when (error is JsonException or InvalidDataException or ToolScriptDataLimitException) { continue; }
-                if (record is null || Text(record, "runId") != id || ToolScriptRunStore.RecordKey(id) != key
-                    || ToolScriptRunStore.FinishedAt(record) is not { } finished)
-                    continue;
+                catch (Exception error) when (error is JsonException or InvalidDataException or ToolScriptDataLimitException) { record = null; }
+                // Infinity marks a checked record without a usable end time. NULL means unexamined.
+                var finished = record is not null && Text(record, "runId") == id && ToolScriptRunStore.RecordKey(id) == key
+                    ? ToolScriptRunStore.FinishedAt(record) ?? double.PositiveInfinity : double.PositiveInfinity;
                 await database.WriteAsync((tx, cancel) => finished <= cutoff
                     ? tx.ExecuteAsync("DELETE FROM toolscript_runs WHERE run_id=$1", cancel, key)
                     : tx.ExecuteAsync("UPDATE toolscript_runs SET finished_at=$2 WHERE run_id=$1 AND finished_at IS NULL",

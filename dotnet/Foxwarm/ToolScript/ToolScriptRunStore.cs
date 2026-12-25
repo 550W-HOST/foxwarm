@@ -6,6 +6,11 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.ToolScript;
 
+internal sealed class ToolScriptRunList : List<JsonObject>
+{
+    internal bool Partial { get; set; }
+}
+
 /// <summary>
 /// Durable ToolScript run records, one per run ID, with a per-run lane that serializes their
 /// read-modify-write. Records are whole JSON documents read and written under the run's data
@@ -25,7 +30,7 @@ internal interface IToolScriptRunStore
     /// The owner's newest records by update time, at most <paramref name="limit"/>, optionally
     /// with one status. Unreadable records are skipped; a record over the data budget fails.
     /// </summary>
-    Task<IReadOnlyList<JsonObject>> ListAsync(
+    Task<ToolScriptRunList> ListAsync(
         string owner,
         int limit,
         string? status,
@@ -36,8 +41,6 @@ internal interface IToolScriptRunStore
 
     /// <summary>Reconcile the derived index and remove expired terminal runs in batches.</summary>
     Task SweepAsync(long cutoff, CancellationToken token, IReadOnlySet<string>? listeners = null);
-
-    bool IsIndexing => false;
 
     /// <summary>Replaces the record named by its <c>runId</c> atomically.</summary>
     Task WriteAsync(
@@ -94,7 +97,7 @@ internal sealed partial class ToolScriptRunStore(string root) : IToolScriptRunSt
         }
     }
 
-    public async Task<IReadOnlyList<JsonObject>> ListAsync(
+    public async Task<ToolScriptRunList> ListAsync(
         string owner,
         int limit,
         string? status,
@@ -104,14 +107,24 @@ internal sealed partial class ToolScriptRunStore(string root) : IToolScriptRunSt
     )
     {
         // A partial index is usable immediately, including after an interrupted rebuild.
-        _ = IndexReady();
-        var records = new List<JsonObject>();
+        var records = new ToolScriptRunList();
         var retained = new ToolScriptDataBudget();
         var offset = 0;
         while (records.Count < limit)
         {
             var take = limit - records.Count;
-            var ids = ListIds(owner, requester, status, asOf, take, offset);
+            List<string> ids;
+            try
+            {
+                if (offset == 0)
+                    records.Partial = !IndexReady();
+                ids = ListIds(owner, requester, status, asOf, take, offset);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException error) when (error.SqliteErrorCode is 5 or 6)
+            {
+                records.Partial = true;
+                break;
+            }
             foreach (var id in ids)
             {
                 token.ThrowIfCancellationRequested();

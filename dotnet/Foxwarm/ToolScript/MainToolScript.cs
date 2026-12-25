@@ -170,7 +170,6 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                 var status = Text(args["status"]);
                 // Filter and project against the same grant deadline.
                 var asOf = Now();
-                var indexing = store.IsIndexing;
                 var rows = await store.ListAsync(
                     context.LiteralOwner,
                     limit,
@@ -217,7 +216,7 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     output.Add(summary);
                 }
                 var list = new JsonObject { ["runs"] = output };
-                if (indexing)
+                if (rows.Partial)
                     list["notice"] = "Older runs are still being indexed.";
                 return list;
             case "cancel_toolscript_run":
