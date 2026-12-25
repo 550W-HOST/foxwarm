@@ -5,9 +5,23 @@ import { getConversationInputKind } from './conversationInput'
 import { parseFoxwarmMetadataLine, type Message } from './chatShared'
 import { receivedSessionCommunication, taskEventLabel, taskMessageLayout } from './sessionCommunications'
 
-/** What a queued input other than a user's own message is, in the order a summary names the kinds. */
-export const QUEUED_EVENT_KINDS = ['session', 'taskDone', 'taskNew', 'taskOther', 'command', 'script', 'scriptWaiting', 'copy', 'timer', 'webhook', 'external', 'notice'] as const
-export type QueuedEventKind = typeof QUEUED_EVENT_KINDS[number]
+/** What a queued input other than a user's own message is, with its count, in the order a summary names the kinds. */
+const COUNT_KEYS = {
+  session: 'status.queue.count.session',
+  taskDone: 'status.queue.count.taskDone',
+  taskNew: 'status.queue.count.taskNew',
+  taskOther: 'status.queue.count.taskOther',
+  command: 'status.queue.count.command',
+  script: 'status.queue.count.script',
+  scriptWaiting: 'status.queue.count.scriptWaiting',
+  copy: 'status.queue.count.copy',
+  timer: 'status.queue.count.timer',
+  webhook: 'status.queue.count.webhook',
+  external: 'status.queue.count.external',
+  notice: 'status.queue.count.notice',
+} as const
+export type QueuedEventKind = keyof typeof COUNT_KEYS
+const QUEUED_EVENT_KINDS = Object.keys(COUNT_KEYS) as QueuedEventKind[]
 
 export interface QueuedEvent {
   /** Identity that survives other items leaving the queue; the server's own key is a queue position. */
@@ -150,7 +164,7 @@ export function describeQueuedEvents(messages: readonly Message[], names: Record
 export function summarizeQueuedEvents(events: readonly QueuedEvent[], omitted: number): string {
   const counts = QUEUED_EVENT_KINDS.flatMap(kind => {
     const count = events.filter(event => event.kind === kind).length
-    return count ? [t(`status.queue.count.${kind}`, { count })] : []
+    return count ? [t(COUNT_KEYS[kind], { count })] : []
   })
   if (omitted > 0) counts.push(t('status.queue.count.more', { count: omitted }))
   return counts.join(t('status.queue.separator'))
