@@ -30,11 +30,12 @@ internal sealed partial class SessionCatalog
     public Func<JsonObject[], IDisposable>? BeforePresentationMutation { get; set; }
 
     private PresentationChange CommitPresentation(
-        Func<(JsonObject Result, JsonObject[] Rows)> prepare
+        Func<(JsonObject Result, JsonObject[] Rows)> prepare,
+        [System.Runtime.CompilerServices.CallerMemberName] string operationName = ""
     )
     {
         PresentationChange result;
-        lock (gate)
+        using (WriteGate(operationName))
         {
             EnsureInitialized();
             Execute(db!, "BEGIN IMMEDIATE");

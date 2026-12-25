@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
@@ -50,6 +52,46 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         {
             Execute(db!, "COMMIT");
             if (changed) revision++;
+        }
+    }
+
+    private long lastSlowHold;
+    private long lastSlowWait;
+
+    private CatalogWrite WriteGate([CallerMemberName] string operation = "") => new(this, operation);
+
+    private readonly ref struct CatalogWrite
+    {
+        private readonly SessionCatalog owner;
+        private readonly string operation;
+        private readonly long started;
+        private readonly long acquired;
+
+        internal CatalogWrite(SessionCatalog owner, string operation)
+        {
+            this.owner = owner;
+            this.operation = operation;
+            started = Stopwatch.GetTimestamp();
+            Monitor.Enter(owner.gate);
+            acquired = Stopwatch.GetTimestamp();
+        }
+
+        public void Dispose()
+        {
+            var end = Stopwatch.GetTimestamp();
+            Monitor.Exit(owner.gate);
+            var held = Stopwatch.GetElapsedTime(acquired, end).TotalMilliseconds;
+            var waited = Stopwatch.GetElapsedTime(started, acquired).TotalMilliseconds;
+            if (held < 500 && waited < 500)
+                return;
+            // A queue of slow waiters must not suppress the next slow holder.
+            ref var last = ref (held >= 500 ? ref owner.lastSlowHold : ref owner.lastSlowWait);
+            var prior = Volatile.Read(ref last);
+            if (prior != 0 && Stopwatch.GetElapsedTime(prior, end).TotalSeconds < 30)
+                return;
+            if (Interlocked.CompareExchange(ref last, end, prior) == prior)
+                Console.Error.WriteLine(FormattableString.Invariant(
+                    $"Slow catalog write operation={operation} waitMs={waited:F1} holdMs={held:F1}"));
         }
     }
 
@@ -120,7 +162,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
 
     public void Initialize()
     {
-        lock (gate)
+        using (WriteGate())
             EnsureInitialized();
     }
 
@@ -254,7 +296,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         var connectionString = Volatile.Read(ref readerConnectionString);
         if (connectionString is null)
         {
-            lock (gate)
+            using (WriteGate())
             {
                 EnsureInitialized();
                 connectionString = readerConnectionString!;
@@ -417,7 +459,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     internal void Upsert(IEnumerable<JsonObject> input)
     {
         var records = input.Select(Project).ToArray();
-        lock (gate)
+        using (WriteGate())
             UpsertLocked(records);
         Changed?.Invoke();
     }
@@ -468,7 +510,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     {
         var id = Text(authority["id"])!;
         BeforeAuthorityProjection?.Invoke(id);
-        lock (gate)
+        using (WriteGate())
             WriteTransactionLocked(() => WriteAuthorityLocked(authority, allowInsert));
         Changed?.Invoke();
     }
@@ -496,7 +538,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         {
             foreach (var row in authorities)
                 BeforeAuthorityProjection?.Invoke(Text(row["id"])!);
-            lock (gate)
+            using (WriteGate())
                 WriteTransactionLocked(() =>
                 {
                     foreach (var row in authorities)
@@ -543,7 +585,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
 
     public void Rename(string id, string? name)
     {
-        lock (gate)
+        using (WriteGate())
         {
             var row = Get(id) ?? throw new InvalidDataException("Session not found.");
             if (name is null)
@@ -558,7 +600,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     // Sets a label only while none is present; the check and write share the catalog gate.
     public bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
-        lock (gate)
+        using (WriteGate())
         {
             var row = Get(id);
             if (row is null || Text(row["displayName"]) is { Length: > 0 } current && current != provisional)
@@ -579,7 +621,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         if (string.IsNullOrEmpty(excerpt))
             return false;
         var updated = false;
-        lock (gate)
+        using (WriteGate())
         {
             EnsureInitialized();
             using var command = Command(

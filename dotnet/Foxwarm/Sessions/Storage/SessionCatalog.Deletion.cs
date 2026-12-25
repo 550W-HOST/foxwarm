@@ -12,7 +12,7 @@ internal sealed partial class SessionCatalog
 
     public void RemoveForDeletion(string id)
     {
-        lock (gate)
+        using (WriteGate())
         {
             EnsureInitialized();
             Execute(db!, "BEGIN IMMEDIATE");

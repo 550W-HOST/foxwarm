@@ -6,7 +6,7 @@ internal sealed partial class SessionCatalog
 {
     public void OpenIdentityRecovery()
     {
-        lock (gate)
+        using (WriteGate())
         {
             if (!File.Exists(FilePath))
                 throw new InvalidDataException(
@@ -34,7 +34,7 @@ internal sealed partial class SessionCatalog
         bool requireSource = true
     )
     {
-        lock (gate)
+        using (WriteGate())
         {
             EnsureInitialized();
             var rewrite = SessionCatalogRules.RewriteIdentity(
