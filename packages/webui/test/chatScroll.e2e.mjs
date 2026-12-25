@@ -1,0 +1,202 @@
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { build } from './browserFixtureBundle.mjs'
+import puppeteer from 'puppeteer-core'
+
+// Scrolling a long conversation with real wheel and touch input while the timeline changes under
+// the reader: rows mount, Archive pages, images and streamed text arrive. Every painted frame
+// records how far the row at the top of the view moved on screen; only the reader may move it.
+// CHAT_SCROLL_PAGE=<file> writes the page for running the same scrolls in another browser.
+const webui = new URL('..', import.meta.url).pathname
+let browser, server, fixtureUrl
+
+before(async () => {
+  const assets = new URL('../dist/assets/', import.meta.url)
+  const cssName = (await readdir(assets)).find(name => /^index-.*\.css$/.test(name))
+  assert.ok(cssName, 'build packages/webui before running the chat scroll browser test')
+  const css = await readFile(new URL(cssName, assets), 'utf8')
+  const source = `
+    import React from 'react'
+    import { createRoot } from 'react-dom/client'
+    import Chat from './src/components/Chat'
+    import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    initializeThemeRuntime()
+    setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
+    const params = new URLSearchParams(location.search)
+    const view = params.get('view') || 'conversation', pageDelay = Number(params.get('page') || 150), live = params.has('live')
+    const LAST = 900, id = 'fixture/chat-scroll'
+    // Rows from one line to several screens, with tool runs, code, images and a compacted start.
+    const all = Array.from({ length: LAST }, (_, index) => {
+      const seq = index + 1, turn = Math.floor(index / 6), __meta = { seq, timestamp: 1765000000000 + seq * 7000 }
+      const image = { inlineDataRef: { blobId: 'image-' + seq, mimeType: 'image/png', apiPath: '/blobs/image-' + seq } }
+      if (index % 6 === 0) return { role: 'user', parts: [{ text: 'Question ' + turn + '. ' + 'More detail. '.repeat(turn * 7 % 40) }], __meta }
+      if (index % 6 === 1 || index % 6 === 3) return { role: 'model', parts: [{ thinking: 'Considering ' + turn }, { functionCall: { id: 'call-' + seq, name: 'exec', args: { command: 'check ' + turn } } }], __meta }
+      if (index % 6 === 2 || index % 6 === 4) return { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + (seq - 1), name: 'exec', response: { output: ('Result ' + turn + '\\n').repeat(turn % 9 + 1) } } }, ...(turn % 3 === 1 ? [{ ...image, toolUseId: 'call-' + (seq - 1) }] : [])], __meta }
+      return { role: 'model', parts: [{ text: 'Reply ' + turn + '.\\n\\n' + Array.from({ length: turn * 5 % 14 + 1 }, (_, line) => (line % 4 === 3 ? '\`\`\`js\\nconst value = ' + line + '\\nrun(value)\\n\`\`\`' : 'Paragraph ' + line + ' has some text to read. '.repeat(turn % 5 + 2))).join('\\n\\n') }, ...(turn % 2 ? [image] : [])], __meta }
+    })
+    const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] ' + 'Summary of the start. '.repeat(20) }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 300, rawStartSeq: 1, rawEndSeq: 300 } } }
+    const active = [card, ...all.slice(300)]
+    const session = { id, busy: live, runtimeState: { state: live ? 'streaming' : 'idle', busy: live, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
+    const turns = all.filter(message => message.role === 'user').map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
+    window.pages = 0
+    window.fetch = async input => {
+      const url = new URL(String(input), location.href)
+      if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
+      if (url.pathname.endsWith('/history/continuous')) {
+        const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
+        if (before) { window.pages += 1; await new Promise(resolve => setTimeout(resolve, pageDelay)) }
+        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
+        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
+        return Response.json({ messages, firstSeq, lastSeq, latestSeq: all.length, historyVersion: 1, hasMore: after !== null ? lastSeq < all.length : firstSeq > 1 })
+      }
+      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, prefixLength: 0, historyComplete: true })
+      if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
+      if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
+      return Response.json({})
+    }
+    class Socket {
+      static CLOSED = 3
+      constructor() { window.socket = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      close() { this.readyState = Socket.CLOSED }
+      emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
+      send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
+        this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { [id]: id } })
+        this.emit({ type: 'subscriptions-applied', revision: payload.revision })
+        if (live && !window.streaming) this.stream()
+      }) }
+      // An answer in steps: text streams, becomes a message, and a call and its result follow.
+      stream() {
+        let step = 0, sequence = 0, text = ''
+        const commit = message => {
+          const row = { ...message, __meta: { seq: all.length + 1, timestamp: 1765000000000 + (all.length + 1) * 7000 } }
+          all.push(row); active.push(row)
+          session.messageCount = active.length; session.latestMessageSeq = all.length
+          this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+          this.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+        }
+        window.streaming = setInterval(() => {
+          sequence += 1
+          if (sequence < 25) {
+            text += 'Streaming part ' + sequence + ' with a few words. ' + (sequence % 5 ? '' : '\\n\\n')
+            this.emit({ type: 'model-stream-snapshot', sessionId: id, draft: { streamId: 'live-' + step, iteration: step, sequence, startedAt: Date.now(), llmRequestId: 'r' + step, reasoning: '', text, toolCalls: [] } })
+          } else if (sequence === 25) commit({ role: 'model', parts: [{ text }, { functionCall: { id: 'live-' + step, name: 'exec', args: { command: 'live ' + step } } }] })
+          else if (sequence === 30) commit({ role: 'tool', parts: [{ functionResponse: { tool_use_id: 'live-' + step, name: 'exec', response: { output: 'Done\\n'.repeat(step % 6 + 1) } } }] })
+          else if (sequence === 33) { step += 1; sequence = 0; text = '' }
+        }, 50)
+      }
+    }
+    window.WebSocket = Socket
+    // Positions as painted: the last ResizeObserver of a frame runs after the timeline's own.
+    window.ready = async () => {
+      const scroller = () => document.querySelector('.foxwarm-chat-messages')
+      while (!scroller()?.querySelector('[data-chat-message-anchor-key="seq-local-900"]') || scroller().scrollHeight - scroller().scrollTop - scroller().clientHeight > 1) await new Promise(done => setTimeout(done, 50))
+      const probe = document.createElement('i')
+      probe.style.cssText = 'position:fixed;width:1px;height:1px'
+      document.body.append(probe)
+      let held = null
+      window.samples = []
+      const sample = () => {
+        const view = scroller().getBoundingClientRect(), rows = [...scroller().querySelectorAll('[data-chat-timeline="committed"] [data-chat-message-anchor-key]')]
+        if (held) {
+          const row = held.row.isConnected ? held.row : rows.find(row => row.dataset.chatMessageAnchorKey === held.key)
+          // An image that loads in view pushes the text below it down; that isn't a jump.
+          const grown = held.images.reduce((sum, { image, height }) => sum + (image.isConnected ? image.getBoundingClientRect().height - height : 0), 0)
+          const at = performance.now(), moved = row ? row.getBoundingClientRect().top - view.top - held.top - grown : null
+          // Safari reports the position from before a large write once more during momentum.
+          if (Math.abs(moved) > 2000 && (held.late = (held.late || 0) + 1) < 20) { window.late = (window.late || 0) + 1; return }
+          window.samples.push({ ms: Math.round(at - held.at), key: held.key, moved })
+        }
+        const row = rows.find(row => { const { top } = row.getBoundingClientRect(); return top >= view.top && top < view.bottom }) || rows.findLast(row => row.getBoundingClientRect().top < view.bottom)
+        if (!row) { held = null; return }
+        const { top } = row.getBoundingClientRect()
+        const images = [...scroller().querySelectorAll('img')].map(image => ({ image, rect: image.getBoundingClientRect() })).filter(({ rect }) => rect.top >= view.top && rect.top < top).map(({ image, rect }) => ({ image, height: rect.height }))
+        held = { row, key: row.dataset.chatMessageAnchorKey, top: top - view.top, images, at: performance.now() }
+      }
+      const frame = () => { new ResizeObserver((_, observer) => { observer.disconnect(); sample() }).observe(probe); requestAnimationFrame(frame) }
+      requestAnimationFrame(frame)
+    }
+    // What the reader saw since the last call: the distance, and frames that moved more than
+    // \`limit\` or against the scroll. Text moving down is positive.
+    window.collect = (direction, limit) => {
+      const samples = window.samples.splice(0)
+      const late = window.late || 0
+      window.late = 0
+      return { late, frames: samples.length, travel: Math.round(samples.reduce((sum, { moved }) => sum + (moved || 0), 0)),
+        jumps: samples.filter(({ moved }) => moved === null || Math.abs(moved) > limit || moved * direction < -2).map(item => ({ ...item, moved: item.moved && Math.round(item.moved) })) }
+    }
+    createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Chat scroll fixture" timelineView={view} />)
+  `
+  const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-scroll-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
+  // Without the browser's scroll anchoring, as in Safari before 27.
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}.foxwarm-chat-messages{overflow-anchor:none!important}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text}</script></body></html>`
+  if (process.env.CHAT_SCROLL_PAGE) await writeFile(process.env.CHAT_SCROLL_PAGE, html)
+  server = createServer((request, response) => {
+    const image = /\/blobs\/image-(\d+)/.exec(request.url)
+    if (image) {
+      const seq = Number(image[1])
+      setTimeout(() => {
+        response.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+        response.end(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="${120 + seq % 80}"><rect width="100%" height="100%" fill="teal"/></svg>`)
+      }, 30 + seq % 7 * 40)
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end(html)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  fixtureUrl = `http://127.0.0.1:${server.address().port}`
+  browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
+})
+after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
+
+const pause = ms => new Promise(done => setTimeout(done, ms))
+
+/** Swipes of up to 500px, each let go at full speed. */
+async function swipe(client, distance) {
+  for (let left = Math.abs(distance); left > 0; left -= 500) {
+    const length = Math.min(left, 500), from = distance > 0 ? 180 : 700, steps = Math.ceil(length / 40)
+    const point = y => [{ x: 180, y, id: 1 }]
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(from) })
+    for (let step = 1; step <= steps; step += 1) {
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(from + Math.sign(distance) * length * step / steps) })
+      await pause(14)
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await pause(250)
+  }
+}
+async function wheel(client, distance) {
+  for (let left = Math.abs(distance); left > 0; left -= 120) {
+    await client.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 500, y: 400, deltaX: 0, deltaY: -Math.sign(distance) * 120 })
+    await pause(40)
+  }
+}
+
+for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'], ['grouped', 'wheel'], ['detailed', 'wheel']]) {
+  test(`nothing but the reader moves the text while a reply streams (${view}, ${input})`, async () => {
+    const page = await browser.newPage()
+    const touch = input === 'touch'
+    await page.setViewport(touch ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1200, height: 900 })
+    await page.goto(`${fixtureUrl}/?live&view=${view}`, { waitUntil: 'load' })
+    await page.evaluate(() => window.ready())
+    const client = await page.createCDPSession()
+    if (!touch) await page.mouse.move(500, 400)
+    // The end follows the reply until the reader leaves it.
+    await (touch ? swipe : wheel)(client, 360)
+    await pause(400)
+    await page.evaluate(() => window.collect(1, 0))
+    // Up through several pages, back, and turning around.
+    for (const distance of touch ? [2400, 4800, -2400, 1200, -960] : [2400, 9600, -2400, 4800, -4800, 1200, -960, 1200, -960]) {
+      await (touch ? swipe : wheel)(client, distance)
+      await pause(400)
+      // Two wheel steps can land in one frame.
+      const { travel, jumps } = await page.evaluate((direction, limit) => window.collect(direction, limit), Math.sign(distance), 245)
+      assert.deepEqual(jumps, [], `scrolling ${distance}`)
+      if (!touch) assert.ok(Math.abs(travel - distance) <= 4, `the wheel asked for ${distance} and the text moved ${travel}`)
+    }
+    if (view === 'conversation' && !touch) assert.ok(await page.evaluate(() => window.pages) > 0, 'older pages arrived meanwhile')
+    await page.close()
+  })
+}
