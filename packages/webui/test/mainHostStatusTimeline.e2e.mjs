@@ -145,8 +145,8 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
       running: bar.querySelector('[data-status-running]')?.textContent,
       waiting: [...bar.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.startsWith('Waiting in loaded sessions'))?.textContent,
     }))
-    await until(async () => (await counts()).waiting === 'Waiting1', 'one Session waits for approval')
-    assert.deepEqual(await counts(), { running: 'Running0', waiting: 'Waiting1' })
+    // The running count comes from a summary that can arrive after the Session's own row.
+    await until(async () => { const { running, waiting } = await counts(); return running === 'Running0' && waiting === 'Waiting1' }, 'one Session waits for approval and none runs')
     await page.click('[data-question-dock] [data-dock-item="approval"]:nth-of-type(2)')
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Approve this call (2/2)', {}, decision('approve'))
     await shot(page, 'approval-batch-second')
