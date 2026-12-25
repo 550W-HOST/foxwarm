@@ -18,9 +18,9 @@ Compact `ToJsonText()` retains the 1000-level DOM writer limit of parameterless 
 
 JSON readers need no migration. Affected serialized text and provider request bytes may change once at upgrade; subsequent requests use the same deterministic encoding. Already committed raw history is not rewritten solely for encoding. The existing canonical ECMAScript serializers for history identity, model routing fingerprints and journal object hashes retain their own normalization and byte contracts.
 
-### D-large-integers — keep integer digits past the safe range (2026-12-25)
+### D-large-integers
 
-Tool results and arguments carry 64-bit IDs. `EcmaJson` and the journal codec write an integer beyond ±(2^53−1) with its original digits, so one such value neither fails the turn nor reaches the model rounded. Other numbers keep their `JSON.stringify` form, and non-finite values are still rejected. `EcmaNumber` owns the rule. The [`.fwagent` format](./agent-transfer.md) still accepts only safe integers, so an Agent whose history holds a larger one cannot be exported.
+[2026-12-25] Keep integer digits past the safe range. Tool results and arguments carry 64-bit IDs. `EcmaJson` and the journal codec write an integer beyond ±(2^53−1) with its original digits, so one such value neither fails the turn nor reaches the model rounded. Other numbers keep their `JSON.stringify` form, and non-finite values are still rejected. `EcmaNumber` owns the rule. The [`.fwagent` format](./agent-transfer.md) still accepts only safe integers, so an Agent whose history holds a larger one cannot be exported.
 
 ## Contracts
 
