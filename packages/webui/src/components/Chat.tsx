@@ -404,8 +404,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [activeMessages, onLatestUserInput])
   const [continuousWindowKey, setContinuousWindowKey] = useState<string | null>(null)
   // Rows mounted from `continuousWindowKey` on while the reader scrolls down, beyond the usual window.
-  const [continuousWindowHold, setContinuousWindowHold] = useState<{ key: string; count: number } | null>(null)
-  const heldRowCount = continuousWindowHold && continuousWindowHold.key === continuousWindowKey ? continuousWindowHold.count : 0
+  const [continuousWindowHold, setContinuousWindowHold] = useState<{ sessionId: string; key: string; count: number } | null>(null)
+  const heldRowCount = continuousWindowHold?.sessionId === viewportSessionId && continuousWindowHold.key === continuousWindowKey ? continuousWindowHold.count : 0
   const [continuousProtectedRange, setContinuousProtectedRange] = useState<ProtectedHistoryRange | null>(null)
   // The window belongs to one Session and history mode; a change mounts the newest items in
   // the same render, before any restore reads the new timeline.
@@ -1268,11 +1268,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     continuousPagingIntentRef.current = null
     setContinuousProtectedRange(null)
     setContinuousWindowKey(key)
-    setContinuousWindowHold({ key, count: count + added })
+    setContinuousWindowHold({ sessionId: viewportSessionId, key, count: count + added })
     return first.__meta?.seq ? { start: first.__meta.seq, end: Infinity } : null
-  }, [])
+  }, [viewportSessionId])
   useEffect(() => {
-    if (!heldRowCount) return
+    // Another view has its own window; these rows leave after returning to this one.
+    if (!heldRowCount || historyMode !== 'continuous') return
     const timer = window.setInterval(() => {
       if (isReaderScrolling() || jumpRef.current || archiveLoadingRef.current || pendingViewportRestoreRef.current?.kind === 'state') return
       const { start, count } = continuousWindowRangeRef.current
@@ -1280,7 +1281,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       showContinuousWindow(getMessageStableKey(currentHistoryRef.current.messages[Math.max(start, start + count - CONTINUOUS_HISTORY_WINDOW_SIZE)], 0))
     }, READER_SCROLL_IDLE_MS)
     return () => window.clearInterval(timer)
-  }, [heldRowCount, isReaderScrolling, showContinuousWindow])
+  }, [heldRowCount, historyMode, isReaderScrolling, showContinuousWindow])
 
   const showNewerHistory = useCallback(() => {
     const { start, count } = continuousWindowRangeRef.current

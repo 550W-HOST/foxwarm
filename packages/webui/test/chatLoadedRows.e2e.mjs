@@ -384,3 +384,38 @@ test('scrolling down adds rows below, and the rows above leave once the reader i
   assert.ok(await page.$(bottomButton), 'the reader is not taken for one at the end')
   await page.close()
 })
+
+test('switching to Detailed right after scrolling down leaves its rows alone, and Conversation settles on return', async () => {
+  const page = await open()
+  const mounted = () => page.$$eval('[data-chat-message-anchor-key^="seq-local-"]', rows => rows.length)
+  await page.evaluate(() => window.show('detailed'))
+  await atBottom(page)
+  await pause(600)
+  const detailed = await mounted()
+  await page.evaluate(() => window.show('conversation'))
+  await atBottom(page)
+  await scroll(page, -700, at => at.seq <= LAST - 330)
+  await pause(400)
+  // Scrolls down without a pause and switches in the frame after, before the rows above can leave.
+  const { before, rows } = await page.evaluate(async selector => {
+    const scroller = document.querySelector(selector), all = () => [...scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')]
+    const seq = element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1)), start = all().length
+    const first = () => { const { top } = scroller.getBoundingClientRect(), row = all().find(element => element.getBoundingClientRect().bottom > top); return { seq: seq(row), top: Math.round(row.getBoundingClientRect().top - top) } }
+    while (all().length <= start || first().seq < 2300) {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 200 }))
+      scroller.scrollBy(0, 200)
+      await new Promise(requestAnimationFrame)
+    }
+    const state = { before: first(), rows: all().length }
+    window.show('detailed')
+    return state
+  }, SCROLLER)
+  await pause(800)
+  assert.equal(await mounted(), detailed)
+  await page.evaluate(() => window.show('conversation'))
+  await pause(800)
+  const after = await place(page)
+  assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
+  assert.ok(await mounted() < rows, 'the rows above left')
+  await page.close()
+})
