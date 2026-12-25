@@ -1084,6 +1084,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
       if (historyMode === 'continuous' && messages.length) {
         pendingScrollToTrueTopRef.current = true
+        setContinuousWindowHold(null)
         setContinuousProtectedRange(null)
         setContinuousWindowKey(getMessageStableKey(messages[0], 0))
       }
@@ -1283,7 +1284,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return () => window.clearInterval(timer)
   }, [heldRowCount, historyMode, isReaderScrolling, showContinuousWindow])
 
-  const showNewerHistory = useCallback(() => {
+  // `scrolling`: asked for by the reader scrolling down, not by a button, whose press also counts as reader input.
+  const showNewerHistory = useCallback((scrolling = false) => {
     const { start, count } = continuousWindowRangeRef.current
     const loaded = currentHistoryRef.current.messages
     const end = start + count
@@ -1291,10 +1293,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // for another page; its insertion may evict the previous window's starting key.
     const first = loaded[Math.max(start, end - CONTINUOUS_HISTORY_PAGE_SIZE)]
     if (end < loaded.length) {
-      if (isReaderScrolling()) holdContinuousWindow(CONTINUOUS_HISTORY_PAGE_SIZE)
+      if (scrolling && isReaderScrolling()) holdContinuousWindow(CONTINUOUS_HISTORY_PAGE_SIZE)
       else showContinuousWindow(getMessageStableKey(first, 0))
     } else void loadArchivePage('later', rows => {
-      if (rows.length && count && isReaderScrolling()) return holdContinuousWindow(rows.length)
+      if (rows.length && count && scrolling && isReaderScrolling()) return holdContinuousWindow(rows.length)
       if (rows.length) return showContinuousWindow(getMessageStableKey(first ?? rows[0], 0))
     })
   }, [holdContinuousWindow, isReaderScrolling, loadArchivePage, showContinuousWindow])
@@ -1362,7 +1364,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             void loadEarlierArchivePage()
           }
         } else if (laterContinuous) {
-          showNewerHistory()
+          showNewerHistory(true)
         } else {
           // Active context is local: retain its existing native-event geometry priority.
           captureHistoryCommit()

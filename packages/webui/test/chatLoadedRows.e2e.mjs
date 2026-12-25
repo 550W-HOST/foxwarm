@@ -419,3 +419,33 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   assert.ok(await mounted() < rows, 'the rows above left')
   await page.close()
 })
+
+test('loading newer messages from the top uses the loaded ones first, however fast the buttons are pressed', async () => {
+  const page = await open()
+  await page.focus('.foxwarm-turn-rail-focus'); await page.keyboard.press('Home'); await page.keyboard.press('Enter')
+  await page.waitForSelector(row(1))
+  const newer = '.foxwarm-chat-messages-content > button'
+  await page.waitForSelector(newer + ':not(:disabled)')
+  const before = await page.evaluate(async newer => {
+    const frame = () => new Promise(requestAnimationFrame), until = async done => { while (!done()) await frame() }
+    // A press on a button in the timeline is a pointer press on the timeline.
+    const press = button => {
+      for (const type of ['pointerdown', 'pointerup']) button.dispatchEvent(new PointerEvent(type, { bubbles: true }))
+      button.click()
+    }
+    for (const last of [201, 301]) {
+      await until(() => document.querySelector(newer + ':not(:disabled)'))
+      press(document.querySelector(newer))
+      await until(() => window.loaded().last >= last)
+    }
+    document.querySelector('[data-chat-scroll-button="top"]').click()
+    await frame(); await frame()
+    const count = window.requests.length
+    press(document.querySelector(newer))
+    return count
+  }, newer)
+  await page.waitForSelector(row(210), { timeout: 5000 })
+  assert.deepEqual(await page.evaluate(count => window.requests.slice(count), before), [])
+  assert.equal((await loaded(page)).last, 301)
+  await page.close()
+})
