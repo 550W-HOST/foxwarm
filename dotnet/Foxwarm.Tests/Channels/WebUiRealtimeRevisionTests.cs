@@ -229,6 +229,66 @@ public sealed class WebUiRealtimeRevisionTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_queued_seen_notice_is_checked_again_when_it_is_written(bool unsubscribes)
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "current", null, null);
+        var runtime = new SessionRuntime(manager);
+        var visible = new List<string> { owner.Id };
+        var principal = new BrowserPrincipal("identity", "synthetic", "member", visible, "synthetic");
+        var viewer = principal.Viewer!;
+        manager.Seen.Read(viewer, _ => true);
+        using var access = new WebUiAccess(runtime, new AccessConfiguration(new JsonObject()));
+        var scoped = new WebUiRequest(access, principal, "synthetic", false, () => true);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ProbeSocket();
+        var held = Signal();
+        var release = Signal();
+        var server = new WebUiRealtime(runtime)
+        {
+            BeforeQueuedSend = async (frame, token) =>
+            {
+                if (SessionWait.Text(frame["type"]) != "session-seen")
+                    return;
+                held.TrySetResult();
+                await release.Task.WaitAsync(token);
+            },
+        };
+        var running = server.RunAsync(socket, deadline.Token, scoped, principal);
+        try
+        {
+            bool Received(string type, long revision) =>
+                socket.Frames.Any(frame => SessionWait.Text(frame["type"]) == type && frame["revision"]?.GetValue<long>() == revision);
+            socket.SetSubscriptions(1, null);
+            await Until(() => Received("subscriptions-applied", 1), deadline.Token);
+            manager.Seen.Mark(viewer, owner.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1000);
+            await held.Task.WaitAsync(deadline.Token);
+            if (unsubscribes)
+                socket.SetSessionUnion(2, []);
+            else
+            {
+                visible.Clear();
+                socket.SetSubscriptions(2, null);
+            }
+            await Until(() => Received("subscriptions-accepted", 2), deadline.Token);
+            release.SetResult();
+            // Queued behind the notice, so the notice has been written or dropped by now.
+            await Until(() => Received("subscriptions-applied", 2), deadline.Token);
+            Assert.DoesNotContain(socket.Frames, frame => SessionWait.Text(frame["type"]) == "session-seen");
+        }
+        finally
+        {
+            deadline.Cancel();
+            await running;
+        }
+    }
+
     private static TaskCompletionSource Signal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 

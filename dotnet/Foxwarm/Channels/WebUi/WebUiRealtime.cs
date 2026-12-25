@@ -916,10 +916,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     }
                 data = scoped.ForViewer(data);
             }
-            var bytes = JsonData.SerializeToUtf8Bytes(
-                Foxwarm.Images.ImageTransport.Project(data),
-                SendJson
-            );
+            byte[] Encode() => JsonData.SerializeToUtf8Bytes(Foxwarm.Images.ImageTransport.Project(data), SendJson);
+            var bytes = Encode();
             if (!queued && !Fits(Interlocked.Add(ref queuedBytes, bytes.Length) + Interlocked.Read(ref pendingBytes)))
             {
                 Interlocked.Add(ref queuedBytes, -bytes.Length);
@@ -937,9 +935,24 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                             || (expectedRevision is long expected && expected != revision)
                             || (expectedLogsId is not null && expectedLogsId != logsId)
                             || (expectedOverviewId is not null && expectedOverviewId != overviewId)
+                            // A queued notice outlives subscription revisions, not the list subscription.
+                            || (queued && Notice(data) && !listActive)
                         )
                             return;
                     scoped?.Require();
+                    // Nor its Sessions' visibility: one may have left this viewer's scope since.
+                    if (scoped is not null && data["seen"] is JsonObject seen)
+                    {
+                        var hidden = seen.Select(entry => entry.Key).Where(id => !scoped.Allows(id)).ToList();
+                        if (hidden.Count > 0)
+                        {
+                            if (hidden.Count == seen.Count)
+                                return;
+                            foreach (var id in hidden)
+                                seen.Remove(id);
+                            bytes = Encode();
+                        }
+                    }
                     if (socket.State == WebSocketState.Open)
                         await socket.SendAsync(
                             bytes,
