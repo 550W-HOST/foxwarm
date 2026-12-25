@@ -35,6 +35,8 @@ export type ChatHistoryWindow = { rows: Message[]; hasEarlier: boolean; hasLater
 /** The messages the reader has in view, which a page never pushes out. One folded run of tools
  * can span more rows than the window. */
 export type ReaderRange = { start: number; end: number }
+/** False for a reader away from the end; otherwise how many of the newest rows one at the end needs. */
+export type Following = false | number
 const CACHE_SIZE = CONTINUOUS_HISTORY_WINDOW_SIZE + 2 * CONTINUOUS_HISTORY_PAGE_SIZE
 
 function trimHistory(rows: Message[], from: 'earlier' | 'later', reader?: ReaderRange | null): Message[] {
@@ -67,16 +69,17 @@ export function pageChatHistory(previous: ChatHistoryWindow | undefined, page: C
 
 /** Adds new commits after the originals of an ordinary Session. A reader following the end drops
  * the oldest rows, a page at a time; any other reader keeps the loaded rows and pages to the rest. */
-export function extendArchiveHistory(window: ChatHistoryWindow, incoming: Message[], following: boolean): ChatHistoryWindow {
+export function extendArchiveHistory(window: ChatHistoryWindow, incoming: Message[], following: Following): ChatHistoryWindow {
   if (window.hasLater) return window
   const rows = appendContinuousCommits(window.rows, incoming)
   if (rows === window.rows) return window
-  if (rows.length <= CACHE_SIZE) return { ...window, rows }
-  return following ? { ...window, rows: rows.slice(CONTINUOUS_HISTORY_PAGE_SIZE - CACHE_SIZE), hasEarlier: true }
+  const kept = Math.max(CACHE_SIZE - CONTINUOUS_HISTORY_PAGE_SIZE, Number(following))
+  if (rows.length <= (following ? kept + CONTINUOUS_HISTORY_PAGE_SIZE : CACHE_SIZE)) return { ...window, rows }
+  return following ? { ...window, rows: rows.slice(-kept), hasEarlier: true }
     : { ...window, rows: rows.slice(0, Math.max(CACHE_SIZE, window.rows.length)), hasLater: true }
 }
 
-export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[], following: boolean): ChatHistoryWindow {
+export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[], following: Following): ChatHistoryWindow {
   if (window.hasLater) return window
   // Deleting the tail leaves a deliberate gap before the next allocated sequence.
   const rows = appendContinuousCommits(window.rows, incoming, window.latestSeq)
@@ -84,7 +87,8 @@ export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[]
   // Pin a detached reader before any live row can move the mounted source window.
   // Queue, draft and sequence continue to reconcile in the separate live tail.
   if (!following && window.rows.length) return { ...window, hasLater: true }
-  return { rows: rows.slice(-CACHE_SIZE), hasEarlier: window.hasEarlier || rows.length > CACHE_SIZE, hasLater: false, latestSeq: rows.at(-1)!.__meta!.seq! }
+  const kept = Math.max(CACHE_SIZE, Number(following))
+  return { rows: rows.slice(-kept), hasEarlier: window.hasEarlier || rows.length > kept, hasLater: false, latestSeq: rows.at(-1)!.__meta!.seq! }
 }
 
 export type ContinuousContextRange = { start: number; end: number }

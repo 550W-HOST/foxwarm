@@ -10,7 +10,7 @@ import { getSessionControlAction, parseSessionControlFeedback, type SessionContr
 import {
   CONTINUOUS_HISTORY_WINDOW_SIZE, extendArchiveHistory, extendChatHistory, getContinuousContextDemand,
   getContinuousContextDemandKey, isRawHistoryMessage, mergeContinuousHistory, pageChatHistory, projectContinuousHistory,
-  resolveContinuousContextRanges, type ChatHistoryWindow, type ContinuousContextDemand, type ContinuousContextRange, type HistoryMode, type ReaderRange,
+  resolveContinuousContextRanges, type ChatHistoryWindow, type ContinuousContextDemand, type ContinuousContextRange, type Following, type HistoryMode, type ReaderRange,
 } from '../continuousHistory'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
@@ -131,12 +131,12 @@ type TimelineState = { window?: ChatHistoryWindow; messages: Message[]; queuedMe
 type TimelineAction =
   | { type: 'archive-start'; replace?: boolean }
   // Without a page the loaded rows stay; "refresh" adds what was committed while the live feed was away.
-  | { type: 'archive'; page?: ChatHistoryWindow; direction?: 'earlier' | 'later' | 'replace' | 'refresh'; following: boolean; reader?: ReaderRange | null }
+  | { type: 'archive'; page?: ChatHistoryWindow; direction?: 'earlier' | 'later' | 'replace' | 'refresh'; following: Following; reader?: ReaderRange | null }
   | { type: 'archive-reset'; archive?: ChatHistoryWindow }
-  | { type: 'page'; page: ChatHistoryWindow; direction: 'earlier' | 'later' | 'replace'; following: boolean; reader?: ReaderRange | null }
-  | { type: 'messages'; update: Message[] | ((messages: Message[]) => Message[]); archiveMessages?: Message[]; following?: boolean }
+  | { type: 'page'; page: ChatHistoryWindow; direction: 'earlier' | 'later' | 'replace'; following: Following; reader?: ReaderRange | null }
+  | { type: 'messages'; update: Message[] | ((messages: Message[]) => Message[]); archiveMessages?: Message[]; following?: Following }
   | { type: 'queue'; update: Message[] | ((messages: Message[]) => Message[]) }
-  | { type: 'atomic'; messages: Message[] | ((messages: Message[]) => Message[]); queuedMessages: Message[]; archiveMessages?: Message[]; following?: boolean; window?: ChatHistoryWindow }
+  | { type: 'atomic'; messages: Message[] | ((messages: Message[]) => Message[]); queuedMessages: Message[]; archiveMessages?: Message[]; following?: Following; window?: ChatHistoryWindow }
 
 function timelineReducer(state: TimelineState, action: TimelineAction): TimelineState {
   if (action.type === 'page') {
@@ -175,7 +175,7 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
       : messages.filter((row, index) => row.__meta?.optimistic || index >= messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
     let window = seed ? pageChatHistory(undefined, seed, 'replace') : state.window!
     if (seed || action.archiveMessages?.length) {
-      window = extendChatHistory(window, messages, !!action.following)
+      window = extendChatHistory(window, messages, action.following ?? false)
       // A detached reader's next page may be in the gap between two HTTP snapshots.
       if (action.type === 'atomic' && !seed && !window.hasLater && getLatestCommittedMessageSeq(messages) > window.latestSeq)
         window = { ...window, hasLater: true }
@@ -190,7 +190,7 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
     ...state,
     messages,
     archive: action.archiveMessages && state.archive
-      ? extendArchiveHistory(state.archive, action.archiveMessages, !!action.following) : state.archive,
+      ? extendArchiveHistory(state.archive, action.archiveMessages, action.following ?? false) : state.archive,
     archivePendingMessages: action.archiveMessages && state.archiveStatus === 'loading'
       ? mergeContinuousHistory(state.archivePendingMessages, action.archiveMessages) : state.archivePendingMessages,
     ...(action.type === 'atomic' ? { queuedMessages: action.queuedMessages } : {}),
@@ -208,7 +208,7 @@ type ConfirmedSessionSettings = Partial<Pick<ChatSessionRecord,
 >>
 
 /** One mounted Chat's history, queue, draft and send lifetime; viewport and physical transport stay separate. */
-export function useChatConversationSync(sessionId: string, webUiIdentityMode: boolean, historyMode: HistoryMode, initialArchiveSeq: number | undefined, following: { current: boolean }) {
+export function useChatConversationSync(sessionId: string, webUiIdentityMode: boolean, historyMode: HistoryMode, initialArchiveSeq: number | undefined, following: { readonly current: Following }) {
   const prepared = useMemo(() => peekPreparedChatHistory(sessionId), [sessionId])
   const preparedArchive = useMemo(() => {
     const archive = historyMode === 'continuous' ? peekPreparedChatArchive(sessionId) : undefined

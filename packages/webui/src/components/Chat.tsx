@@ -5,7 +5,7 @@ import { sessionAgent, useAgentFrozen } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { getClientMessageId } from '../chatHistoryState'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
-import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode, type ReaderRange } from '../continuousHistory'
+import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Following, type HistoryMode, type ReaderRange } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
 import { holdReadingPlace, readingPlaceChange, type MeasuredRow, type ReadingPlace } from '../chatReadingPlace'
 import { findReadingLine, readingLineInPlace, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
@@ -350,12 +350,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const reviewBlock = useMemo(() => webUiIdentityMode || isMember() || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
   const shouldAutoScrollRef = useRef(true)
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
+  const tailRowCountRef = useRef(CONTINUOUS_HISTORY_WINDOW_SIZE)
   // Whether the reader of the continuous history follows its end. While another view shows, new
   // messages still join that history, and its saved position says where the reader is.
   const historyFollowing = useMemo(() => ({
-    get current() {
-      return currentHistoryRef.current.mode === 'continuous' ? shouldAutoScrollRef.current
-        : getStoredChatViewportState(viewportSessionId, 'continuous')?.kind !== 'anchor'
+    get current(): Following {
+      return (currentHistoryRef.current.mode === 'continuous' ? shouldAutoScrollRef.current
+        : getStoredChatViewportState(viewportSessionId, 'continuous')?.kind !== 'anchor') && tailRowCountRef.current
     },
   }), [viewportSessionId])
   const {
@@ -412,6 +413,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Rows mounted from `continuousWindowKey` on while the reader scrolls down, beyond the usual window.
   const [continuousWindowHold, setContinuousWindowHold] = useState<{ sessionId: string; key: string; count: number } | null>(null)
   const heldRowCount = continuousWindowHold?.sessionId === viewportSessionId && continuousWindowHold.key === continuousWindowKey ? continuousWindowHold.count : 0
+  // How many of the newest rows a reader at the end needs: folded work can take more than the usual
+  // window to fill the view.
+  const [continuousTail, setContinuousTail] = useState({ sessionId: viewportSessionId, count: 0 })
+  const tailRowCount = Math.max(CONTINUOUS_HISTORY_WINDOW_SIZE, continuousTail.sessionId === viewportSessionId ? continuousTail.count : 0)
+  tailRowCountRef.current = tailRowCount
   const [continuousProtectedRange, setContinuousProtectedRange] = useState<ProtectedHistoryRange | null>(null)
   // The window belongs to one Session and history mode; a change mounts the newest items in
   // the same render, before any restore reads the new timeline.
@@ -746,7 +752,21 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       : current.key === null || current.after === undefined ? current : { ...current, after: current.after + TIMELINE_WINDOW_STEP_ITEMS })
   }, [])
 
+  // The mounted rows that fill the view and its 500px buffer above the end.
+  const readTailRowCount = useCallback(() => {
+    const container = messagesContainerRef.current
+    const timeline = committedTimelineRef.current
+    if (!container || !timeline || !continuousWindowAtLatestRef.current) return 0
+    const top = timeline.getBoundingClientRect().bottom - container.clientHeight - HISTORY_PRELOAD_DISTANCE_PX
+    const row = Array.from(timeline.querySelectorAll<HTMLElement>(`[data-chat-history-start-key], ${CHAT_MESSAGE_ANCHOR_SELECTOR}`)).find(element => element.getBoundingClientRect().bottom > top)
+    const key = row?.getAttribute('data-chat-history-start-key') || row?.getAttribute('data-chat-message-anchor-key')
+    const loaded = currentHistoryRef.current.messages
+    const index = key ? loaded.findIndex(message => getMessageViewportAnchorKey(message) === key) : -1
+    return index < 0 ? 0 : loaded.length - index
+  }, [])
+
   const setBottomFollow = useCallback((following: boolean, pendingUserLeave = false) => {
+    if (following && !shouldAutoScrollRef.current && historyMode === 'continuous') setContinuousTail({ sessionId: viewportSessionId, count: readTailRowCount() })
     shouldAutoScrollRef.current = following
     pendingUserLeaveBottomRef.current = pendingUserLeave
     setFollowingBottom(following)
@@ -763,7 +783,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       setContinuousWindowKey(null)
       setContinuousProtectedRange(null)
     }
-  }, [historyMode])
+  }, [historyMode, readTailRowCount, viewportSessionId])
 
   const scrollToBottom = useCallback(() => {
     const container = messagesContainerRef.current
@@ -1060,12 +1080,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   const leaveBottomFollow = useCallback(() => {
     if (historyMode === 'continuous' && continuousWindowKey === null && messages.length) {
-      setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)], 0))
+      const key = getMessageStableKey(messages[Math.max(0, messages.length - tailRowCount)], 0)
+      setContinuousWindowKey(key)
+      if (tailRowCount > CONTINUOUS_HISTORY_WINDOW_SIZE) setContinuousWindowHold({ sessionId: viewportSessionId, key, count: tailRowCount })
     }
     markUserViewportInteraction()
     updateBottomFollowState('leave')
     if (!readingPlaceRef.current) readCurrentViewportState()
-  }, [continuousWindowKey, historyMode, messages, markUserViewportInteraction, readCurrentViewportState, updateBottomFollowState])
+  }, [continuousWindowKey, historyMode, messages, markUserViewportInteraction, readCurrentViewportState, tailRowCount, updateBottomFollowState, viewportSessionId])
 
   const prepareCardHeight = useCallback(() => {
     const token = {}
@@ -1625,9 +1647,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
   }, [webUiIdentityMode, persistentMemorySnapshot])
   const { start: continuousWindowStart, end: continuousWindowEnd } = useMemo(() => {
-    let start = continuousWindowKey === null ? Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
+    let start = continuousWindowKey === null ? Math.max(0, messages.length - tailRowCount)
       : Math.max(0, messages.findIndex(message => getMessageStableKey(message, 0) === continuousWindowKey))
-    let end = Math.min(messages.length, start + Math.max(CONTINUOUS_HISTORY_WINDOW_SIZE, heldRowCount))
+    let end = Math.min(messages.length, start + Math.max(CONTINUOUS_HISTORY_WINDOW_SIZE, continuousWindowKey === null ? tailRowCount : heldRowCount))
     if (historyMode === 'continuous' && continuousProtectedRange) {
       const protectedStart = messages.findIndex(message => getMessageViewportAnchorKey(message) === continuousProtectedRange.startKey)
       const protectedEnd = messages.findIndex(message => getMessageViewportAnchorKey(message) === continuousProtectedRange.endKey) + 1
@@ -1639,7 +1661,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
     }
     return { start, end }
-  }, [continuousWindowKey, continuousProtectedRange, heldRowCount, historyMode, messages])
+  }, [continuousWindowKey, continuousProtectedRange, heldRowCount, historyMode, messages, tailRowCount])
   const snapshotSystemMessage = sourceMode === 'continuous' || windowedHistory && (archivePage.hasEarlier || continuousWindowStart > 0) ? null : persistentSnapshotMessage
   continuousWindowRangeRef.current = { start: continuousWindowStart, count: continuousWindowEnd - continuousWindowStart }
   const visibleMessages = useMemo(() => {

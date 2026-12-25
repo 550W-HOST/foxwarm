@@ -517,3 +517,32 @@ test('folded work shorter than the screen reads back page by page, without runni
   assert.equal(await page.evaluate(() => window.requests.length), count, 'no page is asked for after the reader stops')
   await page.close()
 })
+
+for (const [name, back] of [
+  ['scrolling', async page => { for (let step = 0; step < 40; step += 1) { await page.mouse.wheel({ deltaY: 100 }); await pause(40) } }],
+  ['the bottom button', page => page.click(bottomButton)],
+]) test(`returning to the end of folded work by ${name} keeps the view filled`, async () => {
+  const page = await open('/?folded')
+  for (let step = 0; step < 15; step += 1) { await page.mouse.wheel({ deltaY: -40 }); await pause(40) }
+  await pause(400)
+  assert.equal((await loaded(page)).last, LAST)
+  await back(page)
+  await atBottom(page)
+  const filled = async label => {
+    await pause(400)
+    const { height, view } = await page.$eval(SCROLLER, scroller => ({ height: scroller.scrollHeight, view: scroller.clientHeight }))
+    assert.ok(height > view + 300, `${label}: ${height}px of rows for a view of ${view}px`)
+  }
+  await filled('at the end')
+  await page.evaluate(() => window.commit(300))
+  await shown(page, LAST + 300)
+  await atBottom(page)
+  await filled('after new messages')
+  const { count } = await loaded(page)
+  assert.ok(count <= 1500, `${count} messages are loaded`)
+  const before = await place(page)
+  await page.mouse.wheel({ deltaY: -30 })
+  await filled('after scrolling up a little')
+  assert.ok((await place(page)).seq <= before.seq)
+  await page.close()
+})
