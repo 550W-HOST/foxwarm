@@ -1275,13 +1275,21 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useEffect(() => {
     // Another view has its own window; these rows leave after returning to this one.
     if (!heldRowCount || historyMode !== 'continuous') return
-    const timer = window.setInterval(() => {
-      if (isReaderScrolling() || jumpRef.current || archiveLoadingRef.current || pendingViewportRestoreRef.current?.kind === 'state') return
-      const { start, count } = continuousWindowRangeRef.current
-      setContinuousWindowHold(null)
-      showContinuousWindow(getMessageStableKey(currentHistoryRef.current.messages[Math.max(start, start + count - CONTINUOUS_HISTORY_WINDOW_SIZE)], 0))
-    }, READER_SCROLL_IDLE_MS)
-    return () => window.clearInterval(timer)
+    let timer = 0
+    const wait = () => {
+      const due = performance.now() + READER_SCROLL_IDLE_MS
+      timer = window.setTimeout(() => {
+        // Mounting a page can block for longer than the idle time. A late timer runs before the
+        // scroll input that waited with it, so it says nothing about the reader.
+        const late = performance.now() - due > READER_SCROLL_IDLE_MS / 3
+        if (late || isReaderScrolling() || jumpRef.current || archiveLoadingRef.current || pendingViewportRestoreRef.current?.kind === 'state') { wait(); return }
+        const { start, count } = continuousWindowRangeRef.current
+        setContinuousWindowHold(null)
+        showContinuousWindow(getMessageStableKey(currentHistoryRef.current.messages[Math.max(start, start + count - CONTINUOUS_HISTORY_WINDOW_SIZE)], 0))
+      }, READER_SCROLL_IDLE_MS)
+    }
+    wait()
+    return () => window.clearTimeout(timer)
   }, [heldRowCount, historyMode, isReaderScrolling, showContinuousWindow])
 
   // `scrolling`: asked for by the reader scrolling down, not by a button, whose press also counts as reader input.

@@ -449,3 +449,30 @@ test('loading newer messages from the top uses the loaded ones first, however fa
   assert.equal((await loaded(page)).last, 301)
   await page.close()
 })
+
+test('a long task while scrolling down does not pass for a pause', async () => {
+  const page = await open()
+  await scroll(page, -700, at => at.seq <= LAST - 330)
+  await pause(400)
+  const counts = await page.evaluate(async selector => {
+    const scroller = document.querySelector(selector), count = () => scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]').length
+    const step = async () => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
+      scroller.scrollBy(0, 100)
+      await new Promise(requestAnimationFrame)
+    }
+    const start = count(), counts = []
+    while (count() <= start) await step()
+    for (let round = 0; round < 3; round += 1) {
+      const end = performance.now() + 400
+      while (performance.now() < end);
+      // Input that waited arrives after the timers that were due.
+      await new Promise(done => setTimeout(done, 30))
+      await step()
+      counts.push(count() - start)
+    }
+    return counts
+  }, SCROLLER)
+  assert.ok(counts.every(count => count > 0), `rows left while scrolling: ${counts}`)
+  await page.close()
+})
