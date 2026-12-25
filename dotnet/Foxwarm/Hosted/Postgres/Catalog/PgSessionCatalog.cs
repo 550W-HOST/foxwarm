@@ -429,21 +429,12 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
-    IReadOnlyList<(JsonObject Row, string? Parent)> ICatalogRowView.ResolvedRows()
+    IEnumerable<(string Parent, string Id, bool Archived)> ICatalogRowView.ResolvedChildren(string[] parents)
     {
-        // The parent reference resolves as Resolve does: the exact Session, else a unique alias.
-        using var command = Command(Current, 
-            $"SELECT {Columns},CASE WHEN s.parent_reference IS NULL OR s.parent_reference='' THEN NULL "
-                + "WHEN EXISTS(SELECT 1 FROM session_catalog e WHERE e.session_id=s.parent_reference) THEN s.parent_reference "
-                + "ELSE (SELECT CASE WHEN count(*)=1 THEN min(a.session_id) END FROM "
-                + "(SELECT session_id FROM session_alias WHERE alias=s.parent_reference ORDER BY session_id LIMIT 2) a) END "
-                + "FROM session_catalog s ORDER BY s.session_id"
-        );
+        using var command = Command(Current, SessionCatalogRules.ChildrenSql("= ANY($1)"), TextArray(parents));
         using var reader = command.ExecuteReader();
-        var rows = new List<(JsonObject, string?)>();
         while (reader.Read())
-            rows.Add((ReadRow(reader), reader.IsDBNull(5) ? null : reader.GetString(5)));
-        return rows;
+            yield return (reader.GetString(0), reader.GetString(1), reader.GetInt64(2) == 1);
     }
 
     // ---- Writing ------------------------------------------------------------------------
@@ -532,13 +523,8 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         foreach (var row in records)
         {
             var id = Text(row["id"])!;
-            references.Add(id);
-            references.UnionWith(
-                Strings(tx, "SELECT alias FROM session_alias WHERE session_id=$1", id)
-            );
-            Insert(tx, row);
-            foreach (var alias in row["aliases"]!.AsArray())
-                references.Add(Text(alias)!);
+            using var command = Command(tx, SessionCatalogRules.TopologySql("$1"), id);
+            Insert(tx, row, preserveTopology: SessionCatalogRules.PreserveTopology(command, row, references));
         }
         NormalizeParents(tx, references);
     }

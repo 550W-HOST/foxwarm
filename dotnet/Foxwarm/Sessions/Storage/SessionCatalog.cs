@@ -488,20 +488,8 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         foreach (var row in records)
         {
             var id = Text(row["id"])!;
-            references.Add(id);
-            using (
-                var command = Command(
-                    db!,
-                    "SELECT alias FROM session_alias WHERE session_id=$p0",
-                    id
-                )
-            )
-            using (var reader = command.ExecuteReader())
-                while (reader.Read())
-                    references.Add(reader.GetString(0));
-            Insert(db!, row);
-            foreach (var alias in row["aliases"]!.AsArray())
-                references.Add(Text(alias)!);
+            using var command = Command(db!, SessionCatalogRules.TopologySql("$p0"), id);
+            Insert(db!, row, preserveTopology: SessionCatalogRules.PreserveTopology(command, row, references));
         }
         NormalizeParents(db!, references);
     }

@@ -614,6 +614,10 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         var channel = catalog.SetLastChannel("new", new JsonObject { ["channelId"] = "c", ["channelUserId"] = "u" });
         Assert.Equal(["new"], channel.ChangedIds);
         Assert.Equal("c", catalog.Get("new")!["meta"]!["lastChannel"]!["channelId"]!.GetValue<string>());
+        revision = catalog.Revision;
+        var repeat = catalog.SetLastChannel("n", new JsonObject { ["channelUserId"] = "u", ["channelId"] = "c" });
+        Assert.Empty(repeat.ChangedIds);
+        Assert.Equal(revision, catalog.Revision);
         // Three more: the rename to the provisional name, its replacement and the rename back.
         Assert.Equal(10, changes);
         AssertMaintained(subject);
@@ -719,6 +723,81 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
                 )
                 .GetAwaiter()
                 .GetResult();
+    }
+
+    [Fact]
+    public void Subtree_operations_match_full_raw_parent_resolution()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        var random = new Random(730);
+        var rows = Enumerable.Range(0, 120).Select(i =>
+        {
+            string? parent = i switch
+            {
+                0 => null,
+                < 6 => "alias" + (i - 1),
+                _ => random.Next(8) switch
+                {
+                    0 => "missing",
+                    1 => "shared",
+                    2 => "id0",
+                    _ => (random.Next(2) == 0 ? "alias" : "id") + random.Next(i),
+                },
+            };
+            string[] aliases = i switch
+            {
+                1 => ["alias1", "shared", "id0"],
+                2 => ["alias2", "shared"],
+                _ => ["alias" + i],
+            };
+            var row = Row("id" + i, i, parent, aliases: aliases);
+            row["archived"] = random.Next(3) == 0;
+            return row;
+        }).ToArray();
+        catalog.Upsert(rows.Reverse());
+        // Reference behavior: resolve every raw parent individually before walking the tree.
+        var all = catalog.List().OrderBy(row => SessionCatalog.Text(row["id"]), StringComparer.Ordinal);
+        var children = all.ToLookup(row => SessionCatalog.Text(row["parentSessionId"]) is { } raw
+            ? SessionCatalog.Text(catalog.Resolve(raw)["sessionId"]) : null);
+        var order = Comparer<string>.Create((a, b) => SessionCatalog.SidebarCollation.Compare(a, b));
+        string[] Direct(string id) => Ids(children[id]).OrderBy(child => child, order).ToArray();
+        foreach (var root in Ids(rows))
+        {
+            var targets = new List<string>();
+            var post = new List<string>();
+            void Visit(string id)
+            {
+                targets.Add(id);
+                foreach (var child in Direct(id))
+                    Visit(child);
+                post.Add(id);
+            }
+            Visit(root);
+            var tree = catalog.SelectDeletion(root, true);
+            Assert.Equal(targets, tree.Targets);
+            Assert.Equal(post, tree.Post);
+            Assert.Equal(Direct(root), tree.Direct);
+            Assert.Equal(tree.Direct, catalog.SelectDeletion(root, false).Direct);
+        }
+        string[] roots = ["id0", "id3", "id30"];
+        var seen = roots.ToHashSet();
+        var pending = new Queue<string>(roots);
+        var unarchived = new List<string>();
+        while (pending.TryDequeue(out var parent))
+            foreach (var child in children[parent])
+            {
+                var id = SessionCatalog.Text(child["id"])!;
+                if (!seen.Add(id))
+                    continue;
+                pending.Enqueue(id);
+                if (!SessionCatalog.Flag(child["archived"]))
+                    unarchived.Add(id);
+            }
+        Assert.Equal(unarchived.Count, catalog.ArchiveDescendantCount(roots));
+        var expected = roots.Where(id => !SessionCatalog.Flag(catalog.Get(id)!["archived"])).Concat(unarchived).ToArray();
+        Assert.Equal(expected, catalog.ArchiveMany(roots, true, true).ChangedIds);
+        AssertMaintained(subject);
     }
 
     [Fact]

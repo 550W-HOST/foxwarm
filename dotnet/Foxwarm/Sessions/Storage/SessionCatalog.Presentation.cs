@@ -105,15 +105,18 @@ internal sealed partial class SessionCatalog
     public PresentationChange Move(string requested, JsonObject body, bool promote = false) =>
         CommitPresentation(() => SessionCatalogRules.Move(this, requested, body, promote));
 
-    IReadOnlyList<(JsonObject Row, string? Parent)> ICatalogRowView.ResolvedRows() =>
-        Rows($"SELECT {Columns} FROM session_catalog ORDER BY session_id")
-            .Select(row =>
-                (
-                    row,
-                    Text(row["parentSessionId"]) is { Length: > 0 } reference
-                        ? Text(Resolve(reference)["sessionId"])
-                        : null
-                )
-            )
-            .ToArray();
+    IEnumerable<(string Parent, string Id, bool Archived)> ICatalogRowView.ResolvedChildren(string[] parents)
+    {
+        foreach (var chunk in parents.Chunk(200))
+        {
+            using var command = Command(
+                db!,
+                SessionCatalogRules.ChildrenSql($"IN ({Parameters(chunk.Length)})"),
+                chunk
+            );
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                yield return (reader.GetString(0), reader.GetString(1), reader.GetInt64(2) == 1);
+        }
+    }
 }
