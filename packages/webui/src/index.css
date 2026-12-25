@@ -2676,6 +2676,13 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   border-left: 0;
   border-top: 1px solid var(--foxwarm-color-border);
 }
+.foxwarm-communication-card { container: foxwarm-communication / inline-size; }
+/* The sender's name keeps the first line; the Task's title and ID move below it. */
+@container foxwarm-communication (max-width: 520px) {
+  .foxwarm-communication-header { flex-wrap: wrap; row-gap: 2px; }
+  .foxwarm-communication-details { flex-basis: 100%; }
+  .foxwarm-communication-details > [aria-hidden="true"]:first-child { display: none; }
+}
 @container foxwarm-chat (max-width: 420px) {
   .foxwarm-model-child-trigger { flex-shrink: 0; }
   .foxwarm-model-child-trigger > span { display: none; }

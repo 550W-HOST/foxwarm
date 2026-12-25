@@ -318,7 +318,8 @@ internal sealed partial class SessionManager
         string id,
         string message,
         string? eventId = null,
-        JsonArray? sessionMessages = null
+        JsonArray? sessionMessages = null,
+        string? purpose = null
     )
     {
         try
@@ -338,7 +339,8 @@ internal sealed partial class SessionManager
                             id,
                             message,
                             eventId,
-                            sessionMessages
+                            sessionMessages,
+                            purpose
                         );
                     if (admitted)
                         WakeNodeEventOwner(owner);

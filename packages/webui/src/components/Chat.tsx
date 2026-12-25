@@ -2469,6 +2469,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const queuedOmitted = queuedMessages.length >= QUEUED_PREVIEW_LIMIT ? Math.max(0, queueFooterCount - queuedMessages.length) : 0
   const renderQueuedCard = useCallback((message: Message, communication: boolean) => <ChatTimeline sessionId={sessionId} messages={[message]} isMobile={isMobile} timelineView={communication ? 'conversation' : 'detailed'} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} />,
     [sessionId, isMobile, showUserMessageMetadata, onOpenCodeFile, onOpenCodeCommit])
+  const queueState = sessionRecord?.runtimeState?.state
+  const turnRunning = queueState ? !isRuntimeStateInactiveName(queueState) && queueState !== 'waiting' : sessionBusy
   const runQueued = noControls || isMember() ? undefined : handleRunQueued
 
   const renderQueuedFooter = (alignment: 'left' | 'right') => <QueuedMessageStatus
@@ -2783,7 +2785,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             {displayingLatest && queuedMessages.length > 0 && (
               <div className="foxwarm-queued-preview min-w-0 max-w-full" data-queued-preview="true" aria-label={t('chat.queued.label')}>
                 <ThreadCardHeightContext.Provider value={cardHeightContext}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} contextMessages={contextMessages} messages={queuedRows} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} renderMessageFooter={queueFooterCount > 0 && !queuedEvents.length ? renderQueuedFooter : undefined} />
-                {queuedEvents.length > 0 && queueFooterCount > 0 && <QueuedEvents messages={queuedEvents} total={queuedMessages.length + queuedOmitted} omitted={queuedOmitted} isMobile={isMobile} disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping} onRunQueued={runQueued} renderCard={renderQueuedCard} />}
+                {queuedEvents.length > 0 && queueFooterCount > 0 && <QueuedEvents messages={queuedEvents} total={queuedMessages.length + queuedOmitted} omitted={queuedOmitted} running={turnRunning} isMobile={isMobile} disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping} onRunQueued={runQueued} renderCard={renderQueuedCard} />}
                 </QueuedMessageActionsContext.Provider></ExecLinkContext.Provider></ThreadCardHeightContext.Provider>
               </div>
             )}

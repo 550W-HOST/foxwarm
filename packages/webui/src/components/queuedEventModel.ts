@@ -59,8 +59,9 @@ function envelopeTime(value: string | undefined): number | null {
   return Number.isFinite(time) ? time : null
 }
 
-function commandText(body: string): string {
-  const command = body.match(/^command: `(.*?)`?$/m)?.[1].trim()
+/** What the command was for, as its call stated it, else the command itself. */
+function commandText(body: string, purpose: string): string {
+  const command = purpose || body.match(/^command: `(.*?)`?$/m)?.[1].trim()
   const code = firstLine(body).match(/: exit code (\S+?),/)?.[1]
   if (!command) return firstLine(body)
   return code && code !== '0' ? `${t('status.queue.exitCode', { code })} · ${command}` : command
@@ -74,13 +75,19 @@ function copyText(body: string): string {
   return firstLine(body)
 }
 
-const scriptText = (body: string): string => body.match(/^(?:question|error|result): (.*)$/m)?.[1].trim() || firstLine(body)
+/** A stated purpose stands in for the result, but not for an error or a question. */
+function scriptText(body: string, purpose: string): string {
+  const attention = body.match(/^(?:question|error): (.*)$/m)?.[1].trim()
+  if (purpose) return [purpose, attention].filter(Boolean).join(' · ')
+  return attention || body.match(/^result: (.*)$/m)?.[1].trim() || firstLine(body)
+}
 
 function describe(message: Message, names: Record<string, string>): Pick<QueuedEvent, 'kind' | 'source' | 'text' | 'sessionId'> {
   const tag = sourceTag(message)
   const attrs = tag?.attrs ?? {}
   const body = content(message)
   const text = firstLine(body)
+  const purpose = typeof message.__meta?.queuedPurpose === 'string' ? message.__meta.queuedPurpose : ''
   const sessionId = attrs.sourceSessionId?.trim() || undefined
   const session = sessionId ? names[sessionId] || sessionId : ''
   if (tag?.tagName === 'foxwarm-message') {
@@ -99,9 +106,9 @@ function describe(message: Message, names: Record<string, string>): Pick<QueuedE
   }
   if (attrs.kind === 'event') {
     switch (attrs.type) {
-      case 'background-process-finished': return { kind: 'command', source: t('status.queue.source.command'), text: commandText(body) }
-      case 'background-script-finished': return { kind: 'script', source: t('status.queue.source.script'), text: scriptText(body) }
-      case 'background-script-waiting': return { kind: 'scriptWaiting', source: t('status.queue.source.scriptWaiting'), text: scriptText(body) }
+      case 'background-process-finished': return { kind: 'command', source: t('status.queue.source.command'), text: commandText(body, purpose) }
+      case 'background-script-finished': return { kind: 'script', source: t('status.queue.source.script'), text: scriptText(body, purpose) }
+      case 'background-script-waiting': return { kind: 'scriptWaiting', source: t('status.queue.source.scriptWaiting'), text: scriptText(body, purpose) }
       case 'background-transfer-finished': return { kind: 'copy', source: t('status.queue.source.copy'), text: copyText(body) }
     }
   }

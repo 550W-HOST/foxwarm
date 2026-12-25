@@ -124,11 +124,15 @@ for (const width of [300, 360]) {
       assert.ok(headers.length >= 3, `expected the To/From cards, got ${JSON.stringify(headers)}`)
       assert.ok(headers.some(text => text.startsWith('发给')) && headers.some(text => text.startsWith('来自')), JSON.stringify(headers))
       assert.deepEqual(await wrappedShortText('[data-chat-timeline]'), [])
-      for (const label of await singleLine('[data-session-communication] header > span:not([aria-hidden])'))
+      for (const label of await singleLine('[data-session-communication] header span:not([aria-hidden]):not(:has(span, button))'))
         assert.ok(label.height <= label.lineHeight * 1.5, `header part wraps: ${JSON.stringify(label)}`)
-      // The name and the Task title give way instead.
-      const truncated = await page.$$eval('[data-session-communication] header [data-task-title]', nodes => nodes.map(node => node.scrollWidth > node.clientWidth))
-      assert.ok(truncated.length >= 1 && truncated.every(Boolean), 'the Task title truncates at this width')
+      // The Task's title and ID take a second line, so the name stays readable beside the event.
+      const cards = await page.$$eval('[data-session-communication][data-task-event] header', nodes => nodes.map(node => {
+        const name = node.querySelector('.foxwarm-session-hash-link').parentElement.getBoundingClientRect()
+        const title = node.querySelector('[data-task-title]').getBoundingClientRect(), id = node.querySelector('[data-task-link]').getBoundingClientRect()
+        return { name: name.width, below: title.top >= name.bottom && id.top >= name.top + name.height / 2, inside: id.right <= node.getBoundingClientRect().right + 1 }
+      }))
+      assert.ok(cards.length >= 1 && cards.every(card => card.name > 60 && card.below && card.inside), JSON.stringify(cards))
     })
 }
 

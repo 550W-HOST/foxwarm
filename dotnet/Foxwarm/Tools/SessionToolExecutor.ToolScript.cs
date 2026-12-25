@@ -151,7 +151,8 @@ internal sealed partial class SessionToolExecutor
                                 hosted,
                                 outcome,
                                 Guid.NewGuid().ToString("N"),
-                                deliveries
+                                deliveries,
+                                purpose: ToolActivity.CaptionSummary(name, args)
                             ),
                     }
                     : null

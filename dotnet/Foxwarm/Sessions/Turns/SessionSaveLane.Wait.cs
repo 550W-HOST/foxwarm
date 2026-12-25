@@ -349,20 +349,30 @@ public sealed partial class SessionSaveLane
         var fields = item.OpenFields is null
             ? null
             : entry.State.RedactForHistory(item.OpenFields, "input");
+        var purpose = item.Purpose is null
+            ? null
+            : SessionWait.Text(
+                entry.State.RedactForHistory(
+                    new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = item.Purpose }) },
+                    "input"
+                )["parts"]?[0]?["text"]
+            );
         if (
             ReferenceEquals(message, item.Message)
             && ReferenceEquals(parts, item.Parts)
             && ReferenceEquals(fields, item.OpenFields)
+            && purpose == item.Purpose
         )
             return item;
-        return item with { Message = message, Parts = parts, OpenFields = fields };
+        return item with { Message = message, Parts = parts, OpenFields = fields, Purpose = purpose };
     }
 
     internal Task<bool> CommitRemoteExecCompletionAsync(
         string execId,
         string message,
         string eventId,
-        JsonArray? sessionMessages = null
+        JsonArray? sessionMessages = null,
+        string? purpose = null
     )
     {
         var fields = new JsonObject { ["execId"] = execId, ["externalEventId"] = eventId };
@@ -373,7 +383,10 @@ public sealed partial class SessionSaveLane
                 QueueItemType.Background,
                 [new JsonObject { ["system"] = message }],
                 OpenFields: fields
-            ),
+            )
+            {
+                Purpose = purpose,
+            },
             eventId
         );
     }

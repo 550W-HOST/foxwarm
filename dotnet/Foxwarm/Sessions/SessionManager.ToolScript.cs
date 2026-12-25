@@ -70,7 +70,8 @@ internal sealed partial class SessionManager
         JsonObject outcome,
         string segment,
         IReadOnlyList<JsonObject>? deliveries = null,
-        bool grant = false
+        bool grant = false,
+        string? purpose = null
     )
     {
         var runId = SessionWait.Text(outcome["runId"]) ?? "";
@@ -82,7 +83,8 @@ internal sealed partial class SessionManager
             // UI-only evidence of what the run delivered after it was handed off.
             deliveries is { Count: > 0 }
                 ? new JsonArray(deliveries.Select(item => (JsonNode)item.DeepClone()).ToArray())
-                : null
+                : null,
+            purpose
         );
     }
 

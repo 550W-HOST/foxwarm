@@ -324,7 +324,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     if (
                         !await current.Entry.SaveLane.CommitBackgroundExecCompletionAsync(
                             execId,
-                            eventPart
+                            eventPart,
+                            executor.Purpose(execId)
                         )
                     )
                         return;

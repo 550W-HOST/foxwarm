@@ -66,6 +66,9 @@ public sealed record QueueItem(
     // Runtime-only: when this item was made, for the queue preview. Zero for items read from disk.
     internal long QueuedAt { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+    // Runtime-only: what the finished command or script was for, as its call stated it. Queue preview only.
+    internal string? Purpose { get; init; }
+
     // Runtime-only: the model request in flight when no-wake input arrived at a busy Session.
     internal object? AdmittedDuringRequest { get; init; }
 

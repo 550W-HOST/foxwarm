@@ -146,7 +146,7 @@ try {
   await open(many)
   await run(many, [
     ['task', { action: 'create', title: 'Fix the directory lock', description: 'Fix it.', ownerSessionId: worker }],
-    ['exec', { command: 'sleep 2; echo built', summary: 'Build', timeout: 1 }],
+    ['exec', { command: 'sleep 2; echo built', summary: 'Build the site', timeout: 1 }],
   ], 'HOLD-many')
   await until(() => gate('many').entered, 'held request')
   const taskId = JSON.stringify(await history(many)).match(/task_[0-9a-f]+/)[0]
@@ -160,10 +160,10 @@ try {
   await page.click(summary)
   assert.deepEqual(await listed(), ['command', 'taskDone', 'session', 'session', 'session'])
   const labels = await page.$$eval(rows, items => items.map(item => item.innerText.replace(/\s+/g, ' ').trim()))
-  assert.match(labels[0], /^Command finished sleep 2; echo built (now|\d+m ago)$/i)
+  assert.match(labels[0], /^Command finished Build the site (now|\d+m ago)$/i)
   assert(labels[1].startsWith(`${NAME} Task completed · Fix the directory lock`), labels[1])
   assert(labels[2].includes('Catalog notes'), labels[2])
-  assert(labels[3].includes("Won't start a turn"), labels[3])
+  assert(labels[3].includes('For your information') && !labels[3].includes("Won't start a turn"), 'a running turn reads no-wake input at its next step: ' + labels[3])
   assert(labels[4].includes('Hold this until you are done') && labels[4].includes('After this turn'), labels[4])
   await capture(many, 'many-list', async () => { await page.click(summary) })
   if (shots) await page.click(summary)
@@ -195,6 +195,22 @@ try {
   gate('many').release()
   await page.waitForSelector(box, { hidden: true })
   await until(async () => (await history(many)).queueLength === 0, 'empty queue')
+
+  // A finished background script reads as what it was run for.
+  const script = await create('script')
+  await open(script)
+  await run(script, [['run_script', { code: "call_tool('exec', {'command': 'sleep 2', 'summary': 'Wait', 'timeout': 10})\nreturn 3", mode: 'background', timeoutSecs: 1, summary: 'Count the invoices' }]], 'HOLD-script')
+  await until(() => gate('script').entered, 'held request')
+  await reads(summary, 'Queued: Script finished · Count the invoices')
+  gate('script').release()
+  await page.waitForSelector(box, { hidden: true })
+
+  // No-wake input to an idle Session waits until something else starts a turn.
+  const idle = await create('idle')
+  await open(idle)
+  await run(worker, [message(idle, 'Read this when you are next at work', 'no_wake')])
+  await reads(summary, `Queued: ${NAME} sent a message Won't start a turn`)
+  await capture(idle, 'idle-no-wake', async () => {})
 
   // Only the user's own messages: the count under the bubble, as before.
   const own = await create('own')

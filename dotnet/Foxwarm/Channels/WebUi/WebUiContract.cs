@@ -203,6 +203,8 @@ internal static partial class WebUiContract
             meta["queueType"] = type;
             if (item.QueuedAt > 0)
                 meta["queuedAt"] = item.QueuedAt;
+            if (item.Purpose is not null)
+                meta["queuedPurpose"] = item.Purpose;
             if (item.SentToModel)
                 meta["sentToModel"] = true;
             message["__meta"] = meta;

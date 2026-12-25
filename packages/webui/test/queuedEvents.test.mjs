@@ -57,6 +57,19 @@ test('each event names its source and the first line of its content', () => {
   assert.equal(describe([session('main/worker', 'x', { queuedAt: 5 })])[0].time, 5)
 })
 
+test('a stated purpose names a command or script, with what still needs attention', () => {
+  const withPurpose = (message, queuedPurpose) => ({ ...message, __meta: { ...message.__meta, queuedPurpose } })
+  const script = (type, body) => system('background', `<foxwarm-system kind="event" type="${type}">\nrunId: tsr_1\n${body}\n</foxwarm-system>`)
+  const rows = describe([
+    withPurpose(command(0, 'npm test'), 'Wait for CI'),
+    withPurpose(command(2, 'npm test'), 'Wait for CI'),
+    withPurpose(script('background-script-finished', 'status: completed\nresult: 12 files'), 'Count files'),
+    withPurpose(script('background-script-finished', 'status: failed\nerror: no such file'), 'Count files'),
+    withPurpose(script('background-script-waiting', 'status: waiting\nquestion: Which folder?'), 'Count files'),
+  ])
+  assert.deepEqual(rows.map(row => row.text), ['Wait for CI', 'Exit code 2 · Wait for CI', 'Count files', 'Count files · no such file', 'Count files · Which folder?'])
+})
+
 test('input held for the end of the turn comes last, and keys survive the queue moving on', () => {
   const held = session('main/worker', 'later', { delivery: 'when-idle', synthetic: 'queued-0-intersession' })
   const passive = session('main/worker', 'fyi', { delivery: 'no-wake', synthetic: 'queued-1-intersession' })

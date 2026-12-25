@@ -45,6 +45,10 @@ internal sealed partial class LocalExecManager
     // being tracked, so presentation can drop it from the running count.
     internal Action<string>? Untracked { get; set; }
 
+    // The summary the call stated; the record stays until its completion is delivered.
+    internal string? Purpose(string execId) =>
+        pending.TryGetValue(execId, out var record) ? record.Summary : null;
+
     internal RunningExec[] Running(string sessionId) =>
         pending
             .Values.Where(record =>
