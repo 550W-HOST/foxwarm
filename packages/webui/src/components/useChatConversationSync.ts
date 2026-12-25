@@ -351,10 +351,14 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       // Nobody paging to these rows: they are the ones committed while the live feed was away.
       let refresh = !windowed && direction === 'later' && !beforePublish
       if (refresh && data.hasMore && following.current) {
-        // More than a page was missed. A reader following the end goes on from the latest page.
-        data = await fetchPage('')
-        refresh = false
-        replace = true
+        // More than a page was missed. A reader following the end goes on from the latest page;
+        // one who scrolls away meanwhile keeps the loaded rows and pages to the rest.
+        const latest = await fetchPage('')
+        if (following.current) {
+          data = latest
+          refresh = false
+          replace = true
+        }
       }
       if (controller.signal.aborted) return []
       const rows = Array.isArray(data.messages) ? data.messages as Message[] : []

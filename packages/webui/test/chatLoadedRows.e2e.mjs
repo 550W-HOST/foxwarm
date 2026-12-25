@@ -281,6 +281,27 @@ test('a follower that missed more than a page continues at the end after reconne
   await page.close()
 })
 
+test('a follower who scrolls up while the missed messages load stays there', async () => {
+  const page = await open()
+  await page.evaluate(() => { window.holdPages = '' })
+  await page.evaluate(() => window.reconnect(155))
+  await page.waitForFunction(() => window.held.length === 1, { timeout: 15000 })
+  // The first page says more are missing; the latest page is still on its way.
+  await page.evaluate(() => window.held.shift()())
+  await page.waitForFunction(() => window.held.length === 1)
+  await scroll(page, -300, at => at.seq <= LAST - 20)
+  await pause(400)
+  const before = await place(page)
+  await page.evaluate(() => window.release())
+  await pause(500)
+  const after = await place(page), now = await loaded(page)
+  assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
+  assert.ok(now.whole && now.last === LAST + 100, JSON.stringify(now))
+  await page.click(bottomButton)
+  await follows(page, LAST + 155)
+  await page.close()
+})
+
 test('messages arriving while the bottom button loads the end do not stop it', async () => {
   const page = await open()
   await scroll(page, -300, at => at.seq <= LAST - 20)

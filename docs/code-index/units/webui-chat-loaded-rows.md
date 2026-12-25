@@ -12,7 +12,7 @@ History responsibility within [WebUI Chat](./webui-chat.md).
 - `pageChatHistory` adds a page and drops rows from the other end, never the messages in view and their 500px buffer (`ReaderRange`). A folded run of tools can span more rows than the bound, so the loaded part can be longer around it.
 - `extendArchiveHistory` adds live commits to an ordinary Session. A reader following the end drops the oldest page. Any other reader gets new rows up to the bound, then pages to the rest.
 - Following is that of the Conversation reader. While Detailed or Grouped shows, its saved position decides, so new messages there don't drop the rows it returns to.
-- After a reconnect, a reader away from the end keeps its rows. A reader following the end asks for the missed ones, and for the latest page instead when they are more than one page.
+- After a reconnect, a reader away from the end keeps its rows. A reader following the end asks for the missed ones, and for the latest page instead when they are more than one page and it still follows once that page is here.
 - Returning to the end drops an earlier page still on its way, which would push the end out again. While the latest page loads for the bottom button, the reader counts as following.
 - A page that fails or is dropped releases the commits held for it, so they join the loaded rows.
 - What needs more than the loaded rows doesn't take them from here: jumps load the pages around an unloaded message, Find over the whole Session asks the server, and the turn scrollbar has its own index. That index rereads its tail page every 100 messages, and after the next 100 when that fails. Earlier turns stay unless the new page doesn't reach back to them (`mergeTurnPages`); then they load again on request.
