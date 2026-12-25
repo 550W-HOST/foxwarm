@@ -240,7 +240,8 @@ test('New topic in Simple mode does not reuse another empty Session that holds a
     const first = await until(current, 'Simple mode opens a topic')
     assert.notEqual(first, drafty, 'the first topic is not the Session holding the draft')
     await page.click('[data-simple-new-topic]')
-    await sleep(500)
+    // The button is disabled until the topic is open, which may mean creating it first.
+    await page.waitForSelector('[data-simple-new-topic]:not([disabled])')
     const next = await until(current, 'New topic opens a topic')
     assert.notEqual(next, drafty)
     assert.equal(await page.$eval('[data-simple-app] [contenteditable="true"]', node => node.textContent), '', 'no foreign draft in the new topic')
@@ -252,6 +253,7 @@ test('New topic in Simple mode does not reuse another empty Session that holds a
     await page.keyboard.press('Enter')
     const newTopic = await until(async () => { const id = await current(); return id && id !== next ? id : null }, '/session new opens a new topic')
     assert.notEqual(newTopic, drafty)
+    await page.waitForFunction(id => document.activeElement?.isContentEditable && document.activeElement.closest(`[data-chat-session-id="${id}"]`), {}, newTopic)
     assert.ok((await host.api('GET', '/api/sessions')).body.sessions.some(row => row.id === newTopic && !row.parentSessionId))
 
     // A Session of another Agent is no topic: the topic stays and the reply names the Session.

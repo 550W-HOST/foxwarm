@@ -232,6 +232,8 @@ export default function SimpleApp() {
     storeTopic(sessionId)
   }, [])
 
+  const focusComposer = () => window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
+
   const canCreate = !isMember() || workAgents().length > 0
   const newTopic = useCallback(async () => {
     if (!canCreate) { setStartError(t('members.noSessions')); return }
@@ -245,7 +247,7 @@ export default function SimpleApp() {
         .filter(row => (!isMember() || row.agent === workAgents()[0]) && (row.id === topicId || !hasComposerDraft(row.id))))
       openTopic(empty ?? await createTopic())
       setTopicName(null)
-      window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
+      focusComposer()
     }
     catch { setStartError(t('simple.newTopicFailed')) }
     finally { setCreating(false) }
@@ -381,6 +383,8 @@ export default function SimpleApp() {
     }
     if (agentId !== (isMember() ? workAgents()[0] : TOPIC_AGENT) || sessionId === topicId) return
     openTopic(sessionId); setTopicName(null)
+    // The command was typed in the composer this replaces.
+    focusComposer()
   }, [openTopic, subtree, topicId])
 
   const aboveInput = useMemo(() => (
