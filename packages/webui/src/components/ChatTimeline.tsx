@@ -60,7 +60,7 @@ import { getPartWebSearchAction, type WebSearchAction } from '../webSearchAction
 import ContextBlockCard, { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import FileViewerDialog from './FileViewerDialog'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
-import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
+import { ThreadCardsStartOpenContext, useThreadCardHeightTransition } from './useThreadCardHeightTransition'
 import CommitMarkerCard, { type OpenCodeCommitHandler } from './CommitMarkerCard'
 import { splitCommitMarkers } from '../commitMarker'
 import {
@@ -689,7 +689,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
 
 const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, messageKey, searchReveal = false }: { msg: Message; messageKey: string; searchReveal?: boolean }) {
   const { rich, locale } = useI18n()
-  const [manualExpanded, setExpanded] = useState(false)
+  const [manualExpanded, setExpanded] = useState(useContext(ThreadCardsStartOpenContext))
   const expanded = manualExpanded || searchReveal
   const { ref: heightRef, prepare } = useThreadCardHeightTransition(expanded)
   const toggle = () => { prepare(); setExpanded(current => !current) }

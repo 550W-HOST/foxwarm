@@ -63,6 +63,9 @@ public sealed record QueueItem(
     // Held when-idle input: skipped by every drain until it is released at an idle turn end.
     internal bool Held => Delivery == QueueDelivery.WhenIdle && !Trigger;
 
+    // Runtime-only: when this item was made, for the queue preview. Zero for items read from disk.
+    internal long QueuedAt { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
     // Runtime-only: the model request in flight when no-wake input arrived at a busy Session.
     internal object? AdmittedDuringRequest { get; init; }
 

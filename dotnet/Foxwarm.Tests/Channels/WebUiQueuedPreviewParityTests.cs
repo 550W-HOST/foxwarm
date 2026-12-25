@@ -197,7 +197,7 @@ public sealed class WebUiQueuedPreviewParityTests
         var copy = row.DeepClone().AsObject();
         if (copy["__meta"] is JsonObject meta)
         {
-            foreach (var key in new[] { "seq", "timestamp", "synthetic", "temporary", "queuedPreview", "queueIndex", "queueType", "sentToModel" })
+            foreach (var key in new[] { "seq", "timestamp", "synthetic", "temporary", "queuedPreview", "queueIndex", "queueType", "queuedAt", "sentToModel" })
                 meta.Remove(key);
             var sorted = new JsonObject(meta.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));

@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useState, type ReactNode } from 'reac
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, ClipboardList, MessagesSquare } from 'lucide-react'
 import { clampContentStyle, SessionHashLink } from './chatShared'
 import { plainCommunicationText, taskEventLabel, taskMessageLayout, type SessionCommunication } from './sessionCommunications'
-import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
+import { ThreadCardsStartOpenContext, useThreadCardHeightTransition } from './useThreadCardHeightTransition'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
 import { useI18n } from '../i18n/react'
 import { useChildView } from '../plainPresentation'
@@ -54,7 +54,8 @@ export default function SessionMessageCard(props: { communication: SessionCommun
 function FullSessionMessageCard({ communication, children, renderPreview, searchReveal = false }: { communication: SessionCommunication; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
   const { t } = useI18n()
   // Retain the control after a manual collapse, including its keyboard focus.
-  const [expanded, setExpanded] = useState<boolean | null>(null)
+  const startOpen = useContext(ThreadCardsStartOpenContext)
+  const [expanded, setExpanded] = useState<boolean | null>(startOpen || null)
   const revealed = expanded === true || searchReveal
   const { ref, prepare } = useThreadCardHeightTransition(revealed)
   const fade = useThreadCardOverflowFade<HTMLDivElement>('bottom', !revealed)

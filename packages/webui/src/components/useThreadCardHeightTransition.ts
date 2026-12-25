@@ -6,9 +6,13 @@ export const ThreadCardHeightContext = createContext<{
   begin: (card: HTMLElement, startHeight: number, targetHeight: number) => void
 } | null>(null)
 
+/** Cards rendered inside start open, for a view that was opened to read them. */
+export const ThreadCardsStartOpenContext = createContext(false)
+
 const DURATION_MS = 240
 
-export function useThreadCardHeightTransition(expanded: boolean): {
+/** `expanded` is any value that changes with the card's contents after `prepare`. */
+export function useThreadCardHeightTransition(expanded: boolean | string): {
   ref: RefObject<HTMLDivElement>
   prepare: () => void
 } {

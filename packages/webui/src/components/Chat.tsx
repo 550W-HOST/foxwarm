@@ -34,6 +34,8 @@ import ArchivedSessionBar from './ArchivedSessionBar'
 import TimelineViewSwitch from './TimelineViewSwitch'
 import RunningCommands from './RunningCommands'
 import { QueuedMessageActionsContext, type QueuedMessageAction } from './MessageDeliveryNote'
+import { QueuedEvents } from './QueuedEvents'
+import { isQueuedEvent } from './queuedEventModel'
 import ProcessingStatus, { canContinueSession, QueuedMessageStatus } from './ProcessingStatus'
 import { isEffortChangeMessage, isInternalTimelineMessage, type Message } from './chatShared'
 import { buildStreamingAssistantMessage } from '../streamingAssistantDraft'
@@ -92,6 +94,8 @@ function getAsrStreamUrl() {
 }
 
 const NO_RUNNING_TOOL_CALLS = { running: new Set<string>(), finished: new Set<string>() }
+/** Queued rows the server sends at most (`queuedPreviewLimit`). */
+const QUEUED_PREVIEW_LIMIT = 20
 const ASR_CONTEXT_MAX_CHARS = 2400
 const ASR_CONTEXT_MAX_MESSAGES = 8
 const DEFAULT_VISIBLE_TIMELINE_MESSAGES = 100
@@ -2456,12 +2460,23 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const outerImageSessionId = useContext(WebUiImageSessionContext)
   const imageSessionId = outerImageSessionId ?? (isMember() ? sessionId : null)
 
+  // Conversation has no bubble for queued events, so one line says what they are. Simple mode keeps its plain sentence.
+  const [queuedEvents, queuedRows] = useMemo(() => {
+    const events = timelineView === 'conversation' && !plainPresentation ? queuedMessages.filter(isQueuedEvent) : []
+    return [events, events.length ? queuedMessages.filter(message => !events.includes(message)) : queuedMessages]
+  }, [timelineView, plainPresentation, queuedMessages])
+  // The count and the preview arrive separately; below the preview's limit its own length is the total.
+  const queuedOmitted = queuedMessages.length >= QUEUED_PREVIEW_LIMIT ? Math.max(0, queueFooterCount - queuedMessages.length) : 0
+  const renderQueuedCard = useCallback((message: Message, communication: boolean) => <ChatTimeline sessionId={sessionId} messages={[message]} isMobile={isMobile} timelineView={communication ? 'conversation' : 'detailed'} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} />,
+    [sessionId, isMobile, showUserMessageMetadata, onOpenCodeFile, onOpenCodeCommit])
+  const runQueued = noControls || isMember() ? undefined : handleRunQueued
+
   const renderQueuedFooter = (alignment: 'left' | 'right') => <QueuedMessageStatus
     count={queueFooterCount}
     disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping}
     alignment={alignment}
     isMobile={isMobile}
-    onRunQueued={noControls || isMember() ? undefined : handleRunQueued}
+    onRunQueued={runQueued}
   />
 
   return (
@@ -2767,7 +2782,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             />}
             {displayingLatest && queuedMessages.length > 0 && (
               <div className="foxwarm-queued-preview min-w-0 max-w-full" data-queued-preview="true" aria-label={t('chat.queued.label')}>
-                <ThreadCardHeightContext.Provider value={cardHeightContext}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} contextMessages={contextMessages} messages={queuedMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} renderMessageFooter={queueFooterCount > 0 ? renderQueuedFooter : undefined} /></QueuedMessageActionsContext.Provider></ExecLinkContext.Provider></ThreadCardHeightContext.Provider>
+                <ThreadCardHeightContext.Provider value={cardHeightContext}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} contextMessages={contextMessages} messages={queuedRows} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} renderMessageFooter={queueFooterCount > 0 && !queuedEvents.length ? renderQueuedFooter : undefined} />
+                {queuedEvents.length > 0 && queueFooterCount > 0 && <QueuedEvents messages={queuedEvents} total={queuedMessages.length + queuedOmitted} omitted={queuedOmitted} isMobile={isMobile} disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping} onRunQueued={runQueued} renderCard={renderQueuedCard} />}
+                </QueuedMessageActionsContext.Provider></ExecLinkContext.Provider></ThreadCardHeightContext.Provider>
               </div>
             )}
             <div aria-hidden="true" data-chat-composer-spacer style={{ height: 'calc(var(--chat-composer-offset, 224px) - 2.5rem)' }} />

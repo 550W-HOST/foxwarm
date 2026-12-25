@@ -201,6 +201,8 @@ internal static partial class WebUiContract
             meta["queuedPreview"] = true;
             meta["queueIndex"] = i;
             meta["queueType"] = type;
+            if (item.QueuedAt > 0)
+                meta["queuedAt"] = item.QueuedAt;
             if (item.SentToModel)
                 meta["sentToModel"] = true;
             message["__meta"] = meta;

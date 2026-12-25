@@ -1,0 +1,76 @@
+// What Conversation says about queued input that has no bubble of its own.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+globalThis.window ??= {
+  location: { pathname: '/', origin: 'http://localhost', href: 'http://localhost/', search: '', hash: '' },
+  setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {},
+}
+const source = "export * from './src/components/queuedEventModel.ts'; export { setLocale } from './src/i18n/core.ts'"
+const bundle = await build({ stdin: { contents: source, resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', target: 'node20', write: false, logLevel: 'silent' })
+const { describeQueuedEvents, isQueuedEvent, summarizeQueuedEvents } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+
+const queued = (queueType, parts, meta = {}) => ({ role: 'user', parts, __meta: { queuedPreview: true, queueType, ...meta } })
+const system = (queueType, text, meta) => queued(queueType, [{ system: text }], meta)
+const session = (id, body, meta) => system('intersession', `<foxwarm-message type="inter-agent" sourceSessionId="${id}" time="2026-12-25 15:30:32 +0800">\n${body}\n</foxwarm-message>`, meta)
+const task = (event, body, recipient = 'creator') => system('intersession', `<foxwarm-message type="task" taskId="task_1" event="${event}" recipient="${recipient}" sourceSessionId="main/worker">\n${body}\n</foxwarm-message>`)
+const command = (code, text) => system('background', `<foxwarm-system kind="event" type="background-process-finished">\n[calm-fox] Finished: exit code ${code}, 3s\ncommand: \`${text}\`\nNode: \`master\`\nout\n</foxwarm-system>`)
+const names = { 'main/worker': 'Lock cleanup' }
+const describe = messages => describeQueuedEvents(messages, names)
+
+test('only input without a bubble counts as an event', () => {
+  assert.equal(isQueuedEvent(queued('user', [{ text: 'hello' }], { clientMessageId: 'c1' })), false)
+  assert.equal(isQueuedEvent(system('user', '<foxwarm-message type="channel" channel="telegram">\nhi\n</foxwarm-message>')), false)
+  for (const message of [session('main/worker', 'hi'), task('completed', 'x'), command(0, 'ls')]) assert.equal(isQueuedEvent(message), true)
+})
+
+test('each event names its source and the first line of its content', () => {
+  const rows = describe([
+    session('main/worker', '\n## Ready for review\nmore'),
+    session('main/unnamed', 'hi'),
+    task('completed', 'Task completed: task_1 — Fix the lock\nStatus: completed\n\nDone.'),
+    task('released', 'Task released', 'previous-owner'),
+    command(0, 'npm test'),
+    command(2, 'npm run lint'),
+    system('background', '<foxwarm-system kind="event" type="background-script-finished">\nrunId: tsr_1\nstatus: completed\nresult: 12 files\n</foxwarm-system>'),
+    system('background', '<foxwarm-system kind="event" type="background-transfer-finished">\n{"sourcePath":"/a","targetPath":"/b","error":null}\n</foxwarm-system>'),
+    system('background', '<foxwarm-message type="timer" timerId="t">\nCheck the build\n</foxwarm-message>'),
+    queued('trigger', [{ system: '<foxwarm-system kind="external-input" webhook="github" event="push">' }, { text: 'payload' }, { system: '</foxwarm-system>' }]),
+    system('background', '<foxwarm-system kind="event" type="session-resumed" hint="…" />'),
+  ])
+  assert.deepEqual(rows.map(row => [row.kind, row.source, row.text]), [
+    ['session', 'Lock cleanup', 'Ready for review'],
+    ['session', 'main/unnamed', 'hi'],
+    ['taskDone', 'Lock cleanup', 'Task completed · Fix the lock'],
+    ['taskOther', 'Lock cleanup', 'Task · Task released'],
+    ['command', 'Command finished', 'npm test'],
+    ['command', 'Command finished', 'Exit code 2 · npm run lint'],
+    ['script', 'Script finished', '12 files'],
+    ['copy', 'Copy finished', '/a → /b'],
+    ['timer', 'Timer', 'Check the build'],
+    ['webhook', 'Webhook · github', 'push · payload'],
+    ['notice', 'System notice', 'session-resumed'],
+  ])
+  assert.equal(rows[0].time, Date.UTC(2026, 11, 25, 7, 30, 32))
+  assert.equal(rows[4].time, null)
+  assert.equal(describe([session('main/worker', 'x', { queuedAt: 5 })])[0].time, 5)
+})
+
+test('input held for the end of the turn comes last, and keys survive the queue moving on', () => {
+  const held = session('main/worker', 'later', { delivery: 'when-idle', synthetic: 'queued-0-intersession' })
+  const passive = session('main/worker', 'fyi', { delivery: 'no-wake', synthetic: 'queued-1-intersession' })
+  const last = session('main/worker', 'now', { synthetic: 'queued-2-intersession' })
+  const rows = describe([held, passive, last])
+  assert.deepEqual(rows.map(row => [row.text, row.delivery]), [['fyi', 'no-wake'], ['now', null], ['later', 'when-idle']])
+  const after = describe([held, { ...last, __meta: { ...last.__meta, synthetic: 'queued-1-intersession' } }])
+  assert.deepEqual(after.map(row => row.key), [rows[1].key, rows[2].key])
+  const twins = describe([last, last])
+  assert.notEqual(twins[0].key, twins[1].key)
+})
+
+test('the summary counts each kind and what the preview leaves out', () => {
+  const rows = describe([command(0, 'a'), session('main/worker', 'a'), session('main/worker', 'b'), task('completed', 'x')])
+  assert.equal(summarizeQueuedEvents(rows, 0), '2 session messages, 1 completed task, 1 finished command')
+  assert.equal(summarizeQueuedEvents(rows, 5), '2 session messages, 1 completed task, 1 finished command, 5 more')
+})
