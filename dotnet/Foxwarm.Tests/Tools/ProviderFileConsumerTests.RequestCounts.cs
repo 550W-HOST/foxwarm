@@ -404,8 +404,8 @@ public sealed partial class ProviderFileConsumerTests
                 )
         );
         Assert.StartsWith("row 150000\nrow 150001", read["output"]!.GetValue<string>());
-        Assert.Equal("fs:stat", requests[1]);
-        Assert.True(requests.Length > 4);
+        // The first part is the read's own 64 KiB; the rest of the 2.3 MiB comes 1 MiB at a time.
+        Assert.Equal(["list", "fs:stat", "fs:read", "fs:read", "fs:read"], requests);
     }
 
     [Fact]

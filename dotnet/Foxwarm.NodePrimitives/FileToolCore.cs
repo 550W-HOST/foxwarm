@@ -130,7 +130,9 @@ internal static partial class FileToolCore
         double? startLine,
         double? endLine,
         Func<long, int, Task<byte[]>> ReadAt,
-        Action<System.Text.Json.Nodes.JsonObject>? data = null
+        Action<System.Text.Json.Nodes.JsonObject>? data = null,
+        // The size of each part after the first when a large file is scanned by lines.
+        int scanBytes = 65536
     )
     {
         var start = Math.Max(1, Bound(startLine) ?? 1);
@@ -188,7 +190,11 @@ internal static partial class FileToolCore
             var offset = 0L;
             while (offset < sizeBytes)
             {
-                var bytes = await ReadAt(offset, (int)Math.Min(65536, sizeBytes - offset));
+                // The first part stays small: a caller may already hold the file's start.
+                var bytes = await ReadAt(
+                    offset,
+                    (int)Math.Min(offset == 0 ? 65536 : scanBytes, sizeBytes - offset)
+                );
                 if (bytes.Length == 0)
                     break;
                 offset += bytes.Length;
