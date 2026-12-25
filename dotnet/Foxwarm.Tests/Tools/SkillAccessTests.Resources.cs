@@ -24,6 +24,25 @@ public sealed partial class SkillAccessTests
     private static string Error(JsonObject result) =>
         SessionWait.Text(result["error"]) ?? throw new Xunit.Sdk.XunitException(result.ToJsonString());
 
+    [Theory]
+    [InlineData("skill load demo")]
+    [InlineData("skill load demo references/guide.md")]
+    [InlineData("skill copy demo copied")]
+    [InlineData("skill run demo")]
+    public async Task Invalid_frontmatter_is_a_tool_error_naming_the_file_and_line(string command)
+    {
+        await using var host = await Host.Create();
+        var demo = host.Write("demo");
+        Put(demo, "references/guide.md", "guide\n");
+        Put(demo, "SKILL.md", "---\nname: demo\ndescription: Devices (`mcp:phone`): control\n---\nbody\n");
+        var owner = await host.Agent("reader", null);
+
+        Assert.StartsWith(
+            "Invalid YAML frontmatter in SKILL.md of skill 'demo', line 3:",
+            Error(await host.Ctl(owner, command))
+        );
+    }
+
     [Fact]
     public async Task Resource_paths_are_contained_and_every_refusal_reads_the_same()
     {

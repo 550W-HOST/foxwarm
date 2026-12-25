@@ -326,7 +326,19 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         if (!files.FileExists(entry))
             throw new InvalidDataException($"Skill '{name}' not found. Expected: {entry}.");
         var content = await files.ReadAllTextAsync(entry);
-        var description = Description(content);
+        string? description;
+        try
+        {
+            description = Description(content);
+        }
+        catch (YamlDotNet.Core.YamlException error)
+        {
+            // The frontmatter starts on the file's second line.
+            throw new InvalidDataException(
+                $"Invalid YAML frontmatter in SKILL.md of skill '{name}', line {error.Start.Line + 1}: {error.Message}",
+                error
+            );
+        }
         var (run, runError) = Run(content, dir, files);
         var (listed, truncated) = resources ? Resources(files, dir) : (Array.Empty<string>(), false);
         if (withheld is not null)
