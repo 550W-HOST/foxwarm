@@ -70,36 +70,30 @@ internal sealed partial class SessionManager
             {
                 "agent",
                 "aliases",
-                "parentSessionId",
-                "displayName",
-                "archived",
-                "pinned",
                 "currentNode",
                 "acpBinding",
                 "cwd",
                 "runtime",
                 "externalRuntime",
                 "model",
-                "effort",
-                "childModelDefault",
-                "childEffortDefault",
                 "vectorIndexPosition",
                 "stats",
                 "verbose",
                 "briefPath",
-                "compactThresholdTokens",
-                "compactPrewarm",
             }
         )
             SessionCatalog.Copy(snapshot.AuthorityEnvelope, raw, key);
+        foreach (var field in SessionDisplayFields.Root)
+            SessionCatalog.Copy(snapshot.AuthorityEnvelope, raw, field.Key);
         var meta = new JsonObject
         {
-            ["lastMessageTime"] = snapshot.Meta["lastMessageTime"]?.DeepClone(),
             ["messageCount"] = snapshot.History.Count,
         };
         SessionCatalog.Copy(snapshot.Meta, meta, "lastChannel");
         SessionCatalog.Copy(snapshot.Meta, meta, "llmFailed");
-        SessionCatalog.Copy(snapshot.Meta, meta, SessionTurnResult.Field);
+        foreach (var field in SessionDisplayFields.Nested)
+            if (field.Type == SessionDisplayFields.Kind.ZeroDefault || snapshot.Meta.ContainsKey(field.Key))
+                meta[field.Key] = snapshot.Meta[field.Key]?.DeepClone();
         if (SessionCatalog.WaitProjection(snapshot.Meta["wait"]) is { } wait)
             meta["wait"] = wait;
         if (SessionQuestions.Projection(snapshot.Meta) is { } questions)
@@ -219,8 +213,7 @@ internal sealed partial class SessionManager
         return new(
             T(row["id"])!,
             T(row["agent"]) ?? "main",
-            T(row["parentSessionId"]),
-            T(row["displayName"]),
+            SessionDisplayFields.Capture(row, row["meta"], catalog: true),
             SessionCatalog.Flag(row["busy"]),
             SessionCatalog.Flag(row["stopping"]),
             SessionCatalog.Number(row["busyStartedAt"]) is { } start ? (long)start : null,
@@ -228,29 +221,20 @@ internal sealed partial class SessionManager
             (int)N(row["meta"]?["messageCount"]),
             0,
             0,
-            SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0,
-            SessionCatalog.Flag(row["archived"]),
-            SessionCatalog.Flag(row["pinned"]),
             ExternalRuntimeState.IsExternalKind(T(row["runtime"]))
                 ? T(row["externalRuntime"]?["model"])
                 : T(row["model"]),
-            T(row["effort"]),
             SessionCatalog.Number(row["stats"]?["totalCachedTokens"]) ?? 0,
             SessionCatalog.Number(row["stats"]?["totalInputTokens"]) ?? 0,
             SessionCatalog.Number(row["stats"]?["totalOutputTokens"]) ?? 0,
             SessionCatalog.WaitProjection(row["meta"]?["wait"]),
-            T(row["childModelDefault"]),
-            T(row["childEffortDefault"]),
-            SessionCatalog.Number(row["compactThresholdTokens"]),
-            T(row["compactPrewarm"]),
             Cost: SessionCatalog.Number(row["stats"]?["totalCost"]),
             LlmFailed: SessionCatalog.Flag(row["meta"]?["llmFailed"]),
             Runtime: T(row["runtime"]) ?? "foxwarm",
             ExternalRuntime: row["externalRuntime"]?.DeepClone() as JsonObject,
             Questions: SessionCatalog.QuestionProjection(row["meta"]?["questions"]),
             Brief: row["brief"] as JsonObject,
-            LastReplyExcerpt: T(row["lastReplyExcerpt"]),
-            LastResultAt: SessionCatalog.Number(row["meta"]?[SessionTurnResult.Field])
+            LastReplyExcerpt: T(row["lastReplyExcerpt"])
         );
     }
 
@@ -268,13 +252,10 @@ internal sealed partial class SessionManager
     {
         if (main is null)
             return value;
+        SessionDisplayFields.OverlayMain(value.Display, main);
         return value with
         {
             Agent = SessionCatalog.Text(main["agent"])!,
-            ParentSessionId = SessionCatalog.Text(main["parentSessionId"]),
-            DisplayName = SessionCatalog.Text(main["displayName"]),
-            Archived = SessionCatalog.Flag(main["archived"]),
-            Pinned = SessionCatalog.Flag(main["pinned"]),
             Brief = main["brief"] as JsonObject,
             LastReplyExcerpt =
                 value.LastReplyExcerpt
@@ -308,7 +289,6 @@ internal sealed partial class SessionManager
         {
             ["id"] = meta.Id,
             ["agent"] = meta.Agent,
-            ["parentSessionId"] = meta.ParentSessionId,
             ["busy"] = meta.Busy,
             ["stopping"] = meta.Stopping,
             ["busyStartedAt"] = meta.BusyStartedAt,
@@ -316,19 +296,12 @@ internal sealed partial class SessionManager
             ["runtime"] = meta.Runtime,
             ["externalRuntime"] = meta.ExternalRuntime?.DeepClone(),
             ["model"] = meta.Model,
-            ["effort"] = meta.Effort,
-            ["childModelDefault"] = meta.ChildModel,
-            ["childEffortDefault"] = meta.ChildEffort,
-            ["compactThresholdTokens"] = meta.CompactThreshold,
-            ["compactPrewarm"] = meta.CompactPrewarm,
             ["meta"] = new JsonObject
             {
-                ["lastMessageTime"] = meta.LastMessageTime,
                 ["messageCount"] = meta.MessageCount,
                 ["wait"] = meta.Wait?.DeepClone(),
                 ["questions"] = meta.Questions?.DeepClone(),
                 ["llmFailed"] = meta.LlmFailed,
-                [SessionTurnResult.Field] = meta.LastResultAt,
             },
             ["stats"] = new JsonObject
             {
@@ -343,13 +316,7 @@ internal sealed partial class SessionManager
         };
         if (meta.Cost is double cost)
             projected["stats"]!["totalCost"] = cost;
-        // Signature contains only list-visible bounded data, never messages or queue bodies.
-        if (meta.Effort is null)
-            projected.Remove("effort");
-        if (meta.ChildEffort is null)
-            projected.Remove("childEffortDefault");
-        if (meta.CompactPrewarm is null)
-            projected.Remove("compactPrewarm");
+        SessionDisplayFields.WriteLocal(meta.Display, projected);
         projected = SessionCatalog
             .Project(projected)
             .AlsoRuntimeFlags(owner.ToolActive, owner.Compacting);
@@ -405,10 +372,6 @@ internal sealed partial class SessionManager
                 "runtime",
                 "externalRuntime",
                 "model",
-                "effort",
-                "childModelDefault",
-                "childEffortDefault",
-                "compactPrewarm",
                 "currentNode",
                 "cwd",
                 "lastReplyExcerpt",
@@ -417,11 +380,15 @@ internal sealed partial class SessionManager
             signature[field] = SessionCatalog.Text(row[field]);
         foreach (var field in new[] { "busy", "stopping", "_toolActive", "_compacting" })
             signature[field] = SessionCatalog.Flag(row[field]);
-        signature["compactThresholdTokens"] = SessionCatalog.Number(row["compactThresholdTokens"]);
+        foreach (var field in SessionDisplayFields.All)
+            if (field.InSignature)
+            {
+                var source = field.From == SessionDisplayFields.Source.Meta ? row["meta"] : row;
+                signature[field.Key] = field.Read(source?[field.Key], catalog: true);
+            }
         signature["busyStartedAt"] = SessionCatalog.Number(row["busyStartedAt"]);
         signature["queueLength"] = SessionCatalog.Number(row["queueLength"]) ?? 0;
-        foreach (var field in new[] { "messageCount", "lastMessageTime" })
-            signature[field] = SessionCatalog.Number(row["meta"]?[field]) ?? 0;
+        signature["messageCount"] = SessionCatalog.Number(row["meta"]?["messageCount"]) ?? 0;
         foreach (
             var field in new[] { "totalCachedTokens", "totalInputTokens", "totalOutputTokens" }
         )
@@ -429,7 +396,6 @@ internal sealed partial class SessionManager
         signature["totalCost"] = SessionCatalog.Number(row["stats"]?["totalCost"]);
         signature["runtimeState"] = row["_runtimeState"]?.DeepClone();
         signature["llmFailed"] = SessionCatalog.Flag(row["meta"]?["llmFailed"]);
-        signature[SessionTurnResult.Field] = SessionCatalog.Number(row["meta"]?[SessionTurnResult.Field]);
         signature["wait"] = SessionCatalog.WaitProjection(row["meta"]?["wait"]);
         signature["questions"] = SessionCatalog.QuestionProjection(row["meta"]?["questions"]);
         return signature;

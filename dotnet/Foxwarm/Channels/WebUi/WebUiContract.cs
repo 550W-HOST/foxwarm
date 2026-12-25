@@ -43,8 +43,6 @@ internal static partial class WebUiContract
             ["id"] = snapshot.Id,
             ["agent"] =
                 snapshot.AuthorityEnvelope["agent"]?.DeepClone() ?? JsonValue.Create("main"),
-            ["parentSessionId"] = snapshot.AuthorityEnvelope["parentSessionId"]?.DeepClone(),
-            ["displayName"] = snapshot.AuthorityEnvelope["displayName"]?.DeepClone(),
             ["currentNode"] =
                 executionNode ?? SessionManager.ResolveExecutionNode(snapshot.AuthorityEnvelope),
             ["cwd"] = snapshot.AuthorityEnvelope["cwd"]?.DeepClone(),
@@ -58,13 +56,13 @@ internal static partial class WebUiContract
             ["modelKey"] =
                 rawModel is not null && models.Contains(rawModel) ? rawModel : models.DefaultKey,
             ["defaultModelKey"] = models.DefaultKey,
-            ["effort"] = rawEffort,
             ["effectiveEffort"] = effectiveEffort,
             ["effortAllowed"] = new JsonArray(
                 allowed.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray()
             ),
             ["effortDefault"] = defaultEffort,
         };
+        SessionDisplayFields.WriteSnapshot(snapshot, result);
         if (SessionQuestions.Projection(snapshot.Meta) is { } questions)
             result["questions"] = questions;
         foreach (

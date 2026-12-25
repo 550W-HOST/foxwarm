@@ -407,42 +407,32 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "latestMessageSeq",
                 "historyVersion",
                 "runtimeState",
-                "displayName",
-                "archived",
                 "currentNode",
                 "cwd",
                 "model",
                 "modelKey",
                 "defaultModelKey",
-                "effort",
                 "effectiveEffort",
                 "effortAllowed",
                 "effortDefault",
-                "childModelDefault",
                 "childModelPolicySource",
-                "childPolicyChain",
                 "effectiveChildModelKey",
-                "childEffortDefault",
                 "effectiveChildEffort",
                 "childEffortAllowed",
                 "childModelEffortDefault",
                 "effectiveCompactThresholdTokens",
                 "questions",
                 "brief",
-                SessionTurnResult.Field,
                 "textRedaction",
             }
         )
-            if (source.ContainsKey(key))
-                result[key] = source[key]?.DeepClone();
+            SessionCatalog.Copy(source, result, key);
         // An ACP agent owns its context; the scoped view hides the runtime, so it gets no
         // compaction threshold that would present the Session as native.
-        if (ExternalRuntimeState.IsExternalKind(SessionCatalog.Text(source["runtime"])))
+        var external = ExternalRuntimeState.IsExternalKind(SessionCatalog.Text(source["runtime"]));
+        SessionDisplayFields.CopyScoped(source, result, external);
+        if (external)
             result.Remove("effectiveCompactThresholdTokens");
-        else
-            foreach (var field in new[] { "compactPrewarm", "effectiveCompactPrewarm", "asyncCompact" })
-                if (source.ContainsKey(field))
-                    result[field] = source[field]?.DeepClone();
         var id = SessionCatalog.Text(source["id"]);
         var row = id is null ? null : runtime.Catalog.Get(id);
         result["aliases"] = row?["aliases"]?.DeepClone() ?? new JsonArray();

@@ -5,14 +5,11 @@ namespace Foxwarm.Sessions;
 
 internal sealed partial class SessionCatalog
 {
-    internal static readonly string[] MainFields =
+    private static readonly string[] MainFields =
     [
         "agent",
         "aliases",
-        "parentSessionId",
-        "displayName",
-        "archived",
-        "pinned",
+        .. SessionDisplayFields.Root.Where(f => f.From == SessionDisplayFields.Source.Main).Select(f => f.Key),
     ];
     private static readonly string[] Efforts = ["none", "low", "medium", "high", "xhigh", "max"];
 
@@ -172,10 +169,17 @@ internal sealed partial class SessionCatalog
             throw new InvalidDataException("Invalid queue projection source.");
         var meta = new JsonObject();
         var inputMeta = raw["meta"] as JsonObject;
-        foreach (var key in new[] { "lastMessageTime", "messageCount" })
+        CheckNumber(inputMeta?["messageCount"], "messageCount");
+        Copy(inputMeta, meta, "messageCount");
+        foreach (var field in SessionDisplayFields.Nested)
         {
-            CheckNumber(inputMeta?[key], key);
-            Copy(inputMeta, meta, key);
+            if (field.Type == SessionDisplayFields.Kind.ZeroDefault)
+            {
+                CheckNumber(inputMeta?[field.Key], field.Key);
+                Copy(inputMeta, meta, field.Key);
+            }
+            else if (field.Read(inputMeta?[field.Key], catalog: true) is { } value)
+                meta[field.Key] = value;
         }
         if (inputMeta?.ContainsKey("lastChannel") == true)
         {
@@ -201,8 +205,6 @@ internal sealed partial class SessionCatalog
                 throw new InvalidDataException("Invalid catalog llmFailed.");
             meta["llmFailed"] = failed.DeepClone();
         }
-        if (Number(inputMeta?[SessionTurnResult.Field]) is { } resultAt)
-            meta[SessionTurnResult.Field] = resultAt;
         if (WaitProjection(inputMeta?["wait"]) is { } wait)
             meta["wait"] = wait;
         if (QuestionProjection(inputMeta?["questions"], inputMeta?["wait"]) is { } questions)
@@ -245,27 +247,10 @@ internal sealed partial class SessionCatalog
             );
             result["externalRuntime"] = external;
         }
-        foreach (
-            var key in new[]
-            {
-                "parentSessionId",
-                "displayName",
-                "cwd",
-                "model",
-                "effort",
-                "briefPath",
-                "childModelDefault",
-                "childEffortDefault",
-                "compactPrewarm",
-                "vectorIndexPosition",
-                "archived",
-                "pinned",
-                "stopping",
-                "verbose",
-                "busyStartedAt",
-                "compactThresholdTokens",
-            }
-        )
+        foreach (var field in SessionDisplayFields.Root)
+            Copy(raw, result, field.Key);
+        foreach (var key in new[]
+            { "cwd", "model", "briefPath", "vectorIndexPosition", "stopping", "verbose", "busyStartedAt" })
             Copy(raw, result, key);
         Copy(raw, result, "brief");
         if (Text(raw["lastReplyExcerpt"]) is { Length: > 0 } lastReplyExcerpt)

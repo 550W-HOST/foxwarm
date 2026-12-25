@@ -226,12 +226,7 @@ internal sealed partial class WebUIChannel
                     hosted.RuntimeSnapshot()
                 );
                 result["session"]!["currentNode"] = hosted.PresentedNode(snapshot.AuthorityEnvelope);
-                var dto = hosted.BuildDto();
-                // Chat replaces its entire Session record on history refresh. Include
-                // owner-backed settings and activity also sent on the realtime path.
-                foreach (var field in new[] { "childPolicyChain", "runningExecs", "compactPrewarm", "effectiveCompactPrewarm", "asyncCompact" })
-                    if (dto.ContainsKey(field))
-                        result["session"]![field] = dto[field]?.DeepClone();
+                SessionDisplayFields.OverlayHistory(result["session"]!.AsObject(), hosted.BuildDto());
                 if (WebUiAccess.Request(request) is { } scoped)
                 {
                     scoped.Require(hosted.Id);

@@ -22,6 +22,8 @@ Callers: `SessionListQueries`, `WebUIChannel` session/list/architecture routes, 
 
 ## Contract and side effects
 
+`SessionCatalog.Project` and snapshot publication use the [Session display declarations](./session-domain.md) for ordinary scalar keys. Storage validation (including effort and prewarm domains) and legacy authority migration remain separate contracts. Both the file and PostgreSQL catalogs use this projection.
+
 The bounded metadata projection includes the optional boolean `llmFailed` fact for cold presentation; it adds no query index, restart selection or hot-owner requirement.
 
 For external Sessions ([Claude Code](./session-claude-runtime.md) and [ACP](./session-acp-runtime.md)), the projection also retains bounded runtime/status/model/usage, the runtime name and agent versions, and Continue capability; a cold row in the earlier `claude-code` shape is projected as its rewritten `acp` form, excluding Main-local paths and external IDs. The latest-user/input frontiers provide Continue capability without scanning history in metadata callbacks.
