@@ -146,16 +146,18 @@ internal sealed partial class SessionListQueries
         return await PresentAsync([.. ids]);
     }
 
-    internal async Task<JsonObject> MemberSubtreeAsync(string id, int limit, int offset)
+    internal async Task<JsonObject> MemberSubtreeAsync(
+        string id, int limit, int offset, CancellationToken token = default
+    )
     {
-        var result = await DescendantsAsync(id, limit, offset);
+        var result = await DescendantsAsync(id, limit, offset, token);
         var root = SessionCatalog.Text(result["sessionId"])!;
         result["root"] = (await PresentAsync([root])).FirstOrDefault();
         result["truncated"] = (SessionCatalog.Number(result["total"]) ?? 0) > offset + limit;
         var requests = offset > 0 ? [] : Descendants(root).Prepend(visible![root])
             .Where(row => row.Waiting).Take(SessionManager.SubtreeRequestLimit).Select(row => row.Id).ToArray();
         result["requests"] = await runtime.Manager.SubtreeRequestsAsync(requests,
-            async candidate => (await PresentAsync([candidate])).FirstOrDefault());
+            async candidate => (await PresentAsync([candidate])).FirstOrDefault(), token);
         return result;
     }
 }

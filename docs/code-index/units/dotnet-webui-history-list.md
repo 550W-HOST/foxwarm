@@ -8,7 +8,9 @@ Serves bounded Session history/replay, list/search/pagination, architecture/tree
 
 ## Stable methods and callers
 
-For the file backend, `/sidebar`, `/children`, `/group-pages`, `/by-id`, `/descendant-activity`, `/architecture` and `/search` capture model settings first, then use one [catalog WAL snapshot](./session-catalog-schema.md) plus one copy of the live overlay and its sequence for the complete bounded projection. They release the snapshot before JSON serialization or network backpressure can hold a checkpoint open. The snapshot supplies presentation data only; member binding and row authorization still check current access against the live catalog. Hosted Postgres uses its existing query scopes.
+For the file backend, `/sidebar`, `/children`, `/group-pages`, `/by-id`, `/descendant-activity`, `/architecture`, `/search`, `/descendants/{id}`, `/archived`, `/topics`, the `POST /seen` result check and [`/api/sessions/{id}/subtree`](./webui-simple-mode.md#api) capture model settings first, then use one [catalog WAL snapshot](./session-catalog-schema.md) plus one copy of the live overlay and its sequence for the complete bounded projection. They release the snapshot before JSON serialization or network backpressure can hold a checkpoint open. The snapshot supplies presentation data only; member binding and row authorization still check current access against the live catalog. Hosted Postgres uses its existing query scopes.
+
+These reads never wait for the catalog writer gate, so a slow or queued mutation does not delay them and they do not delay it. The subtree view closes its snapshot before loading owners for their open requests; a member's subtree read holds it through them.
 
 History routes use `SessionRuntime`/Archive context readers for exact owner/history operations and return explicit `VECTOR_DISABLED` for unsupported Vector-backed history. List routes await `SessionListQueries`, which uses `SessionCatalog.Page`, `Children`, `Scopes`, and bounded replay helpers; they do not hydrate cold catalog members or rebuild active history from Archive.
 

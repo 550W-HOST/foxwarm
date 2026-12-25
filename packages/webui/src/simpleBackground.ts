@@ -1,5 +1,6 @@
 // Simple mode's sidebar Background work: what runs or waits under any listed topic, with Stop.
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { coalescedRead, type CoalescedRead } from './coalescedRead'
 import { API_BASE_PATH } from './config'
 import { webUiRealtime } from './realtime'
 import { fetchTopicSubtree, progressState, type SubtreeSession, type TopicSubtree } from './simpleTopic'
@@ -79,21 +80,24 @@ export function useBackgroundWork(topics: readonly TopicActivityRow[], openTopic
   const unresolved = active.some(topic => !others[topic.id] || workMissing(others[topic.id], ...counts(topic)))
   // While a read is unresolved, every activity read (a new `topics`) tries again.
   const retry = unresolved ? topics : null
+  // One read of the other topics at a time; what changes meanwhile is read once after it.
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const readerRef = useRef<CoalescedRead | null>(null)
   useEffect(() => {
-    const controller = new AbortController()
-    const rows = active
-    Promise.all(rows.map(topic => readTopicWork(topic.id, ...counts(topic), controller.signal).catch(() => undefined)))
-      .then(results => {
-        if (controller.signal.aborted) return
+    const reader = readerRef.current = coalescedRead(async signal => {
+      const rows = activeRef.current
+      return { rows, results: await Promise.all(rows.map(topic => readTopicWork(topic.id, ...counts(topic), signal).catch(() => undefined))) }
+    }, ({ rows, results }) => {
         // A failed read keeps what the last one found.
-        setOthers(previous => Object.fromEntries(rows.flatMap((topic, index) => {
-          const sessions = results[index] ?? previous[topic.id]
-          return sessions ? [[topic.id, sessions]] : []
-        })))
-      })
-    return () => controller.abort()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, nonce, retry])
+      setOthers(previous => Object.fromEntries(rows.flatMap((topic, index) => {
+        const sessions = results[index] ?? previous[topic.id]
+        return sessions ? [[topic.id, sessions]] : []
+      })))
+    }, () => {}, 0)
+    return () => { reader.stop(); readerRef.current = null }
+  }, [])
+  useEffect(() => { readerRef.current?.request() }, [key, nonce, retry])
   // The open topic's work beyond the page the page reads.
   const [openBusy, openWaiting] = counts(topics.find(topic => topic.id === openTopicId))
   const openShort = !!openSubtree && openSubtree.sessions.length < openSubtree.total && workMissing(openSubtree.sessions, openBusy, openWaiting)

@@ -149,7 +149,7 @@ internal sealed partial class WebUIChannel
             async (HttpRequest request) =>
                 await ListBody(
                     request,
-                    body =>
+                    async body =>
                     {
                         SessionListQueries.Keys(body.Select(pair => pair.Key), "sessionId", "resultAt");
                         var id = SessionCatalog.Text(sessions.Catalog.Resolve(BodyText(body, "sessionId") ?? "")["sessionId"]);
@@ -159,11 +159,18 @@ internal sealed partial class WebUIChannel
                             && id is not null
                             && WebUiAccess.Request(request)?.Allows(id) != false
                             && SessionCatalog.Number(body["resultAt"]) is { } result
-                            && sessions.CatalogPresentations([id], true).FirstOrDefault()?[SessionTurnResult.Field] is { } latest
-                            && result <= SessionCatalog.Number(latest)
                         )
-                            sessions.Seen.Mark(viewer, id, (long)result);
-                        return Task.FromResult(new JsonObject { ["ok"] = true });
+                        {
+                            JsonObject[] rows;
+                            using (var snapshot = await sessions.OpenListSnapshotAsync())
+                                rows = await sessions.CatalogPresentationsAsync([id], false, snapshot);
+                            if (
+                                rows.FirstOrDefault()?[SessionTurnResult.Field] is { } latest
+                                && result <= SessionCatalog.Number(latest)
+                            )
+                                sessions.Seen.Mark(viewer, id, (long)result);
+                        }
+                        return new JsonObject { ["ok"] = true };
                     }
                 )
         );
@@ -525,7 +532,8 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_SEARCH_INVALID",
                             "q must contain at most 256 characters."
                         );
-                    return await (await ListViewAsync(request)).ArchivedAsync(
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    return await (await ListViewAsync(request, snapshot)).ArchivedAsync(
                         query.Length == 0 ? null : query,
                         Query(request.Query, "agent"),
                         SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
@@ -599,7 +607,8 @@ internal sealed partial class WebUIChannel
                         .Split('/')
                         .Last();
                     var canonical = Uri.UnescapeDataString(raw ?? id);
-                    return await (await ListViewAsync(request)).DescendantsAsync(
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    return await (await ListViewAsync(request, snapshot)).DescendantsAsync(
                         canonical,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 20, 100)
                     );

@@ -91,8 +91,11 @@ internal sealed partial class SessionListQueries
         );
     }
 
-    public async Task<JsonObject> DescendantsAsync(string requested, int limit, int offset = 0)
+    public async Task<JsonObject> DescendantsAsync(
+        string requested, int limit, int offset = 0, CancellationToken token = default
+    )
     {
+        token.ThrowIfCancellationRequested();
         var resolution = await Catalog.QueryAsync(() => Catalog.Resolve(requested));
         var kind = SessionCatalog.Text(resolution["kind"]);
         if (kind == "missing" || visible is not null && !visible.ContainsKey(SessionCatalog.Text(resolution["sessionId"]) ?? ""))
@@ -114,7 +117,9 @@ internal sealed partial class SessionListQueries
             return summary;
         }
         var baseRows = await Catalog.QueryAsync(() => Catalog.Descendants(id, limit, offset));
-        var projections = await runtime.ProjectionsAsync(baseRows.Rows.Select(Id).ToArray(), true);
+        token.ThrowIfCancellationRequested();
+        var projections = await PresentAsync(baseRows.Rows.Select(Id).ToArray(), true);
+        token.ThrowIfCancellationRequested();
         var descendants = await Catalog.QueryAsync(() => Catalog.FilterDescendants(id, projections.Select(Id).ToArray()));
         AdjustSummary(
             baseRows.Summary,
@@ -145,7 +150,7 @@ internal sealed partial class SessionListQueries
     /// </summary>
     public async Task<JsonObject> ArchivedAsync(string? query, string? agent, int limit, int offset)
     {
-        var rows = (searchable ?? await runtime.SearchRowsAsync())
+        var rows = (searchable ?? await runtime.Manager.SearchRowsAsync(snapshot))
             .Where(row => row.Archived && (agent is null || row.Agent == agent));
         var ids = query is null
             ? rows.OrderByDescending(row => row.Activity).ThenBy(row => row.Id, StringComparer.Ordinal).Select(row => row.Id).ToArray()

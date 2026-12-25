@@ -171,6 +171,15 @@ export function parseTopicSubtree(value: unknown): TopicSubtree {
   }
 }
 
+/**
+ * The Sessions whose list notices concern a subtree, one ID per line. The descendants are sorted:
+ * their order follows their activity, and only membership changes the key.
+ */
+export function subtreeWatchKey(sessionId: string | null, subtree: Pick<TopicSubtree, 'sessionId' | 'sessions'> | null): string {
+  if (!sessionId) return ''
+  return [sessionId, ...(subtree?.sessionId === sessionId ? subtree.sessions.map(session => session.id).sort() : [])].join('\n')
+}
+
 /** A Session's subtree: its newest descendants, or with `offset` the window after that many. */
 export async function fetchTopicSubtree(sessionId: string, signal?: AbortSignal, offset = 0): Promise<TopicSubtree> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/subtree${offset > 0 ? `?offset=${offset}` : ''}`, { signal })

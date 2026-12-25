@@ -20,9 +20,17 @@ internal sealed partial class WebUIChannel
                     var requested = RouteIdentity(request) ?? id;
                     var limit = SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100);
                     var offset = SessionListQueries.Offset(Query(request.Query, "offset"));
-                    var view = WebUiAccess.Request(request) is null
-                        ? await sessions.SubtreeViewAsync(requested, limit, offset)
-                        : await (await ListViewAsync(request)).MemberSubtreeAsync(requested, limit, offset);
+                    var token = request.HttpContext.RequestAborted;
+                    token.ThrowIfCancellationRequested();
+                    JsonObject view;
+                    if (WebUiAccess.Request(request) is null)
+                        view = await sessions.SubtreeViewAsync(requested, limit, offset, token);
+                    else
+                    {
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        view = await (await ListViewAsync(request, snapshot))
+                            .MemberSubtreeAsync(requested, limit, offset, token);
+                    }
                     foreach (
                         var group in (view["requests"] as JsonArray ?? []).OfType<JsonObject>()
                     )
@@ -55,9 +63,14 @@ internal sealed partial class WebUIChannel
                         _ => throw new SessionListQueryException("SESSION_LIST_DTO_INVALID", "Request has an invalid shape."),
                     };
                     var current = empty == false ? Query(request.Query, "current") : null;
-                    var rows = WebUiAccess.Request(request) is null
-                        ? await sessions.TopicRowsAsync(limit, empty, current)
-                        : await (await ListViewAsync(request)).TopicsAsync(limit, empty, current);
+                    JsonObject[] rows;
+                    if (WebUiAccess.Request(request) is null)
+                        rows = await sessions.TopicRowsAsync(limit, empty, current);
+                    else
+                    {
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        rows = await (await ListViewAsync(request, snapshot)).TopicsAsync(limit, empty, current);
+                    }
                     return new JsonObject
                     {
                         ["version"] = 1,
