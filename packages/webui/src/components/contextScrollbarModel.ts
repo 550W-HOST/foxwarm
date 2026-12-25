@@ -161,6 +161,7 @@ export const buildContextScrollbarSegments = (messages: Message[], persistentMem
     })
     cursor += estimatedTokens
   }
+  const anchored = new Set(segments.map(segment => segment.anchorKey))
   for (let index = 0; index < committed.length; index += 1) {
     const message = committed[index]
     const next = committed[index + 1]
@@ -172,6 +173,7 @@ export const buildContextScrollbarSegments = (messages: Message[], persistentMem
     const rowStartIndex = segments.length
     const appendSegment = (suffix: string, estimatedTokens: number, tone: ContextScrollbarTone, category: ContextScrollbarCategory) => {
       if (estimatedTokens <= 0) return
+      anchored.add(anchorKey)
       segments.push({ key: `${key}-${suffix}`, anchorKey, startTokens: cursor, endTokens: cursor + estimatedTokens, estimatedTokens, estimatedRenderedHeight: 0, tone, category })
       cursor += estimatedTokens
     }
@@ -206,7 +208,8 @@ export const buildContextScrollbarSegments = (messages: Message[], persistentMem
     // A lightweight/display-only committed row can legitimately estimate to
     // zero. Keep an anchor boundary for viewport interpolation, but no visual
     // height or legend weight.
-    if (!segments.some(segment => segment.anchorKey === anchorKey)) {
+    if (!anchored.has(anchorKey)) {
+      anchored.add(anchorKey)
       segments.push({
         key: `${key}-boundary`,
         anchorKey,
