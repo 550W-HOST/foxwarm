@@ -10,12 +10,8 @@ namespace Foxwarm.Tools;
 // packages/shared/src/toolResponseYaml.ts, which is the
 // js-yaml 4.1.1 dumper restricted to JSON values (indent 2, lineWidth -1, noRefs, unsorted keys,
 // single quoting, compat mode) with per-node layout decisions and literal blocks for every
-// multi-line string in a block position. Output must equal the TypeScript text byte for byte;
-// packages/shared/src/toolResponseFormatting.fixtures.json runs against both.
-//
-// Values follow JavaScript semantics, since the WebUI formats JSON.parse results: numbers are
-// doubles written as Number.prototype.toString writes them, and object keys that are array
-// indices come first in ascending order (Object.keys order).
+// multi-line string in a block position. The shared fixtures cover JavaScript values.
+// Main also retains the literal digits of integers outside JavaScript's safe range.
 internal static partial class ToolResponseYaml
 {
     // The readable layout (tool results); see ToolYamlLayout in the TypeScript emitter.
@@ -156,7 +152,7 @@ internal static partial class ToolResponseYaml
             JsonValueKind.True => "true",
             JsonValueKind.False => "false",
             JsonValueKind.Null => "null",
-            JsonValueKind.Number => RepresentNumber(NumberValue(leaf)),
+            JsonValueKind.Number => FormatNumber(leaf, yaml: true),
             JsonValueKind.String => WriteScalar(
                 leaf.GetValue<string>(),
                 level,
@@ -288,10 +284,17 @@ internal static partial class ToolResponseYaml
         return index < uint.MaxValue ? (uint)index : null;
     }
 
-    internal static double NumberValue(JsonValue leaf) =>
-        leaf.TryGetValue<double>(out var number)
-            ? number
-            : double.Parse(leaf.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
+    internal static string FormatNumber(JsonValue leaf, bool yaml)
+    {
+        // The output guard can render a result before the turn host quotes lossy values.
+        var literal = leaf.TryGetValue<JsonElement>(out var element)
+            ? element.GetRawText()
+            : leaf.ToJsonString();
+        var number = double.Parse(literal, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (EcmaNumber.KeepsDigits(literal, number) || Sessions.EcmaJson.NeedsNumberText(leaf))
+            return literal;
+        return yaml ? RepresentNumber(number) : JavaScriptNumber(number);
+    }
 
     private static string RepresentNumber(double value)
     {

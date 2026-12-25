@@ -780,6 +780,24 @@ public static class EcmaJson
             _ => node.DeepClone(),
         };
 
+    // Archive admission compares the decoded canonical row with the original DOM. Detect
+    // a lossy conversion while the caller can still isolate a single tool call.
+    internal static bool NeedsNumberText(JsonValue value)
+    {
+        if (!value.TryGetValue<JsonElement>(out var element))
+            return value.TryGetValue<decimal>(out _);
+        if (element.ValueKind != JsonValueKind.Number || element.TryGetInt64(out _))
+            return false;
+        var number = element.GetDouble();
+        if (!double.IsFinite(number))
+            return true;
+        var raw = element.GetRawText();
+        if (EcmaNumber.KeepsDigits(raw, number))
+            return false;
+        var formatted = EcmaNumber.Format(number);
+        return raw != formatted && !JsonElement.DeepEquals(element, JsonElement.Parse(formatted));
+    }
+
     private static JsonNode NormalizeValue(JsonValue value)
     {
         if (

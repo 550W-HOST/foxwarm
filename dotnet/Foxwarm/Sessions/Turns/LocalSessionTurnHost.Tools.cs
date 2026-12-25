@@ -10,6 +10,31 @@ public sealed partial class LocalSessionTurnHost
             ? value.DeepClone()
             : new JsonObject { ["output"] = value?.DeepClone() };
 
+    // Keep the structure (including error and media fields) and just quote the
+    // numbers that cannot survive Archive admission. The tool has already run.
+    private static void PreserveResultNumbers(JsonNode? node)
+    {
+        if (node is JsonObject obj)
+        {
+            for (var i = 0; i < obj.Count; i++)
+            {
+                var child = obj.GetAt(i).Value;
+                if (child is JsonValue value && EcmaJson.NeedsNumberText(value))
+                    obj.SetAt(i, value.ToJsonText());
+                else
+                    PreserveResultNumbers(child);
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            for (var i = 0; i < array.Count; i++)
+                if (array[i] is JsonValue value && EcmaJson.NeedsNumberText(value))
+                    array[i] = value.ToJsonText();
+                else
+                    PreserveResultNumbers(array[i]);
+        }
+    }
+
     private async Task<JsonArray> ExecuteToolBatchAsync(
         IReadOnlyList<(JsonObject Call, JsonObject? Preset)> planned,
         CancellationToken token
@@ -232,6 +257,7 @@ public sealed partial class LocalSessionTurnHost
                     );
                 }
             }
+            PreserveResultNumbers(wrapper["parts"]);
             foreach (var part in wrapper["parts"]!.AsArray())
                 parts.Add(part!.DeepClone());
         }

@@ -284,6 +284,22 @@ public abstract class SessionAuthorityContractTests : IDisposable
     internal static SessionHistory History(params JsonObject[] messages) =>
         SessionHistory.FromJson(messages);
 
+    [Fact]
+    public async Task Large_integer_ids_survive_authority_and_archive_reopening()
+    {
+        const string literal = "18446744073709551615";
+        var message = Message(1, "lookup");
+        message["role"] = "tool";
+        message["parts"]![0] = JsonNode.Parse("""
+            {"functionResponse":{"tool_use_id":"lookup","name":"lookup","response":{"id":18446744073709551615}}}
+            """);
+        await Append(Open(), SessionHistory.Empty, message);
+        var reopened = Open();
+        var saved = (await reopened.LoadAsync("s"))!;
+        Assert.Contains(literal, saved.History.Single().ToJsonString());
+        Assert.Contains(literal, reopened.Archive.ReadMessages().Single().MessageJson);
+    }
+
     internal static JsonObject Message(long seq, string text) =>
         new()
         {

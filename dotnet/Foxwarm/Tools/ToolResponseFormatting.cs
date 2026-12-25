@@ -5,8 +5,7 @@ using System.Text.Json.Nodes;
 namespace Foxwarm.Tools;
 
 // Model-facing text of tool results; the port of packages/shared/src/toolResponseFormatting.ts,
-// which the WebUI uses for the same results. Both produce identical text
-// (packages/shared/src/toolResponseFormatting.fixtures.json runs against both).
+// which the WebUI uses for the same results. Main can also preserve large integer literals.
 internal static class ToolResponseFormatting
 {
     internal static string Format(JsonNode? value)
@@ -25,9 +24,7 @@ internal static class ToolResponseFormatting
             return leaf.GetValueKind() switch
             {
                 JsonValueKind.String => leaf.GetValue<string>(),
-                JsonValueKind.Number => ToolResponseYaml.JavaScriptNumber(
-                    ToolResponseYaml.NumberValue(leaf)
-                ),
+                JsonValueKind.Number => ToolResponseYaml.FormatNumber(leaf, yaml: false),
                 JsonValueKind.True => "true",
                 JsonValueKind.False => "false",
                 JsonValueKind.Null => "",

@@ -39,6 +39,8 @@ Session metadata, DTOs, status and bounded global/descendant summaries project o
 
 ## Tool argument parsing
 
+An argument number that cannot round-trip through the [Archive number codec](./dotnet-serialization.md#d-large-integers) follows the per-call parse error path. Keep its raw JSON for diagnosis and skip execution. A large integer ID on its own remains executable.
+
 Direct objects (including assembled Anthropic `tool_use` inputs) are checked through nested objects and arrays before the call leaves the parser. `AnthropicStreamingTests` covers a duplicate inside a streamed edit list followed by a valid sibling.
 
 `FunctionCallArguments.Parse` is the shared canonical boundary for Responses HTTP/WS, Chat Completions conversion, and Anthropic Messages. Null, direct objects, empty strings and JSON object strings retain their established meanings. Malformed strings (including duplicate property names at any depth, which `JsonNode` would otherwise accept and only reject on first access), JSON strings containing nonobjects, and raw numeric/boolean/array values produce empty `args` plus `rawArgsText` and `argsParseError`; a direct object with duplicate names gets the same error; they do not reject valid siblings or enter whole-response provider retry. Direct malformed values use Source's diagnostic string projection, including array joining, without making those values executable arguments. Ordinary strings retain their exact text.

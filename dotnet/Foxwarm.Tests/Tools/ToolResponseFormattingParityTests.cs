@@ -23,6 +23,15 @@ public sealed class ToolResponseFormattingParityTests
             .AsObject();
 
     [Fact]
+    public void Integer_digits_survive_scalar_and_script_output()
+    {
+        const string literal = "25984997032579563";
+        Assert.Equal(literal, ToolResponseFormatting.Format(JsonNode.Parse(literal)));
+        var result = new JsonObject { ["result"] = new JsonArray(ulong.MaxValue) };
+        Assert.Contains("18446744073709551615", ToolResponseFormatting.FormatToolScriptExecution(result));
+    }
+
+    [Fact]
     public void PayloadTextsMatchTheSharedFormatter()
     {
         var cases = Fixtures()["payload"]!.AsArray();

@@ -62,6 +62,30 @@ public sealed partial class ClaudeRuntimeTests
     }
 
     [Fact]
+    public async Task An_unrepresentable_runtime_argument_fails_only_its_own_call()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync(claude: true);
+        var path = Path.Combine(f.Main.Manager.AgentDirectory("main"), "number.txt");
+        await f.RunAsync("input", async peer =>
+        {
+            var id = ContextName(peer);
+            var (_, mcp) = await peer.OpenAsync(id, "0.115.1");
+            var prompt = await peer.NextAsync("session/prompt");
+            await peer.ClaudeInitAsync(id);
+            var bad = WriteCall(path, "bad");
+            bad["number"] = JsonNode.Parse("25984997032579563.0");
+            var error = await InboundMcpFixture.CallAsync(mcp, "ctl", bad);
+            Assert.True(error["isError"]!.GetValue<bool>());
+            Assert.Contains("Invalid tool arguments JSON", error.ToJsonString());
+            Assert.False(File.Exists(path));
+            await InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(path, "ok"));
+            await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
+        });
+        Assert.Null(f.Failure);
+        Assert.Equal("ok", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
     public async Task Input_queued_mid_turn_reaches_the_next_tool_result()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync(claude: true);

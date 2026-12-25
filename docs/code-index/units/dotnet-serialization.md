@@ -20,7 +20,9 @@ JSON readers need no migration. Affected serialized text and provider request by
 
 ### D-large-integers
 
-[2026-12-25] Keep integer digits past the safe range. Tool results and arguments carry 64-bit IDs. `EcmaJson` and the journal codec write an integer beyond ±(2^53−1) with its original digits, so one such value neither fails the turn nor reaches the model rounded. Other numbers keep their `JSON.stringify` form, and non-finite values are still rejected. `EcmaNumber` owns the rule. The [`.fwagent` format](./agent-transfer.md) still accepts only safe integers, so an Agent whose history holds a larger one cannot be exported.
+[2026-12-25] Tool arguments and results carry 64-bit IDs. For integer literals without a decimal point or exponent and within finite binary64 range, `EcmaNumber` keeps the original digits beyond ±(2^53−1). `EcmaJson`, the journal codec and Main's tool text formatters preserve those IDs. Other JSON numbers keep their `JSON.stringify` form. Existing stored text stays in place. A new encoding of a previously rounded input such as 2^60 can change its request prefix and journal identity once.
+
+Archive admission still compares the decoded row with the original message. `EcmaJson.NeedsNumberText` checks for lossy decimal or exponent conversion, overflow and unsupported CLR decimals before that check. The turn host stores just those result values as literal text, retaining surrounding fields and sibling calls. [Argument parsing](./session-domain.md#tool-argument-parsing) rejects such input per call. The [`.fwagent` format](./agent-transfer.md) still requires safe integers.
 
 ## Contracts
 

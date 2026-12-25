@@ -172,13 +172,20 @@ internal abstract class ExternalSessionDriver(
                 run.Require();
                 if (ToolCallRefusal() is { } refusal)
                     return McpInboundCatalog.Error(refusal);
+                var parsed = FunctionCallArguments.Parse(args);
+                var call = new JsonObject
+                {
+                    ["id"] = "runtime-" + Guid.NewGuid().ToString("N"),
+                    ["name"] = name,
+                    ["args"] = parsed.Args,
+                };
+                if (parsed.ArgsParseError is { } error)
+                {
+                    call["argsParseError"] = error;
+                    call["rawArgsText"] = parsed.RawArgsText;
+                }
                 var result = await host.ExecuteRuntimeToolAsync(
-                    new JsonObject
-                    {
-                        ["id"] = "runtime-" + Guid.NewGuid().ToString("N"),
-                        ["name"] = name,
-                        ["args"] = args.DeepClone(),
-                    },
+                    call,
                     requestToken,
                     textOnly: PrefersStructuredContent
                 );

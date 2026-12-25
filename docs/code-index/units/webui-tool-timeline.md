@@ -227,4 +227,8 @@ Tests: `packages/webui/test/mainHostToolImages.e2e.mjs` runs a real `run_script`
 
 ### Collapsed native card hit area
 
-A collapsed individual native tool card expands when its non-action surface is clicked, including the result preview and card/header padding. This applies to Detailed mode and members of an expanded counted group. Its clickable surface, including preview text, uses the pointer cursor. Links and buttons retain their own actions without triggering card expansion. An expanded card collapses only through its top tag/call-summary row or thread line; expanded arguments, results and outer padding do not collapse it, and text remains selectable with its normal cursor.
+In Detailed mode and expanded counted groups, the entire collapsed native card (preview and padding included) uses a pointer cursor and expands on click. Links and buttons keep their own actions. Only the top tag/call-summary row or thread line collapses an open card; arguments and results remain selectable with the normal cursor.
+
+## Open Questions
+
+How should tool cards preserve [large IDs](./dotnet-serialization.md#d-large-integers) that browser JSON parsing rounds before display or copying?
