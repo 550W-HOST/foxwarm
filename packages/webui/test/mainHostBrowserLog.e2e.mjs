@@ -58,6 +58,9 @@ async function downloaded(page, act) {
 }
 
 async function signInAs(page, token) {
+  // Leave the app first: once its login is gone it opens the sign-in page by itself, and that
+  // navigation would abort this one.
+  await page.goto(host.origin + '/manifest.json')
   await page.evaluate(() => { localStorage.removeItem('foxwarm_token') })
   const cookies = await page.cookies()
   await page.deleteCookie(...cookies)
