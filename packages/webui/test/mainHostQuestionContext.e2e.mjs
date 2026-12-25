@@ -314,7 +314,20 @@ try {
   assertContext(await card(page), 'answered', 'answered reload')
   await screenshot(page, 'answered-light', CARD)
   await open(page, sessionId, 'conversation', 'light')
-  await until(async () => (await card(page))?.context, 'conversation context')
+  await until(async () => (await card(page))?.context, 'conversation context').catch(async error => {
+    // Tells a card that never mounted from one whose record came without its context.
+    console.error('conversation context: ' + JSON.stringify(await page.evaluate(() => {
+      const keys = [...document.querySelectorAll('[data-chat-message-anchor-key]')].map(row => row.dataset.chatMessageAnchorKey)
+      return {
+        view: localStorage.getItem('foxwarm_timeline_view_v1'),
+        loaded: [keys.length, keys[0], keys.at(-1)],
+        cards: [...document.querySelectorAll('[data-ask-user-card]')].map(element => ({ id: element.dataset.askUserCard,
+          status: element.dataset.questionStatus, context: !!element.querySelector('[data-question-context]'),
+          timeline: element.closest('[data-chat-timeline]')?.dataset.chatTimeline })),
+      }
+    })))
+    throw error
+  })
   assertContext(await card(page), 'answered', 'conversation')
   await screenshot(page, 'answered-conversation-light', CARD)
 
