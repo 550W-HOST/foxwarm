@@ -605,6 +605,8 @@ test('a chat popup, the embedded chat and the embedded sidebar show the freeze a
     await until(async () => !(await frozenOnServer('evals')), 'unfrozen')
     await sidebarPage.waitForFunction(() => !document.querySelector('[data-session-group-create="evals"]').disabled)
     // The embedded chat is another document: it reads again when it gets focus.
+    // In front first: a background tab draws no frames, so the wait below would look only once.
+    await chat.bringToFront()
     await chat.evaluate(() => window.dispatchEvent(new Event('focus')))
     await chat.waitForFunction(() => !document.querySelector('[data-composer-frozen]') && document.querySelector('[data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true')
 
