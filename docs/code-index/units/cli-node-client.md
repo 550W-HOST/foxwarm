@@ -71,6 +71,10 @@ These unchanged Session methods are also qualified against .NET Main through its
 
 ## Design decisions
 
+### D-cli-client-fixes-only
+
+[2026-12-25, user decision] The TypeScript CLI Node (`packages/cli-node`) gets no new features, only bug fixes.
+
 ### D-cli-client-optional-pty
 
 The native PTY runtime is a separate target package. Missing PTY support does not remove filesystem, Git, model-tool, file-transfer, or session capabilities.
