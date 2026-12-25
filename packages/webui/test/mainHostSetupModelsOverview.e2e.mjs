@@ -280,6 +280,8 @@ models:
     await page.click('[data-provider-settings="relay"]')
     const protocol = '[data-provider-settings-dialog] [role="combobox"][value="openai-ws"]'
     await page.waitForSelector(protocol)
+    assert.match(await page.$eval('[data-provider-advanced]', (el) => el.textContent), /Context window: 300K/, 'closed Advanced shows a set value')
+    await page.click('[data-provider-advanced]')
     const fields = await page.$$eval('[data-provider-settings-dialog] :is(input[type="number"], [role="combobox"])', (els) =>
       els.map((el) => ({ value: el.value, height: el.getBoundingClientRect().height })))
     const windowHeight = fields.find((f) => f.value === '300000').height
@@ -1145,6 +1147,22 @@ providers:
 
     await open('chat')
     assert.equal(await page.$('[data-provider-web-search]'), null)
+    // Closed Advanced lists what the draft sets, and opens on a value the browser refuses.
+    const advanced = '[data-provider-advanced]', values = '[data-provider-advanced-values]'
+    const contextWindow = '#provider-advanced-fields input[type="number"]'
+    assert.equal(await page.$eval(values, (el) => el.dataset.providerAdvancedValues), '0')
+    await page.click(advanced)
+    await page.type(contextWindow, '-5')
+    await page.click(advanced)
+    await page.waitForSelector(contextWindow, { hidden: true })
+    await page.click('[data-provider-settings-dialog] button[type="submit"]')
+    await page.waitForSelector(contextWindow, { visible: true })
+    assert.equal(await page.$eval(contextWindow, (input) => input === document.activeElement), true)
+    await page.click(contextWindow, { clickCount: 3 })
+    await page.keyboard.type('250000')
+    await chooseSelectOption(page, '#provider-advanced-fields [role="combobox"][value="unset"]', 'retry')
+    await page.click(advanced)
+    assert.equal(await page.$eval(values, (el) => el.textContent), 'Context window: 250K · Empty responses: Retry')
     await chooseSelectOption(page, '[data-provider-settings-dialog] [role="combobox"][value="openai-completions"]', 'anthropic')
     await page.waitForSelector(control)
     await chooseSelectOption(page, '[data-provider-settings-dialog] [role="combobox"][value="anthropic"]', 'openai-completions')

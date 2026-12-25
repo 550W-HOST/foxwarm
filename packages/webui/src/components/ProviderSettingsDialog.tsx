@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { AlertTriangle, Code2, Eye, EyeOff, KeyRound, Trash2, X } from 'lucide-react'
+import { flushSync } from 'react-dom'
+import { AlertTriangle, ChevronDown, Code2, Eye, EyeOff, KeyRound, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
   createUniqueSecret,
+  formatTokenCount,
   isSecretReference,
   MODEL_PROVIDER_TYPES,
   secretNameForProvider,
@@ -15,7 +17,7 @@ import {
 } from '../setupModels'
 import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
-import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
+import { ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
 import Switch from './Switch'
 
@@ -108,6 +110,7 @@ export default function ProviderSettingsDialog({
   const [disallowEmptyResponse, setDisallowEmptyResponse] = useState<'unset' | 'retry' | 'accept'>(initialDisallowEmpty)
   const initialWebSearch = rawProvider.webSearch ?? false
   const [webSearch, setWebSearch] = useState(initialWebSearch)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -123,6 +126,29 @@ export default function ProviderSettingsDialog({
   const effectiveProtocol = providerType || initialDisplayProtocol
   const perMessageUnsupported = effectiveProtocol === 'openai-completions'
   const webSearchSupported = supportsWebSearch(effectiveProtocol)
+
+  // A value with nothing to choose between is shown as text. A Select that is only locked (shared YAML,
+  // service list unavailable) stays a disabled Select, under the notice that says why.
+  const serviceName = selectedService?.name ?? serviceId
+  const protocolFixed = protocolOptions.length === 1 && protocolOptions[0] === providerType
+
+  // What the draft sets under Advanced, so the closed section still shows it.
+  const tokens = (value: string) => {
+    const number = Number(value)
+    return Number.isSafeInteger(number) && number > 0 ? formatTokenCount(number) : value.trim()
+  }
+  const advancedValues = [
+    contextLimit.trim() && ([t('setup.models.sheet.context'), tokens(contextLimit)] as const),
+    maxOutput.trim() && ([t('setup.models.sheet.output'), tokens(maxOutput)] as const),
+    disallowEmptyResponse !== 'unset' &&
+      ([t('setup.models.sheet.emptyResponse'), t(disallowEmptyResponse === 'retry' ? 'setup.models.sheet.emptyRetry' : 'setup.models.sheet.emptyAccept')] as const),
+    !plan && !perMessageUnsupported && perMessageEffort !== 'unset' &&
+      ([t('setup.models.sheet.perMessageEffort'), t(perMessageEffort === 'on' ? 'setup.models.sheet.on' : 'setup.models.sheet.off')] as const),
+    !plan && listPrices !== 'default' &&
+      ([t('setup.models.providerDialog.listPrices'), t(listPrices === 'off' ? 'setup.models.sheet.off' : 'setup.models.providerDialog.basePricesOnly')] as const),
+    !plan && listPrices !== 'off' && listPricesScale.trim() &&
+      ([t('setup.models.providerDialog.priceMultiplier'), listPricesScale.trim()] as const),
+  ].flatMap((item) => (item ? [t('setup.models.providerDialog.advancedValue', { name: item[0], value: item[1] })] : []))
 
   const handleServiceChange = (nextServiceId: string) => {
     setServiceId(nextServiceId)
@@ -235,174 +261,177 @@ export default function ProviderSettingsDialog({
     onApply(patch, secretFallback)
   }
 
-  const inputClass = `${modelFieldClass} mt-1 w-full`
+  const labelClass = 'block min-w-0 text-fw-control font-medium text-fw-text-strong'
+  const inputClass = 'fw-field mt-1 w-full'
+  const rowTitleClass = 'block text-fw-control font-medium text-fw-text-strong'
+  const notice = !isEditable
+    ? t('setup.models.providerDialog.sharedReadonly')
+    : hasLockedFields
+      ? t('setup.models.providerDialog.sharedFieldsNotice')
+      : null
+  const fixedValue = (name: string, label: string, value: string) => (
+    <div data-provider-fixed={name} className={`${labelClass} max-sm:flex max-sm:items-center max-sm:justify-between max-sm:gap-4`}>
+      <div>{label}</div>
+      <div className="font-normal text-fw-text sm:mt-1 sm:flex sm:min-h-fw-control sm:items-center">{value}</div>
+    </div>
+  )
 
   return (
     <ModelDialog aria-labelledby="provider-dialog-title" data-provider-settings-dialog={providerKey} onClose={onClose}>
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-fw-lg border border-fw-border bg-fw-surface shadow-fw-float"
       >
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
           <ServiceMark serviceId={markServiceId} />
-          <h3 id="provider-dialog-title" className="flex-1 truncate text-base font-semibold text-fw-text-strong">
+          <h3 id="provider-dialog-title" className="min-w-0 flex-1 truncate text-fw-title font-semibold text-fw-text-strong">
             {t('setup.models.providerDialog.title', { name: providerKey })}
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label={t('setup.models.sheet.cancel')}
-            className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
+            title={t('setup.models.sheet.cancel')}
+            className="fw-button fw-button-ghost fw-button-icon"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          {!isEditable && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 flex-1">{t('setup.models.providerDialog.sharedReadonly')}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose()
-                  onOpenYaml()
-                }}
-                className="inline-flex items-center gap-1 rounded border border-fw-warning-border bg-fw-surface px-2 py-0.5 text-xs font-medium text-fw-text-strong"
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4">
+          <div className="space-y-4 pb-4">
+            {notice && (
+              <div
+                data-provider-shared-fields={hasLockedFields || undefined}
+                className="flex flex-wrap items-center gap-2 rounded-fw-md border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-fw-small text-fw-warning"
               >
-                <Code2 className="h-3 w-3" />
-                {t('setup.models.openYaml')}
-              </button>
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 flex-1">{notice}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose()
+                    onOpenYaml()
+                  }}
+                  className="fw-button fw-button-compact"
+                >
+                  <Code2 className="h-3.5 w-3.5" />
+                  {t('setup.models.openYaml')}
+                </button>
+              </div>
+            )}
+
+            {!catalogLoaded && (
+              <div className="rounded-fw-md border border-fw-border bg-fw-surface-sunken px-3 py-2 text-fw-small text-fw-text-muted">
+                {t('setup.models.providerDialog.catalogUnavailable')}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
+              {plan ? fixedValue('service', t('setup.models.providerDialog.service'), serviceName) : (
+                <label className={labelClass}>
+                  <span>{t('setup.models.providerDialog.service')}</span>
+                  <Select
+                    value={serviceId}
+                    disabled={!serviceSwitchable || !catalogLoaded}
+                    onChange={handleServiceChange}
+                    className={inputClass}
+                    options={[
+                      { value: '', label: t('setup.models.otherService') },
+                      ...(serviceId && !selectedService ? [{ value: serviceId, label: serviceId }] : []),
+                      ...services.filter((svc) => svc.id !== CHATGPT_SERVICE).map((svc) => ({ value: svc.id, label: svc.name })),
+                    ]}
+                  />
+                </label>
+              )}
+
+              {protocolFixed ? fixedValue('protocol', t('setup.models.providerDialog.protocol'), protocolLabel(providerType)) : (
+                <label className={labelClass}>
+                  <span>{t('setup.models.providerDialog.protocol')}</span>
+                  <Select
+                    value={providerType}
+                    disabled={!protocolEditable || (!catalogLoaded && Boolean(serviceId))}
+                    onChange={(value) => {
+                      setProviderType(value)
+                      setProtocolTouched(true)
+                    }}
+                    className={inputClass}
+                    options={(providerType && !protocolOptions.includes(providerType)
+                      ? [providerType, ...protocolOptions]
+                      : protocolOptions
+                    ).map((value) => ({ value, label: protocolLabel(value) }))}
+                  />
+                </label>
+              )}
             </div>
-          )}
 
-          {hasLockedFields && (
-            <div data-provider-shared-fields className="flex flex-wrap items-center gap-2 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 flex-1">{t('setup.models.providerDialog.sharedFieldsNotice')}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose()
-                  onOpenYaml()
-                }}
-                className="inline-flex items-center gap-1 rounded border border-fw-warning-border bg-fw-surface px-2 py-0.5 text-xs font-medium text-fw-text-strong"
-              >
-                <Code2 className="h-3 w-3" />
-                {t('setup.models.openYaml')}
-              </button>
-            </div>
-          )}
-
-          {!catalogLoaded && (
-            <div className="rounded-lg border border-fw-border bg-fw-surface-sunken px-3 py-2 text-xs text-fw-text-muted">
-              {t('setup.models.providerDialog.catalogUnavailable')}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-            <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.providerDialog.service')}</span>
-              <Select
-                value={serviceId}
-                disabled={plan || !serviceSwitchable || !catalogLoaded}
-                onChange={handleServiceChange}
-                className={inputClass}
-                options={[
-                  { value: '', label: t('setup.models.otherService') },
-                  ...(serviceId && !selectedService ? [{ value: serviceId, label: serviceId }] : []),
-                  ...services.filter((svc) => plan || svc.id !== CHATGPT_SERVICE).map((svc) => ({ value: svc.id, label: svc.name })),
-                ]}
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.providerDialog.protocol')}</span>
-              <Select
-                value={providerType}
-                disabled={!protocolEditable || (!catalogLoaded && Boolean(serviceId))}
-                onChange={(value) => {
-                  setProviderType(value)
-                  setProtocolTouched(true)
-                }}
-                className={inputClass}
-                options={(providerType && !protocolOptions.includes(providerType)
-                  ? [providerType, ...protocolOptions]
-                  : protocolOptions
-                ).map((value) => ({ value, label: protocolLabel(value) }))}
-              />
-            </label>
-          </div>
-
-          {!serviceId && (
-            <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.providerDialog.baseUrl')}</span>
-              <input
-                type="url"
-                disabled={!isFieldEditable('baseUrl')}
-                value={baseUrl}
-                onChange={(e) => {
-                  const nextUrl = e.target.value
-                  setBaseUrl(nextUrl)
-                  setBaseUrlTouched(true)
-                  if (nextUrl.trim() !== initialBaseUrl && apiKey.trim() && !isSecretReference(apiKey)) {
-                    setApiKey('')
-                    setApiKeyTouched(true)
-                  }
-                }}
-                placeholder="https://api.example.com/v1"
-                className={inputClass}
-              />
-            </label>
-          )}
-
-          {!plan && <div>
-            <label className="block text-sm font-medium text-fw-text-strong" htmlFor="provider-dialog-apikey">
-              {t('setup.models.providerDialog.apiKey')}
-            </label>
-            <div className="mt-1 flex gap-2">
-              <input
-                id="provider-dialog-apikey"
-                disabled={!isFieldEditable('apiKey')}
-                type={showKey || isSecretReference(apiKey) ? 'text' : 'password'}
-                value={apiKey}
-                onChange={(e) => {
-                  setApiKey(e.target.value)
-                  setApiKeyTouched(true)
-                  if (e.target.value.trim() && !isSecretReference(e.target.value)) {
-                    setSaveAsSecret(true)
-                  }
-                }}
-                placeholder={t('setup.models.add.apiKeyPlaceholder')}
-                className={`${modelFieldClass} flex-1 font-mono`}
-              />
-              <button
-                type="button"
-                onClick={() => setShowKey((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-3 py-2 text-xs font-medium text-fw-text hover:bg-fw-hover"
-              >
-                {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {showKey ? t('setup.models.add.hide') : t('setup.models.add.show')}
-              </button>
-            </div>
-            {apiKeyTouched && apiKey.trim() && !isSecretReference(apiKey) && (
-              <label className="mt-2 inline-flex items-center gap-2 text-xs text-fw-text">
+            {!serviceId && (
+              <label className={labelClass}>
+                <span>{t('setup.models.providerDialog.baseUrl')}</span>
                 <input
-                  type="checkbox"
-                  checked={saveAsSecret}
-                  onChange={(e) => setSaveAsSecret(e.target.checked)}
+                  type="url"
+                  disabled={!isFieldEditable('baseUrl')}
+                  value={baseUrl}
+                  onChange={(e) => {
+                    const nextUrl = e.target.value
+                    setBaseUrl(nextUrl)
+                    setBaseUrlTouched(true)
+                    if (nextUrl.trim() !== initialBaseUrl && apiKey.trim() && !isSecretReference(apiKey)) {
+                      setApiKey('')
+                      setApiKeyTouched(true)
+                    }
+                  }}
+                  placeholder="https://api.example.com/v1"
+                  className={inputClass}
                 />
-                <KeyRound className="h-3.5 w-3.5 text-fw-text-muted" />
-                <span>{t('setup.models.add.saveAsSecret')}</span>
               </label>
             )}
-          </div>}
+
+            {!plan && (
+              <div>
+                <label className={labelClass} htmlFor="provider-dialog-apikey">
+                  {t('setup.models.providerDialog.apiKey')}
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="provider-dialog-apikey"
+                    disabled={!isFieldEditable('apiKey')}
+                    type={showKey || isSecretReference(apiKey) ? 'text' : 'password'}
+                    value={apiKey}
+                    onChange={(e) => {
+                      setApiKey(e.target.value)
+                      setApiKeyTouched(true)
+                      if (e.target.value.trim() && !isSecretReference(e.target.value)) {
+                        setSaveAsSecret(true)
+                      }
+                    }}
+                    placeholder={t('setup.models.add.apiKeyPlaceholder')}
+                    className="fw-field min-w-0 flex-1 font-mono"
+                  />
+                  <button type="button" onClick={() => setShowKey((v) => !v)} className="fw-button">
+                    {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {showKey ? t('setup.models.add.hide') : t('setup.models.add.show')}
+                  </button>
+                </div>
+                {apiKeyTouched && apiKey.trim() && !isSecretReference(apiKey) && (
+                  <label className="mt-2 inline-flex items-center gap-2 text-fw-small text-fw-text">
+                    <input
+                      type="checkbox"
+                      checked={saveAsSecret}
+                      onChange={(e) => setSaveAsSecret(e.target.checked)}
+                    />
+                    <KeyRound className="h-3.5 w-3.5 text-fw-text-muted" />
+                    <span>{t('setup.models.add.saveAsSecret')}</span>
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
 
           {webSearchSupported && (
-            <label data-provider-web-search className="flex min-h-11 items-center gap-3 rounded-fw-md border border-fw-border px-3 py-2">
+            <label data-provider-web-search className="flex min-h-11 items-center gap-4 border-t border-fw-border py-3">
               <span className="min-w-0 flex-1">
-                <span id="provider-web-search-title" className="block text-sm font-medium text-fw-text-strong">{t('setup.models.badge.webSearch')}</span>
+                <span id="provider-web-search-title" className={rowTitleClass}>{t('setup.models.badge.webSearch')}</span>
                 <span id="provider-web-search-help" className="mt-0.5 block text-fw-small text-fw-text-muted">
                   {t(plan ? 'setup.models.providerDialog.webSearchPlanHelp' : 'setup.models.providerDialog.webSearchHelp')}
                 </span>
@@ -417,129 +446,147 @@ export default function ProviderSettingsDialog({
             </label>
           )}
 
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-            <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.providerDialog.contextLimit')}</span>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                disabled={!isFieldEditable('contextLimit')}
-                value={contextLimit}
-                onChange={(e) => setContextLimit(e.target.value)}
-                placeholder={t('setup.models.sheet.src.builtin')}
-                className={inputClass}
-              />
-            </label>
-            <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.providerDialog.maxOutput')}</span>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                disabled={!isFieldEditable('maxOutput')}
-                value={maxOutput}
-                onChange={(e) => setMaxOutput(e.target.value)}
-                placeholder={t('setup.models.sheet.src.builtin')}
-                className={inputClass}
-              />
-            </label>
-          </div>
+          <div className="border-t border-fw-border">
+            <button
+              type="button"
+              data-provider-advanced
+              aria-expanded={advancedOpen}
+              aria-controls="provider-advanced-fields"
+              onClick={() => setAdvancedOpen((open) => !open)}
+              className="group flex min-h-11 w-full items-center gap-4 rounded-fw-sm py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
+            >
+              <span className="min-w-0 flex-1">
+                <span className={rowTitleClass}>{t('setup.models.add.advanced')}</span>
+                {!advancedOpen && (
+                  <span
+                    data-provider-advanced-values={advancedValues.length}
+                    className={`mt-0.5 block break-words text-fw-small ${advancedValues.length ? 'text-fw-text-strong' : 'text-fw-text-muted'}`}
+                  >
+                    {advancedValues.length
+                      ? advancedValues.join(' · ')
+                      : t(plan ? 'setup.models.providerDialog.advancedSubPlan' : 'setup.models.providerDialog.advancedSub')}
+                  </span>
+                )}
+              </span>
+              <ChevronDown className={`h-4 w-4 shrink-0 text-fw-text-muted group-hover:text-fw-text-strong ${advancedOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {/* Closed fields stay mounted for the browser's number checks; a refused one opens the section. */}
+            <div
+              id="provider-advanced-fields"
+              hidden={!advancedOpen}
+              onInvalidCapture={() => flushSync(() => setAdvancedOpen(true))}
+              className="pb-5 pt-1"
+            >
+              <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
+                <label className={labelClass}>
+                  <span>{t('setup.models.providerDialog.contextLimit')}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    disabled={!isFieldEditable('contextLimit')}
+                    value={contextLimit}
+                    onChange={(e) => setContextLimit(e.target.value)}
+                    placeholder={t('setup.models.sheet.src.builtin')}
+                    className={inputClass}
+                  />
+                </label>
+                <label className={labelClass}>
+                  <span>{t('setup.models.providerDialog.maxOutput')}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    disabled={!isFieldEditable('maxOutput')}
+                    value={maxOutput}
+                    onChange={(e) => setMaxOutput(e.target.value)}
+                    placeholder={t('setup.models.sheet.src.builtin')}
+                    className={inputClass}
+                  />
+                </label>
 
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-            {!perMessageUnsupported && !plan && (
-              <label className="block text-sm font-medium text-fw-text-strong">
-                <span>{t('setup.models.providerDialog.perMessageEffort')}</span>
-                <Select
-                  disabled={!isFieldEditable('perMessageEffort')}
-                  value={perMessageEffort}
-                  onChange={(value) => setPerMessageEffort(value as 'unset' | 'on' | 'off')}
-                  className={inputClass}
-                  options={[
-                    { value: 'unset', label: t('setup.models.sheet.src.builtin') },
-                    { value: 'on', label: t('setup.models.sheet.on') },
-                    { value: 'off', label: t('setup.models.sheet.off') },
-                  ]}
-                />
-              </label>
-            )}
+                <label className={labelClass}>
+                  <span>{t('setup.models.sheet.emptyResponse')}</span>
+                  <Select
+                    disabled={!isFieldEditable('disallowEmptyResponse')}
+                    value={disallowEmptyResponse}
+                    onChange={(value) => setDisallowEmptyResponse(value as 'unset' | 'retry' | 'accept')}
+                    className={inputClass}
+                    options={[
+                      { value: 'unset', label: t('setup.models.sheet.src.standard') },
+                      { value: 'accept', label: t('setup.models.sheet.emptyAccept') },
+                      { value: 'retry', label: t('setup.models.sheet.emptyRetry') },
+                    ]}
+                  />
+                </label>
+                {!perMessageUnsupported && !plan && (
+                  <label className={labelClass}>
+                    <span>{t('setup.models.providerDialog.perMessageEffort')}</span>
+                    <Select
+                      disabled={!isFieldEditable('perMessageEffort')}
+                      value={perMessageEffort}
+                      onChange={(value) => setPerMessageEffort(value as 'unset' | 'on' | 'off')}
+                      className={inputClass}
+                      options={[
+                        { value: 'unset', label: t('setup.models.sheet.src.builtin') },
+                        { value: 'on', label: t('setup.models.sheet.on') },
+                        { value: 'off', label: t('setup.models.sheet.off') },
+                      ]}
+                    />
+                  </label>
+                )}
 
-            {!plan && <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.providerDialog.listPrices')}</span>
-              <Select
-                disabled={!isFieldEditable('listPrices')}
-                value={listPrices}
-                onChange={(value) => setListPrices(value as 'default' | 'noLong' | 'off')}
-                className={inputClass}
-                options={[
-                  { value: 'default', label: t('setup.models.providerDialog.listPricesDefault') },
-                  { value: 'noLong', label: t('setup.models.providerDialog.listPricesNoLong') },
-                  { value: 'off', label: t('setup.models.providerDialog.listPricesOff') },
-                ]}
-              />
-            </label>}
-
-            {!plan && listPrices !== 'off' && (
-              <label className="block text-sm font-medium text-fw-text-strong">
-                <span>{t('setup.models.providerDialog.listPricesScale')}</span>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  disabled={!isFieldEditable('listPrices')}
-                  value={listPricesScale}
-                  onChange={(e) => setListPricesScale(e.target.value)}
-                  placeholder="1.0"
-                  className={inputClass}
-                />
-              </label>
-            )}
-
-            <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.sheet.emptyResponse')}</span>
-              <Select
-                disabled={!isFieldEditable('disallowEmptyResponse')}
-                value={disallowEmptyResponse}
-                onChange={(value) => setDisallowEmptyResponse(value as 'unset' | 'retry' | 'accept')}
-                className={inputClass}
-                options={[
-                  { value: 'unset', label: t('setup.models.sheet.src.standard') },
-                  { value: 'accept', label: t('setup.models.sheet.emptyAccept') },
-                  { value: 'retry', label: t('setup.models.sheet.emptyRetry') },
-                ]}
-              />
-            </label>
+                {!plan && (
+                  <label className={`${labelClass} sm:col-start-1`}>
+                    <span>{t('setup.models.providerDialog.listPrices')}</span>
+                    <Select
+                      disabled={!isFieldEditable('listPrices')}
+                      value={listPrices}
+                      onChange={(value) => setListPrices(value as 'default' | 'noLong' | 'off')}
+                      className={inputClass}
+                      options={[
+                        { value: 'default', label: t('setup.models.providerDialog.listPricesDefault') },
+                        { value: 'noLong', label: t('setup.models.providerDialog.listPricesNoLong') },
+                        { value: 'off', label: t('setup.models.providerDialog.listPricesOff') },
+                      ]}
+                    />
+                  </label>
+                )}
+                {!plan && listPrices !== 'off' && (
+                  <label className={labelClass}>
+                    <span>{t('setup.models.providerDialog.listPricesScale')}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.1"
+                      disabled={!isFieldEditable('listPrices')}
+                      value={listPricesScale}
+                      onChange={(e) => setListPricesScale(e.target.value)}
+                      placeholder="1.0"
+                      className={inputClass}
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
           </div>
 
           {submitError && (
-            <div role="alert" className="rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
+            <div role="alert" className="mb-4 rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-small text-fw-danger">
               {submitError}
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-3 py-3 sm:px-5">
-          <button
-            type="button"
-            disabled={!isEditable}
-            onClick={onRemove}
-            className="mr-auto inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs font-medium text-fw-danger hover:border-fw-danger-border hover:bg-fw-danger-surface disabled:opacity-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-fw-border px-5 py-3">
+          <button type="button" disabled={!isEditable} onClick={onRemove} className="fw-button fw-button-danger mr-auto max-sm:border-transparent max-sm:px-0">
+            <Trash2 className="h-3.5 w-3.5 max-sm:hidden" />
             {t('setup.models.providerDialog.removeProvider')}
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-fw-border px-3 py-1.5 text-xs font-medium text-fw-text hover:bg-fw-hover"
-          >
+          <button type="button" onClick={onClose} className="fw-button">
             {t('setup.models.sheet.cancel')}
           </button>
-          <button
-            type="submit"
-            disabled={busy || !isEditable}
-            className="h-[30px] rounded-lg bg-fw-accent px-2.5 text-xs font-medium text-fw-accent-text disabled:opacity-60"
-          >
+          <button type="submit" disabled={busy || !isEditable} className="fw-button fw-button-primary">
             {t('setup.models.providerDialog.saveChanges')}
           </button>
         </div>

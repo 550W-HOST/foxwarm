@@ -264,6 +264,9 @@ test('ChatGPT added from Management searches the web until its switch is turned 
 
     await openSettings('chatgpt')
     assert.equal(await checked(), 'true')
+    // The service can't change, so it is text rather than a control; the API type can.
+    assert.match(await page.$eval(`${dialog} [data-provider-fixed="service"]`, node => node.textContent), /ChatGPT$/)
+    assert.equal((await page.$$(`${dialog} [role="combobox"]:not([hidden] *)`)).length, 1)
     await shootThemes('provider-settings-chatgpt', desktop)
     await page.click(control)
     assert.equal(await checked(), 'false')

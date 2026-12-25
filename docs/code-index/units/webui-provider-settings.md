@@ -11,6 +11,10 @@ The settings of one provider in Management › Models, opened from its row in th
 
 - `ProviderSettingsDialog` edits `service`, protocol, base URL, API key with secret storage, provider limits, list prices, empty-response handling and web search, and removes the provider. `updateProviderSettingsInYaml` receives only the changed fields, so untouched keys and comments stay as they are. A field that is an alias, carries a referenced anchor or merges is read-only.
 
+- **Layout.** Three borderless groups separated by hairlines, in order of use: connection (service, protocol, base URL, API key), the web search switch, and **Advanced**, closed on open, with context window, max output, empty responses, per-message effort and list prices. A switch row has no frame, because a frame makes it read as an input.
+- **Values without a choice** are text, not a disabled Select: ChatGPT's service, and the protocol of a service that offers only one. A Select that is only locked (shared YAML, service list unavailable) stays disabled under the notice that says why.
+- **Closed Advanced** lists every value the draft sets, by name and value, or else names its contents. Its fields stay mounted, so the browser still checks numbers on apply; a refused one opens the section and takes focus.
+
 ## D-setup-chatgpt-web-search
 
 **User decision (2026-12-25).** A ChatGPT provider added from Setup, on first run or from Add provider, is written with `webSearch: true`. The line is in `models.yaml` so the user sees it. There is no implicit backend default: existing providers behave as before, and so does ChatGPT written by hand. Adding models to an existing ChatGPT provider doesn't change it. Every other new provider starts with web search off.
@@ -26,4 +30,4 @@ The settings of one provider in Management › Models, opened from its row in th
 
 ## Tests
 
-`setupModels.test.mjs` covers the YAML edits, `mainHostSetupModelsOverview.e2e.mjs` the switch, protocols, save and model override, and `mainHostChatGpt.e2e.mjs` both ChatGPT entries and the `web_search` tool in the request. `FOXWARM_SCREENSHOT_DIR` adds Chinese light and dark screenshots of the switch to the latter.
+`setupModels.test.mjs` covers the YAML edits, `mainHostSetupModelsOverview.e2e.mjs` Advanced, the switch, protocols, save and model override, and `mainHostChatGpt.e2e.mjs` both ChatGPT entries and the `web_search` tool in the request. `FOXWARM_SCREENSHOT_DIR` adds Chinese light and dark screenshots of the switch to the latter.
