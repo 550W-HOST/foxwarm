@@ -631,7 +631,17 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
     await page.keyboard.press('Enter')
     await page.waitForSelector('[data-add-model-row="manual"]')
     assert.deepEqual(await ticked(), ['manual'])
+    // The listing arriving leaves the filter and the Add ID button where they are.
+    await page.type('[data-add-model-filter]', 'another')
+    await page.waitForSelector('[data-add-list-status="loading"]')
+    const places = () => Promise.all(['[data-add-model-filter]', '[data-add-custom-model]']
+      .map((selector) => page.$eval(selector, (node) => JSON.stringify(node.getBoundingClientRect()))))
+    const whileListing = await places()
     release()
+    await page.waitForSelector('[data-add-list-status="listed"]')
+    assert.deepEqual(await places(), whileListing)
+    await page.$eval('[data-add-model-filter]', (input) => input.select())
+    await page.keyboard.press('Backspace')
     await page.waitForSelector('[data-add-model-row="gpt-6.3-astra"]')
     assert.deepEqual(await ticked(), ['manual'])
 

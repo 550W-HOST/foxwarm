@@ -270,6 +270,7 @@ async function scenario(locale) {
     await page.click('[data-simple-account-card]')
     await page.click('[data-simple-menu-model]')
     await page.click(await page.waitForSelector('[data-provider-add-models="local"]:not(:disabled)').then(() => '[data-provider-add-models="local"]'))
+    await page.waitForSelector('[data-add-list-status]:not([data-add-list-status="loading"])')
     await page.type('[data-add-model-filter]', 'unsaved')
     await page.click('[data-add-custom-model]')
     await page.click(await page.waitForSelector('[data-add-confirm]:not(:disabled)').then(() => '[data-add-confirm]'))

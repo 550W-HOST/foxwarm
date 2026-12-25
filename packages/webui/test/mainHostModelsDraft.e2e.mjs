@@ -452,6 +452,8 @@ test('Leaving Models with an unsaved draft says so once per draft, and can save 
     const addModel = async id => {
       await click('[data-provider-add-models="local"]:enabled')
       await visible(add)
+      // The listing that opens with the dialog changes it; act once that is over.
+      await page.waitForSelector('[data-add-list-status]:not([data-add-list-status="loading"])')
       await page.type('[data-add-model-filter]', id)
       await click('[data-add-custom-model]')
       await click('[data-add-confirm]:enabled')
@@ -574,6 +576,8 @@ test('A save from the notice is dropped with its draft, and an input method Esca
     page.on('dialog', dialog => { void dialog.accept() })
     const addModel = async id => {
       await click('[data-provider-add-models="local"]:enabled')
+      // The listing that opens with the dialog changes it; act once that is over.
+      await page.waitForSelector('[data-add-list-status]:not([data-add-list-status="loading"])')
       await page.type('[data-add-model-filter]', id)
       await click('[data-add-custom-model]')
       await click('[data-add-confirm]:enabled')

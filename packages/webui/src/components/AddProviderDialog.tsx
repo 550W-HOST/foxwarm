@@ -1109,7 +1109,7 @@ export default function AddProviderDialog({
                     className="inline-flex h-[38px] items-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 text-xs font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"
                   >
                     {listing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                    {listing ? t('setup.models.add.listingModels') : t('setup.models.add.listModels')}
+                    {t('setup.models.add.listModels')}
                   </button>
                 )}
               </div>
@@ -1128,18 +1128,38 @@ export default function AddProviderDialog({
             </div>
           )}
 
-          {/* List status / error */}
-          {listedModels && !listError && (
-            <div className="flex items-center gap-2 rounded-lg border border-fw-success-border bg-fw-success-surface px-3 py-2 text-xs text-fw-success">
-              <Check className="h-3.5 w-3.5 shrink-0" />
-              <span>{t('setup.models.add.connectedListed', { count: listedModels.length })}</span>
-            </div>
-          )}
-          {listError && (
-            <div data-add-list-error className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
-              <div>{listError}</div>
-              {/* Only when the rows come from the built-in catalog, not a kept listing or typed IDs alone. */}
-              {!listedModels?.length && knownForService.length > 0 && <div data-add-list-fallback className="mt-1">{t('setup.models.add.listFailedFallback')}</div>}
+          {/* List status / error. One box of a fixed height from the start of a listing, so the result
+              replaces the progress line in place and a long error scrolls inside it. */}
+          {(listing || listedModels || listError) && (
+            <div
+              data-add-list-status={listing ? 'loading' : listError ? 'error' : 'listed'}
+              className={`flex h-[4.25rem] flex-col overflow-y-auto break-words rounded-lg border px-3 text-xs sm:h-[3.25rem] ${
+                listing
+                  ? 'border-fw-border bg-fw-surface-sunken/50 text-fw-text-muted'
+                  : listError
+                    ? 'border-fw-warning-border bg-fw-warning-surface text-fw-warning'
+                    : 'border-fw-success-border bg-fw-success-surface text-fw-success'
+              }`}
+            >
+              <div className="my-auto py-2">
+                {listing ? (
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    <span>{t('setup.models.add.listingModels')}</span>
+                  </div>
+                ) : listError ? (
+                  <div data-add-list-error>
+                    <div>{listError}</div>
+                    {/* Only when the rows come from the built-in catalog, not a kept listing or typed IDs alone. */}
+                    {!listedModels?.length && knownForService.length > 0 && <div data-add-list-fallback>{t('setup.models.add.listFailedFallback')}</div>}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('setup.models.add.connectedListed', { count: listedModels?.length ?? 0 })}</span>
+                  </div>
+                )}
+              </div>
             </div>
           )}
           {!listedModels && !listing && selectedService && !selectedService.listModels && (
@@ -1149,32 +1169,6 @@ export default function AddProviderDialog({
           {/* Model selection */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              {recommendedCount > 0 && (
-                <div className="inline-flex rounded-lg border border-fw-border p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setModelTab('recommended')}
-                    className={`rounded-md px-2.5 py-1 font-medium ${
-                      modelTab === 'recommended'
-                        ? 'bg-fw-accent-surface text-fw-accent'
-                        : 'text-fw-text-muted hover:text-fw-text-strong'
-                    }`}
-                  >
-                    {t('setup.models.add.tabRecommended')} ({recommendedCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModelTab('all')}
-                    className={`rounded-md px-2.5 py-1 font-medium ${
-                      modelTab === 'all'
-                        ? 'bg-fw-accent-surface text-fw-accent'
-                        : 'text-fw-text-muted hover:text-fw-text-strong'
-                    }`}
-                  >
-                    {t('setup.models.add.tabAll')} ({candidates.length})
-                  </button>
-                </div>
-              )}
               <div className="relative min-w-44 flex-1">
                 <input
                   type="text"
@@ -1215,6 +1209,34 @@ export default function AddProviderDialog({
                 </button>
               )}
             </div>
+
+            {/* Below the filter: a listing can bring these tabs, and they must not move it. */}
+            {recommendedCount > 0 && (
+              <div className="inline-flex rounded-lg border border-fw-border p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setModelTab('recommended')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    modelTab === 'recommended'
+                      ? 'bg-fw-accent-surface text-fw-accent'
+                      : 'text-fw-text-muted hover:text-fw-text-strong'
+                  }`}
+                >
+                  {t('setup.models.add.tabRecommended')} ({recommendedCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModelTab('all')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    modelTab === 'all'
+                      ? 'bg-fw-accent-surface text-fw-accent'
+                      : 'text-fw-text-muted hover:text-fw-text-strong'
+                  }`}
+                >
+                  {t('setup.models.add.tabAll')} ({candidates.length})
+                </button>
+              </div>
+            )}
 
             <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
               {visibleCandidates.length === 0 ? (
@@ -1472,7 +1494,8 @@ export default function AddProviderDialog({
   return (
     <>
     <ModelDialog aria-labelledby="add-provider-title" data-add-provider-dialog onClose={requestClose}>
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
+      {/* Anchored at the top, so content that grows or shrinks below never moves the controls above it. */}
+      <div className="mt-[calc(5vh-1rem)] flex max-h-[90vh] w-full max-w-2xl flex-col self-start overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-fw-border px-5 py-4">
           <h3 id="add-provider-title" className="text-base font-semibold text-fw-text-strong">
             {isAddModelsMode && existingProvider
