@@ -199,11 +199,28 @@ try {
   // A finished background script reads as what it was run for.
   const script = await create('script')
   await open(script)
-  await run(script, [['run_script', { code: "call_tool('exec', {'command': 'sleep 2', 'summary': 'Wait', 'timeout': 10})\nreturn 3", mode: 'background', timeoutSecs: 1, summary: 'Count the invoices' }]], 'HOLD-script')
+  await run(script, [['run_script', { code: `call_tool('exec', {'command': 'sleep 2', 'summary': 'Wait', 'timeout': 10})\ncall_tool('send_to_session', {'sessionId': '${worker}', 'message': 'Invoices are counted'})\nreturn 3`, mode: 'background', timeoutSecs: 1, summary: 'Count the invoices' }]], 'HOLD-script')
   await until(() => gate('script').entered, 'held request')
   await reads(summary, 'Queued: Script finished · Count the invoices')
+  await page.click(summary)
+  await page.waitForSelector(`${box} [data-session-communication="sent"]`)
+  assert((await text(`${box} [data-session-communication="sent"]`)).includes('Invoices are counted'), 'the message the script sent')
   gate('script').release()
   await page.waitForSelector(box, { hidden: true })
+
+  // A notice to a Task's previous owner has no Session message card, but still opens.
+  const former = await create('former')
+  await open(former)
+  await run(worker, [['task', { action: 'create', title: 'Old job', description: 'Do it.', ownerSessionId: former }]])
+  const oldTask = await until(async () => JSON.stringify((await history(worker)).messages.slice(-2)).match(/task_[0-9a-f]+/)?.[0], 'created task')
+  await send(former, 'HOLD-former')
+  await until(() => gate('former').entered, 'held request')
+  await run(worker, [['task', { action: 'assign', taskId: oldTask, ownerSessionId: other, notifySession: true }]])
+  await page.waitForSelector(summary)
+  await page.click(summary)
+  await page.waitForSelector(`${box} .foxwarm-system-message-body`)
+  assert((await text(`${box} .foxwarm-system-message-body`)).includes('Task ownership transferred'))
+  gate('former').release()
 
   // No-wake input to an idle Session waits until something else starts a turn.
   const idle = await create('idle')

@@ -30,6 +30,16 @@ export interface QueuedEvent {
 export const isQueuedEvent = (message: Message): boolean => message.role === 'user' && !getSessionNotice(message)
   && (!!receivedSessionCommunication(message) || getConversationInputKind(message) === 'activity')
 
+/**
+ * How a timeline of this one message shows its full card. Conversation has a card only for Session
+ * communication and draws nothing for other input, which gets the general card. A background run's
+ * finish event adds the messages the run sent, as an expanded Activity does.
+ */
+export const queuedCardView = (message: Message): { timelineView: 'conversation' | 'detailed'; activityDetails?: boolean; showInterAgentMessages?: boolean } =>
+  receivedSessionCommunication(message) ? { timelineView: 'conversation' }
+    : (message.__meta?.sessionMessages as unknown[] | undefined)?.length ? { timelineView: 'detailed', activityDetails: true, showInterAgentMessages: false }
+    : { timelineView: 'detailed' }
+
 const MAX_LINE = 300
 const firstLine = (text: string): string => (text.split('\n').find(line => line.trim()) ?? '').trim().replace(/^(?:#{1,6}|>|[-*+])\s+/, '').slice(0, MAX_LINE)
 

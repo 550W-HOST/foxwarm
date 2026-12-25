@@ -325,6 +325,19 @@ public sealed partial class SessionSaveLane
     // Known secrets are masked before queued input reaches hot state or the Session file.
     private QueueItem RedactQueueItem(QueueItem item)
     {
+        // Masked as written, then shortened: a secret cut in two would no longer be recognized.
+        if (item.Purpose is { } purpose)
+            item = item with
+            {
+                Purpose = Foxwarm.Tools.ToolActivity.SingleLine(
+                    SessionWait.Text(
+                        entry.State.RedactForHistory(
+                            new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = purpose }) },
+                            "input"
+                        )["parts"]![0]!["text"]
+                    )!
+                ),
+            };
         if (entry.State.HistoryRedaction is null)
             return item;
         var message = item.Message is null
@@ -349,22 +362,13 @@ public sealed partial class SessionSaveLane
         var fields = item.OpenFields is null
             ? null
             : entry.State.RedactForHistory(item.OpenFields, "input");
-        var purpose = item.Purpose is null
-            ? null
-            : SessionWait.Text(
-                entry.State.RedactForHistory(
-                    new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = item.Purpose }) },
-                    "input"
-                )["parts"]?[0]?["text"]
-            );
         if (
             ReferenceEquals(message, item.Message)
             && ReferenceEquals(parts, item.Parts)
             && ReferenceEquals(fields, item.OpenFields)
-            && purpose == item.Purpose
         )
             return item;
-        return item with { Message = message, Parts = parts, OpenFields = fields, Purpose = purpose };
+        return item with { Message = message, Parts = parts, OpenFields = fields };
     }
 
     internal Task<bool> CommitRemoteExecCompletionAsync(

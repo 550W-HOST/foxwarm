@@ -1540,6 +1540,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     messages,
     queuedMessages: pendingSendQueue.queuedMessages,
     queueFooterCount: pendingSendQueue.footerCount,
+    queuedOmitted: pendingSendQueue.omittedCount,
     pendingSend: pendingSendQueue.pendingSendIds.size > 0,
     sessionRecord,
     sessionMissing,

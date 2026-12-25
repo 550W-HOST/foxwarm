@@ -35,7 +35,7 @@ import TimelineViewSwitch from './TimelineViewSwitch'
 import RunningCommands from './RunningCommands'
 import { QueuedMessageActionsContext, type QueuedMessageAction } from './MessageDeliveryNote'
 import { QueuedEvents } from './QueuedEvents'
-import { isQueuedEvent } from './queuedEventModel'
+import { isQueuedEvent, queuedCardView } from './queuedEventModel'
 import ProcessingStatus, { canContinueSession, QueuedMessageStatus } from './ProcessingStatus'
 import { isEffortChangeMessage, isInternalTimelineMessage, type Message } from './chatShared'
 import { buildStreamingAssistantMessage } from '../streamingAssistantDraft'
@@ -94,8 +94,6 @@ function getAsrStreamUrl() {
 }
 
 const NO_RUNNING_TOOL_CALLS = { running: new Set<string>(), finished: new Set<string>() }
-/** Queued rows the server sends at most (`queuedPreviewLimit`). */
-const QUEUED_PREVIEW_LIMIT = 20
 const ASR_CONTEXT_MAX_CHARS = 2400
 const ASR_CONTEXT_MAX_MESSAGES = 8
 const DEFAULT_VISIBLE_TIMELINE_MESSAGES = 100
@@ -343,7 +341,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const shouldAutoScrollRef = useRef(true)
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
   const {
-    messages: activeMessages, continuousMessages, continuousHistoryReady, windowedHistory, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
+    messages: activeMessages, continuousMessages, continuousHistoryReady, windowedHistory, archivePage, loadArchivePage, queuedMessages, queueFooterCount, queuedOmitted, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
     persistentMemorySnapshot, memorySize, streamingAssistantDraft, toolScriptProgress, toolCallActivity,
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
@@ -2465,9 +2463,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const events = timelineView === 'conversation' && !plainPresentation ? queuedMessages.filter(isQueuedEvent) : []
     return [events, events.length ? queuedMessages.filter(message => !events.includes(message)) : queuedMessages]
   }, [timelineView, plainPresentation, queuedMessages])
-  // The count and the preview arrive separately; below the preview's limit its own length is the total.
-  const queuedOmitted = queuedMessages.length >= QUEUED_PREVIEW_LIMIT ? Math.max(0, queueFooterCount - queuedMessages.length) : 0
-  const renderQueuedCard = useCallback((message: Message, communication: boolean) => <ChatTimeline sessionId={sessionId} messages={[message]} isMobile={isMobile} timelineView={communication ? 'conversation' : 'detailed'} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} />,
+  const renderQueuedCard = useCallback((message: Message) => <ChatTimeline sessionId={sessionId} messages={[message]} isMobile={isMobile} {...queuedCardView(message)} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} />,
     [sessionId, isMobile, showUserMessageMetadata, onOpenCodeFile, onOpenCodeCommit])
   const queueState = sessionRecord?.runtimeState?.state
   const turnRunning = queueState ? !isRuntimeStateInactiveName(queueState) && queueState !== 'waiting' : sessionBusy

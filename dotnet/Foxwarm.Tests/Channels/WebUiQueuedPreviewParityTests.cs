@@ -123,7 +123,7 @@ public sealed class WebUiQueuedPreviewParityTests
                         ["sessionMessages"] = new JsonArray(new JsonObject { ["direction"] = "sent", ["message"] = "later" }),
                     }
                 ),
-                new QueueItem(QueueItemType.Trigger, [new JsonObject { ["text"] = "bare event text" }]),
+                new QueueItem(QueueItemType.Trigger, [new JsonObject { ["text"] = "bare event text" }]) { Purpose = "Count\n the invoices" },
             };
             foreach (var input in inputs)
                 await runtime.SubmitAndRunAsync("chat", input);
@@ -132,6 +132,10 @@ public sealed class WebUiQueuedPreviewParityTests
             var scopedQueued = await Read(alice);
             Assert.DoesNotContain(Png, queued.ToJsonString());
             Assert.Equal(inputs.Length, queued["queuedMessages"]!.AsArray().Count);
+
+            // What a completion was for can come from inside a script, so only an administrator gets it.
+            Assert.Equal("Count the invoices", SessionWait.Text(queued["queuedMessages"]!.AsArray()[^1]!["__meta"]!["queuedPurpose"]));
+            Assert.DoesNotContain("queuedPurpose", scopedQueued.ToJsonString());
 
             // A queued image already opens, for the scoped identity too.
             var path = SessionWait.Text(scopedQueued["queuedMessages"]![0]!["parts"]![1]!["inlineDataRef"]!["apiPath"]);
@@ -152,6 +156,22 @@ public sealed class WebUiQueuedPreviewParityTests
             await server.App.DisposeAsync();
             await manager.ShutdownAsync();
         }
+    }
+
+    [Fact]
+    public void A_realtime_event_whose_only_audit_field_is_the_purpose_loses_it_for_other_viewers()
+    {
+        var append = new JsonObject
+        {
+            ["type"] = "history-append",
+            ["queuedMessages"] = new JsonArray(
+                new JsonObject { ["__meta"] = new JsonObject { ["queuedAt"] = 1, ["queuedPurpose"] = "Count the invoices" } }
+            ),
+        };
+        var seen = InputSender.Without(append, _ => false)!;
+        Assert.DoesNotContain("queuedPurpose", seen.ToJsonString());
+        Assert.Equal(1, seen["queuedMessages"]![0]!["__meta"]!["queuedAt"]!.GetValue<int>());
+        Assert.Contains("queuedPurpose", append.ToJsonString());
     }
 
     [Fact]
@@ -197,7 +217,7 @@ public sealed class WebUiQueuedPreviewParityTests
         var copy = row.DeepClone().AsObject();
         if (copy["__meta"] is JsonObject meta)
         {
-            foreach (var key in new[] { "seq", "timestamp", "synthetic", "temporary", "queuedPreview", "queueIndex", "queueType", "queuedAt", "sentToModel" })
+            foreach (var key in new[] { "seq", "timestamp", "synthetic", "temporary", "queuedPreview", "queueIndex", "queueType", "queuedAt", "queuedPurpose", "sentToModel" })
                 meta.Remove(key);
             var sorted = new JsonObject(meta.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));

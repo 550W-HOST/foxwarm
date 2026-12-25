@@ -141,6 +141,30 @@ public sealed class ToolScriptBackgroundTests
     }
 
     [Fact]
+    public async Task A_queued_purpose_masks_a_secret_before_it_is_shortened()
+    {
+        await using var f = await ScriptFixture.Create();
+        var secret = new string('s', 40);
+        var entry = f.Owner.Entry;
+        entry.WithState(state =>
+        {
+            state.HistoryRedaction = (_, message, _) =>
+                JsonNode.Parse(message.ToJsonString().Replace(secret, "[masked]"))!.AsObject();
+            return true;
+        });
+        // The secret starts before the 200-character limit and ends after it.
+        await entry.SaveLane.CommitBackgroundExecCompletionAsync(
+            "quiet-owl",
+            "done",
+            new string('a', 180) + secret + " tail"
+        );
+        var purpose = entry.WithState(state => state.Queue[^1].Purpose)!;
+        Assert.Contains("[masked]", purpose);
+        Assert.DoesNotContain("sss", purpose);
+        Assert.True(purpose.Length <= 200);
+    }
+
+    [Fact]
     public async Task Shutdown_cancels_a_detached_run_without_an_event_and_restart_drops_its_wait()
     {
         if (!Supported)

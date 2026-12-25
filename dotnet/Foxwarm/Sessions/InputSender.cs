@@ -6,14 +6,17 @@ namespace Foxwarm.Sessions;
 /// Who sent WebUI input, kept on the committed user message as <c>__meta.sender</c>:
 /// <c>{kind:"administrator", accountId?}</c>, <c>{kind:"account", accountId}</c> for a
 /// non-administrator account, or <c>{kind:"identity", id}</c>. It and the turn initiator on tool rows (<c>__meta.initiator</c>, which can repeat the
-/// sender) and granted skill attribution are administrator-only evidence: scoped WebUI
+/// sender), granted skill attribution and the stated purpose of a queued completion
+/// (<c>__meta.queuedPurpose</c>, which can come from inside a script) are administrator-only evidence: scoped WebUI
 /// projections and every model-facing copy remove them, wherever the message is nested.
 /// </summary>
 internal static class InputSender
 {
     internal const string Field = "sender";
 
-    private static readonly string[] AuditFields = [Field, TurnInitiator.Field, "skillRunGrant"];
+    internal const string QueuedPurpose = "queuedPurpose";
+
+    private static readonly string[] AuditFields = [Field, TurnInitiator.Field, "skillRunGrant", QueuedPurpose];
 
     internal static JsonObject Administrator() => new() { ["kind"] = "administrator" };
 

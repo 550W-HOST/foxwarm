@@ -58,7 +58,11 @@ internal static class ToolActivity
     // Node `exec` or builtin `run_script`, also when a ctl or call_tool call routes to one, as a
     // direct call of that tool shows it. Otherwise a ctl call's own `summary`, which is display
     // metadata only. MCP tools of the same name and calls without either have none.
-    internal static string? CaptionSummary(string? name, JsonObject args)
+    internal static string? CaptionSummary(string? name, JsonObject args) =>
+        StatedSummary(name, args) is { } summary ? SingleLine(summary) : null;
+
+    // The same summary as written, for a caller that masks secrets before shortening it.
+    internal static string? StatedSummary(string? name, JsonObject args)
     {
         string? source;
         string? target;
@@ -91,7 +95,7 @@ internal static class ToolActivity
 
     private static string? Stated(JsonNode? value) =>
         SessionWait.Text(value) is { } summary && !string.IsNullOrWhiteSpace(summary)
-            ? SingleLine(summary)
+            ? summary
             : null;
 
     internal static string SingleLine(string text, int limit = 200) =>

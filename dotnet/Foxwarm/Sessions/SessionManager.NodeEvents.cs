@@ -83,7 +83,7 @@ internal sealed partial class SessionManager
                     execId!,
                     CompletionEvent(text),
                     receipt!,
-                    purpose: claim?.Summary
+                    purpose: claim?.Purpose
                 )
                 : await owner.Entry.SaveLane.AdmitAsync(
                     new QueueItem(queueType, [new JsonObject { ["system"] = text }]),

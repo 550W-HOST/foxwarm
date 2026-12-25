@@ -66,6 +66,9 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
     {
         internal ExecObservation Observation { get; init; } = new();
 
+        // The stated summary as written, not persisted: admission masks secrets, then shortens it.
+        internal string? Purpose { get; init; }
+
         internal JsonObject ToJson()
         {
             var value = new JsonObject
@@ -566,7 +569,11 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                     hardCancellation
                 );
             // The call's stated purpose, kept for the running-command list.
-            record = record with { Summary = ToolActivity.CaptionSummary("exec", args) };
+            record = record with
+            {
+                Summary = ToolActivity.CaptionSummary("exec", args),
+                Purpose = ToolActivity.StatedSummary("exec", args),
+            };
             await TrackAsync(() => pending[record.Id] = record);
         }
         finally

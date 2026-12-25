@@ -26,10 +26,10 @@ function DeliveryNote({ event, running }: { event: Pick<QueuedEvent, 'delivery' 
 }
 
 /** The card the message will have in history, already open. The row above it shows its delivery. */
-const QueuedEventCard = memo(function QueuedEventCard({ event, renderCard }: { event: QueuedEvent; renderCard: (message: Message, communication: boolean) => ReactNode }) {
-  const { key, kind, message } = event
+const QueuedEventCard = memo(function QueuedEventCard({ event, renderCard }: { event: QueuedEvent; renderCard: (message: Message) => ReactNode }) {
+  const { key, message } = event
   const shown = useMemo(() => ({ ...message, __meta: { ...message.__meta, synthetic: `queued-event-${key}`, delivery: undefined, sentToModel: undefined } }), [key, message])
-  return <ThreadCardsStartOpenContext.Provider value>{renderCard(shown, kind === 'session' || kind.startsWith('task'))}</ThreadCardsStartOpenContext.Provider>
+  return <ThreadCardsStartOpenContext.Provider value>{renderCard(shown)}</ThreadCardsStartOpenContext.Provider>
 })
 
 /**
@@ -48,7 +48,7 @@ export const QueuedEvents = memo(function QueuedEvents({ messages, total, omitte
   isMobile: boolean
   onRunQueued?: () => void
   disabled?: boolean
-  renderCard: (message: Message, communication: boolean) => ReactNode
+  renderCard: (message: Message) => ReactNode
 }) {
   const { t, rich, locale } = useI18n()
   const names = useContext(SessionMessageNamesContext)

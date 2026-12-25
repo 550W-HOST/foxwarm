@@ -7,9 +7,9 @@ globalThis.window ??= {
   location: { pathname: '/', origin: 'http://localhost', href: 'http://localhost/', search: '', hash: '' },
   setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {},
 }
-const source = "export * from './src/components/queuedEventModel.ts'; export { setLocale } from './src/i18n/core.ts'"
+const source = "export * from './src/components/queuedEventModel.ts'; export { buildTimelineRows } from './src/components/timelineRows.ts'; export { setLocale } from './src/i18n/core.ts'"
 const bundle = await build({ stdin: { contents: source, resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', target: 'node20', write: false, logLevel: 'silent' })
-const { describeQueuedEvents, isQueuedEvent, summarizeQueuedEvents } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+const { buildTimelineRows, describeQueuedEvents, isQueuedEvent, queuedCardView, summarizeQueuedEvents } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 
 const queued = (queueType, parts, meta = {}) => ({ role: 'user', parts, __meta: { queuedPreview: true, queueType, ...meta } })
 const system = (queueType, text, meta) => queued(queueType, [{ system: text }], meta)
@@ -55,6 +55,22 @@ test('each event names its source and the first line of its content', () => {
   assert.equal(rows[0].time, Date.UTC(2026, 11, 25, 7, 30, 32))
   assert.equal(rows[4].time, null)
   assert.equal(describe([session('main/worker', 'x', { queuedAt: 5 })])[0].time, 5)
+})
+
+test('every queued event opens to a card, with the messages a background run sent', () => {
+  const card = message => buildTimelineRows({ messages: [message], showUsageBadge: false, showTimeDividers: false, nestedDepth: 0, expandedGroupKeys: new Set(), ...queuedCardView(message) }).rows
+  const script = system('background', '<foxwarm-system kind="event" type="background-script-finished">\nrunId: tsr_1\nstatus: completed\n</foxwarm-system>',
+    { sessionMessages: [{ id: 'd1', targetSessionId: 'main/worker', message: 'Please check the lock' }] })
+  const events = [
+    session('main/worker', 'hi'), task('completed', 'Task completed: task_1 — Fix'), task('note', 'x', 'owner'),
+    task('released', 'Task ownership released: task_1', 'previous-owner'), task('transferred', 'Task ownership transferred to main/other: task_1', 'previous-owner'),
+    command(0, 'ls'), script, queued('trigger', [{ text: 'bare event text' }]), system('background', '<foxwarm-system kind="event" type="session-resumed" hint="…" />'),
+  ]
+  for (const event of events) {
+    assert.equal(isQueuedEvent(event), true)
+    assert.ok(card(event).length > 0, JSON.stringify(event.parts))
+  }
+  assert.deepEqual(card(script).map(row => row.communication?.message ?? 'event'), ['event', 'Please check the lock'])
 })
 
 test('a stated purpose names a command or script, with what still needs attention', () => {
