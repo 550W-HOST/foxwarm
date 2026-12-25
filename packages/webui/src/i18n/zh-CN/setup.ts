@@ -224,6 +224,8 @@ const setup: Translation<typeof en> = {
   'setup.models.providerDialog.apiKey': 'API 密钥',
   'setup.models.providerDialog.contextLimit': '默认上下文窗口',
   'setup.models.providerDialog.maxOutput': '默认最大输出',
+  'setup.models.providerDialog.webSearchHelp': '模型可以联网搜索最新信息。部分服务会按次另外收费。',
+  'setup.models.providerDialog.webSearchPlanHelp': '模型可以联网搜索最新信息。',
   'setup.models.providerDialog.perMessageEffort': '对所有模型开启按消息设置推理强度',
   'setup.models.providerDialog.listPrices': '内置标价',
   'setup.models.providerDialog.listPricesDefault': '使用内置标价',

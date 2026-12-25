@@ -234,6 +234,8 @@ export default {
   'setup.models.providerDialog.apiKey': 'API key',
   'setup.models.providerDialog.contextLimit': 'Default context window',
   'setup.models.providerDialog.maxOutput': 'Default max output',
+  'setup.models.providerDialog.webSearchHelp': 'Models can search the web for current information. Some services charge extra per search.',
+  'setup.models.providerDialog.webSearchPlanHelp': 'Models can search the web for current information.',
   'setup.models.providerDialog.perMessageEffort': 'Per-message effort for all models',
   'setup.models.providerDialog.listPrices': 'Built-in list prices',
   'setup.models.providerDialog.listPricesDefault': 'Use built-in list prices',

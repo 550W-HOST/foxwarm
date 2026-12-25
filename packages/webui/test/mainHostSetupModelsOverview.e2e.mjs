@@ -1098,3 +1098,81 @@ providers:
     await fixture.cleanup()
   }
 })
+
+test('the Provider web search switch follows the protocol, keeps options and leaves model settings alone', async () => {
+  const fixture = await createHostFixture('setup-models-web-search')
+  try {
+    await fixture.start()
+    const yaml = `default: tuned/b
+providers:
+  tuned:
+    providerType: openai-responses
+    baseUrl: http://127.0.0.1:9/v1
+    apiKey: synthetic-key
+    webSearch: # tuned by hand
+      enabled: false
+      allowedDomains: [example.com]
+    models:
+      - b
+      - id: own
+        webSearch: false
+  chat:
+    providerType: openai-completions
+    baseUrl: http://127.0.0.1:9/v1
+    apiKey: synthetic-key
+    models: [c]
+`
+    await fixture.save(yaml)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const badge = (key) => page.$(`[data-model-row="${key}"] [data-model-web-search]`)
+    const open = async (key) => {
+      const row = `[data-provider-row="${key}"] > button`
+      await page.waitForSelector(row, { visible: true })
+      if ((await page.$eval(row, (b) => b.getAttribute('aria-expanded'))) !== 'true') await page.click(row)
+      await page.waitForSelector(`[data-provider-settings="${key}"]:not(:disabled)`, { visible: true })
+      await page.click(`[data-provider-settings="${key}"]`)
+      await page.waitForSelector(`[data-provider-settings-dialog="${key}"]`, { visible: true })
+    }
+    const control = '[data-provider-web-search] [role="switch"]'
+    const apply = async () => {
+      await page.$eval('[data-provider-settings-dialog] button[type="submit"]', (b) => b.click())
+      await until(async () => !(await page.$('[data-provider-settings-dialog]')), 'provider dialog applied')
+    }
+
+    await open('chat')
+    assert.equal(await page.$('[data-provider-web-search]'), null)
+    await chooseSelectOption(page, '[data-provider-settings-dialog] [role="combobox"][value="openai-completions"]', 'anthropic')
+    await page.waitForSelector(control)
+    await chooseSelectOption(page, '[data-provider-settings-dialog] [role="combobox"][value="anthropic"]', 'openai-completions')
+    await until(async () => !(await page.$(control)), 'switch hidden again')
+    await page.$eval('[data-provider-settings-dialog] button[aria-label="Cancel"]', (b) => b.click())
+
+    await open('tuned')
+    assert.equal(await page.$eval(control, (b) => b.getAttribute('aria-checked')), 'false')
+    assert.equal(await badge('tuned/b'), null)
+    await page.click(control)
+    await apply()
+    await until(async () => await badge('tuned/b'), 'badge follows the draft')
+    assert.equal(await badge('tuned/own'), null)
+    assert.equal(await readFile(fixture.modelPath, 'utf8'), yaml, 'applying only changes the draft')
+    await page.click('[data-save-bar-save]')
+    const on = yaml.replace('enabled: false', 'enabled: true')
+    await until(async () => (await readFile(fixture.modelPath, 'utf8')) === on, 'switch saved')
+
+    await open('tuned')
+    await page.click(control)
+    await apply()
+    await until(async () => !(await badge('tuned/b')), 'badge goes with the draft')
+    await page.click('[data-save-bar-save]')
+    await until(async () => (await readFile(fixture.modelPath, 'utf8')) === yaml, 'options and comment survive')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})

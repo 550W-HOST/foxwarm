@@ -1,14 +1,14 @@
 import { useCallback, useState } from 'react'
 import { X } from 'lucide-react'
 import Select from './Select'
+import Switch from './Switch'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { proposalsApi, useProposalRead, type AgentReview } from '../proposals'
 import { ProposalChip, runKindLabel, runStatusLabel } from './proposalLabels'
 
 function Toggle({ checked, disabled, label, onChange, data }: { checked: boolean; disabled?: boolean; label: string; onChange: (value: boolean) => void; data: string }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
-    className="proposals-toggle" data-proposal-setting={data} onClick={() => onChange(!checked)} />
+  return <Switch checked={checked} aria-label={label} disabled={disabled} data-proposal-setting={data} onChange={onChange} />
 }
 
 /** An Agent's review switch, weekly fact promotion, a manual fact-promotion run and its run history. */

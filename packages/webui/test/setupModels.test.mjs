@@ -951,3 +951,57 @@ test('model key choices use the /effective preview only for the YAML it was comp
   assert.deepEqual(mod.modelKeyChoices(outline, current, after, []), [{ value: 'mine/changed', label: 'mine/changed · Changed' }])
   assert.deepEqual(mod.modelKeyChoices(outline, null, after, []), [{ value: 'mine/changed', label: 'mine/changed' }])
 })
+
+test('the web search switch keeps options, comments and model settings', () => {
+  const yaml = `providers:
+  plain:
+    providerType: openai-responses # kept
+    baseUrl: http://127.0.0.1:9/v1
+    models:
+      - a
+      - id: own
+        webSearch: false
+  tuned:
+    providerType: anthropic
+    baseUrl: http://127.0.0.1:9
+    webSearch: # tuned by hand
+      allowedDomains: [example.com] # only this
+      userLocation:
+        country: NZ
+    models: [b]
+`
+  const read = (raw, key) => mod.inspectModelsYaml(raw).providers[key]
+  assert.equal(read(yaml, 'plain').webSearch, undefined)
+  assert.equal(read(yaml, 'tuned').webSearch, true)
+  assert.ok(!mod.inspectModelsYaml(yaml).otherEntries.some((entry) => entry.kind === 'providerExtra'))
+
+  const on = mod.updateProviderSettingsInYaml(yaml, 'plain', { webSearch: true })
+  assert.equal(read(on, 'plain').webSearch, true)
+  assert.equal(on.replace('    webSearch: true\n', ''), yaml)
+  assert.match(mod.updateProviderSettingsInYaml(on, 'plain', { webSearch: false }), /\n {4}webSearch: false\n/)
+
+  const off = mod.updateProviderSettingsInYaml(yaml, 'tuned', { webSearch: false })
+  assert.equal(read(off, 'tuned').webSearch, false)
+  assert.equal(off.replace('      enabled: false\n', ''), yaml)
+  const again = mod.updateProviderSettingsInYaml(off, 'tuned', { webSearch: true })
+  assert.equal(read(again, 'tuned').webSearch, true)
+  assert.equal(again, off.replace('enabled: false', 'enabled: true'))
+
+  const flow = 'providers:\n  p:\n    webSearch: {searchContextSize: high} # kept\n    models: [m]\n'
+  const flowOff = mod.updateProviderSettingsInYaml(flow, 'p', { webSearch: false })
+  assert.match(flowOff, /searchContextSize: high, enabled: false .*# kept/)
+  assert.equal(read(flowOff, 'p').webSearch, false)
+
+  // A value shared through an anchor is left for the YAML editor.
+  const shared = 'providers:\n  p:\n    webSearch: &search\n      searchContextSize: low\n    models: [m]\n  q:\n    webSearch: *search\n    models: [m]\n'
+  assert.equal(mod.updateProviderSettingsInYaml(shared, 'p', { webSearch: false }), shared)
+  assert.equal(mod.updateProviderSettingsInYaml(shared, 'q', { webSearch: false }), shared)
+  assert.equal(read(shared, 'q').webSearch, true)
+})
+
+test('a new provider writes webSearch only when asked, and only some protocols offer it', () => {
+  const input = { providerKey: 'chatgpt', serviceId: 'chatgpt', providerType: 'openai-responses', models: ['m'], webSearch: true }
+  assert.match(mod.addProviderToYaml('', input), /service: chatgpt\n {4}webSearch: true\n {4}models:/)
+  assert.doesNotMatch(mod.addProviderToYaml('', { ...input, webSearch: undefined }), /webSearch/)
+  assert.deepEqual(['openai', 'openai-responses', 'openai-ws', 'anthropic', 'openai-completions'].map(mod.supportsWebSearch), [true, true, true, true, false])
+})

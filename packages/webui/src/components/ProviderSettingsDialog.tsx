@@ -8,6 +8,7 @@ import {
   MODEL_PROVIDER_TYPES,
   secretNameForProvider,
   serviceAllProtocols,
+  supportsWebSearch,
   type KnownServiceRow,
   type ProviderSettingsPatch,
   type RawProviderInfo,
@@ -16,6 +17,7 @@ import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
 import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
+import Switch from './Switch'
 
 interface ProviderSettingsDialogProps {
   providerKey: string
@@ -104,6 +106,8 @@ export default function ProviderSettingsDialog({
   const [listPrices, setListPrices] = useState<'default' | 'noLong' | 'off'>(initialListPrices)
   const [listPricesScale, setListPricesScale] = useState(initialListPricesScale)
   const [disallowEmptyResponse, setDisallowEmptyResponse] = useState<'unset' | 'retry' | 'accept'>(initialDisallowEmpty)
+  const initialWebSearch = rawProvider.webSearch ?? false
+  const [webSearch, setWebSearch] = useState(initialWebSearch)
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -118,6 +122,7 @@ export default function ProviderSettingsDialog({
     : MODEL_PROVIDER_TYPES.map((p) => p.value)
   const effectiveProtocol = providerType || initialDisplayProtocol
   const perMessageUnsupported = effectiveProtocol === 'openai-completions'
+  const webSearchSupported = supportsWebSearch(effectiveProtocol)
 
   const handleServiceChange = (nextServiceId: string) => {
     setServiceId(nextServiceId)
@@ -223,6 +228,8 @@ export default function ProviderSettingsDialog({
       patch.disallowEmptyResponse =
         disallowEmptyResponse === 'retry' ? true : disallowEmptyResponse === 'accept' ? false : null
     }
+
+    if (webSearchSupported && webSearch !== initialWebSearch) patch.webSearch = webSearch
 
     setBusy(false)
     onApply(patch, secretFallback)
@@ -391,6 +398,24 @@ export default function ProviderSettingsDialog({
               </label>
             )}
           </div>}
+
+          {webSearchSupported && (
+            <label data-provider-web-search className="flex min-h-11 items-center gap-3 rounded-fw-md border border-fw-border px-3 py-2">
+              <span className="min-w-0 flex-1">
+                <span id="provider-web-search-title" className="block text-sm font-medium text-fw-text-strong">{t('setup.models.badge.webSearch')}</span>
+                <span id="provider-web-search-help" className="mt-0.5 block text-fw-small text-fw-text-muted">
+                  {t(plan ? 'setup.models.providerDialog.webSearchPlanHelp' : 'setup.models.providerDialog.webSearchHelp')}
+                </span>
+              </span>
+              <Switch
+                checked={webSearch}
+                onChange={setWebSearch}
+                disabled={!isFieldEditable('webSearch')}
+                aria-labelledby="provider-web-search-title"
+                aria-describedby="provider-web-search-help"
+              />
+            </label>
+          )}
 
           <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium text-fw-text-strong">

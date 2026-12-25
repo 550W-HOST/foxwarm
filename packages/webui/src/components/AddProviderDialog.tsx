@@ -1475,6 +1475,8 @@ export default function AddProviderDialog({
             providerType: chatGpt?.providerType ?? 'openai-responses',
             apiKey: '',
             requiresKey: false,
+            // Written into the file, so the choice is visible and existing providers stay as they are.
+            webSearch: true,
             models,
             defaultModelId: model,
             setAsDefault: mode === 'inline' || allEntryKeys.length === 0,

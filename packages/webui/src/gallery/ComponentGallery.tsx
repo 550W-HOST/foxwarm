@@ -4,6 +4,7 @@ import ContextMenu, { type ContextMenuEntry } from '../components/ContextMenu'
 import Select, { type SelectOption } from '../components/Select'
 import MultiSelect from '../components/MultiSelect'
 import SegmentedControl from '../components/SegmentedControl'
+import Switch from '../components/Switch'
 import FormDialog from '../components/FormDialog'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { StatusBadge } from '../components/StatusBadge'
@@ -156,6 +157,14 @@ function FieldsSection() {
             <Select aria-label="detail" className={GALLERY_FIELD_CLASS} value="alice" options={PEOPLE} onChange={() => {}} />
             <Select aria-label="focus" className={GALLERY_FIELD_CLASS} value="member" options={roles} onChange={() => {}} data-gallery-force="focus-visible" />
             <Select aria-label="disabled" className={GALLERY_FIELD_CLASS} value="member" options={roles} onChange={() => {}} disabled />
+          </div>
+        </Specimen>
+        <Specimen name="switch-states" label="Switch: off, on, focus-visible, disabled">
+          <div className="flex flex-wrap items-center gap-4">
+            <Switch aria-label="off" checked={false} onChange={() => {}} />
+            <Switch aria-label="on" checked onChange={() => {}} />
+            <Switch aria-label="focus" checked onChange={() => {}} data-gallery-force="focus-visible" />
+            <Switch aria-label="disabled" checked={false} disabled onChange={() => {}} />
           </div>
         </Specimen>
         <Specimen name="toolbar-filters" label="Toolbar filters: search, Select variant=toolbar, SegmentedControl size=toolbar" className="md:col-span-2">

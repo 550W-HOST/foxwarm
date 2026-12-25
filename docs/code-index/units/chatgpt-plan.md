@@ -51,7 +51,7 @@ Temporary outages (`usage_unavailable`, `user_unavailable`, 503) keep the [ordin
 
 ## WebUI
 
-`useChatGptAccount` reads status, opens the browser and polls while it waits. An account signed in without a provider is shown on the offer, with sign-out and another account. `AddProviderDialog` offers the plan before the API-key services, in first run and Management; `ModelsOverview` shows the account, new models, reconnection, usage link and sign-out; `ModelPicker` shows a plan line when the current model uses it. The sign-in button keeps OpenAI's black, inverted in dark mode, in every theme.
+A new ChatGPT provider is written with [web search on](./webui-provider-settings.md#d-setup-chatgpt-web-search). `useChatGptAccount` reads status, opens the browser and polls while it waits. An account signed in without a provider is shown on the offer, with sign-out and another account. `AddProviderDialog` offers the plan before the API-key services, in first run and Management; `ModelsOverview` shows the account, new models, reconnection, usage link and sign-out; `ModelPicker` shows a plan line when the current model uses it. The sign-in button keeps OpenAI's black, inverted in dark mode, in every theme.
 
 Signing in adds no model: the success panel says the account is signed in and that models become selectable once added and saved (**Save and continue** on first run), never that the plan is already in use. Leaving or closing before that follows [the Models draft rules](./webui-setup-view.md#d-setup-save-feedback) (2026-12-25).
 

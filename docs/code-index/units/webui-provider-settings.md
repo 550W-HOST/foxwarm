@@ -1,0 +1,29 @@
+# Unit: WebUI Provider settings
+
+Files: packages/webui/src/components/ProviderSettingsDialog.tsx, packages/webui/src/components/Switch.tsx
+Secondary files: packages/webui/src/setupModels.ts, packages/webui/src/components/AddProviderDialog.tsx
+
+## Purpose
+
+The settings of one provider in Management › Models, opened from its row in the [Setup view](./webui-setup-view.md). The dialog applies to the Models draft, which [only Save writes](./webui-setup-view.md#d-setup-save-feedback). This unit also owns how Setup turns on hosted web search.
+
+## Behavior
+
+- `ProviderSettingsDialog` edits `service`, protocol, base URL, API key with secret storage, provider limits, list prices, empty-response handling and web search, and removes the provider. `updateProviderSettingsInYaml` receives only the changed fields, so untouched keys and comments stay as they are. A field that is an alias, carries a referenced anchor or merges is read-only.
+
+## D-setup-chatgpt-web-search
+
+**User decision (2026-12-25).** A ChatGPT provider added from Setup, on first run or from Add provider, is written with `webSearch: true`. The line is in `models.yaml` so the user sees it. There is no implicit backend default: existing providers behave as before, and so does ChatGPT written by hand. Adding models to an existing ChatGPT provider doesn't change it. Every other new provider starts with web search off.
+
+## D-setup-provider-web-search
+
+**User decision (2026-12-25).** Provider settings has a **Web search** switch for the protocols whose request adapter sends hosted search: Responses (`openai-responses`, and its `openai` spelling), Responses WebSocket and Anthropic Messages (`supportsWebSearch`). It follows the protocol chosen in the dialog and is absent for Chat Completions, where applying leaves any `webSearch` in the file alone.
+
+- Its short description says models can search for current information and that some services charge per search. ChatGPT, which runs on the plan, has no per-search wording.
+- It applies to the draft like every other setting and is saved by Save.
+- `webSearch` may be a [boolean or an options object](./model-configuration.md). An object is switched through its `enabled` key, so options such as `allowedDomains` and `userLocation` survive off and on.
+- It reads and writes the provider level only. A model with its own `webSearch` keeps it, and the model row's [Web search badge](./webui-models-platform.md) follows the draft.
+
+## Tests
+
+`setupModels.test.mjs` covers the YAML edits, `mainHostSetupModelsOverview.e2e.mjs` the switch, protocols, save and model override, and `mainHostChatGpt.e2e.mjs` both ChatGPT entries and the `web_search` tool in the request. `FOXWARM_SCREENSHOT_DIR` adds Chinese light and dark screenshots of the switch to the latter.

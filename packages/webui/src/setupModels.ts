@@ -37,6 +37,11 @@ export const MODEL_PROVIDER_TYPES: ReadonlyArray<{ value: ModelProviderType; lab
   { value: 'anthropic', label: 'Anthropic Messages' },
 ]
 
+/** Protocols whose request adapter sends hosted web search; `openai` is the Responses default. */
+export function supportsWebSearch(providerType: string): boolean {
+  return ['openai', 'openai-responses', 'openai-ws', 'anthropic'].includes(providerType)
+}
+
 export const EFFORT_LEVELS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = (typeof EFFORT_LEVELS)[number]
 
@@ -318,6 +323,8 @@ export type RawProviderInfo = {
   maxOutput?: number
   perMessageEffort?: boolean
   disallowEmptyResponse?: boolean
+  /** Whether the provider turns web search on; an options object is on unless it says `enabled: false`. */
+  webSearch?: boolean
   historyReasoningField?: string
   providerImageOutputFormat?: string
   asyncCompact?: boolean
@@ -400,6 +407,7 @@ const KNOWN_PROVIDER_FIELDS = new Set([
   'idleCompactMinutes',
   'idleCompactMinContextPercent',
   'idleCompactSessions',
+  'webSearch',
   'targets',
 ])
 
@@ -1295,6 +1303,10 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
         }
       }
 
+      const search = resolveYamlAlias(doc, resolvedVal.get('webSearch', true))
+      const webSearch = isMap(search)
+        ? scalarBool(resolveYamlAlias(doc, search.get('enabled', true))) !== false
+        : scalarBool(search)
       const sessions = resolveYamlAlias(doc, resolvedVal.get('idleCompactSessions', true))
       const selectors = isSeq(sessions) ? sessions.items.map((item) => scalarString(resolveYamlAlias(doc, item))) : undefined
       providerOrder.push(pKey)
@@ -1310,6 +1322,7 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
         maxOutput: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('maxOutput', true))),
         perMessageEffort: scalarBool(resolveYamlAlias(doc, resolvedVal.get('perMessageEffort', true))),
         disallowEmptyResponse: scalarBool(resolveYamlAlias(doc, resolvedVal.get('disallowEmptyResponse', true))),
+        webSearch,
         historyReasoningField: scalarString(resolveYamlAlias(doc, resolvedVal.get('historyReasoningField', true))),
         providerImageOutputFormat: scalarString(resolveYamlAlias(doc, resolvedVal.get('providerImageOutputFormat', true))),
         asyncCompact: scalarBool(resolveYamlAlias(doc, resolvedVal.get('asyncCompact', true))),
@@ -1654,6 +1667,8 @@ export type AddProviderInput = {
   baseUrl?: string
   apiKey?: string
   requiresKey?: boolean
+  /** Writes `webSearch: true` on the new provider. */
+  webSearch?: boolean
   models: Array<
     | string
     | {
@@ -1682,6 +1697,7 @@ function buildProviderYamlMap(input: AddProviderInput): YAMLMap {
   if (keyText || input.requiresKey) {
     map.set('apiKey', keyText)
   }
+  if (input.webSearch) map.set('webSearch', true)
   const seq = new YAMLSeq()
   for (const item of input.models) {
     if (typeof item === 'string') {
@@ -1795,6 +1811,8 @@ export type ProviderSettingsPatch = {
   perMessageEffort?: boolean | null
   listPrices?: RawListPrices | null
   disallowEmptyResponse?: boolean | null
+  /** Turns hosted web search on or off; an options object keeps its options. */
+  webSearch?: boolean
   historyReasoningField?: string | null
   asyncCompact?: boolean | null
   compactPrewarm?: string | null
@@ -1832,6 +1850,7 @@ export function updateProviderSettingsInYaml(raw: string, providerKey: string, p
     'perMessageEffort',
     'listPrices',
     'disallowEmptyResponse',
+    'webSearch',
     'historyReasoningField',
     'asyncCompact',
     'compactPrewarm',
@@ -1857,33 +1876,41 @@ export function updateProviderSettingsInYaml(raw: string, providerKey: string, p
     if (!ctx) return raw
     const pNode = ctx.providers.get(providerKey, true)
     if (!isMap(pNode) || !nodeEditability(pNode, aliasCounts).editable) return raw
-    const field = op.field === 'providerType' && op.value !== undefined ? protocolKey(doc, pNode) : op.field
+    let field = op.field === 'providerType' && op.value !== undefined ? protocolKey(doc, pNode) : op.field
     // Refuse if the touched field itself is an alias, carries a referenced anchor, or merges.
     if (!isMapFieldEditable(pNode, field, aliasCounts)) return raw
+    // A web search options object is switched by its `enabled` key, so its options stay.
+    let target = pNode
+    const options = field === 'webSearch' ? pNode.get(field, true) : undefined
+    if (isMap(options)) {
+      target = options
+      field = 'enabled'
+      if (!isMapFieldEditable(target, field, aliasCounts)) return raw
+    }
 
     if (op.value === undefined) {
-      if (!pNode.has(field)) continue
-      const spliced = trySpliceDeleteMapField(current, pNode, field)
+      if (!target.has(field)) continue
+      const spliced = trySpliceDeleteMapField(current, target, field)
       if (spliced !== null) {
         current = spliced
       } else {
-        pNode.delete(field)
+        target.delete(field)
         current = finalizeDoc(doc)
       }
-    } else if (pNode.has(field)) {
-      const spliced = trySpliceUpdateMapField(current, pNode, field, op.value)
+    } else if (target.has(field)) {
+      const spliced = trySpliceUpdateMapField(current, target, field, op.value)
       if (spliced !== null) {
         current = spliced
       } else {
-        setScalarOrNodeInMap(doc, pNode, field, op.value)
+        setScalarOrNodeInMap(doc, target, field, op.value)
         current = finalizeDoc(doc)
       }
     } else {
-      const spliced = trySpliceInsertMapField(current, pNode, field, op.value)
+      const spliced = trySpliceInsertMapField(current, target, field, op.value)
       if (spliced !== null) {
         current = spliced
       } else {
-        pNode.set(field, doc.createNode(op.value))
+        target.set(field, doc.createNode(op.value))
         current = finalizeDoc(doc)
       }
     }

@@ -85,7 +85,7 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     await see('[data-mode-choice]')
     const yaml = await readFile(fixture.modelPath, 'utf8')
     assert.match(yaml, /^default: chatgpt\/gpt-6\.3-astra$/m)
-    assert.match(yaml, /chatgpt:\n\s+service: chatgpt\n\s+models:/)
+    assert.match(yaml, /chatgpt:\n\s+service: chatgpt\n\s+webSearch: true\n\s+models:/)
     assert.doesNotMatch(yaml, /apiKey|baseUrl|cgpt-/)
 
     await press('[data-mode-option="full"]')
@@ -96,6 +96,7 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     await say('Hello there.')
     await shows(peer.state.reply)
     assert.ok(peer.state.requests.every(request => request.transport === 'http' && request.headers.session_id === request.body.prompt_cache_key))
+    assert.ok(peer.state.requests.at(-1).body.tools.some(tool => tool.type === 'web_search'), 'a new ChatGPT provider searches the web')
 
     await press('.foxwarm-model-selector-trigger')
     await see('[data-model-chatgpt-plan] [data-chatgpt-usage]')
@@ -216,6 +217,66 @@ test('closing Add provider after signing in to ChatGPT asks first', async () => 
     await press('[data-confirm-dialog-confirm]')
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
     assert.equal(await page.$('[data-models-unsaved]'), null)
+  } finally {
+    await close()
+  }
+})
+
+test('ChatGPT added from Management searches the web until its switch is turned off', async () => {
+  const { fixture, page, see, press, close } = await start('chatgpt-search')
+  const dialog = '[data-provider-settings-dialog="chatgpt"]', control = `${dialog} [data-provider-web-search] [role="switch"]`
+  const checked = () => page.$eval(control, node => node.getAttribute('aria-checked'))
+  const openSettings = async key => {
+    const row = `[data-provider-row="${key}"] > button`
+    await see(row)
+    if (await page.$eval(row, node => node.getAttribute('aria-expanded')) !== 'true') await page.click(row)
+    await press(`[data-provider-settings="${key}"]`)
+    await see(`[data-provider-settings-dialog="${key}"]`)
+  }
+  const saveDraft = async () => {
+    await press('[data-save-bar-save]')
+    await until(async () => !(await page.$('[data-models-unsaved]')) && await page.$eval('[data-save-bar-save]', node => node.disabled), 'models saved')
+  }
+  const shootThemes = async (label, viewport) => {
+    if (!directory) return
+    await page.setViewport(viewport)
+    for (const theme of ['light', 'dark']) {
+      await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }])
+      await sleep(500)
+      await page.screenshot({ path: join(directory, `${label}-${theme}.png`), captureBeyondViewport: false })
+    }
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+    await page.setViewport(desktop)
+  }
+  try {
+    await fixture.save('default: local/one\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic-key\n    models: [one]\n')
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
+    await press('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'models')
+    await press('[data-add-provider-btn]')
+    await press('[data-chatgpt-continue]')
+    await see('[data-chatgpt-models] [data-add-model-row]')
+    await press('[data-add-confirm]')
+    await see('[data-provider-row="chatgpt"]')
+    await saveDraft()
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /service: chatgpt\n\s+webSearch: true\n/)
+
+    await openSettings('chatgpt')
+    assert.equal(await checked(), 'true')
+    await shootThemes('provider-settings-chatgpt', desktop)
+    await page.click(control)
+    assert.equal(await checked(), 'false')
+    await press(`${dialog} button[type="submit"]`)
+    // The row's badge follows the draft before anything is saved.
+    await page.waitForFunction(() => !document.querySelector('[data-provider-row="chatgpt"] [data-model-web-search]'), { timeout: 15_000 })
+    await saveDraft()
+    assert.match(await readFile(fixture.modelPath, 'utf8'), /webSearch: false/)
+
+    await openSettings('local')
+    assert.equal(await page.$eval('[data-provider-settings-dialog] [data-provider-web-search] [role="switch"]', node => node.getAttribute('aria-checked')), 'false')
+    await shootThemes('provider-settings-desktop', desktop)
+    await shootThemes('provider-settings-phone', phone)
   } finally {
     await close()
   }
