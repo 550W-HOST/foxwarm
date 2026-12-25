@@ -498,17 +498,20 @@ test('a long task while scrolling down does not pass for a pause', async () => {
   await page.close()
 })
 
-test('folded work shorter than the screen reads back page by page', async () => {
+test('folded work shorter than the screen reads back page by page, without running far ahead', async () => {
   const page = await open('/?folded')
-  let first = LAST
+  let most = 0, first = LAST
   for (let step = 0; step < 190; step += 1) {
+    // Small steps first: they leave time to load much more than is read.
     await page.mouse.wheel({ deltaY: step < 120 ? -5 : -40 })
     await pause(40)
     const at = await place(page)
+    most = Math.max(most, at.seq - (await loaded(page)).first)
     assert.ok(at.seq <= first, `scrolling up went from message ${first} to ${at.seq}`)
     first = at.seq
   }
   assert.ok((await loaded(page)).first <= 1301, JSON.stringify(await loaded(page)))
+  assert.ok(most <= 600, `${most} messages were loaded ahead of the reader`)
   const count = await page.evaluate(() => window.requests.length)
   await pause(1000)
   assert.equal(await page.evaluate(() => window.requests.length), count, 'no page is asked for after the reader stops')

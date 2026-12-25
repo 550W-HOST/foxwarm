@@ -101,6 +101,9 @@ const DEFAULT_VISIBLE_TIMELINE_MESSAGES = 100
 const HISTORY_PRELOAD_DISTANCE_PX = 500
 // Fast momentum covers 500px before a page can arrive, so pages are asked for this many screens ahead.
 const HISTORY_PAGING_SCREENS = 3
+// A page of folded work can be shorter than the reader scrolls in a moment. Beyond the 500px, one scroll
+// asks for no more than this many pages in a row that leave the edge near.
+const HISTORY_PAGES_AHEAD = 2
 const historyPagingDistance = (container: HTMLElement) => Math.max(HISTORY_PRELOAD_DISTANCE_PX, container.clientHeight * HISTORY_PAGING_SCREENS)
 // The committed timeline mounts derived items (rows, counted groups, Activities), not source
 // messages: the newest items or those around a target, then bounded pieces as the reader
@@ -569,6 +572,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // The reader is scrolling: a touch or pointer is down, or input or its momentum moved the
   // timeline this recently.
   const readerScrollUntilRef = useRef(0)
+  const pagesAheadRef = useRef(0)
   // A large relative write no scroll event has confirmed yet. Safari can first report the position
   // from before it once more while momentum runs; taken at face value, that is the edge of the
   // mounted rows and mounts more. The event at the new position ends the wait, and so does a key,
@@ -1036,9 +1040,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Reader scrolling also drops a jump still loading its message, with the page it asked for.
   const markReaderScroll = useCallback(() => {
     dropJump()
+    if (!isReaderScrolling()) pagesAheadRef.current = 0
     readerScrollUntilRef.current = performance.now() + READER_SCROLL_IDLE_MS
     markUserViewportInteraction()
-  }, [dropJump, markUserViewportInteraction])
+  }, [dropJump, isReaderScrolling, markUserViewportInteraction])
 
   const handleBottomNavigation = useCallback(() => {
     // The reader may leave the end again before the latest page is here.
@@ -1358,7 +1363,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
       const { start: windowStart, count: windowCount } = continuousWindowRangeRef.current
       const mounted = timelineWindowStateRef.current
-      const pagingDistance = historyPagingDistance(container)
+      const edgeDistance = pagingIntent === 'earlier' ? scrollTop : distanceFromBottom
+      if (pagingIntent && edgeDistance >= historyPagingDistance(container)) pagesAheadRef.current = 0
+      const pagingDistance = pagesAheadRef.current < HISTORY_PAGES_AHEAD ? historyPagingDistance(container) : HISTORY_PRELOAD_DISTANCE_PX
       const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < pagingDistance && !archivePage.loading && !archivePage.error
         && (windowStart > 0 ? !mounted.hiddenBefore : archivePage.hasEarlier)
       const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < pagingDistance && !mounted.hiddenAfter
@@ -1375,7 +1382,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         // This reading navigation supersedes an older host-resize correction.
         pendingContentResizeRef.current = null
         setBottomFollow(false)
-        if (earlierContinuous || laterContinuous) continuousPagingIntentRef.current = null
+        if (earlierContinuous || laterContinuous) {
+          continuousPagingIntentRef.current = null
+          if (edgeDistance >= HISTORY_PRELOAD_DISTANCE_PX) pagesAheadRef.current += 1
+        }
         if (earlierContinuous) {
           if (windowStart > 0) showContinuousWindow(getMessageStableKey(messages[Math.max(0, windowStart - 100)], 0))
           else {
