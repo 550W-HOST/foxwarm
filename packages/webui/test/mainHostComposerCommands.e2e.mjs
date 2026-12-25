@@ -44,9 +44,15 @@ async function startHost(name) {
   const model = scriptedModel()
   const baseUrl = await model.start()
   const host = await createHostFixture(name)
-  await host.start()
-  await host.save({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl, models: ['wire'] } } })
-  await host.api('POST', '/api/webui/settings', { mode: 'full' })
+  try {
+    await host.start()
+    await host.save({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl, models: ['wire'] } } })
+    await host.api('POST', '/api/webui/settings', { mode: 'full' })
+  } catch (error) {
+    await host.cleanup()
+    await model.stop()
+    throw error
+  }
   return { host, model }
 }
 

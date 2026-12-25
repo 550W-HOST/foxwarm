@@ -179,6 +179,9 @@ export async function createHostFixture(name, options = {}) {
         }
       }
       child.stdout.on('data', observe); child.stderr.on('data', observe)
+    }).catch(async error => {
+      // A host left running would keep the test process alive.
+      await crash(); throw error
     })
     const health = await api('GET', '/health'); assert.equal(health.status, 200); assert.equal(health.body?.status, 'ready')
   }
