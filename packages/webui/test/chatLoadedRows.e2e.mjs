@@ -193,6 +193,19 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
   await page.close()
 })
 
+test('opening asks for no earlier page, and one scroll step for one', async () => {
+  const page = await open()
+  const pages = () => page.evaluate(() => window.requests.filter(query => query.includes('beforeSeq')).length)
+  await pause(1500)
+  assert.equal(await pages(), 0)
+  // The page is asked for well ahead of the first loaded message.
+  for (let step = 0; step < 40 && !await pages(); step += 1) { await page.mouse.wheel({ deltaY: -200 }); await pause(60) }
+  assert.equal(await pages(), 1)
+  await pause(1500)
+  assert.equal(await pages(), 1, 'a page that arrives does not ask for the next')
+  await page.close()
+})
+
 test('following a long run of new messages drops the oldest rows and keeps every turn on the rail', async () => {
   const page = await open()
   const turns = () => page.$eval('.foxwarm-turn-rail-focus', element => element.getAttribute('aria-label')).then(label => Number(/of (\d+)/.exec(label)[1]))

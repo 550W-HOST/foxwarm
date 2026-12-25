@@ -99,9 +99,12 @@ const ASR_CONTEXT_MAX_CHARS = 2400
 const ASR_CONTEXT_MAX_MESSAGES = 8
 const DEFAULT_VISIBLE_TIMELINE_MESSAGES = 100
 const HISTORY_PRELOAD_DISTANCE_PX = 500
+// Fast momentum covers 500px before a page can arrive, so pages are asked for this many screens ahead.
+const HISTORY_PAGING_SCREENS = 3
+const historyPagingDistance = (container: HTMLElement) => Math.max(HISTORY_PRELOAD_DISTANCE_PX, container.clientHeight * HISTORY_PAGING_SCREENS)
 // The committed timeline mounts derived items (rows, counted groups, Activities), not source
 // messages: the newest items or those around a target, then bounded pieces as the reader
-// approaches an edge, keeping the same 500px buffer that paging uses.
+// approaches an edge, keeping a 500px buffer.
 const TIMELINE_WINDOW_INITIAL_ITEMS = 24
 const TIMELINE_WINDOW_STEP_ITEMS = 16
 const TIMELINE_WINDOW_TARGET_BEFORE_ITEMS = 12
@@ -1348,14 +1351,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       lastNativeScrollTopRef.current = scrollTop
 
       const { start: windowStart, count: windowCount } = continuousWindowRangeRef.current
-      const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archivePage.loading && !archivePage.error
-        && (windowStart > 0 || archivePage.hasEarlier)
-      const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < HISTORY_PRELOAD_DISTANCE_PX
+      const mounted = timelineWindowStateRef.current
+      const pagingDistance = historyPagingDistance(container)
+      const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < pagingDistance && !archivePage.loading && !archivePage.error
+        && (windowStart > 0 ? !mounted.hiddenBefore : archivePage.hasEarlier)
+      const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < pagingDistance && !mounted.hiddenAfter
         && (windowStart + windowCount < messages.length || archivePage.hasLater && !archivePage.loading && !archivePage.error)
 
       // Loaded items outside the mounted window are mounted before the window moves. An
       // earlier Archive page is still requested in the same buffer; it mounts whole on arrival.
-      const mounted = timelineWindowStateRef.current
       const mountEarlier = mounted.hiddenBefore > 0 && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current
       if ((mountEarlier || mounted.hiddenAfter > 0 && distanceFromBottom < HISTORY_PRELOAD_DISTANCE_PX) && !(earlierContinuous && windowStart === 0)) {
         extendTimelineWindow(mountEarlier ? 'earlier' : 'later')
@@ -1403,8 +1407,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         }
         if (event.deltaY) continuousPagingIntentRef.current = event.deltaY < 0 ? 'earlier' : 'later'
         // Recheck both paging edges even when native scrolling is clamped.
-        if (historyMode === 'continuous' && (event.deltaY < 0 && container.scrollTop < HISTORY_PRELOAD_DISTANCE_PX
-          || event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight < HISTORY_PRELOAD_DISTANCE_PX)) handleScroll()
+        if (historyMode === 'continuous' && (event.deltaY < 0 && container.scrollTop < historyPagingDistance(container)
+          || event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight < historyPagingDistance(container))) handleScroll()
       }
       const handleTouchStart = (event: TouchEvent) => {
         placedScrollRef.current = null
@@ -1421,8 +1425,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           if (typeof startY === 'number' && currentY !== startY) continuousPagingIntentRef.current = currentY > startY ? 'earlier' : 'later'
           touchScrollStartYRef.current = currentY
           if (historyMode === 'continuous' && typeof startY === 'number'
-            && (currentY > startY && container.scrollTop < HISTORY_PRELOAD_DISTANCE_PX
-              || currentY < startY && container.scrollHeight - container.scrollTop - container.clientHeight < HISTORY_PRELOAD_DISTANCE_PX)) handleScroll()
+            && (currentY > startY && container.scrollTop < historyPagingDistance(container)
+              || currentY < startY && container.scrollHeight - container.scrollTop - container.clientHeight < historyPagingDistance(container))) handleScroll()
         }
       }
       const handleTouchEnd = () => {
