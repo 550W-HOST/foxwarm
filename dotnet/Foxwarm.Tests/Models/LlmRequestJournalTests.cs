@@ -1,10 +1,94 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
+using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Tests.Models;
 
 public sealed class LlmRequestJournalTests
 {
+    [Fact]
+    public async Task Delta_registration_preserves_every_request_across_edits_failures_and_reopen()
+    {
+        using var temp = new TempDirectory();
+        using var reference = new TempDirectory();
+        using var full = new LlmRequestJournalStore(reference.Path);
+        var requests = new List<(string Id, string Bytes)>();
+        static JsonObject Text(string text) => new()
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(new JsonObject { ["text"] = text }),
+        };
+        var first = Text("first 🦊");
+        var tail = Text("tail");
+        var tool = JsonNode.Parse("""
+            {"role":"tool","parts":[{"functionResponse":{"name":"read","response":{"output":"original"}}}]}
+            """)!.AsObject();
+        var summary = Text("summary");
+        var retry = Text("retry");
+        async Task Save(LlmRequestJournalStore store, string session, params JsonObject[] rows)
+        {
+            var id = await store.BeginRequestAsync(session, "normal-turn", 0, "system", new(), rows, "model", "cache");
+            requests.Add((id, string.Join(",", rows.Select(LlmRequestJournalStore.EncodeCli))));
+            // A sessionless request always executes the original full registration path.
+            await full.BeginRequestAsync(null, "normal-turn", 0, "system", new(), rows, "model", "cache");
+        }
+        using (var store = new LlmRequestJournalStore(temp.Path))
+        {
+            await Save(store, "s", first, tool, tail);
+            tool["parts"]![0]!["functionResponse"]!["response"]!["output"] = "[pruned]";
+            await Save(store, "s", first, tool, tail);
+            await Save(store, "s", first, tail);
+            await Save(store, "s", summary, tail);
+            await Save(store, "fork", summary, tail, first);
+        }
+        using var reopened = new LlmRequestJournalStore(temp.Path);
+        using var connection = new SqliteConnection($"Data Source={reopened.FilePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE registrations(payload TEXT);
+            CREATE TRIGGER attempted BEFORE INSERT ON llm_journal_objects WHEN NEW.object_kind='message'
+            BEGIN INSERT INTO registrations VALUES(NEW.payload); END;
+            CREATE TRIGGER fail_request BEFORE INSERT ON llm_journal_requests WHEN NEW.iteration=99
+            BEGIN SELECT RAISE(ABORT,'failed manifest'); END;
+            """;
+        command.ExecuteNonQuery();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        reopened.Writer.BeforeBatch = () => release.Task;
+        JsonObject[] changed = [tail, retry, summary];
+        var failed = await reopened.EnqueueRequestAsync("s", "normal-turn", 99, "system", new(), changed, "model", "cache");
+        var saved = Save(reopened, "s", changed);
+        release.SetResult();
+        await Assert.ThrowsAsync<SqliteException>(() => failed.Completion);
+        await saved;
+        Assert.Equal(2, reopened.Writer.LargestBatch);
+        command.CommandText = "SELECT group_concat(payload) FROM registrations";
+        Assert.Equal(LlmRequestJournalStore.EncodeCli(retry), command.ExecuteScalar());
+        // Cross the depth limit: the next checkpoint must re-register even unchanged IDs.
+        for (var i = 0; i < 5; i++)
+            await Save(reopened, "s", changed);
+        command.CommandText = "SELECT count(*) FROM registrations";
+        Assert.Equal(4L, command.ExecuteScalar());
+        foreach (var (id, bytes) in requests)
+        {
+            var restored = await reopened.ReconstructAsync(id);
+            Assert.Equal("[" + bytes + "]", LlmRequestJournalStore.EncodeCli(restored["messages"]!));
+        }
+        static List<(string Id, string Kind, string Payload)> Objects(string path)
+        {
+            using var db = new SqliteConnection($"Data Source={path};Pooling=False");
+            db.Open();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT object_id,object_kind,payload FROM llm_journal_objects ORDER BY rowid";
+            using var reader = query.ExecuteReader();
+            var rows = new List<(string, string, string)>();
+            while (reader.Read())
+                rows.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+            return rows;
+        }
+        Assert.Equal(Objects(full.FilePath), Objects(reopened.FilePath));
+    }
+
     [Fact]
     public async Task Stores_delta_reconstructs_attempts_and_exports_imports()
     {

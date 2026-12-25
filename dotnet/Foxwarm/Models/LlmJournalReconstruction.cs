@@ -82,7 +82,8 @@ internal static class LlmJournalReconstruction
         int? CommonPrefixLength,
         int DeltaDepth,
         string? CheckpointJson,
-        string? AppendedJson
+        string? AppendedJson,
+        IReadOnlyList<string>? PriorMessageIds
     );
 
     /// <summary>
@@ -98,9 +99,10 @@ internal static class LlmJournalReconstruction
         string? baseRequest = null;
         int? commonPrefix = null;
         var deltaDepth = 0;
+        List<string>? priorIds = null;
         if (prior is not null && prior.Value.Depth < MaxDeltaDepth)
         {
-            var priorIds = ReconstructIds(rows, prior.Value.RequestId);
+            priorIds = ReconstructIds(rows, prior.Value.RequestId);
             var prefix = 0;
             while (
                 prefix < priorIds.Count
@@ -116,7 +118,7 @@ internal static class LlmJournalReconstruction
         var appended = baseRequest is null
             ? null
             : JsonData.Serialize(messageIds[(commonPrefix ?? 0)..]);
-        return new(baseRequest, commonPrefix, deltaDepth, checkpoint, appended);
+        return new(baseRequest, commonPrefix, deltaDepth, checkpoint, appended, priorIds);
     }
 
     internal static List<string> ReconstructIds(ILlmJournalRows rows, string requestId)

@@ -142,8 +142,6 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                 {
                     var promptId = PutObject(connection, transaction, prompt);
                     var toolId = PutObject(connection, transaction, tools);
-                    foreach (var message in preparedMessages)
-                        PutObject(connection, transaction, message);
                     var plan = LlmJournalReconstruction.PlanDelta(
                         new SqliteRows(connection, transaction),
                         string.IsNullOrEmpty(sessionId)
@@ -151,6 +149,13 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                             : ReadLatestRequest(connection, transaction, sessionId!),
                         messageIds
                     );
+                    // File journal objects are append-only. A delta's base proves these
+                    // content IDs exist in this transaction, even earlier in this batch.
+                    // A checkpoint registers the full set independently.
+                    var known = plan.PriorMessageIds?.ToHashSet(StringComparer.Ordinal);
+                    foreach (var message in preparedMessages)
+                        if (known is null || known.Add(message.Id))
+                            PutObject(connection, transaction, message);
                     using var command = connection.CreateCommand();
                     command.Transaction = transaction;
                     command.CommandText = """
