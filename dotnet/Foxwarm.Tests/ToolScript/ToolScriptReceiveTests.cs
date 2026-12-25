@@ -246,6 +246,40 @@ public sealed class ToolScriptReceiveTests
     }
 
     [Fact]
+    public async Task Last_grandchild_finishing_rechecks_an_idle_worker()
+    {
+        if (!MontyWorker.IsSupported) return;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (peer, f) = await StartAsync(async (context, number) =>
+        {
+            if (number == 1)
+            {
+                started.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            await context.Send(Completed(0, Text("[NO_ACTION]")));
+        });
+        await using var server = peer;
+        await using var fixture = f;
+        var receipt = await Run(f, Dispatch + "return receive(timeoutSecs=15)");
+        var child = (await f.Manager.GetExistingAsync(f.Owner.Id + "_worker"))!;
+        await f.Manager.CreateChildAsync(child, "helper", null, null, "work", null);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await f.Manager.SendAsync(f.Owner, child.Id, "coordinate");
+            await Until(() => peer.Requests.Count >= 2 && !child.Processing);
+            Assert.Empty(f.Owner.Entry.Snapshot().Queue);
+            Assert.NotNull(f.Owner.Entry.Snapshot().Meta[SessionSaveLane.Listeners]);
+        }
+        finally { release.TrySetResult(); }
+        var result = await Finish(f, receipt);
+        Assert.Equal("idle", SessionWait.Text(result["result"]?["event"]));
+        Assert.Equal(child.Id, SessionWait.Text(result["result"]?["sourceSessionId"]));
+    }
+
+    [Fact]
     public async Task Next_assignment_requires_a_new_report()
     {
         if (!MontyWorker.IsSupported) return;

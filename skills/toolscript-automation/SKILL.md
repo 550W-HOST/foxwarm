@@ -220,7 +220,7 @@ while jobs or busy:
 return saved
 ```
 
-`idle` means the child ended its turn without reporting; it may still report later. If you assign a Task to each child, treat its `completed` event as final instead. If children may ask questions first, check `m['type']` and `m['event']` before treating a message as final.
+`idle` means the child ended its turn without reporting; it may still report later. `idle` may never come while the child still has a timer or a long-running command, so keep a receive timeout. If you assign a Task to each child, treat its `completed` event as final instead. If children may ask questions first, check `m['type']` and `m['event']` before treating a message as final.
 
 While it waits, `run_script` returns `running` with the run ID. End your turn or wait on that ID; the script resumes by itself. On a normal restart it can resume a receive or sleep, or continue after a host call that finishes within about five seconds. An interrupted nested script or a longer call ends the run. The run record lists every message under `received`. When the run ends, unread messages go to you as usual. If Main stops abruptly while the script is working, the run fails and the message it was handling is delivered to you again, so its effects may already have happened.
 

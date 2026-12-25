@@ -66,6 +66,7 @@ internal sealed partial class SessionOwner
     public LocalExecManager Executor { get; set; } = null!;
     internal ISessionAuthority AuthorityStore { get; set; } = null!;
     internal bool Processing => !running.IsEmpty;
+    internal Func<Task>? ProcessingEnded { get; set; }
 
     internal void NotifyDeleted()
     {
@@ -211,7 +212,11 @@ internal sealed partial class SessionOwner
                 {
                     running.TryRemove(index, out _);
                     if (running.IsEmpty)
+                    {
                         EndLiveActivity();
+                        if (ProcessingEnded is { } ended)
+                            await ended();
+                    }
                     Emit(SessionEventKind.StateChanged);
                 }
             }

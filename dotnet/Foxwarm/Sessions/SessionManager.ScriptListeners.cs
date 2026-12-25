@@ -49,7 +49,41 @@ internal sealed partial class SessionManager
                 return true;
         }
         // The completion may have been admitted while the registries were being checked.
-        return owner.Entry.WithState(s => s.Busy || s.Stopping || s.Queue.Any(SessionTurnRunner.Deliverable));
+        return owner.Entry.WithState(s => s.Busy || s.Stopping || SessionWait.Current(s.Meta) is not null
+            || s.Queue.Any(SessionTurnRunner.Deliverable));
+    }
+
+    // The child may be the last outstanding work of a script-dispatched parent. Check
+    // after releasing both processor registrations so siblings cannot mask one another.
+    private async Task RecheckListeningParentAsync(SessionOwner child)
+    {
+        if (!Accepting)
+            return;
+        // A script can dispatch before it reaches its first receive and enters listeners.
+        if (!ToolScript.HasActiveRuns)
+            lock (listeners)
+                if (listeners.Count == 0)
+                    return;
+        try
+        {
+            if (child.Entry.WithState(s => SessionWait.Text(s.AuthorityEnvelope["parentSessionId"])) is not { } parent
+                || Catalog.Get(parent) is not { } row || SessionWait.Text(row["parentSessionId"]) is not { } root
+                || Catalog.Get(root)?["meta"]?[SessionSaveLane.Listeners] is not JsonObject runs)
+                return;
+            var aliases = SessionWait.Strings(row["aliases"]);
+            if (!runs.Any(pair => pair.Value is JsonObject children
+                && (children.ContainsKey(parent) || aliases.Any(children.ContainsKey))))
+                return;
+            using var use = await UseExistingAsync(parent);
+            // Use the same busy/queue/wait checks as a normal turn end. The parent's
+            // processor may itself still be finalizing after it deferred the idle event.
+            if (use is not null)
+                await NotifyListenerStoppedAsync(use.Owner, "idle");
+        }
+        catch (Exception error)
+        {
+            MainLog.Diagnostic("Child idle recheck: " + MainLog.SafeFailure(error), failure: true);
+        }
     }
 
     private async Task NotifyListenerStoppedAsync(SessionOwner owner, string reason, string? error = null)
