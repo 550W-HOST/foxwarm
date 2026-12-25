@@ -57,3 +57,27 @@ test('Windows PowerShell captures Unicode script, host and native output with UT
     await fs.remove(root);
   }
 });
+
+test('a shell ended by a signal records 128 + the signal number instead of success', { skip: process.platform === 'win32' }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'foxwarm-signal-exit-'));
+  const manager = new PersistentExecManager({ getDefaultCwd: () => root, getExecTempDir: () => path.join(root, 'exec') });
+  try {
+    for (const [signal, exitCode] of [['TERM', 143], ['INT', 130], ['HUP', 129]] as const) {
+      const entry = await manager.startPersistentExec({ command: `kill -${signal} $$\nsleep 5` });
+      const status = await manager.waitForExecCompletion(entry.id, 10_000);
+      assert.equal(status?.exitCode, exitCode, signal);
+      await manager.finalizeForegroundExec(entry.id);
+    }
+    // A stop signals the whole process group while the shell waits for a child.
+    const ready = path.join(root, 'ready');
+    const entry = await manager.startPersistentExec({ command: `touch '${ready}'\nsleep 30` });
+    while (!await fs.pathExists(ready)) await new Promise(resolve => setTimeout(resolve, 20));
+    process.kill(-entry.pid!, 'SIGTERM');
+    const status = await manager.waitForExecCompletion(entry.id, 10_000);
+    assert.equal(status?.exitCode, 143);
+    await manager.finalizeForegroundExec(entry.id);
+  } finally {
+    await manager.shutdown();
+    await fs.remove(root);
+  }
+});
