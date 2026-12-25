@@ -239,7 +239,8 @@ test('the mobile Search page and Simple mode search list pages', async () => {
     // Not the setting's exact name: Settings follow the conversation search, which keeps Enter.
     await page.waitForSelector('[data-global-search-group="pages"] [data-page-key="anchor:management.anchor.theme"]')
     assert.equal((await highlighted(page)).kind, 'search-messages')
-    await page.click('[data-page-key="anchor:management.anchor.theme"]')
+    // Topic results arrive above this row and move it, so click the row itself, not its position.
+    await page.$eval('[data-page-key="anchor:management.anchor.theme"]', row => row.click())
     await closed(page)
     await focusedInView(page, '[data-simple-setup] [data-theme-color-mode][aria-pressed="true"]')
     assert.deepEqual(errors, [])
