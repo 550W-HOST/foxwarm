@@ -62,10 +62,15 @@
 .shelf [data-device] { display: none; gap: 10px 30px; align-items: center; padding: 24px; background: var(--surface); color: var(--ink-soft); }
 .shelf strong { color: var(--ink); }
 .shelf .more { margin-left: auto; flex: none; }
+.shelf strong small { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; }
 .runner { margin-top: 18px; }
 
 /* One example tool call, proposed by different Agents on different Nodes. */
 .policy { display: grid; grid-template-columns: .8fr 1fr 1.35fr; gap: 5%; }
+.policy-scene { margin-top: 40px; }
+.policy-scene h3 { font-size: clamp(1.25rem, 1.9vw, 1.55rem); }
+.policy-scene p { max-width: 46em; margin-top: 8px; color: var(--ink-soft); }
+.policy-scene + .policy { margin-top: 22px; }
 .policy legend { padding: 0; }
 .tree p { margin: 0 0 10px 12px; font-size: .95rem; }
 .tree .tree-branch, .tree .child-of-admin { margin-left: 36px; }

@@ -1,4 +1,4 @@
-import { blogPath, demoSession, docsPath } from './home';
+import { blogPath, demoLinks, docsPath } from './home';
 
 const docs = (page: string) => docsPath('zh', page);
 
@@ -11,12 +11,12 @@ export const featuresZh = {
     description: '一个会话用上几个月会怎样，它忙着的时候怎么插话，没人看着的时候谁来盯：Foxwarm 日常使用中的几项设计。'
   },
   title: ['用上几个月，', '才会在意的事。'],
-  lede: '安装和接设备，首页讲过了。这一页讲之后的日子：对话越聊越长怎么办，它忙着的时候怎么插话，夜里谁来盯着。',
+  lede: '一个项目做上几个月，早先的决定去哪儿查？任务跑到一半怎么改口？半夜的测试谁来盯？',
   toc: {
     label: '本页内容',
     items: [
-      { id: 'long-sessions', label: '聊得久' }, { id: 'interrupt', label: '不用守着' }, { id: 'review', label: '分头做' },
-      { id: 'redo', label: '少返工' }, { id: 'more', label: '还有' }
+      { id: 'long-sessions', label: '聊得久' }, { id: 'watch', label: '不用守着' }, { id: 'fork', label: '分头做' },
+      { id: 'redo', label: '少返工' }, { id: 'more', label: '日常用法' }
     ]
   },
   speakers: { you: '你', agent: 'Agent', tool: '工具' },
@@ -24,25 +24,26 @@ export const featuresZh = {
   history: {
     id: 'long-sessions',
     title: '一个会话，从三月聊到十二月。',
-    lede: '我们开发 Foxwarm 的主会话，从 2026 年三月一直用到十二月，约十万条消息，一直是同一个会话。近处的事，模型看原文；越久远的，看越概括的摘要。需要当时的原话，可以顺着摘要回归档里取。',
-    figure: '会话变长时，摘要怎么长',
-    rule: '每一级最多留三块。再多一块，最老的两块就合成上一级的一块。上线前，我们拿 222 个真实会话的摘要结构回放过这套规则。',
+    lede: '开发 Foxwarm 的同一个会话，从三月到十二月积累了约十万条消息。一次压缩前后，模型要读的内容从约 26.7 万 token 降到 11.6 万。要找当时怎么说的，还能顺着摘要翻回原文。',
+    figure: '拿一段发票讨论，演示摘要怎么长',
+    rule: '每一级最多留三块。再多一块，最老的两块就合成上一级的一块。',
     rounds: [
       ['快满了。', '原文越聊越长，默认到 85% 开始压缩。'],
       ['边压边聊。', '较早的一段在后台写成摘要，会话不停。'],
       ['接着聊。', '换上摘要，空出一大截。下面的归档只增不减。']
     ],
     phases: { rest: '刚压缩完', grow: '原文越来越长', write: '后台在写摘要，会话照常继续', swap: '摘要写好，换上去', merge: '这一级超过三块，最老的两块合成一块', fast: '一轮又一轮' },
-    pending: '正在写成摘要', free: '还没用', line: '85% 开始压缩', zoom: '摘要放大看',
+    pending: '正在写成摘要', free: '还没用', line: '85% 开始压缩', zoom: '摘要放大看', strip: '这次发给模型的摘要 · 数字是层级',
+    ask: { question: '还剩半天，抵扣怎么算？', find: '找回当时的原话' },
     contextLabel: '模型的上下文，整条就是上限',
     recent: '最近的原文',
-    archiveLabel: '归档里完整的记录',
+    archiveLabel: '归档 · 点开看来源',
     oldest: '最早',
     newest: '现在',
     legend: { fixed: '系统提示和工具说明', live: '上下文里的摘要', old: '已被合并，留在归档', recent: '最近的原文', raw: '归档里的原始消息，一条不少' },
-    controls: { play: '播放', pause: '暂停', step: '再压缩一次', slider: '压缩次数', jump: '跳到' },
+    controls: { play: '从头演示', pause: '暂停', step: '再压缩一次', slider: '压缩次数', jump: '跳到' },
     count: ['压缩 ', ' 次，摘要 ', ' 块'],
-    growth: '从 100 次压缩到 1000 次，会话长到十倍，摘要块只从 13 个变成 22 个。',
+    growth: '按每级最多三块的规则推演，压缩 100 次时有 13 块，1,000 次时有 22 块。',
     curve: '摘要块数随压缩次数的变化',
     open: {
       hint: '点一个块，看它是由什么合成的，一直翻到原文。',
@@ -75,34 +76,34 @@ export const featuresZh = {
       ] }
     ] as { summary: string; raw: RawLine[] }[],
     own: {
-      title: '我们自己的会话，现在是这样',
-      body: '约十万条消息，前面的部分是 15 块摘要，约 2.2 万 token，压缩前占上下文的 8%。',
+      body: '较早的部分写成了 15 块摘要，约 2.2 万 token。',
       bars: [['压缩前，约 26.7 万 token', 267], ['压缩后，约 11.6 万 token', 116]],
       levels: [8, 6, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 1, 1, 1],
       label: '15 个摘要块，从老到新依次为：'
     },
     why: [
-      { id: 'decay', title: '越久远的事，越少再用到', body: 'Anderson 和 Schooler（1991）发现，一条信息再被用到的概率，大致随时间按幂律下降。所以细节也按远近来分。' },
-      { id: 'merge', title: '每级限量，总数就涨得很慢', body: '满了便合并最老的两个，这个办法来自数据流算法里的指数直方图（Datar 等，2002）。一个块大约覆盖它自己年龄的四分之一。' }
+      { id: 'decay', title: '越久远的事，越少再用到', body: '上周的决定，按天找；几个月前的决定，先找那一段，再往下翻。' },
+      { id: 'merge', title: '每级限量，总数就涨得很慢', body: '会话越长，老的部分合得越紧，模型要读的摘要只多出几块。' }
     ],
     links: [
-      { label: '这套规则是怎么来的', href: blogPath('zh', 'context-timeline') },
-      { label: '在演示中看一个压缩过的会话', href: demoSession('tidepool/support') }
+      { label: '看我们怎样用 222 个会话回放这套规则', href: blogPath('zh', 'context-timeline') },
+      { label: '在演示中看一个压缩过的会话', href: demoLinks.memory },
+      { label: '压缩和回溯的文档', href: docs('history-search/') }
     ]
   },
 
   keep: {
     id: 'keep-going',
-    title: '聊这么久，还靠这五件小事。',
+    title: '一个会话聊上几个月，还靠这五件小事。',
     items: [
-      { id: 'append', title: '说过的部分，不用每次重新算', body: '每次请求都接着上一次往后写，前面的内容原样不动，服务商就能复用已经算过的部分。压缩会改写其中一段，改完又从那里接着往后写。' },
+      { id: 'append', title: '新消息接在后面，前文尽量不动', body: '新消息尽量接在末尾，让支持缓存的模型服务复用相同的开头。压缩会改写其中一段，改完再从那里接着往后写。' },
       { id: 'async', title: '压缩的时候，它没停下', body: '默认情况下，摘要在后台写，会话接着干活。写好以后，在两步之间换上去，这期间新来的内容原样留着，不会丢。' },
-      { id: 'images', title: '截图发多了，旧的成批退场', body: '用 OpenAI 类接口时，图片快到上限，就一次换下一批旧图，腾出一大块余量。要是每来一张就挪走一张，前面的内容次次都变，缓存也次次作废。换下的图留着标记，需要时再打开。' },
+      { id: 'images', title: '截图发多了，旧的成批退场', body: '用 OpenAI 类接口时，截图快到上限，就一次移出一批旧图，少改几次前文。移出的图留着标记，需要时再打开。' },
       { id: 'trim', title: '一万行日志，看过就裁短', body: '上下文快满时，先裁旧的工具输出，留下开头、结尾和取回原文的编号。这一步不调用模型。省得够多才真的裁，不然就直接去写摘要。' },
       { id: 'switch', title: '聊到一半换模型，前面的话都还在', body: '对话和工具结果照样交给新模型。上一个模型的思考内容别家用不了，发送时滤掉就行，记录里一直留着，换回来还能用。' }
     ],
     art: {
-      working: '会话', writing: '写摘要', merged: '换上', reused: '沿用缓存', added: '新加', after: '压缩之后', oneByOne: '来一张，挪一张', batch: '攒一批再换', misses: '作废 {n} 次',
+      working: '会话', writing: '写摘要', merged: '换上', reused: '相同的开头', added: '新加', after: '压缩之后', oneByOne: '来一张，挪一张', batch: '攒一批再换', edits: ['改动前文 8 次', '改动前文 1 次'],
       cut: '略去 9,640 行', recall: '原文在 msg#482', record: '完整记录', sent: '发给新模型', talk: '对话', thinking: '思考', result: '工具结果'
     }
   },
@@ -116,7 +117,7 @@ export const featuresZh = {
       { id: 'now', text: '顺便看看欧元发票的取整对不对。', how: '直接发送', note: '这一步做完就读到' },
       { id: 'idle', text: '都弄好以后，把更新日志补上。', how: '空闲时发送', note: '等整件事做完再送达' },
       { id: 'quiet', text: '记一下，客户周五要看账单。', how: '发送但不唤醒', note: '它闲着时先放着，下次醒来再读' },
-      { id: 'btw', text: '/btw 抵扣是按天算还是按小时算？', how: '问句旁的', note: '另外回答，不影响手上的活' }
+      { id: 'btw', text: '/btw 抵扣按天算还是按小时算？', how: '问句旁的', note: '另外回答，不影响手上的活' }
     ],
     restart: '从头再来',
     ui: {
@@ -135,13 +136,19 @@ export const featuresZh = {
       changelog: '更新 CHANGELOG.md', changelogDone: '更新日志补好了，加在 0.5.0 下面。',
       btw: '按实际剩余时间算，精确到毫秒，不会凑成整天。'
     },
-    announce: { queued: '消息已排队', read: '会话读到了你的消息', removed: '消息已移出队列', done: '会话做完了', asleep: '消息先放着，会话没有被叫醒', btw: '旁边的问题有回答了' }
+    status: {
+      start: '正在跑发票测试',
+      queued: { now: '已排队 · 这一步跑完就读', 'when-idle': '已排队 · 整件事做完再送到', 'no-wake': '已排队 · 这一步跑完就读，不另外叫醒' },
+      read: { now: '已读 · 接着查欧元发票', idle: '已读 · 接着补更新日志', quiet: '已读 · 记下了周五看账单' },
+      asked: '问出去了 · 手上的活照常做', answered: '答好了 · 手上的活没停',
+      removed: '已撤回 · 它不会读到这句', asleep: '先放着 · 会话没有被叫醒', done: '做完了'
+    }
   },
 
   background: {
     id: 'background',
     title: '命令要跑一小时，会话先去睡。',
-    lede: '跑得久的命令会转到后台，会话停下来等，不用模型反复查看进度。命令一结束，结果带着最后几十行输出一起送到，它醒来就能接着做，多半不用再翻日志。Foxwarm 重启以后，对话还在，没答的问题也还在，该等的命令接着等。需要你拿主意时，它会停下来问，用手机打开就能答；问题也会发到接好的聊天软件里，直接回复就行。',
+    lede: '打包要一小时，会话就等一小时。命令结束，退出码和末尾输出一起回来。安装包大了 2.6 MB，要不要发？在手机上回一句。',
     art: {
       session: '会话', command: '命令', awake: '交代完了', asleep: '睡着，没有模型请求', again: '接着做',
       doneTitle: '后台命令结束', doneMeta: '退出码 0 · 1 小时 1 分', tailNote: '最后 40 行，随结果一起送到',
@@ -154,13 +161,13 @@ export const featuresZh = {
 
   watch: {
     id: 'watch',
-    title: '一夜查了 CI 上百次，只叫醒模型一回。',
-    lede: '定时器可以只跑一段脚本。每五分钟看一眼 CI，没事就安静退出，不调用模型，也不往会话里写一个字。机器没分到，脚本自己重跑；测试真的失败，才叫醒会话去查、去修、回来汇报。',
-    ours: '我们自己的 CI 就是这样盯着的。',
+    title: '一天查了 288 次 CI，只叫醒会话一次。',
+    lede: '定时器可以只跑一段脚本。拿这一天举例：脚本每五分钟看一眼 CI，正常就安静退出，不调用模型，也不往会话里写一个字。有一次机器没分到，脚本自己重跑。直到测试真的失败，它才叫醒会话去查、去修、回来汇报。',
+    ours: '我们自己的 CI 也是这样盯着的。',
     grid: '一天 288 次检查，每格五分钟',
     slider: '选择检查的时间',
-    legend: { quiet: '脚本看完就退出', rerun: '脚本自己处理', wake: '只有这次用到模型' },
-    totals: ['286 次没事', '1 次自己重跑', '1 次叫醒会话'],
+    legend: { quiet: '没有模型请求', rerun: '也没有模型请求', wake: '会话醒来干活' },
+    totals: ['286 次正常退出', '1 次脚本重跑', '1 次交给 Agent 排查'],
     jump: '看看 {time}',
     states: {
       quiet: { script: 'CI 正常，退出。', title: '会话在睡觉', body: '没有消息，也没有模型请求。' },
@@ -195,7 +202,7 @@ export const featuresZh = {
   fork: {
     id: 'fork',
     title: '分身以后，两边都知道自己是谁。',
-    lede: '会话可以在当前位置分出一个子会话，之前的对话它全都带着，不用重新交代背景。巧在同一次调用会返回两回：这边收到「你是父会话」，那边收到「你是子会话」，于是各做各的。这个办法学自操作系统里的进程 fork。',
+    lede: '在这里分出一个子会话，它带着此刻的上下文，之前压成摘要的部分也能沿着归档查回去。巧在同一次调用会返回两回：这边收到「你是父会话」，那边收到「你是子会话」，于是各做各的。这个办法学自操作系统里的进程 fork。',
     art: {
       ask: '发票和更新日志都要改，分头做吧。', reply: '两件事互不相干，我分一个出去。', call: '创建子会话 · 分叉',
       parent: '你是父会话', child: '你是子会话', parentNext: '那我来改发票。', childNext: '那我来写更新日志。'
@@ -205,7 +212,7 @@ export const featuresZh = {
   sandbox: {
     id: 'sandbox',
     title: '想要什么样的沙箱，让 Agent 去搭。',
-    lede: '有的活只该碰一个文件夹，有的要联网但不能带密钥，有的用完就该拆掉。你说清楚要求，权限高的 Agent 就能给干活的 Agent 搭一间合适的。Foxwarm 提供的是零件：接入机器的节点、按需开出环境的 Provider、限制工具的规则。用哪些、怎么拼，由 Agent 按你的要求来。',
+    lede: '让有权限的 Agent 开一个临时容器，只挂载项目目录，不放密钥。容器的网络只通测试站；工具规则另行决定谁能在里面跑命令。测完拆掉。',
     art: { network: '网络：只通测试站', files: '文件：只有 /work', secrets: '密钥：不放进来', life: '做完就拆', alt: '一只狐狸拿着铅笔画图纸，图纸上是一间小屋，另一只狐狸在里面安睡。' }
   },
 
@@ -220,10 +227,11 @@ export const featuresZh = {
     art: { model: '模型写的', file: '文件里的', lines: '412 行', missing: '没有 docs/ 文件夹', ticket: '编号', second: '第二次只发这个', saved: '全文另存' }
   },
 
-  moreTitle: '还有几样，用着用着会喜欢上。',
+  moreTitle: '查日志、看趋势、改记忆。',
   more: {
     script: {
       title: '翻四十份日志，只说一句结论。', body: 'Agent 可以写一小段脚本，循环调用工具、筛选、汇总，最后只把结论带回对话。中间的输出不占上下文，也省下几十次来回。',
+      link: { label: '在演示中看一段脚本', href: demoLinks.automation },
       logs: '40 份日志', answer: '40 份里有 3 份超时，都在凌晨三点备份的时候。'
     },
     artifacts: {
@@ -232,13 +240,14 @@ export const featuresZh = {
     },
     memory: {
       title: '它记住了什么，打开文件就能看。', body: '记忆是 Agent 文件夹里的 Markdown 文件，记错了，你直接改。常用流程写成 Skill，平时只占一行说明，用到时才读全文。',
+      link: { label: '工具、Skill 与 MCP', href: docs('tools-skills-mcp/') },
       heading: 'Tidepool', keep: ['发票先逐行取整，再求和', '测试在 build-box 上跑'], wrong: '每周二发布', right: '每周四发布，等税率表',
       skills: 'Skill', list: [['release', '发布新版本'], ['invoice-check', '核对账单'], ['db-restore', '恢复数据库']], steps: ['停掉写入', '恢复到新库', '对账后再切换']
     }
   },
 
   close: { title: '装一个，慢慢用。', download: '下载 Foxwarm', docs: '阅读文档' },
-  home: { title: '用上几个月，才会在意的事。', all: '看全部功能', items: ['long-sessions', 'interrupt', 'watch'] }
+  home: { title: '用上几个月，才会在意的事。', all: '看全部功能', questions: ['聊了十万条，还能翻到当时的原话吗？', '测试在跑，能再交代一件事吗？', '谁在半夜盯着 CI？'] }
 };
 
 export type FeaturesStrings = typeof featuresZh;

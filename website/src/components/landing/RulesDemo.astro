@@ -8,6 +8,8 @@ const policies: Record<string, { node: string; action: 'allow' | 'ask' }[]> = {
   qa: [{ node: 'dev-sandbox', action: 'allow' }, { node: 'test-win', action: 'allow' }],
   support: []
 };
+// The hero's restart: a command from the frontend Agent on the production server. Its outcome comes from the rules above.
+const initial = { agent: 'frontend', node: 'production' };
 const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
   const id = `${agent.id}/${node.id}`;
   const action = policies[agent.id].find(rule => rule.node === node.id)?.action ?? 'deny';
@@ -15,24 +17,25 @@ const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
   return { agent, node, id, action, css };
 }));
 ---
+<div class="policy-scene"><h3>{t.scene.title}</h3><p>{t.scene.body}</p></div>
 <div class="policy">
   <style is:inline set:html={outcomes.map(item => item.css).join('\n')} />
   <fieldset class="tree">
     <legend>{t.agentLabel}</legend>
     <p>{t.admin}</p>
     <p class="tree-branch">{t.dev}</p>
-    {t.agents.map(({ id, parent, name }, i) => (
+    {t.agents.map(({ id, parent, name }) => (
       <label class={`policy-opt child-of-${parent}`}>
-        <input type="radio" name="agent" id={`agent-${id}`} checked={i === 0} />
+        <input type="radio" name="agent" id={`agent-${id}`} checked={id === initial.agent} />
         <img src="/favicon.svg" width="21" height="21" alt="" />{name}
       </label>
     ))}
   </fieldset>
   <fieldset class="policy-nodes">
     <legend>{t.nodeLabel}</legend>
-    {t.nodes.map(({ id, name }, i) => (
+    {t.nodes.map(({ id, name }) => (
       <label class="policy-opt">
-        <input type="radio" name="node" id={`node-${id}`} checked={i === 0} />
+        <input type="radio" name="node" id={`node-${id}`} checked={id === initial.node} />
         <span>{name}<code>{id}</code></span>
       </label>
     ))}

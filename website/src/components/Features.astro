@@ -1,5 +1,6 @@
 ---
 import HomeFrame from './HomeFrame.astro';
+import OwnSession from './features/OwnSession.astro';
 import LongHistory from './features/LongHistory.astro';
 import InterruptDemo from './features/InterruptDemo.astro';
 import NightWatch from './features/NightWatch.astro';
@@ -34,33 +35,14 @@ const { history, keep, interrupt, background, watch, review, transfer, fork, san
 
   <section class="story story-history" id={history.id} aria-labelledby="history-title">
     <div class="container">
-      <div class="story-head">
-        <h2 id="history-title">{history.title}</h2>
-        <p class="deck">{history.lede}</p>
+      <div class="history-open">
+        <div><h2 id="history-title">{history.title}</h2><p class="deck">{history.lede}</p></div>
+        <OwnSession t={history} />
       </div>
       <div class="tree-intro"><h3>{history.figure}</h3><p>{history.rule}</p></div>
       <LongHistory t={history} speakers={t.speakers} />
       <p class="story-links">{history.links.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</p>
-      <div class="habits" id={keep.id}>
-        <h3>{keep.title}</h3>
-        <div class="small-list">
-          {keep.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h4>{item.title}</h4><p>{item.body}</p></article>)}
-        </div>
-      </div>
     </div>
-  </section>
-
-  <section class="story container story-interrupt" id={interrupt.id} aria-labelledby="interrupt-title">
-    <div class="story-head">
-      <h2 id="interrupt-title">{interrupt.title}</h2>
-      <p class="deck">{interrupt.lede}</p>
-    </div>
-    <InterruptDemo t={interrupt} />
-  </section>
-
-  <section class="story container" id={background.id} aria-labelledby="background-title">
-    <div class="story-head"><h2 id="background-title">{background.title}</h2><p class="deck">{background.lede}</p></div>
-    <BackgroundStory art={background.art} />
   </section>
 
   <section class="story story-watch" id={watch.id} aria-labelledby="watch-title">
@@ -74,14 +56,24 @@ const { history, keep, interrupt, background, watch, review, transfer, fork, san
     </div>
   </section>
 
-  <section class="story container story-side is-flipped" id={review.id} aria-labelledby="review-title">
-    <div><h2 id="review-title">{review.title}</h2><p class="deck">{review.lede}</p></div>
-    <CrossReview art={review.art} />
+  <section class="story container" id={keep.id} aria-labelledby="keep-title" data-part={history.id}>
+    <h2 id="keep-title">{keep.title}</h2>
+    <div class="small-list is-five">
+      {keep.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h3>{item.title}</h3><p>{item.body}</p></article>)}
+    </div>
   </section>
 
-  <section class="story container story-side" id={transfer.id} aria-labelledby="transfer-title">
-    <div><h2 id="transfer-title">{transfer.title}</h2><p class="deck">{transfer.lede}</p></div>
-    <TransferPicture art={transfer.art} />
+  <section class="story container" id={background.id} aria-labelledby="background-title">
+    <div class="story-head"><h2 id="background-title">{background.title}</h2><p class="deck">{background.lede}</p></div>
+    <BackgroundStory art={background.art} />
+  </section>
+
+  <section class="story container story-interrupt" id={interrupt.id} aria-labelledby="interrupt-title">
+    <div class="story-head">
+      <h2 id="interrupt-title">{interrupt.title}</h2>
+      <p class="deck">{interrupt.lede}</p>
+    </div>
+    <InterruptDemo t={interrupt} />
   </section>
 
   <section class="story container story-side is-flipped" id={fork.id} aria-labelledby="fork-title">
@@ -89,11 +81,21 @@ const { history, keep, interrupt, background, watch, review, transfer, fork, san
     <ForkPicture art={fork.art} />
   </section>
 
+  <section class="story container story-side" id={review.id} aria-labelledby="review-title">
+    <div><h2 id="review-title">{review.title}</h2><p class="deck">{review.lede}</p></div>
+    <CrossReview art={review.art} />
+  </section>
+
   <section class="story story-sandbox" id={sandbox.id} aria-labelledby="sandbox-title">
-    <div class="container story-side">
+    <div class="container story-side is-flipped">
       <div><h2 id="sandbox-title">{sandbox.title}</h2><p class="deck">{sandbox.lede}</p></div>
       <SandboxPlan art={sandbox.art} />
     </div>
+  </section>
+
+  <section class="story container story-side" id={transfer.id} aria-labelledby="transfer-title">
+    <div><h2 id="transfer-title">{transfer.title}</h2><p class="deck">{transfer.lede}</p></div>
+    <TransferPicture art={transfer.art} />
   </section>
 
   <section class="story container" id={redo.id} aria-labelledby="redo-title">
@@ -120,12 +122,18 @@ const { history, keep, interrupt, background, watch, review, transfer, fork, san
 </HomeFrame>
 
 <script>
-  // Marks the part of the page being read. The list order is the page order.
+  // Marks the part of the page being read. A story without an entry of its own belongs to the entry before it,
+  // or to the one named in data-part.
   const links = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc] a')];
-  const parts = links.map(link => document.getElementById(link.hash.slice(1))!);
+  let part = -1;
+  const stories = [...document.querySelectorAll<HTMLElement>('.story[id]')].map(story => {
+    const own = links.findIndex(link => link.hash === `#${story.id}`);
+    if (own >= 0) part = own;
+    return { story, part: story.dataset.part ? links.findIndex(link => link.hash === `#${story.dataset.part}`) : part };
+  });
   let current = -1;
   const mark = () => {
-    const next = parts.findLastIndex(part => part.getBoundingClientRect().top < innerHeight * .4);
+    const next = stories.findLast(({ story }) => story.getBoundingClientRect().top < innerHeight * .4)?.part ?? -1;
     if (next === current) return;
     links[current]?.removeAttribute('aria-current');
     links[next]?.setAttribute('aria-current', 'true');

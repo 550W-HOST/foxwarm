@@ -21,7 +21,7 @@ const late = [11, 12, 27];
     </div>
     <p class="ui logs-answer">{script.answer}</p>
   </div>
-  <div><h3>{script.title}</h3><p>{script.body}</p></div>
+  <div><h3>{script.title}</h3><p>{script.body}</p><a class="more" href={script.link.href}>{script.link.label} ↗</a></div>
 </article>
 
 <article class="more-chart">
@@ -44,7 +44,7 @@ const late = [11, 12, 27];
     <div class="page"><code>memory/MEMORY.md</code><p class="h"># {memory.heading}</p>{memory.keep.map(line => <p>- {line}</p>)}<p><del>- {memory.wrong}</del></p><p class="new">- {memory.right}</p></div>
     <div class="skills"><p>{memory.skills}</p>{memory.list.map(([id, text], i) => <div class:list={{ open: i === 2 }}><code>{id}</code><span>{text}</span>{i === 2 && <ol>{memory.steps.map(step => <li>{step}</li>)}</ol>}</div>)}</div>
   </div>
-  <div><h3>{memory.title}</h3><p>{memory.body}</p></div>
+  <div><h3>{memory.title}</h3><p>{memory.body}</p><a class="more" href={memory.link.href}>{memory.link.label} →</a></div>
 </article>
 
 <script>

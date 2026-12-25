@@ -70,7 +70,7 @@ export const rowsFor = (blocks: Block[]) => Math.max(3, ...blocks.map(block => b
 
 export function geometry(view: View, { width, height }: Size) {
   const plot = width;
-  const row = Math.min(36, (height - fan - rawHeight) / view.rows);
+  const row = Math.min(52, (height - fan - rawHeight) / view.rows);
   return {
     plot, row,
     x: (at: number) => (at - view.from) / (view.to - view.from) * plot,
@@ -104,6 +104,13 @@ export function drawTree(all: Block[], view: View, size: Size): string {
     out.push(`<path class="st-fan" d="M${a} 0H${b}C${b} ${mid} ${c} ${mid} ${c} ${settle}V${round(top)}H${d}V${settle}C${d} ${mid} ${a} ${mid} ${a} 0Z"/>`);
   });
 
+  // The way from a summary in context down to the first block, while that block is wide enough to point at.
+  const target = all[0];
+  let holder = target;
+  while (holder.parent && holder.parent.born <= view.n) holder = holder.parent;
+  const [targetLeft, targetWidth] = span(target);
+  const trail = !view.open && holder !== target && targetWidth > 30;
+
   for (let level = 1; level <= view.rows; level++) {
     const top = round(y(level) + 1.5);
     const h = round(row - 3);
@@ -122,10 +129,17 @@ export function drawTree(all: Block[], view: View, size: Size): string {
       }
       flush();
       const drawn = round(Math.max(1.4, w - (w < legible ? .4 : 2)));
-      out.push(`<rect class="${live ? 'st-live' : 'st-old'}${block === view.open ? ' st-open' : ''}" x="${round(left + (w < legible ? 0 : 1))}" y="${top}" width="${drawn}" height="${h}" rx="${w < 10 ? 1 : 4}"/>`);
+      out.push(`<rect class="${live ? 'st-live' : 'st-old'}${block === view.open ? ' st-open' : ''}${trail && block === target ? ' st-target' : ''}" x="${round(left + (w < legible ? 0 : 1))}" y="${top}" width="${drawn}" height="${h}" rx="${w < 10 ? 1 : 4}"/>`);
       if (w > 30 && row > 15) out.push(`<text class="${live ? 'st-live-text' : 'st-old-text'}" x="${round(left + w / 2)}" y="${round(y(level) + row / 2 + 4)}">L${level}</text>`);
     }
     flush();
+  }
+
+  if (trail) {
+    const at = round(targetLeft + targetWidth / 2);
+    const from = round(y(holder.level) + row / 2);
+    const to = round(y(1));
+    out.push(`<path class="st-trail" d="M${at} ${from}V${to}M${at - 5} ${to - 6}l5 6 5-6"/><circle class="st-trail-end" cx="${at}" cy="${from}" r="4.5"/>`);
   }
 
   // The original messages: always complete, along the whole bottom. Those still in context are orange.

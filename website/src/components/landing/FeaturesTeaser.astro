@@ -7,7 +7,7 @@ import { featuresEn } from '../../i18n/features.en';
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = lang === 'en' ? featuresEn : featuresZh;
-const items = [t.history, t.interrupt, t.watch].map(({ id, title }) => ({ id, title }));
+const items = [t.history, t.interrupt, t.watch].map(({ id }, i) => ({ id, title: t.home.questions[i] }));
 const stairs = [[0, 0, 60], [62, 16, 28], [92, 16, 28], [122, 32, 13], [137, 32, 13], [152, 48, 6], [160, 48, 6]];
 ---
 <section class="chapter container teaser" aria-labelledby="teaser-title">

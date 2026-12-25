@@ -7,7 +7,7 @@ interface Props { t: FeaturesStrings['interrupt'] }
 const { t } = Astro.props;
 const { ui, script } = t;
 ---
-<div class="talk" data-talk data-strings={JSON.stringify({ ui, script, announce: t.announce, sends: t.sends })}>
+<div class="talk" data-talk data-strings={JSON.stringify({ ui, script, status: t.status, sends: t.sends })}>
   <div class="talk-sends">
     <p>{t.points}</p>
     {t.sends.map(send => (
@@ -18,6 +18,8 @@ const { ui, script } = t;
     ))}
     <button type="button" class="talk-again" data-again hidden>{t.restart}</button>
   </div>
+  <div class="talk-view" data-view>
+  <p class="talk-now" role="status" data-now>{t.status.start}</p>
   <div class="ui talk-window">
     <div class="ui-head">
       <span class="ui-glyph"><Icon name="chat" /></span>
@@ -37,18 +39,20 @@ const { ui, script } = t;
       <span class="ui-stop" data-stop></span>
     </div>
   </div>
-  <p class="visually-hidden" role="status" data-announce></p>
+  </div>
 </div>
 
 <script>
+  import { reveal } from '../../scripts/reveal';
+
   type Delivery = 'now' | 'no-wake' | 'when-idle';
   type Item = { id: string; text: string; delivery: Delivery };
   type Step = { tool?: string; say?: string; time: number };
 
   const root = document.querySelector<HTMLElement>('[data-talk]')!;
   const find = (name: string) => root.querySelector<HTMLElement>(`[data-${name}]`)!;
-  const { ui, script, announce, sends } = JSON.parse(root.dataset.strings!);
-  const [log, queueBox, status, live, again, stopMark] = ['log', 'queue', 'status', 'announce', 'again', 'stop'].map(find);
+  const { ui, script, status: words, sends } = JSON.parse(root.dataset.strings!);
+  const [log, queueBox, status, now, again, stopMark] = ['log', 'queue', 'status', 'now', 'again', 'stop'].map(find);
   const check = log.querySelector('svg')!;
 
   let steps: Step[], queue: Item[], timer = 0, menu: string | undefined, euro: boolean, started: boolean, finished: boolean, run = 0;
@@ -101,12 +105,13 @@ const { ui, script } = t;
         const modes: [Delivery, string][] = [['now', ui.sendNow], ['when-idle', ui.whenIdle], ['no-wake', ui.noWake]];
         for (const [mode, label] of modes) choose(label, () => {
           item.delivery = mode;
+          now.textContent = queuedAs(item);
           if (finished && mode !== 'no-wake') wake();
         }, '', item.delivery === mode);
         choose(ui.remove, () => {
           queue = queue.filter(other => other !== item);
           enable(item.id, true);
-          live.textContent = announce.removed;
+          now.textContent = words.removed;
         }, 'is-danger');
         box.append(list);
       }
@@ -116,6 +121,7 @@ const { ui, script } = t;
     // The menu holds the clock, so there is always time to take a message back.
     root.classList.toggle('is-held', !!menu);
   }
+  const queuedAs = (item: Item) => finished && item.delivery === 'no-wake' ? words.asleep : words.queued[item.delivery];
   const refocus = (id: string) => (queueBox.querySelector<HTMLElement>(`[data-item="${id}"] .ui-more`) ?? root.querySelector<HTMLElement>(`[data-send="${id}"]`))?.focus();
   const enable = (id: string, on: boolean) => { root.querySelector<HTMLButtonElement>(`[data-send="${id}"]`)!.disabled = !on; };
 
@@ -129,7 +135,7 @@ const { ui, script } = t;
       if (item.delivery !== 'now') row.append(el('small', '', item.delivery === 'when-idle' ? ui.sentIdle : ui.sentNoWake));
       add(row);
     }
-    if (items.length) { menu = undefined; drawQueue(); live.textContent = announce.read; }
+    if (items.length) { menu = undefined; drawQueue(); now.textContent = words.read[items.at(-1)!.id]; }
     return items;
   }
   const work = (item: Item): Step[] => item.id === 'quiet' ? [{ say: script.noted, time: 700 }] : item.id === 'now'
@@ -158,7 +164,7 @@ const { ui, script } = t;
       finished = true;
       stopMark.hidden = true;
       again.hidden = false;
-      live.textContent = announce.done;
+      now.textContent = words.done;
       // An idle session still takes a message that won't wake it.
       root.querySelectorAll<HTMLButtonElement>('[data-send]:not([data-send="quiet"])').forEach(button => { button.disabled = true; });
       return;
@@ -198,6 +204,7 @@ const { ui, script } = t;
     stopMark.hidden = false;
     again.hidden = true;
     sends.forEach((send: { id: string }) => enable(send.id, true));
+    now.textContent = words.start;
     drawQueue();
   }
 
@@ -209,19 +216,23 @@ const { ui, script } = t;
     button.disabled = true;
     if (!started && !finished) { started = true; wait(3600); }
     if (id === 'btw') {
+      now.textContent = words.asked;
+      reveal(find('view'));
       const current = run;
       window.setTimeout(() => {
         if (current !== run) return;
         const card = el('div', 'ui-btw');
         card.append(el('small', '', '📝 [BTW result]'), el('p', '', script.btw));
         add(card);
-        live.textContent = announce.btw;
+        now.textContent = words.answered;
       }, 1300);
       return;
     }
-    queue.push({ id, text: send.text, delivery: id === 'idle' ? 'when-idle' : id === 'quiet' ? 'no-wake' : 'now' });
-    live.textContent = finished ? announce.asleep : announce.queued;
+    const item: Item = { id, text: send.text, delivery: id === 'idle' ? 'when-idle' : id === 'quiet' ? 'no-wake' : 'now' };
+    queue.push(item);
+    now.textContent = queuedAs(item);
     drawQueue();
+    reveal(find('view'));
   });
   root.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !menu) return;

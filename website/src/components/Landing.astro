@@ -17,8 +17,6 @@ import { landingZh } from '../i18n/landing.zh';
 import { landingEn } from '../i18n/landing.en';
 import teamLight from '../assets/screens/team-light.png';
 import teamDark from '../assets/screens/team-dark.png';
-import memoryLight from '../assets/screens/memory-light.png';
-import memoryDark from '../assets/screens/memory-dark.png';
 import '../styles/landing.css';
 import '../styles/recording.css';
 import '../styles/topology.css';
@@ -27,16 +25,14 @@ import '../styles/stories.css';
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = lang === 'en' ? landingEn : landingZh;
-const { hero, scale, reach, team, devices, rules, secrets, capabilities, download, close } = t;
-const { memory } = capabilities;
-const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
+const { hero, scale, reach, team, devices, rules, secrets, download, close } = t;
 ---
 <HomeFrame lang={lang} meta={t.meta}>
   <HeroPreload slot="head" lang={lang} />
   <div slot="navigation" class="section-nav">
     <a href="#features">{t.nav.features}</a>
-    <a href="#collaboration">{t.nav.collaboration}</a>
     <a href="#devices">{t.nav.devices}</a>
+    <a href="#collaboration">{t.nav.collaboration}</a>
     <a href="#permissions">{t.nav.permissions}</a>
     <a href="#secrets">{t.nav.secrets}</a>
   </div>
@@ -79,11 +75,19 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
       <ScaleTopology t={scale} />
     </div>
   </section>
+  <FeaturesTeaser lang={lang} />
   <section class="chapter container" id="features" aria-labelledby="reach-title">
     <p class="kicker">{reach.eyebrow}</p>
     <h2 id="reach-title">{reach.title}</h2>
     <p class="deck">{reach.lede}</p>
     <ReachMatrix t={reach} />
+    <p class="reach-more">{reach.more.body}{reach.more.links.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</p>
+  </section>
+  <section class="chapter container devices-chapter" id="devices" aria-labelledby="devices-title">
+    <h2 id="devices-title">{devices.title}</h2>
+    <p class="deck">{devices.lede}</p>
+    <DeviceShelf t={devices} />
+    <a class="more runner" href={demoLinks.devices}>{devices.demo} ↗</a>
   </section>
   <section class="chapter collaboration" id="collaboration" aria-labelledby="team-title">
     <div class="container">
@@ -92,7 +96,7 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
       <p class="deck">{team.lede}</p>
       <div class="feature-split team">
         <div>
-          <ul class="points">{team.points.map(point => <li><h3>{point.title}</h3><p>{point.body.split('`').map((part, i) => i % 2 ? <code>{part}</code> : part)}</p></li>)}</ul>
+          <ol class="points">{team.points.map(point => <li><h3>{point.title}</h3><p>{point.body}</p>{point.links?.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</li>)}</ol>
           <a class="more" href={team.docs.href}>{team.docs.label} →</a>
         </div>
         <figure>
@@ -107,13 +111,6 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
       </div>
     </div>
   </section>
-  <section class="chapter container" id="devices" aria-labelledby="devices-title">
-    <p class="kicker">{devices.eyebrow}</p>
-    <h2 id="devices-title">{devices.title}</h2>
-    <p class="deck">{devices.lede}</p>
-    <DeviceShelf t={devices} />
-    <a class="more runner" href={demoLinks.devices}>{devices.demo} ↗</a>
-  </section>
   <section class="chapter container" id="permissions" aria-labelledby="rules-title">
     <p class="kicker">{rules.eyebrow}</p>
     <h2 id="rules-title">{rules.title}</h2>
@@ -126,34 +123,12 @@ const glyphs = ['container', 'brain', 'moon', 'chat', 'browser'];
     <p class="deck">{secrets.lede}</p>
     <div class="feature-split secrets">
       <div>
-        <ul class="points">{secrets.points.map(point => <li><h3>{point.title}</h3><p>{point.body.split('`').map((part, i) => i % 2 ? <code>{part}</code> : part)}</p></li>)}</ul>
+        <ul class="points">{secrets.points.map(point => <li><h3>{point.title}</h3><p>{point.body}</p></li>)}</ul>
         <a class="more" href={secrets.link.href}>{secrets.link.label} →</a>
       </div>
       <MaskingSample t={secrets.sample} />
     </div>
   </section>
-  <section class="chapter capabilities" aria-labelledby="platform-title">
-    <div class="container">
-      <p class="kicker">{capabilities.eyebrow}</p>
-      <h2 id="platform-title">{capabilities.title}</h2>
-      <div class="bento">
-        <div class="memory-tile">
-          <h3>{memory.title}</h3>
-          <p>{memory.body}</p>
-          <div class="memory-links"><a class="more" href={memory.docs.href}>{memory.docs.label} →</a><a class="more" href={demoLinks.memory}>{memory.demo} ↗</a></div>
-          <a href={demoLinks.memory} aria-label={memory.demo}><Screenshot light={memoryLight} dark={memoryDark} alt={memory.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1100px) 530px, 100vw" /></a>
-        </div>
-        {capabilities.items.map((item,i) => (
-          <a class="tile" href={item.href}>
-            <Icon name={glyphs[i]} />
-            <h3>{item.title} <span aria-hidden="true">↗</span></h3>
-            <p>{item.body}</p>
-          </a>
-        ))}
-      </div>
-    </div>
-  </section>
-  <FeaturesTeaser lang={lang} />
   <Downloads lang={lang} download={download} />
   <section class="closing" aria-labelledby="closing-title">
     <div class="container">

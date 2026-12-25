@@ -36,7 +36,7 @@ const lines = (x: number, y: number, widths: number[], gap = 9) => widths.map((w
 
   {id === 'images' && [0, 1].map(row => <g transform={`translate(0 ${row * 84})`}>
     <text x="0" y="14">{row ? keep.batch : keep.oneByOne}</text>
-    <text x="360" y="14" class:list={['end', 'strong', { hot: !row }]}>{keep.misses.replace('{n}', row ? '1' : '8')}</text>
+    <text x="360" y="14" class:list={['end', 'strong', { hot: !row }]}>{keep.edits[row]}</text>
     {Array.from({ length: 8 }, (_, i) => <g transform={`translate(${i * 45.7} 24)`}>
       <rect class={!row || i === 2 ? 'p-new' : 'p-old'} width="40" height="42" rx="4" />
       <path class:list={['p-photo', { 'on-new': !row || i === 2 }]} d="M6 33l9-12 7 8 5-5 7 9zM28 12a3 3 0 1 0 .1 0" />

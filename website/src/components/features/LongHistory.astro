@@ -2,11 +2,11 @@
 // The long-session story: the context window fills and shrinks while the archive only grows. Both are computed
 // from the compaction rule. The build renders one readable state, so the picture works without scripting.
 import type { FeaturesStrings } from '../../i18n/features.zh';
-import { blockShare, budget, cellShare, contextBlocks, drawTree, fill, growTree, rowsFor } from '../../scripts/summaryTree';
+import { blockShare, budget, cellShare, contextBlocks, drawTree, fill, growTree, maxCompactions, rowsFor } from '../../scripts/summaryTree';
 
 interface Props { t: FeaturesStrings['history']; speakers: FeaturesStrings['speakers'] }
 const { t, speakers } = Astro.props;
-const start = 22;
+const start = 4;
 const all = growTree();
 const blocks = contextBlocks(all, start);
 const now = fill(blocks);
@@ -44,14 +44,18 @@ const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.ol
 </ol>
 
 <div class="tree-figure" data-tree data-strings={JSON.stringify(messages)}>
+  <div class="tree-ask">
+    <p>{t.ask.question}</p>
+    <button type="button" class="tree-play" data-find>{t.ask.find}</button>
+  </div>
   <div class="tree-bar">
     <p class="tree-count" aria-live="polite" data-count>{t.count[0]}<b>{start}</b>{t.count[1]}<b>{blocks.length}</b>{t.count[2]}</p>
     <div class="tree-controls">
-      <button type="button" class="tree-play" data-play>{t.controls.play}</button>
       <button type="button" data-step>{t.controls.step}</button>
-      <input type="range" min="0" max="1000" value="395" step="1" aria-label={t.controls.slider} data-slider />
+      <button type="button" class="tree-replay" data-play>{t.controls.play}</button>
+      <input type="range" min="0" max="1000" value={Math.round(1000 * Math.log(start) / Math.log(maxCompactions))} step="1" aria-label={t.controls.slider} data-slider />
       <span class="tree-jumps" role="group" aria-label={t.controls.jump}>
-        {[4, 10, 100, 1000].map(n => <button type="button" data-jump={n}>{n}</button>)}
+        {[4, 10, 100, 1000].map(n => <button type="button" data-jump={n}>{n.toLocaleString('en-US')}</button>)}
       </span>
     </div>
   </div>
@@ -67,7 +71,7 @@ const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.ol
       <i class="c-line"></i><small class="c-mark">{t.line}</small>
     </div>
     <div class="tree-lead" aria-hidden="true">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d={lead(cellShare(blocks.length) * blocks.length, now.summary)} data-lead /></svg><span>{t.zoom}</span>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d={lead(cellShare(blocks.length) * blocks.length, now.summary)} data-lead /></svg><span>{t.strip}</span>
     </div>
     <div class="tree-strip" data-strip style={`--cell:${cellShare(blocks.length)}%`}>
       {blocks.map(block => <button type="button" data-block={block.id} style={`--l:${block.level}`} aria-label={t.open.block.replace('{id}', String(block.id)).replace('{level}', String(block.level))}><i>L</i>{block.level}</button>)}
@@ -112,22 +116,10 @@ const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.ol
   ))}
 </div>
 
-<div class="tree-own">
-  <div><h3>{t.own.title}</h3><p>{t.own.body}</p></div>
-  <div class="own" role="img" aria-label={t.own.label + t.own.levels.map(level => `L${level}`).join(' ')}>
-    {t.own.bars.map(([label, total]) => (
-      <div class="own-row">
-        <small>{label}</small>
-        <div class="ctx" style={`width:${Number(total) / 267 * 100}%`}><span class="c-blocks" style={`width:${22 / Number(total) * 100}%`}>{t.own.levels.map(level => <i style={`flex:1;--l:${level}`}></i>)}</span><span class="c-raw" style="flex:1"></span></div>
-      </div>
-    ))}
-    <div class="tree-lead"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d={`M0 0V100M${22 / 116 * 116 / 267 * 100} 0L100 100`} /></svg><span>{t.zoom}</span></div>
-    <div class="own-zoom">{t.own.levels.map(level => <i style={`--l:${level}`}>{level}</i>)}</div>
-  </div>
-</div>
-
 <script>
   import { blockShare, budget, cellShare, contextBlocks, drawTree, fill, geometry, growTree, maxCompactions, rowsFor, type Block, type Phase, type View } from '../../scripts/summaryTree';
+
+  import { reveal } from '../../scripts/reveal';
 
   const root = document.querySelector<HTMLElement>('[data-tree]')!;
   const find = <T extends Element>(name: string) => root.querySelector<T>(`[data-${name}]`)!;
@@ -135,6 +127,7 @@ const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.ol
   const [svg, strip, opened, slider, play, count] = [find<SVGSVGElement>('svg'), find<HTMLElement>('strip'), find<HTMLElement>('open'),
     find<HTMLInputElement>('slider'), find<HTMLButtonElement>('play'), find<HTMLElement>('count')];
   const [bar, pending, raw, lead, phaseText] = [find<HTMLElement>('blocks'), find<HTMLElement>('pending'), find<HTMLElement>('raw'), find('lead'), find('phase')];
+  const stage = root.querySelector('.tree-stage')!;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const all = growTree();
   const byId = (id: number) => all[id - 1];
@@ -151,13 +144,12 @@ const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.ol
   const toSlider = (n: number) => Math.round(1000 * Math.log(Math.max(1, n)) / Math.log(maxCompactions));
 
   /** `n` has a fraction only while the merges of one compaction are shown one by one. */
-  let n = 22;
+  let n = 4;
   let blocks = contextBlocks(all, n);
   let recent = fill(blocks).recent;
   // The archive grows inside this range; when it runs out, the picture zooms out.
   let range = (n + recent) * 1.12;
   let view: View = { n, from: 0, to: range, recent, rows: rowsFor(blocks) };
-  let touched = false;
   // Every action gets a new number, which ends whatever was still moving.
   let action = 0;
   let playing = false;
@@ -356,23 +348,36 @@ const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.ol
       body.append(summary, original);
     }
     opened.replaceChildren(path, body);
+    reveal(opened);
+  }
+
+  /** Walks from the summary in context down to the messages behind the first one, where the question was settled. */
+  async function findWords() {
+    const chain: Block[] = [];
+    for (let block: Block | undefined = byId(1); block && block.born <= Math.floor(n + .5); block = block.parent) chain.unshift(block);
+    for (const block of calm.matches ? chain.slice(-1) : chain) {
+      open(block);
+      const mine = action;
+      if (block.children) await new Promise(resolve => setTimeout(resolve, Math.min(900, 2600 / chain.length)));
+      if (mine !== action) return;
+    }
+    [...opened.querySelectorAll('.raw-you')].at(-1)!.classList.add('is-found');
   }
 
   function stop() {
     action++;
-    touched = true;
     playing = false;
     play.textContent = text.play;
     count.setAttribute('aria-live', 'polite');
   }
   async function start() {
-    const fresh = !touched || n >= 1000;
     stop();
     const mine = action;
     playing = true;
+    reveal(stage);
     play.textContent = text.pause;
     count.setAttribute('aria-live', 'off');
-    if (fresh) settle(2, 0);
+    settle(1, 0);
     if (calm.matches) {
       if (!await round()) return;
       for (const still of [10, 100, 1000].filter(still => still > n)) {
@@ -400,15 +405,16 @@ const messages = { ...t.open, phases: t.phases, samples: t.samples, oldest: t.ol
     if (done) { await settle(Math.max(n, last), 0); stop(); }
   }
 
+  find('find').addEventListener('click', findWords);
   play.addEventListener('click', () => playing ? settleHere() : start());
   // Pausing or a new action in the middle of a round finishes at the nearest compaction.
   const settleHere = () => { stop(); return settle(Math.floor(n + .5)); };
-  find('step').addEventListener('click', () => { stop(); n = Math.floor(n + .5); round(); });
+  find('step').addEventListener('click', () => { stop(); n = Math.floor(n + .5); reveal(stage); round(); });
   slider.addEventListener('input', () => { stop(); settle(toCount(Number(slider.value)), 0); });
   root.addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLElement>('[data-jump], [data-block]');
     if (!button) return;
-    if (button.dataset.jump) { stop(); return settle(Number(button.dataset.jump)); }
+    if (button.dataset.jump) { stop(); reveal(stage); return settle(Number(button.dataset.jump)); }
     // The controls are redrawn, so keyboard focus moves to the opened block's path.
     const inside = opened.contains(button);
     open(button.dataset.block === 'all' ? undefined : byId(Number(button.dataset.block)));

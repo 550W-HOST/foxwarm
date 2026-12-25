@@ -5,14 +5,14 @@ const docs = (page: string) => docsPath('zh', page);
 export const landingZh = {
   meta: {
     title: 'Foxwarm — 出门前交代一句，几台机器接着干',
-    description: 'Foxwarm 是开源、自部署的 AI Agent 平台。装在你自己的服务器上，接入你的几台机器；用手机派活，Agent 在各台机器上动手，你规定要先问的操作会停下来等你批准。'
+    description: 'Foxwarm 是开源、自部署的 AI Agent 平台。一台电脑就能跑，也能接上你的几台机器；用手机派活，Agent 在各台机器上动手，你设为需要批准的操作会停下来等你。'
   },
-  nav: { features: '工作方式', collaboration: '协作', devices: '设备', permissions: '权限', secrets: '密钥' },
+  nav: { features: '工作方式', devices: '设备', collaboration: '协作', permissions: '权限', secrets: '密钥' },
   hero: {
-    eyebrow: '开源、自部署，给手里有几台机器的开发者',
+    eyebrow: '开源、自部署的 AI Agent 平台',
     title: ['出门前交代一句，', '几台机器', '接着干。'],
-    lede: 'Foxwarm 装在你自己的服务器上，Agent 直接在你的各台机器上干活。用手机派活、看结果；你规定要先问的操作，它会停下来等你批准。',
-    actions: { desktop: '下载桌面版', server: '部署服务器', demo: '浏览在线演示' },
+    lede: '一台电脑就能跑。接上几台机器，就能从手机发一句：“查查网站为什么报 502，顺便在构建机上跑测试。”你设为需要批准的操作，比如重启服务，会先停下来问你。',
+    actions: { desktop: '下载桌面版', server: '部署服务器', demo: '看演示回放' },
     facts: ['MIT 许可', '自选模型', '自管权限'], demoNote: '在线演示是只读回放，可查看会话和工具调用。'
   },
   recording: {
@@ -109,19 +109,21 @@ export const landingZh = {
       { id: 'matrix', name: '三台构建机', say: '在 Linux、Windows 和 macOS 上各跑一遍测试。', result: 'Agent 开三个子会话，在三台机器上并行测试，最后汇总结果。' }
     ],
     example: '任务示例',
-    presets: ['远程查服务器', '用手机操作电脑', '三端并行构建', '自动测试新版本']
+    presets: ['远程查服务器', '用手机操作电脑', '三端并行构建', '自动测试新版本'],
+    more: {
+      body: '别的程序也能派活：外部系统发来事件，用 Webhook 唤醒会话；支持 MCP 的客户端，可以直接调用 Foxwarm。',
+      links: [{ label: 'Webhook', href: docs('webhooks/') }, { label: '外部 MCP 客户端', href: docs('mcp-inbound/') }]
+    }
   },
   team: {
     eyebrow: '多 Agent 协作',
     title: '一个 Agent 协调，几个会话分头做。',
     lede: '协调的 Agent 把任务拆成几部分，交给子会话去做，再汇总结果。每个子会话都是完整的会话，有自己的记录，重启后也还在。',
     points: [
-      { title: '拆分任务', body: '协调的 Agent 给每个子会话写一份独立的说明。子会话可以只从这份说明开始，也可以带上当前对话的副本。' },
-      { title: '在合适的机器上运行', body: '子会话可以在别的节点上运行，比如到构建机上跑测试；也可以换一个模型，或者交给另一个有自己记忆和规则的 Agent。' },
-      { title: '随时查看，随时补充', body: '子会话列在发起它的会话下面。打开任意一个，就能看到它调用了哪些工具、做到了哪一步。直接给它发消息，它会按新要求调整。' },
-      { title: '用任务跟踪', body: '每件事由哪个会话负责、进展如何、结果是什么，都记在任务里。任务完成时，创建它的会话会收到结果。' },
-      { title: '做完告诉你', body: '子会话做完后向协调的会话汇报，协调的会话汇总后回复你。给会话开启「空闲时通知」，它做完时浏览器或桌面版会提醒你。' }
-    ],
+      { title: '分给谁', body: '协调的 Agent 给每个子会话写一份说明，也可以让它带着当前对话的副本开始。有专长的活，就交给另一个有自己记忆和规则的 Agent。' },
+      { title: '在哪儿跑', body: '每个子会话都能选机器，也能选模型：测试放到构建机上跑，不同的活用不同的模型。', links: [{ label: '模型选项', href: docs('model-options/') }] },
+      { title: '结果回哪儿', body: '子会话做完，向协调的会话汇报，由它汇总后回复你。做到一半也可以打开看看，直接补一句。想自己动手，对话旁边就能开终端，或者启用基于 VS Code 的编辑器。', links: [{ label: 'Code 与终端', href: docs('webui/') }] }
+    ] as { title: string; body: string; links?: { label: string; href: string }[] }[],
     shot: {
       caption: '演示中的一个会话：一个子会话在 build-box 上修复计费问题，另一个交给文档 Agent 写客户说明，两份汇报都回到了这里。',
       note: 'Foxwarm WebUI 截图 · 虚构项目 · 只读回放',
@@ -131,7 +133,8 @@ export const landingZh = {
     docs: { label: '委派与协作', href: docs('delegation/') }
   },
   devices: {
-    eyebrow: '设备与节点',
+    label: '选择设备',
+    connect: '接入方式',
     demo: '在演示中查看 Agent 如何使用构建节点',
     title: '让 Agent 用上你手边的设备。',
     lede: '把设备作为节点接到服务器。模型和 MCP 在服务器上配置，接入新节点时无需再填模型密钥。',
@@ -151,6 +154,10 @@ export const landingZh = {
     eyebrow: '权限与规则',
     title: '你的 Agent。你的机器。你的规则。',
     lede: '哪些工具可以直接用，哪些操作需要你批准？给每个 Agent 分别设定。下级 Agent 的权限受上级约束。',
+    scene: {
+      title: '刚才重启服务，为什么要等你点头？',
+      body: '重启服务也是在机器上运行命令。下面这组示例规则只看两件事：谁在运行，在哪台机器上运行。'
+    },
     agentLabel: '选择 Agent',
     example: '规则示例',
     nodeLabel: '在哪个节点上',
@@ -171,7 +178,7 @@ export const landingZh = {
     reasons: {
       'frontend/dev-sandbox': '前端 Agent 可以在开发容器里运行命令。',
       'frontend/test-win': '测试机只开放给测试 Agent。',
-      'frontend/production': '命令会先停下来，等你在 WebUI 里批准或拒绝。',
+      'frontend/production': '前端 Agent 在生产服务器上运行命令，要你批准。换到开发容器试试。',
       'qa/dev-sandbox': '测试可以在开发容器上运行命令。',
       'qa/test-win': '测试 Agent 已获准在这台机器上运行命令。',
       'qa/production': '测试 Agent 无权在生产服务器上运行命令。',
@@ -188,11 +195,11 @@ export const landingZh = {
     title: '密钥交给 Foxwarm 保管，不进对话。',
     lede: 'API Key 和令牌加密保存在 Foxwarm 里，Agent 按名称使用，看不到值。万一值出现在输出里，也会被自动遮住。',
     points: [
-      { title: '配置里只写名称', body: '在「管理 › 密钥」里保存 API Key 和令牌。模型、渠道和 MCP 的配置里写 `${secret:名称}`，不写明文。' },
+      { title: '配置里只写名称', body: '在「管理 › 密钥」里保存 API Key 和令牌。模型、渠道和 MCP 的配置里只引用名称，不写明文。' },
       { title: '命令通过环境变量使用', body: 'Agent 运行命令时，可以把密钥作为环境变量交给命令。值只进入这条命令的环境，不出现在对话里。' },
       { title: '缺 key 时向你要', body: 'Agent 需要某个 key 时，可以请你填写。你在 WebUI 里输入，值直接存进密钥库，不经过对话。' },
-      { title: '出现时自动遮盖', body: '已知的密钥值，包括配置里的凭据和实例令牌，出现在工具输出、会话记录、发给模型的请求或日志里时，会被替换成 `[[FW_SECRET:名称]]`。这是防止意外泄露的保护，有意改写过的值识别不出来。' },
-      { title: '可选：发给模型前替换个人信息', body: '配置一个检测服务（`textRedaction.endpoint`）后，发给模型服务商的文本里检测到的邮箱、电话、地址等会换成占位符；模型的回复和工具参数里出现这些占位符时，再还原成原文。本地记录不变。这项功能默认关闭。' }
+      { title: '出现时自动遮盖', body: '已知的密钥值出现在工具输出、会话记录、发给模型的请求或日志里时，会被换成它的名称，防止意外泄露。' },
+      { title: '可选：发给模型前替换个人信息', body: '接上一个检测服务，发给模型服务商的邮箱、电话、地址等会先换成占位符；模型回复里出现占位符时，再还原成原文。本地记录不变。' }
     ],
     sample: {
       note: '示例中的数据都是虚构的。',
@@ -215,24 +222,6 @@ export const landingZh = {
       ]
     },
     link: { label: '密钥与隐私', href: docs('secrets/') }
-  },
-  capabilities: {
-    eyebrow: '平台能力',
-    title: '搭起自己的 Agent 工作台。',
-    memory: {
-      title: '会话可以跑上好几天',
-      body: '服务重启后接着进行。上下文快满时，较早的内容压缩成分层摘要，原文留在归档里，需要时再取回。',
-      alt: '压缩后的 Foxwarm 会话：用户要求给出某个工单背后的原始输出，Agent 用 recall 工具检索归档，并引用了之前命令打印的那一行。',
-      docs: { label: '压缩和回溯', href: docs('history-search/') },
-      demo: '在演示中打开'
-    },
-    items: [
-      { id: 'skills', href: docs('tools-skills-mcp/'), title: 'Skill 与 MCP', body: '把工作流程写成 Skill，需要时才加载。接入外部 MCP 工具，也可以把 Foxwarm 作为 MCP 服务开放给其他程序。' },
-      { id: 'toolscript', href: demoLinks.automation, title: 'ToolScript', body: '用一段小脚本串起多次工具调用，省去一来一回。' },
-      { id: 'timers', href: docs('timers/'), title: '定时器与 Webhook', body: '按时检查和汇报；外部系统发来事件时，唤醒对应的会话。' },
-      { id: 'models', href: docs('model-options/'), title: '模型随你选', body: 'OpenAI 兼容接口、Anthropic 和本地网关，不同 Agent、不同会话可以用不同模型。' },
-      { id: 'code', href: docs('webui/'), title: 'Code 与终端', body: '把终端放在对话旁边，还可以启用基于 VS Code 的编辑器。' }
-    ]
   },
   download: {
     eyebrow: '下载与部署',
