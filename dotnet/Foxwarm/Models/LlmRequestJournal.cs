@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -1971,70 +1970,37 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
             {
                 var raw = element.GetRawText();
                 var number = element.GetDouble();
-                ValidateRawNumber(raw, number);
-                return EcmaNumber.Format(number);
+                if (!double.IsFinite(number))
+                    throw new InvalidDataException(
+                        "Journal JSON numbers must be finite binary64 values."
+                    );
+                return EcmaNumber.FormatLiteral(raw, number);
             }
             if (value.TryGetValue<double>(out var doubleValue))
                 return EcmaNumber.Format(doubleValue);
             if (value.TryGetValue<float>(out var floatValue))
                 return EcmaNumber.Format(floatValue);
             if (value.TryGetValue<long>(out var signed))
-                return FormatInteger(signed);
+                return EcmaNumber.FormatInteger(signed);
             if (value.TryGetValue<ulong>(out var unsigned))
-                return FormatInteger(unsigned);
+                return EcmaNumber.FormatInteger(unsigned);
             if (value.TryGetValue<int>(out var integer))
-                return FormatInteger(integer);
+                return EcmaNumber.FormatInteger(integer);
             if (value.TryGetValue<uint>(out var unsignedInteger))
-                return FormatInteger(unsignedInteger);
+                return EcmaNumber.FormatInteger(unsignedInteger);
             if (value.TryGetValue<short>(out var shortValue))
-                return FormatInteger(shortValue);
+                return EcmaNumber.FormatInteger(shortValue);
             if (value.TryGetValue<ushort>(out var unsignedShort))
-                return FormatInteger(unsignedShort);
+                return EcmaNumber.FormatInteger(unsignedShort);
             if (value.TryGetValue<byte>(out var byteValue))
-                return FormatInteger(byteValue);
+                return EcmaNumber.FormatInteger(byteValue);
             if (value.TryGetValue<sbyte>(out var signedByte))
-                return FormatInteger(signedByte);
+                return EcmaNumber.FormatInteger(signedByte);
             if (value.TryGetValue<decimal>(out _))
                 throw new UnsupportedSessionAuthorityException(
                     "CLR decimal journal values are unsupported; use a finite binary64 number."
                 );
             throw new InvalidDataException("Unsupported journal JSON number.");
-        }
-
-        private static string FormatInteger<T>(T value)
-            where T : IBinaryInteger<T>
-        {
-            var integer = BigInteger.Parse(
-                value.ToString(null, CultureInfo.InvariantCulture),
-                CultureInfo.InvariantCulture
-            );
-            var number = (double)integer;
-            if (!double.IsFinite(number) || new BigInteger(number) != integer)
-                throw new UnsupportedSessionAuthorityException(
-                    $"Journal integer {integer} is not exactly representable as an ECMAScript Number."
-                );
-            return EcmaNumber.Format(number);
-        }
-
-        private static void ValidateRawNumber(string raw, double number)
-        {
-            if (!double.IsFinite(number))
-                throw new InvalidDataException(
-                    "Journal JSON numbers must be finite binary64 values."
-                );
-            if (
-                raw.IndexOfAny(['.', 'e', 'E']) < 0
-                && BigInteger.TryParse(
-                    raw,
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out var integer
-                )
-                && new BigInteger(number) != integer
-            )
-                throw new UnsupportedSessionAuthorityException(
-                    $"Journal integer {raw} is not exactly representable as an ECMAScript Number."
-                );
         }
 
         private static IEnumerable<KeyValuePair<string, JsonNode?>> Ordered(JsonObject obj) =>
@@ -2190,8 +2156,9 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                     ) || !double.IsFinite(value)
                 )
                     throw new InvalidDataException("Invalid journal JSON number.");
-                ValidateRawNumber(raw, value);
-                return JsonValue.Create(value)!;
+                return EcmaNumber.KeepsDigits(raw, value)
+                    ? JsonNode.Parse(raw)!
+                    : JsonValue.Create(value)!;
             }
 
             private string String()
