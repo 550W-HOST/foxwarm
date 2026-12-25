@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const composer = id => `[data-chat-session-id="${id}"] [contenteditable="true"]`
@@ -236,6 +237,7 @@ test('New topic in Simple mode does not reuse another empty Session that holds a
 
     await host.api('POST', '/api/webui/settings', { mode: 'simple' })
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
     const current = () => page.evaluate(() => document.querySelector('[data-simple-app] .foxwarm-chat-root')?.dataset.chatSessionId ?? null)
     const first = await until(current, 'Simple mode opens a topic')
     assert.notEqual(first, drafty, 'the first topic is not the Session holding the draft')
