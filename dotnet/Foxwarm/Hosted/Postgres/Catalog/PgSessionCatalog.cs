@@ -68,9 +68,14 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
 
     private static readonly string InsertSql =
         $"INSERT INTO session_catalog({string.Join(',', Fields)}) VALUES({string.Join(',', Fields.Select((_, index) => "$" + (index + 1)))})";
-    private static readonly string UpsertSql = InsertSql
+    private static readonly string UpsertSql = UpsertStatement(false);
+    private static readonly string PublishSql = UpsertStatement(true);
+
+    private static string UpsertStatement(bool preserveTopology) => InsertSql
         + " ON CONFLICT (tenant_id, session_id) DO UPDATE SET "
-        + string.Join(',', Fields.Skip(1).Select(field => field + "=excluded." + field));
+        + string.Join(',', Fields.Skip(1)
+            .Where(field => !preserveTopology || field != "parent_session_id")
+            .Select(field => field + "=excluded." + field));
 
     // Holders run synchronous Npgsql I/O: async paths wait with HoldAsync (hosted-database.md).
     private readonly Foxwarm.Storage.StoreGate gate = new();
@@ -457,7 +462,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
 
     private static object? Value(double? value) => value is { } number ? number : null;
 
-    internal static void Insert(PgTx tx, JsonObject row, bool createOnly=false)
+    internal static void Insert(PgTx tx, JsonObject row, bool createOnly = false, bool preserveTopology = false)
     {
         var id = Text(row["id"])!;
         var meta = row["meta"] as JsonObject;
@@ -498,7 +503,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             Value(SessionCatalog.Number(questions?["approvals"])),
             waitId is JsonValue wait && wait.GetValueKind() == JsonValueKind.String,
         };
-        tx.Execute(createOnly ? InsertSql : UpsertSql, values);
+        tx.Execute(createOnly ? InsertSql : preserveTopology ? PublishSql : UpsertSql, values);
+        if (preserveTopology)
+            return;
         if (!createOnly) tx.Execute("DELETE FROM session_alias WHERE session_id=$1", id);
         var aliases = row["aliases"]!.AsArray().Select(alias => Text(alias)!).ToArray();
         if (aliases.Length > 0)
@@ -526,8 +533,6 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         {
             var id = Text(row["id"])!;
             references.Add(id);
-            if (Text(row["parentSessionId"]) is { } parentReference)
-                references.Add(parentReference);
             references.UnionWith(
                 Strings(tx, "SELECT alias FROM session_alias WHERE session_id=$1", id)
             );
@@ -538,8 +543,8 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         NormalizeParents(tx, references);
     }
 
-    // Re-resolves the canonical parent of every row whose raw reference is one of
-    // `references`: the exact Session, else a unique alias owner, never the row itself.
+    // Resolve written rows and references to changed IDs or aliases, not siblings.
+    // The exact Session wins, else a unique alias owner, never the row itself.
     private void NormalizeParents(PgTx tx, HashSet<string> references)
     {
         var storable = StorableIds(references);
@@ -552,7 +557,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                     + "WHEN EXISTS(SELECT 1 FROM session_catalog e WHERE e.session_id=s.parent_reference) THEN s.parent_reference "
                     + "ELSE (SELECT CASE WHEN count(*)=1 THEN min(a.session_id) END FROM "
                     + "(SELECT session_id FROM session_alias WHERE alias=s.parent_reference ORDER BY session_id LIMIT 2) a) END "
-                    + "FROM session_catalog s WHERE s.parent_reference = ANY($1) ORDER BY s.session_id",
+                    + "FROM session_catalog s WHERE s.session_id = ANY($1) OR s.parent_reference = ANY($1) ORDER BY s.session_id",
                 TextArray(storable)
             )
         )
@@ -639,8 +644,13 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
     private bool WriteAuthority(PgTx tx, JsonObject authority, bool allowInsert)
     {
         if (Get(Text(authority["id"])!) is { } main)
+        {
+            // OverlayMain keeps the raw parent and aliases; retain their resolved topology.
             SessionCatalog.OverlayMain(authority, main);
-        else if (!allowInsert)
+            Insert(tx, SessionCatalog.Project(authority), preserveTopology: true);
+            return true;
+        }
+        if (!allowInsert)
             throw new InvalidOperationException("Session catalog membership is no longer current.");
         WriteRows(tx, [SessionCatalog.Project(authority)]);
         return true;

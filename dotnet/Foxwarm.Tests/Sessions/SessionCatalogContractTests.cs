@@ -620,6 +620,32 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Publication_preserves_resolved_parents_across_alias_changes()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        catalog.PublishAuthority(Row("child", 5, "ref", aliases: ["c"]), allowInsert: true);
+        catalog.PublishAuthority(Row("first", 1, aliases: ["ref"]), allowInsert: true);
+        catalog.PublishAuthority(Row("child", 6, "other"));
+        Assert.Equal("first", SessionCatalog.Text(catalog.Presentation("child")!["parentSessionId"]));
+        Assert.Equal(6, Subtree(catalog, "first"));
+        Assert.Equal("child", SessionCatalog.Text(catalog.Resolve("c")["sessionId"]));
+
+        catalog.PublishAuthority(Row("second", 2, aliases: ["ref"]), allowInsert: true);
+        await catalog.PublishFinalAuthoritiesAsync([Row("child", 7)]);
+        Assert.Null(catalog.Presentation("child")!["parentSessionId"]);
+        Assert.Equal("ref", SessionCatalog.Text(catalog.Get("child")!["parentSessionId"]));
+        Assert.Equal(1, Subtree(catalog, "first"));
+
+        catalog.RemoveForDeletion("second");
+        Assert.Equal(7, Subtree(catalog, "first"));
+        catalog.PublishAuthority(Row("ref", 3), allowInsert: true);
+        Assert.Equal(7, Subtree(catalog, "ref"));
+        Assert.Equal(1, Subtree(catalog, "first"));
+        AssertMaintained(subject);
+    }
+
+    [Fact]
     public void Agent_roots_filter_empty_Sessions_before_the_limit()
     {
         using var subject = Create();

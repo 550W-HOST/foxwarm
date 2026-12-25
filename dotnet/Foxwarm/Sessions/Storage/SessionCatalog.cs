@@ -447,8 +447,6 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         {
             var id = Text(row["id"])!;
             references.Add(id);
-            if (Text(row["parentSessionId"]) is { } parentReference)
-                references.Add(parentReference);
             using (
                 var command = Command(
                     db!,
@@ -471,17 +469,23 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         var id = Text(authority["id"])!;
         BeforeAuthorityProjection?.Invoke(id);
         lock (gate)
-            UpsertLocked([PrepareAuthorityLocked(authority, allowInsert)]);
+            WriteTransactionLocked(() => WriteAuthorityLocked(authority, allowInsert));
         Changed?.Invoke();
     }
 
-    private JsonObject PrepareAuthorityLocked(JsonObject authority, bool allowInsert)
+    private void WriteAuthorityLocked(JsonObject authority, bool allowInsert)
     {
         if (Get(Text(authority["id"])!) is { } main)
+        {
+            // OverlayMain restores the stored aliases and raw parent. Keep the resolved
+            // parent as well: publishing state cannot change any reference's target.
             OverlayMain(authority, main);
-        else if (!allowInsert)
+            Insert(db!, Project(authority), preserveTopology: true);
+            return;
+        }
+        if (!allowInsert)
             throw new InvalidOperationException("Session catalog membership is no longer current.");
-        return Project(authority);
+        WriteRowsLocked([Project(authority)]);
     }
 
     internal void PublishFinalAuthorities(JsonObject[] authorities)
@@ -496,7 +500,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 WriteTransactionLocked(() =>
                 {
                     foreach (var row in authorities)
-                        WriteRowsLocked([PrepareAuthorityLocked(row, false)]);
+                        WriteAuthorityLocked(row, false);
                 });
         }
         catch (Exception batchError)
@@ -598,7 +602,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         return updated;
     }
 
-    private static void Insert(SqliteConnection connection, JsonObject row)
+    private static void Insert(SqliteConnection connection, JsonObject row, bool preserveTopology = false)
     {
         var fields = new[]
         {
@@ -666,9 +670,13 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         Execute(
             connection,
             $"INSERT INTO session_catalog({string.Join(',', fields)}) VALUES({Parameters(fields.Length)}) ON CONFLICT(session_id) DO UPDATE SET "
-                + string.Join(',', fields.Skip(1).Select(field => field + "=excluded." + field)),
+                + string.Join(',', fields.Skip(1)
+                    .Where(field => !preserveTopology || field != "parent_session_id")
+                    .Select(field => field + "=excluded." + field)),
             values
         );
+        if (preserveTopology)
+            return;
         Execute(connection, "DELETE FROM session_alias WHERE session_id=$p0", id);
         var ordinal = 0;
         foreach (var alias in row["aliases"]!.AsArray())
@@ -688,22 +696,28 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     {
         if (references?.Count == 0)
             return;
+        // Resolve each written row and any rows naming a changed ID or alias. A
+        // written row's own parent reference does not invalidate its siblings.
         var args = references?.Cast<object?>().ToArray() ?? [];
         using var command = Command(
             connection,
-            "SELECT session_id,parent_reference FROM session_catalog"
+            "SELECT session_id,parent_reference,parent_session_id FROM session_catalog"
                 + (
                     references is null
                         ? ""
-                        : $" WHERE parent_reference IN ({Parameters(args.Length)})"
+                        : $" WHERE session_id IN ({Parameters(args.Length)}) OR parent_reference IN ({Parameters(args.Length)})"
                 ),
             args
         );
-        var rows = new List<(string Id, string? Reference)>();
+        var rows = new List<(string Id, string? Reference, string? Parent)>();
         using (var reader = command.ExecuteReader())
             while (reader.Read())
-                rows.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
-        foreach (var (id, reference) in rows)
+                rows.Add((
+                    reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2)
+                ));
+        foreach (var (id, reference, parent) in rows)
         {
             string? canonical = null;
             if (!string.IsNullOrEmpty(reference))
@@ -735,9 +749,11 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             }
             if (canonical == id)
                 canonical = null;
+            if (canonical == parent)
+                continue;
             Execute(
                 connection,
-                "UPDATE session_catalog SET parent_session_id=$p0 WHERE session_id=$p1 AND parent_session_id IS NOT $p0",
+                "UPDATE session_catalog SET parent_session_id=$p0 WHERE session_id=$p1",
                 canonical,
                 id
             );
