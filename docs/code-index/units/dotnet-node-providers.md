@@ -71,10 +71,12 @@ Full-file consumers retain their actual authorization owners. Shared `AuthorizeT
 
 [2026-12-25] **Approved by the user.** Main reuses a successful Provider `list` for five seconds and lets concurrent readers share one adapter process. The Provider protocol is unchanged. This replaces the earlier rule that every call listed again.
 
-- **Lists again:** a lifecycle effect (nothing listed before or during it is reused, and lifecycle steps never read the cache), a failed Provider request for that Provider (except a file operation's ordinary POSIX answer and a caller's cancellation), a lost execution, a failed or closed service channel, and a resolution whose Node is missing, not ready or not yet in the authorization forest.
-- **Explicit looks** are always fresh: selection, the `node` tool's list and inspect, and the `/node` command. `/api/nodes`, tool calls, turn start and the Session Node picker reuse the inventory.
+- **Lists again:** a lifecycle effect (nothing listed before or during it is reused, and lifecycle steps never read the cache), a failed or invalid `list` answer, a failed Provider request for that Provider (except a file operation's ordinary POSIX answer and a caller's cancellation), a lost execution, a failed or closed service channel, and a resolution whose Node is missing, not ready or not yet in the authorization forest.
+- **Fresh** callers never use the cache or join a listing started before them: selection, the `node` tool's list and inspect, the `/node` command, lifecycle steps, a call that waited for approval, exec stop, and `exec` with environment values (`secretEnv` or a connection). `/api/nodes`, tool calls, turn start and the Session Node picker reuse the inventory.
 - **Failures** are never cached. A reader that cancels leaves the shared process to the others; the last one to leave ends it.
 - **Authorization** is unchanged: ancestry comes from the registry and configured parents. The inventory only says what is ready and which capabilities it declares.
+- **Accepted limit:** ordinary writes and execs are admitted on the cached declaration. If the Provider withdraws a capability outside Main (a Node turned read-only), they can still be sent for up to five seconds, so the Provider must refuse what it does not allow. Node ancestry, parents and authorization rules are unaffected.
+- **Publication:** readers see one complete projection. Listings are swapped in whole, never over a later one, and an unchanged result swaps nothing, so a concurrent list cannot show a ready Node as missing or retire its service channel.
 - **Consequence:** a change made outside Main (an idle stop, a Provider-side removal) can be up to five seconds late. The first request then reaches the Provider, which answers for itself; that failure drops the inventory.
 - Each driver owns its inventory, so hosted tenants never share one. Provider configuration is fixed for the registry's lifetime.
 

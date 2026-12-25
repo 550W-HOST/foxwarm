@@ -10,44 +10,53 @@ internal sealed partial class ExecutableNodeProvider
 {
     private static readonly TimeSpan InventoryLifetime = TimeSpan.FromSeconds(5);
     private readonly Lock inventoryGate = new();
-    private (JsonArray Nodes, long At)? inventory;
+    private (JsonArray Nodes, long At, long Listing)? inventory;
     private Flight? flight;
+    private long listings;
     private int changing;
 
     private sealed class Flight
     {
         internal readonly CancellationTokenSource Stop = new();
         internal Task<JsonArray> Nodes = null!;
+        internal long Listing;
         internal int Waiters;
     }
 
     /// <summary>
     /// The cached inventory when it is recent and <paramref name="suffices"/> accepts it, else the
-    /// one being listed now or a new listing. Callers own the returned copy.
+    /// one being listed now or a new listing. A <paramref name="fresh"/> caller takes only a listing
+    /// started for this call or later. Callers own the returned copy; a later listing has a higher
+    /// <c>Listing</c> number.
     /// </summary>
-    internal async Task<(JsonArray Nodes, bool Cached)> InventoryAsync(
+    internal async Task<(JsonArray Nodes, bool Cached, long Listing)> InventoryAsync(
         Func<JsonArray, bool> suffices,
+        bool fresh,
         CancellationToken token
     )
     {
         token.ThrowIfCancellationRequested();
-        (JsonArray Nodes, long At)? known;
+        (JsonArray Nodes, long At, long Listing)? known;
         lock (inventoryGate)
             known = inventory;
-        if (known is { } recent && Stopwatch.GetElapsedTime(recent.At) < InventoryLifetime)
+        if (
+            !fresh
+            && known is { } recent
+            && Stopwatch.GetElapsedTime(recent.At) < InventoryLifetime
+        )
         {
             // Judged on the copy: a parsed JSON tree isn't safe to read concurrently.
             var copy = Copy(recent.Nodes);
             if (suffices(copy))
-                return (copy, true);
+                return (copy, true, recent.Listing);
         }
 
         Flight shared;
         lock (inventoryGate)
         {
-            if (flight is null)
+            if (fresh || flight is null)
             {
-                var started = flight = new Flight();
+                var started = flight = new Flight { Listing = ++listings };
                 started.Nodes = ListSharedAsync(started);
             }
             shared = flight;
@@ -55,7 +64,7 @@ internal sealed partial class ExecutableNodeProvider
         }
         try
         {
-            return (Copy(await shared.Nodes.WaitAsync(token)), false);
+            return (Copy(await shared.Nodes.WaitAsync(token)), false, shared.Listing);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -97,13 +106,19 @@ internal sealed partial class ExecutableNodeProvider
         finally
         {
             lock (inventoryGate)
+            {
+                // A failed listing, including an invalid answer, also drops the earlier success.
+                // Ending a listing nobody waits for is not a failure.
+                if (nodes is null && !own.Stop.IsCancellationRequested)
+                    inventory = null;
                 if (flight == own)
                 {
                     flight = null;
-                    // Failures are not remembered, nor is a listing taken while Nodes change.
+                    // Nor is a listing taken while Nodes change.
                     if (nodes is not null && changing == 0)
-                        inventory = (nodes, Stopwatch.GetTimestamp());
+                        inventory = (nodes, Stopwatch.GetTimestamp(), own.Listing);
                 }
+            }
         }
     }
 

@@ -128,7 +128,10 @@ public sealed partial class LocalSessionTurnHost
                     // preparation: it discovers its Node again.
                     var prepared = preparation[index - start];
                     if (index - start >= parallel && prepared?.Resolution is not null)
-                        prepared = prepared with { Resolution = null };
+                        prepared = prepared with
+                        {
+                            Resolution = new(prepared.Resolution.Fresh),
+                        };
                     results[index] = await ExecutePlannedToolAsync(
                             planned[index],
                             token,

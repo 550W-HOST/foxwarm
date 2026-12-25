@@ -155,7 +155,7 @@ internal sealed partial class NodeProviderRegistry
                 throw Unsupported(provider.Id, action);
             JsonArray? inventory = null;
             if (creating && (nodeId is null || provider.Quotas is not null))
-                inventory = await DiscoverProviderAsync(provider, token, mutation);
+                inventory = (await DiscoverProviderAsync(provider, token, mutation)).Nodes;
             if (creating && nodeId is not null)
             {
                 var existing = inventory is null ? await ResolveAsync(nodeId, token, mutation)
@@ -242,7 +242,7 @@ internal sealed partial class NodeProviderRegistry
             if (action == "destroy")
             {
                 native.Registry.RemoveProviderNode(nodeId!, mutation!);
-                discovered.TryRemove(nodeId!, out _);
+                Unpublish(nodeId!);
             }
             return result;
         }

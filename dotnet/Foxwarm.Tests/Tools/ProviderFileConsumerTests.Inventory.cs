@@ -20,6 +20,73 @@ public sealed partial class ProviderFileConsumerTests
     }
 
     [Fact]
+    public async Task Provider_invalid_list_answer_drops_the_earlier_inventory()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        var providers = f.Manager.NodeProviders;
+        await providers.ListAsync(default);
+        var forged = Path.Combine(f.Target, "forged-parent");
+        await File.WriteAllTextAsync(forged, "");
+        await Assert.ThrowsAsync<NodeProviderException>(
+            () => providers.ListAsync(default, fresh: true)
+        );
+        File.Delete(forged);
+        Assert.Equal(1, await Lists(f, () => providers.ListAsync(default)));
+    }
+
+    [Fact]
+    public async Task Provider_stop_and_secret_environment_use_the_current_declaration()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        var providers = f.Manager.NodeProviders;
+        var stop = Path.Combine(f.Target, "exec-stop");
+        var environment = Path.Combine(f.Target, "exec-env");
+        await File.WriteAllTextAsync(stop, "");
+        await File.WriteAllTextAsync(environment, "");
+        using var calling = NodeProviderRegistry.EnterToolCall(new ToolCallResolution());
+        await providers.RefreshForToolCallAsync(f.Node, default);
+        Assert.NotNull(
+            await providers.ExecStopBackendAsync(f.Provider, f.Node, null, default)
+        );
+
+        // Both are withdrawn while the inventory and the call's descriptor still declare them.
+        File.Delete(stop);
+        File.Delete(environment);
+        Assert.Null(await providers.ExecStopBackendAsync(f.Provider, f.Node, null, default));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => providers.AdmitExecAsync(f.Node, default, environment: true)
+        );
+        Assert.Equal(Foxwarm.Tools.ExecSecretEnvironment.Unsupported(f.Node), refused.Message);
+    }
+
+    [Fact]
+    public async Task Provider_fresh_list_does_not_join_an_earlier_one()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        var providers = f.Manager.NodeProviders;
+        await File.WriteAllTextAsync(Path.Combine(f.Target, "request-delay"), "0.5");
+        providers.ForgetInventories();
+        Assert.Equal(
+            2,
+            await Lists(
+                f,
+                () =>
+                    Task.WhenAll(
+                        providers.ListAsync(default),
+                        providers.ListAsync(default, fresh: true),
+                        providers.ListAsync(default)
+                    )
+            )
+        );
+    }
+
+    [Fact]
     public async Task Provider_inventory_is_shared_briefly_and_listed_again_when_it_may_be_wrong()
     {
         if (!OperatingSystem.IsLinux())
