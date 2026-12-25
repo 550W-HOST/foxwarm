@@ -78,6 +78,40 @@ public sealed partial class MainToolScriptTests
     }
 
     [Fact]
+    public async Task Script_floats_keep_double_precision_and_nonfinite_values_become_null()
+    {
+        await using var f = await Fixture.Create();
+        var calls = new List<JsonObject>();
+        f.Registry.Register(
+            new JsonObject { ["name"] = "number_fixture", ["parameters"] = new JsonObject() },
+            "builtin",
+            false,
+            (_, args, _) =>
+            {
+                calls.Add(args);
+                return Task.FromResult(JsonNode.Parse("{\"x\":0.1}")!.AsObject());
+            }
+        );
+        var run = await f.Call("run_script", new JsonObject
+        {
+            ["args"] = JsonNode.Parse("{\"x\":0.1}"),
+            ["code"] = """
+                try:
+                    call_tool('number_fixture', {'id': 10 ** 400})
+                except RuntimeError as error:
+                    print(str(error))
+                values = [float('nan'), float('inf'), -float('inf')]
+                reply = call_tool('number_fixture', {'values': values})
+                return [args['x'] == 0.1, reply['x'] == 0.1, values]
+                """,
+        });
+        Assert.Equal("completed", run["status"]!.GetValue<string>());
+        Assert.Contains("Use a string", run["stdout"]!.GetValue<string>());
+        Assert.Equal("[null,null,null]", Assert.Single(calls)["values"]!.ToJsonString());
+        Assert.Equal("[true,true,[null,null,null]]", run["result"]!.ToJsonString());
+    }
+
+    [Fact]
     public async Task A_script_integer_past_the_Archive_range_reports_the_limit()
     {
         await using var f = await Fixture.Create();

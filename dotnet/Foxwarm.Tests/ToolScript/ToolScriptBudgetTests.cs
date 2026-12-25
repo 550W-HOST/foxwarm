@@ -58,16 +58,14 @@ public sealed class ToolScriptBudgetTests
     }
 
     [Fact]
-    public void Overflowing_worker_numbers_do_not_turn_into_null_or_round_down()
+    public void Overflowing_worker_integers_do_not_turn_into_null_or_round_down()
     {
         var arena = new Arena();
-        arena.Nodes.Add(new MontyNode { Float = double.PositiveInfinity });
         arena.Nodes.Add(new MontyNode
         {
             Bigint = new BigInt { Magnitude = ByteString.CopyFrom(Enumerable.Repeat((byte)255, 128).ToArray()) },
         });
         Assert.Throws<InvalidDataException>(() => MontyValues.ToJson(arena, 0, new()));
-        Assert.Throws<InvalidDataException>(() => MontyValues.ToJson(arena, 1, new()));
     }
 
     [Fact]

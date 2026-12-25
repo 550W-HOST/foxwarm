@@ -178,7 +178,7 @@ internal static class MontyValues
                 budget.Charge(128);
                 return double.IsFinite(value.Float)
                     ? JsonValue.Create(JsonData.SerializeToElement(value.Float))
-                    : throw new InvalidDataException(NumberRangeError);
+                    : null;
             case MontyNode.KindOneofCase.Str:
                 return JsonValue.Create(value.Str);
             case MontyNode.KindOneofCase.Bytes:

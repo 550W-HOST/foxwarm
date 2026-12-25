@@ -331,17 +331,19 @@ internal sealed partial class MainToolScript
                 var hostBudget = progressBudget;
                 var positional = new JsonArray();
                 var kwargs = new JsonObject();
-                foreach (var value in call.Args)
-                    positional.Add(MontyValues.ToJson(call.Values, value, hostBudget));
-                foreach (var pair in call.Kwargs)
-                    kwargs[
-                        MontyValues.ToJson(call.Values, pair.Key, hostBudget)?.GetValue<string>()
-                            ?? throw new InvalidDataException(
-                                "Monty keyword name must be a string."
-                            )
-                    ] = MontyValues.ToJson(call.Values, pair.Value, hostBudget);
+                void ReadArguments()
+                {
+                    foreach (var argument in call.Args)
+                        positional.Add(MontyValues.ToJson(call.Values, argument, hostBudget));
+                    foreach (var pair in call.Kwargs)
+                        kwargs[
+                            MontyValues.ToJson(call.Values, pair.Key, hostBudget)?.GetValue<string>()
+                                ?? throw new InvalidDataException("Monty keyword name must be a string.")
+                        ] = MontyValues.ToJson(call.Values, pair.Value, hostBudget);
+                }
                 if (call.FunctionName == "ask_agent")
                 {
+                    ReadArguments();
                     run.RequireHostAdmission();
                     if (context.Grant is { } grant)
                         await grant.RequireAsync(run.Token);
@@ -366,6 +368,7 @@ internal sealed partial class MainToolScript
                 JsonObject outcome;
                 try
                 {
+                    ReadArguments();
                     if (context.Grant is { } grant)
                         await grant.RequireAsync(run.Token);
                     var value = await HostCallAsync(
