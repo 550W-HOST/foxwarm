@@ -1,0 +1,251 @@
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readdir, readFile } from 'node:fs/promises'
+import { build } from './browserFixtureBundle.mjs'
+import puppeteer from 'puppeteer-core'
+
+// The ways into a message or row that messageReveal.e2e.mjs and mainHostQuestionReveal.e2e.mjs
+// don't cover: execId links, Find, block and message quotes in the current context, the turn
+// scrollbar and the overview, each to a target that isn't mounted when the jump starts.
+const webui = new URL('..', import.meta.url).pathname
+let browser, server, fixtureUrl
+
+before(async () => {
+  const assets = new URL('../dist/assets/', import.meta.url)
+  const cssName = (await readdir(assets)).find(name => /^index-.*\.css$/.test(name))
+  assert.ok(cssName, 'build packages/webui before running the chat jump browser test')
+  const css = await readFile(new URL(cssName, assets), 'utf8')
+  const source = `
+    import React from 'react'
+    import { createRoot } from 'react-dom/client'
+    import Chat from './src/components/Chat'
+    import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    initializeThemeRuntime()
+    setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
+    localStorage.setItem('foxwarm.turnRail.range', 'all')
+    const view = new URLSearchParams(location.search).get('view')
+    const LAST = 400, id = 'fixture/chat-jumps'
+    // Turns of four: question, tool call, tool result, reply. Messages 1 to 20 are compacted.
+    const all = Array.from({ length: LAST }, (_, index) => {
+      const seq = index + 1, turn = Math.floor(index / 4), __meta = { seq, timestamp: 1765000000000 + seq * 7000 }
+      if (index % 4 === 0) return { role: 'user', parts: [{ text: 'Question ' + turn + '.' }], __meta }
+      if (index % 4 === 1) return { role: 'model', parts: [{ functionCall: { id: 'call-' + turn, name: 'exec', args: { command: 'check ' + turn } } }], __meta }
+      if (index % 4 === 2) return { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + turn, name: 'exec', response: { output: 'Result ' + turn } } }], __meta }
+      return { role: 'model', parts: [{ text: 'Reply ' + turn + '. ' + 'Enough text to take a few lines. '.repeat(12) }], __meta }
+    })
+    // A command moved to the background at 63, inside a group of calls, and its completion at 399.
+    all[62].parts[0].functionResponse.response.output = '[brave-fox] Still running after 15s, moved to background. No output yet.\\n---\\nNode: \`master\`'
+    all[63] = { role: 'model', parts: [{ functionCall: { id: 'call-more', name: 'exec', args: { command: 'more' } } }], __meta: all[63].__meta }
+    all[64] = { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-more', name: 'exec', response: { output: 'More' } } }], __meta: all[64].__meta }
+    all[397] = { role: 'user', parts: [{ text: '<quote block="B#1">Summary</quote><quote msg="41">Question 10</quote>What changed?' }], __meta: all[397].__meta }
+    all[398] = { role: 'user', parts: [{ system: '<foxwarm-system kind="event" type="background-process-finished">\\n[brave-fox] Finished: exit code 0, 2m 4s\\nCommand: \`check\`\\n</foxwarm-system>' }], __meta: all[398].__meta }
+    const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 20, rawStartSeq: 1, rawEndSeq: 20 } } }
+    const active = [card, ...all.slice(20)]
+    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
+    const turns = all.filter(message => message.role === 'user' && message.parts[0].text).map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
+    window.fallbacks = []; window.pages = []; window.hold = false; window.held = []
+    window.release = () => { window.hold = false; for (const resolve of window.held.splice(0)) resolve() }
+    window.fetch = async input => {
+      const url = new URL(String(input), location.href)
+      if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
+      if (url.pathname.endsWith('/history/continuous')) {
+        const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
+        if (before) window.pages.push(before)
+        if (window.hold) await new Promise(resolve => window.held.push(resolve))
+        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
+        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
+        return Response.json({ messages, firstSeq, lastSeq, latestSeq: LAST, historyVersion: 1, hasMore: after !== null ? lastSeq < LAST : firstSeq > 1 })
+      }
+      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: LAST, nextMessageSeq: LAST + 1, prefixLength: 0, historyComplete: true })
+      if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
+      if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
+      return Response.json({})
+    }
+    class Socket {
+      static CLOSED = 3
+      constructor() { this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      close() { this.readyState = Socket.CLOSED }
+      emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
+      send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
+        this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { [id]: id } })
+        this.emit({ type: 'subscriptions-applied', revision: payload.revision })
+      }) }
+    }
+    window.WebSocket = Socket
+    createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Chat jump fixture" timelineView={view} onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
+  `
+  const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-jumps-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
+  server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text}</script></body></html>`)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  fixtureUrl = `http://127.0.0.1:${server.address().port}`
+  browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
+})
+after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
+
+const SCROLLER = '.foxwarm-chat-messages'
+const RECEIPT = '[data-exec-link][data-exec-ref="brave-fox"][data-exec-role="receipt"]'
+const COMPLETION = '[data-exec-link][data-exec-ref="brave-fox"][data-exec-role="completion"]'
+const row = seq => `[data-chat-message-anchor-key="seq-local-${seq}"]`
+const frames = (page, count) => page.evaluate(count => new Promise(resolve => { const step = left => left ? requestAnimationFrame(() => step(left - 1)) : resolve(); step(count) }), count)
+/** How far below the top of the timeline an element is; null when it isn't mounted. */
+const top = (page, selector) => page.evaluate((scroller, selector) => {
+  const container = document.querySelector(scroller), element = container.querySelector(selector)
+  return element && Math.round(element.getBoundingClientRect().top - container.getBoundingClientRect().top)
+}, SCROLLER, selector)
+const atBottom = page => page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight <= 1 }, {}, SCROLLER)
+/** The element stays `expected` px below the top, also after a resize reapplies the reading position. */
+async function staysAt(page, selector, expected, tolerance = 2) {
+  const near = async label => { const found = await top(page, selector); assert.ok(found !== null && Math.abs(found - expected) <= tolerance, `${label}: ${selector} is at ${found}, expected ${expected}`) }
+  await frames(page, 10)
+  await near('landed')
+  const { width, height, ...rest } = page.viewport()
+  await page.setViewport({ width, height: height - 60, ...rest })
+  await frames(page, 10)
+  await page.setViewport({ width, height, ...rest })
+  await frames(page, 10)
+  await near('after a resize')
+}
+
+async function open(view) {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1200, height: 900 })
+  await page.goto(`${fixtureUrl}/?view=${view}`, { waitUntil: 'load' })
+  await page.waitForSelector('[data-message-quote-block="41"] [data-message-quote-open]')
+  await atBottom(page)
+  await frames(page, 5)
+  return page
+}
+const openQuote = (page, reference) => page.$eval(`[data-message-quote-block="${reference}"] [data-message-quote-open]`, button => button.click())
+async function find(page, query) {
+  await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
+  await page.waitForSelector('[data-chat-search] input')
+  await page.type('[data-chat-search] input', query)
+}
+const markTop = page => page.evaluate(scroller => {
+  const mark = [...CSS.highlights].find(([name]) => name.startsWith('foxwarm-chat-search-'))?.[1]
+  return mark?.size ? Math.round([...mark][0].getBoundingClientRect().top - document.querySelector(scroller).getBoundingClientRect().top) : null
+}, SCROLLER)
+
+for (const view of ['detailed', 'grouped']) {
+  test(`an execId link reaches a receipt that isn't mounted (${view})`, async () => {
+    const page = await open(view)
+    assert.equal(await page.$(RECEIPT), null)
+    await page.click(COMPLETION)
+    await page.waitForSelector(RECEIPT + '.fw-exec-link-flash')
+    // Some lines above it stay in view.
+    await staysAt(page, RECEIPT, 96)
+    // And back, to a mounted completion near the end.
+    await page.click(RECEIPT)
+    await page.waitForSelector(COMPLETION + '.fw-exec-link-flash')
+    await frames(page, 10)
+    const back = await top(page, COMPLETION)
+    assert.ok(back >= 0 && back < 900, `the completion is in view (${back})`)
+    await page.close()
+  })
+
+  test(`Find reaches a match outside the newest messages (${view})`, async () => {
+    const page = await open(view)
+    await find(page, view === 'grouped' ? 'Result 12' : 'Question 12.')
+    await page.waitForFunction(() => [...CSS.highlights].some(([name, mark]) => name.startsWith('foxwarm-chat-search-') && mark.size))
+    await frames(page, 10)
+    assert.ok(Math.abs(await markTop(page) - 96) <= 2, `the match is at ${await markTop(page)}`)
+    // The next step to the same only match returns to it.
+    await page.mouse.move(500, 500); await page.mouse.wheel({ deltaY: 600 })
+    await page.waitForFunction(scroller => { const e = document.querySelector(scroller); return e.scrollTop > 0 }, {}, SCROLLER)
+    await frames(page, 20)
+    if (view === 'detailed') {
+      assert.notEqual(await markTop(page), 96)
+      await page.click('[data-chat-search] button[aria-label="Next match"]')
+      await frames(page, 10)
+      assert.ok(Math.abs(await markTop(page) - 96) <= 2, `the match is back at ${await markTop(page)}`)
+    }
+    await page.close()
+  })
+
+  test(`quotes reach a block summary and an old message of the context (${view})`, async () => {
+    const page = await open(view)
+    for (const [reference, selector] of [['B#1', '[data-chat-message-anchor-key^="ctx-block-"]'], ['41', row(41)]]) {
+      await openQuote(page, reference)
+      await page.waitForSelector(selector + '.fw-exec-link-flash')
+      await frames(page, 10)
+      const found = await top(page, selector)
+      assert.ok(found >= 0 && found < 160, `${reference} is at the top of the timeline (${found})`)
+      await staysAt(page, selector, found)
+      assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
+      await page.click('button[aria-label="Scroll to bottom"]')
+      await page.waitForSelector(`[data-message-quote-block="41"] [data-message-quote-open]`)
+      await atBottom(page)
+    }
+    await page.close()
+  })
+}
+
+test('the overview reaches rows that are not mounted', async () => {
+  const page = await open('detailed')
+  const box = await page.$eval('.foxwarm-context-scrollbar', element => element.getBoundingClientRect().toJSON())
+  assert.equal(await page.$(row(41)), null)
+  await page.mouse.click(box.left + box.width / 2, box.top + box.height * 0.1)
+  await frames(page, 10)
+  const seqs = await page.evaluate(scroller => {
+    const view = document.querySelector(scroller).getBoundingClientRect()
+    return [...document.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')].filter(element => { const rect = element.getBoundingClientRect(); return rect.bottom > view.top && rect.top < view.bottom }).map(element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1)))
+  }, SCROLLER)
+  assert.ok(seqs.length && Math.min(...seqs) > 20 && Math.max(...seqs) < 120, `messages ${seqs} are near a tenth of the history`)
+  await page.close()
+})
+
+const railTo = async (page, key, steps = 0) => {
+  await page.focus('.foxwarm-turn-rail-focus')
+  await page.keyboard.press(key)
+  for (let step = 0; step < steps; step += 1) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+}
+
+test('the turn scrollbar reaches a loaded turn and one it has to load', async () => {
+  const page = await open('conversation')
+  // Messages from 301 on are loaded. Message 65 is no question, so turn 79 starts at 321.
+  await railTo(page, 'Home', 79)
+  await page.waitForSelector(row(321))
+  await staysAt(page, row(321), 8)
+  assert.deepEqual(await page.evaluate(() => window.pages), [], 'a loaded turn needs no page')
+  await railTo(page, 'Home', 5)
+  await page.waitForSelector(row(21))
+  await staysAt(page, row(21), 8)
+  assert.deepEqual(await page.evaluate(() => window.pages), [22])
+  assert.equal(await page.$('.fw-exec-link-flash'), null, 'a turn is not highlighted')
+  await page.close()
+})
+
+test('a new jump replaces one still loading, whichever way it starts', async () => {
+  const page = await open('conversation')
+  await page.evaluate(() => { window.hold = true })
+  await railTo(page, 'Home', 5)
+  await page.waitForFunction(() => window.held.length === 2)
+  // A loaded turn lands at once, and the page for the first turn is dropped when it arrives.
+  await railTo(page, 'Home', 79)
+  await page.waitForSelector(row(321))
+  await page.evaluate(() => window.release())
+  await frames(page, 20)
+  assert.equal(await page.$(row(21)), null)
+  const loaded = await top(page, row(321))
+  assert.ok(Math.abs(loaded - 8) <= 45, `the later turn stays (${loaded})`)
+  // A quote replaces a turn that is loading.
+  await page.click('button[aria-label="Scroll to bottom"]')
+  await page.waitForSelector('[data-message-quote-block="41"] [data-message-quote-open]')
+  await atBottom(page)
+  await page.evaluate(() => { window.hold = true })
+  await railTo(page, 'Home', 40)
+  await page.waitForFunction(() => window.held.length === 2)
+  await openQuote(page, 41)
+  await page.waitForFunction(() => window.held.length === 4)
+  await page.evaluate(() => window.release())
+  await page.waitForSelector(row(41) + '.fw-exec-link-flash')
+  await frames(page, 20)
+  const quoted = await top(page, row(41))
+  assert.ok(quoted >= 0 && quoted < 160, `the quoted message is shown (${quoted})`)
+  await page.close()
+})

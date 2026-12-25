@@ -18,7 +18,7 @@ import TimelineSelectionBar from './SelectionActionBar'
 import { formatQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
-import { findRenderedMatchRanges, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
+import { findRenderedMatchRanges, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SearchField, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
 import { useMessageRevealRequests } from '../globalSearch'
 import { useSessionFind } from './useSessionFind'
@@ -73,7 +73,7 @@ import {
   CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX,
   CHAT_MESSAGE_ANCHOR_ATTRIBUTE,
   CHAT_MESSAGE_ANCHOR_SELECTOR,
-  CONTEXT_SCROLLBAR_ANCHOR_SELECTOR,
+  CONTEXT_SCROLLBAR_ANCHOR_ATTRIBUTE,
   chooseChatViewportState,
   getChatViewportAnchorAdjustment,
   getChatViewportAnchorSeq,
@@ -140,11 +140,67 @@ function getSelectedFindText(): string | null {
   return text || null
 }
 
-/** Places a row at the top of the visible timeline, below an overlaying header (scroll-padding-top). */
-function scrollRowToTop(container: HTMLElement, row: HTMLElement): void {
-  const inset = Math.max(8, parseFloat(getComputedStyle(container).scrollPaddingTop) || 0)
-  container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top - inset
+/** A jump to one message or row, whichever way it starts: Find, a message link or quote, an execId
+ * link, the turn scrollbar, the overview or the question dock. */
+interface ChatJump {
+  /** The target among the mounted rows. `reached`: `seq` is among them, though maybe folded into another row. */
+  find: (timeline: HTMLElement, reached: boolean) => Element | Range | null
+  /** The target's message. Continuous history loads the pages around one that isn't loaded. */
+  seq?: number
+  /** The loaded message to mount, for a target that has no `seq`. */
+  index?: number
+  /** Tries the mounted rows at once, before anything is mounted. */
+  direct?: boolean
+  /** Needs `seq` itself: rows around a gap don't stand for it, and a failed load returns to the latest messages. */
+  exact?: boolean
+  /** `all` mounts the whole loaded history; `timeline` leaves the loaded range the timeline shows. */
+  rows?: 'all' | 'timeline'
+  /** `context` keeps some lines above the target in view; a number puts that fraction of it at the very top. */
+  place?: 'context' | number
+  flash?: boolean
+  settle?: (shown: boolean) => void
 }
+
+interface PendingJump extends ChatJump {
+  /** The render this jump waits for. */
+  revision: number
+  /** Its message was asked to mount, and the Archive pages around it to load. */
+  mounted: boolean
+  page?: 'loading' | 'loaded'
+}
+
+/** The row that shows message `seq`. A row folded into an activity group resolves to the mounted
+ * row that contains it, also when no later row is there to bound it but the timeline is known to
+ * reach it. A tool result belongs to its call's row. Text that Conversation shows apart from, or
+ * inside, its message's Activity is its own destination. */
+function findMessageRow(timeline: HTMLElement, seq: number, reached: boolean): HTMLElement | null {
+  const sources = Array.from(timeline.querySelectorAll<HTMLElement>(`[data-quote-source="${seq}"]`))
+  // The reply's text row, else its image row, else the collapsed Activity's preview, else the
+  // text inside an open Activity.
+  const bodies = sources.filter(element => element.hasAttribute('data-conversation-body'))
+  const own = bodies.find(element => element.querySelector('.foxwarm-assistant-message-card'))
+    ?? bodies[0]
+    ?? sources.find(element => element.hasAttribute('data-conversation-preview'))
+    ?? sources.find(element => element.closest('[data-activity-details]') && element.querySelector('.foxwarm-assistant-message-card'))
+    ?? sources[0]?.closest<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)
+  if (own) return own
+  let target: HTMLElement | null = null
+  for (const element of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
+    const anchorSeq = Number(/^seq-.+-(\d+)$/.exec(element.getAttribute('data-chat-message-anchor-key') || '')?.[1])
+    if (!Number.isFinite(anchorSeq)) continue
+    if (anchorSeq <= seq) target = element
+    if (anchorSeq >= seq) return target
+  }
+  return reached ? target : null
+}
+
+/** A question's timeline card, once mounted. */
+const findQuestionCard = (timeline: HTMLElement | null, questionId: string): HTMLElement | null =>
+  timeline?.querySelector<HTMLElement>(`[data-ask-user-card="${CSS.escape(questionId)}"]`) ?? null
+
+/** The message a search field's row mounts from: the start of the group it is folded into. */
+const fieldMountIndex = (field: SearchField): number => field.groupKey && ['call', 'response', 'reasoning', 'system'].includes(field.surface)
+  ? Math.min(field.sourceIndex, field.groupStartIndex ?? field.sourceIndex) : field.sourceIndex
 
 // Capture immediately before React mutates the old history DOM, not when a request starts.
 class HistoryCommit extends Component<{ revision: unknown; beforeCommit: () => void; children: ReactNode }> {
@@ -411,17 +467,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchMatchId, setSearchMatchId] = useState<string | null>(null)
-  const [searchNavigation, setSearchNavigation] = useState(0)
   // Find reads the loaded messages, or the whole Session once asked to, until it closes.
   const [findWholeSession, setFindWholeSession] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
   // The Session options button when Search was opened from its menu, whose row is gone by the time
   // Search closes. Null when the shortcut opened it.
   const searchReturnFocusRef = useRef<HTMLElement | null>(null)
-  const searchAppliedNavigationRef = useRef(0)
-  // An exec-link jump that waits for its counterpart to mount owns the position, as a Search
-  // navigation does: the commit that mounts the counterpart is not a reading-row prepend.
-  const execJumpPendingRef = useRef(false)
+  // The selected match on screen, where a Find step scrolls.
+  const searchRangeRef = useRef<Range | null>(null)
   const searchHistoryRef = useRef<string[]>([])
   const searchHistoryIndexRef = useRef<number | null>(null)
   const searchHistoryDraftRef = useRef('')
@@ -497,27 +550,26 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const resizeRestoreFrameRef = useRef<number | null>(null)
   const attachedRangeRef = useRef<{ scrollHeight: number; clientHeight: number } | null>(null)
   const cardHeightChangesRef = useRef(new Set<object>())
-  const pendingContextScrollbarNavigationRef = useRef<{ anchorKey: string; fraction: number } | null>(null)
-  // A turn-scrollbar jump waiting for its turn to load or mount; `windowed` records that
-  // its window was already requested and `loading` that Archive pages around it are loading.
-  // `flash` marks a global search jump, which highlights the message it reaches.
-  // `exact` (a global search jump) needs the sequence itself among the loaded rows, and `settle`
-  // reports whether its row was shown.
-  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean; flash?: boolean; exact?: boolean; settle?: (shown: boolean) => void } | null>(null)
+  // The one jump whose target isn't on screen yet. It owns the position until it lands or gives
+  // up, another jump replaces it, or the reader scrolls. `jumpRevision` is the render it waits for.
+  const jumpRef = useRef<PendingJump | null>(null)
+  const jumpRevisionRef = useRef(0)
+  const [jumpRevision, setJumpRevision] = useState(0)
+  // A mounted question card waiting for the dock's resize before it is judged.
+  const questionFrameRef = useRef<number | null>(null)
+  const dropJump = useCallback(() => {
+    jumpRef.current = null
+    if (questionFrameRef.current !== null) window.cancelAnimationFrame(questionFrameRef.current)
+    questionFrameRef.current = null
+  }, [])
   const pendingScrollToTrueTopRef = useRef(false)
-  // A question card to place once the turn navigation toward its message has mounted it.
-  const pendingQuestionRevealRef = useRef<string | null>(null)
-  // The pending reveal navigated to its card (it wasn't mounted). Like an exec-link jump, the card
-  // is placed in the commit that mounts it.
-  const questionRevealNavigatedRef = useRef(false)
   const modelRequestGateRef = useRef(createLatestRequestGate())
 
   useEffect(() => {
-    pendingContextScrollbarNavigationRef.current = null
-    pendingTurnNavigationRef.current = null
+    dropJump()
     pendingScrollToTrueTopRef.current = false
-    pendingQuestionRevealRef.current = null
-  }, [sessionId])
+    return dropJump
+  }, [dropJump, sessionId])
 
   useEffect(() => {
     setShowDebugInfo(false)
@@ -610,9 +662,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return () => { observer.disconnect(); root.style.removeProperty('--chat-mobile-header-height') }
   }, [mobileUi])
 
-  // A Search, exec or scrollbar jump mounts from the target through the latest row, as the
-  // complete timeline did, and never unmounts a row it already mounted. A restored saved
-  // anchor (`bounded`) mounts only the rows around it.
+  // A jump mounts from the target through the latest row, as the complete timeline did, and
+  // never unmounts a row it already mounted. A restored saved anchor (`bounded`) mounts only
+  // the rows around it.
   const showTimelineAround = useCallback((message: Message | undefined, bounded = false) => {
     if (!message) return
     const key = getMessageStableKey(message, 0)
@@ -738,7 +790,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
     // A jump still loading its message owns the position: the loading row must not re-attach
     // the reader to the bottom.
-    if (pendingTurnNavigationRef.current) return null
+    if (jumpRef.current) return null
     // A pending restore owns the position until its rows and host layout are ready,
     // or user input cancels it.
     const pending = pendingViewportRestoreRef.current
@@ -771,7 +823,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const acknowledged = shouldAutoScrollRef.current || capturedInteractionVersionRef.current === interactionVersion
     const state = acknowledged ? captureCurrentViewportState() : null
     // A restore or jump still under way owns the position, not the text on screen meanwhile.
-    const placed = state?.kind !== 'bottom' && !pendingViewportRestoreRef.current && !pendingTurnNavigationRef.current
+    const placed = state?.kind !== 'bottom' && !pendingViewportRestoreRef.current && !jumpRef.current
     const container = messagesContainerRef.current
     const content = messagesContentRef.current
     // Until the reader moves, every resize holds the same character. Taking the line's first one
@@ -898,16 +950,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     userInteractionVersionRef.current += 1
     pendingViewportRestoreRef.current = null
     currentViewportGeometryRef.current = null
-    // Reader input supersedes an exec-link jump still waiting for its counterpart.
-    execJumpPendingRef.current = false
-    pendingQuestionRevealRef.current = null
   }, [])
 
   // Reader scrolling also drops a jump still loading its message, with the page it asked for.
   const markReaderScroll = useCallback(() => {
-    pendingTurnNavigationRef.current = null
+    dropJump()
     markUserViewportInteraction()
-  }, [markUserViewportInteraction])
+  }, [dropJump, markUserViewportInteraction])
 
   const handleBottomNavigation = useCallback(() => {
     if (historyMode === 'continuous' && archivePage.hasLater) void loadArchivePage('latest')
@@ -915,13 +964,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       setContinuousProtectedRange(null)
       setContinuousWindowKey(null)
     }
-    markUserViewportInteraction()
-    pendingContextScrollbarNavigationRef.current = null
-    pendingTurnNavigationRef.current = null
+    markReaderScroll()
     pendingScrollToTrueTopRef.current = false
     capturedInteractionVersionRef.current = userInteractionVersionRef.current
     scrollToBottom()
-  }, [archivePage.hasLater, historyMode, loadArchivePage, markUserViewportInteraction, scrollToBottom])
+  }, [archivePage.hasLater, historyMode, loadArchivePage, markReaderScroll, scrollToBottom])
 
   const leaveBottomFollow = useCallback(() => {
     if (historyMode === 'continuous' && continuousWindowKey === null && messages.length) {
@@ -974,88 +1021,91 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
   }, [historyMode, markReaderScroll, messages, setBottomFollow, showFullTimeline])
 
-  const scrollToContextScrollbarAnchor = useCallback((anchorKey: string, fraction: number): boolean => {
-    const container = messagesContainerRef.current
-    const timeline = committedTimelineRef.current
-    if (!container || !timeline) return false
-    const anchor = Array.from(timeline.querySelectorAll<HTMLElement>(CONTEXT_SCROLLBAR_ANCHOR_SELECTOR))
-      .find((element) => element.getAttribute('data-context-scrollbar-anchor-key') === anchorKey)
-    if (!anchor) return false
-    const offset = anchor.getBoundingClientRect().top - container.getBoundingClientRect().top
-    container.scrollTop += offset + anchor.getBoundingClientRect().height * Math.max(0, Math.min(1, fraction))
-    return true
-  }, [])
-
-  const handleContextScrollbarNavigate = useCallback((anchorKey: string, fraction: number) => {
-    // This is an explicit pointer/keyboard scroll intent, so use the same
-    // latch as wheel/touch/scrollbar interaction before moving native scroll.
-    leaveBottomFollow()
-    if (scrollToContextScrollbarAnchor(anchorKey, fraction)) return
-    pendingContextScrollbarNavigationRef.current = { anchorKey, fraction }
-    const index = messages.findIndex(message => getMessageViewportAnchorKey(message) === anchorKey)
-    // The overview spans the whole loaded history: navigating it mounts every row, as the
-    // complete timeline did, so its measured thumb maps onto real geometry.
-    setTimelineWindow({ key: TIMELINE_WINDOW_START, before: 0 })
+  // Brings a loaded message into the range of history the timeline shows.
+  const showHistoryAround = (index: number) => {
     if (historyMode === 'continuous') {
-      if (index >= 0) {
-        setContinuousProtectedRange(null)
-        setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, index - 20)], 0))
-      }
-    } else setShowFullTimeline(true)
-  }, [leaveBottomFollow, scrollToContextScrollbarAnchor, historyMode, messages])
+      setContinuousProtectedRange(null)
+      setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, index - 20)], 0))
+    } else if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
+  }
 
-  // Scrolls the first mounted row of a turn to the top. A turn row folded into an
-  // activity group resolves to the mounted row that contains it, also when no later row is there
-  // to bound it but the timeline is known to reach it (`reached`). A tool result belongs to its
-  // call's row. `flash` highlights that row. Text that Conversation shows apart from, or inside,
-  // its message's Activity is its own destination.
-  const scrollToTurn = useCallback((seq: number, flash = false, reached = false): boolean => {
+  // Scrolls to a mounted target and highlights it; false while it isn't mounted. `waited`: rows
+  // were rendered for this jump since it started.
+  const landJump = (jump: ChatJump, waited: boolean): boolean => {
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline) return false
-    const sources = Array.from(timeline.querySelectorAll<HTMLElement>(`[data-quote-source="${seq}"]`))
-    // The reply's text row, else its image row, else the collapsed Activity's preview, else the
-    // text inside an open Activity.
-    const bodies = sources.filter(element => element.hasAttribute('data-conversation-body'))
-    let target = bodies.find(element => element.querySelector('.foxwarm-assistant-message-card'))
-      ?? bodies[0]
-      ?? sources.find(element => element.hasAttribute('data-conversation-preview'))
-      ?? sources.find(element => element.closest('[data-activity-details]') && element.querySelector('.foxwarm-assistant-message-card'))
-      ?? sources[0]?.closest<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR) ?? null
-    let covered = !!target
-    if (!target) for (const element of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
-      const anchorSeq = Number(/^seq-.+-(\d+)$/.exec(element.getAttribute('data-chat-message-anchor-key') || '')?.[1])
-      if (!Number.isFinite(anchorSeq)) continue
-      if (anchorSeq <= seq) target = element
-      if (anchorSeq >= seq) { covered = true; break }
+    const reached = waited && !timelineWindowStateRef.current.hiddenAfter && timelineMessages.some(message => message.__meta?.seq === jump.seq)
+    const target = jump.find(timeline, reached)
+    if (!target) return false
+    const rect = target.getBoundingClientRect()
+    const viewport = container.getBoundingClientRect()
+    if (typeof jump.place === 'number') container.scrollTop += rect.top - viewport.top + rect.height * jump.place
+    else {
+      let inset = jump.place === 'context' ? Math.min(96, container.clientHeight * 0.25)
+        // Below an overlaying header.
+        : Math.max(8, parseFloat(getComputedStyle(container).scrollPaddingTop) || 0)
+      // On phones the Find bar floats over the timeline.
+      const bar = chatRootRef.current?.querySelector('[data-chat-search]')?.getBoundingClientRect()
+      if (bar && bar.bottom > viewport.top) inset = Math.max(inset, bar.bottom + 12 - viewport.top)
+      container.scrollTop += rect.top - viewport.top - inset
     }
-    if (!target || !covered && !(reached && !timelineWindowStateRef.current.hiddenAfter)) return false
-    scrollRowToTop(container, target)
-    // On phones the Find bar floats over the timeline, below the header the row already clears.
-    const bar = chatRootRef.current?.querySelector('[data-chat-search]')?.getBoundingClientRect()
-    if (bar && bar.bottom > container.getBoundingClientRect().top) container.scrollTop -= Math.max(0, bar.bottom + 12 - target.getBoundingClientRect().top)
-    if (flash) flashExecLink(target)
+    if (jump.flash && target instanceof HTMLElement) flashExecLink(target)
+    if (waited && jump.seq !== undefined && historyMode === 'continuous') {
+      // Pages may have loaded meanwhile: the row reached is the reading position from here on, in
+      // place of the follow state and corrections from before, so later layout and loads keep it.
+      pendingContentResizeRef.current = null
+      pendingViewportRestoreRef.current = null
+      setBottomFollow(false, true)
+    }
+    currentViewportGeometryRef.current = null
+    captureCurrentViewportState()
     return true
-  }, [])
-  const scrollToContextBlock = useCallback((blockId: number): boolean => {
-    const container = messagesContainerRef.current
-    const target = committedTimelineRef.current?.querySelector<HTMLElement>(`[data-chat-message-anchor-key^="ctx-block-"][data-chat-message-anchor-key$="-${blockId}"]`)
-    if (!container || !target) return false
-    scrollRowToTop(container, target)
-    flashExecLink(target)
-    return true
-  }, [])
+  }
+
+  const wakeJump = (jump: PendingJump) => {
+    jump.revision = ++jumpRevisionRef.current
+    setJumpRevision(jump.revision)
+  }
+  const mountJump = (jump: PendingJump, index: number) => {
+    jump.mounted = true
+    if (jump.rows === 'all') setTimelineWindow({ key: TIMELINE_WINDOW_START, before: 0 })
+    else showTimelineAround(messages[index])
+    if (jump.rows === 'all' && historyMode === 'active') setShowFullTimeline(true)
+    else if (jump.rows !== 'timeline' && index >= 0) showHistoryAround(index)
+    wakeJump(jump)
+  }
+
+  // Every way to a message or row starts here; the layout effect below carries on when the target
+  // has to mount or load first. The ref keeps `jump` stable and its view of the history current.
+  const startJumpRef = useRef<(target: ChatJump) => void>(() => {})
+  startJumpRef.current = target => {
+    dropJump()
+    const index = target.index ?? (target.seq === undefined ? -1 : messages.findIndex(message => message.__meta?.seq === target.seq))
+    if (index < 0 && target.rows !== 'all' && !(historyMode === 'continuous' && target.seq !== undefined)) { target.settle?.(false); return }
+    leaveBottomFollow()
+    if (target.direct && landJump(target, false)) { target.settle?.(true); return }
+    const pending: PendingJump = { ...target, revision: 0, mounted: false }
+    jumpRef.current = pending
+    // A message already on screen is reached without moving the loaded range around it.
+    if (target.seq !== undefined) wakeJump(pending)
+    else mountJump(pending, index)
+  }
+  const jump = useCallback((target: ChatJump) => startJumpRef.current(target), [])
+
+  // The overview spans the whole loaded history: navigating it mounts every row, as the
+  // complete timeline did, so its measured thumb maps onto real geometry.
+  const handleContextScrollbarNavigate = useCallback((anchorKey: string, fraction: number) => jump({
+    index: messages.findIndex(message => getMessageViewportAnchorKey(message) === anchorKey), rows: 'all', direct: true,
+    place: Math.max(0, Math.min(1, fraction)),
+    find: timeline => timeline.querySelector(`[${CONTEXT_SCROLLBAR_ANCHOR_ATTRIBUTE}="${CSS.escape(anchorKey)}"]`),
+  }), [jump, messages])
 
   const turnLoadTimerRef = useRef<number | null>(null)
   useEffect(() => () => { if (turnLoadTimerRef.current !== null) window.clearTimeout(turnLoadTimerRef.current) }, [])
-  const handleTurnNavigate = useCallback((seq: number) => {
-    // An explicit reader intent like the minimap: detach follow, then position the turn.
-    leaveBottomFollow()
-    pendingTurnNavigationRef.current = { seq, windowed: false, loading: false }
-    if (scrollToTurn(seq)) { pendingTurnNavigationRef.current = null; return }
-    setTurnNavigationRevision(revision => revision + 1)
-  }, [leaveBottomFollow, scrollToTurn])
-  const [turnNavigationRevision, setTurnNavigationRevision] = useState(0)
+  const handleTurnNavigate = useCallback((seq: number) => jump({
+    seq, direct: true, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
+  }), [jump])
 
   const readProtectedHistoryRange = useCallback((): ProtectedHistoryRange | null => {
     const container = messagesContainerRef.current
@@ -1078,8 +1128,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [])
 
   const captureHistoryCommit = useCallback(() => {
-    if (shouldAutoScrollRef.current || pendingViewportRestoreRef.current || pendingScrollToTrueTopRef.current
-      || pendingContextScrollbarNavigationRef.current || pendingTurnNavigationRef.current || searchAppliedNavigationRef.current !== searchNavigation || execJumpPendingRef.current) return
+    if (shouldAutoScrollRef.current || pendingViewportRestoreRef.current || pendingScrollToTrueTopRef.current || jumpRef.current) return
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline || !timeline.querySelector('[data-search-row], [data-chat-message-anchor-key]')) return
@@ -1098,7 +1147,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (current?.kind === 'anchor') currentViewportStateRef.current = current
     pendingViewportRestoreRef.current = { kind: 'prepend', protectedRange, anchors: anchors.slice(0, 8).map(({ messageKey, offsetPx }) => ({ messageKey, offsetPx })),
       scrollTop: container.scrollTop, scrollHeight: container.scrollHeight, interactionVersion: userInteractionVersionRef.current }
-  }, [readCurrentViewportState, readProtectedHistoryRange, searchNavigation])
+  }, [readCurrentViewportState, readProtectedHistoryRange])
 
   const showContinuousWindow = useCallback((key: string) => {
     const protectedRange = readProtectedHistoryRange()
@@ -1534,20 +1583,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   const navigateSearch = useCallback((match: typeof selectedSearchMatch) => {
     if (!match) return
-    // A loaded match replaces a jump still loading its message.
-    pendingTurnNavigationRef.current = null
-    leaveBottomFollow()
-    const inGroup = match.groupKey && (match.surface === 'call' || match.surface === 'response' || match.surface === 'reasoning' || match.surface === 'system')
-    const requiredIndex = inGroup ? Math.min(match.sourceIndex, match.groupStartIndex ?? match.sourceIndex) : match.sourceIndex
-    showTimelineAround(messages[requiredIndex])
-    if (historyMode === 'continuous') {
-      setContinuousProtectedRange(null)
-      setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, requiredIndex - 20)], 0))
-    }
-    else if (!showFullTimeline && requiredIndex < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
     setSearchMatchId(match.id)
-    setSearchNavigation(value => value + 1)
-  }, [leaveBottomFollow, messages, historyMode, showFullTimeline, showTimelineAround])
+    jump({ index: fieldMountIndex(match), place: 'context', find: () => searchRangeRef.current })
+  }, [jump])
 
   const closeSearch = useCallback(() => {
     recordSearchHistory(searchQuery)
@@ -1654,57 +1692,23 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // counterpart is scrolled to directly; a loaded one hidden in a collapsed group or older window
   // is revealed with the same targeting Search uses.
   const execLinkIndex = useMemo(() => indexExecLinks(messages), [messages])
-  const [execJump, setExecJump] = useState<{ target: SessionSearchMatch | null; execId: string; role: ExecLinkRole; navigation: number } | null>(null)
-  const execJumpAppliedRef = useRef(0)
-  const revealExecLink = useCallback((execId: string, role: ExecLinkRole): boolean => {
-    const container = messagesContainerRef.current
-    const found = findExecLink(committedTimelineRef.current, execId, role)
-    if (!container || !found) return false
-    const rect = found.getBoundingClientRect()
-    const viewport = container.getBoundingClientRect()
-    container.scrollTop += rect.top - viewport.top - Math.min(96, container.clientHeight * 0.25)
-    currentViewportGeometryRef.current = null
-    captureCurrentViewportState()
-    flashExecLink(found)
-    return true
-  }, [captureCurrentViewportState])
+  const [execTarget, setExecTarget] = useState<SessionSearchMatch | null>(null)
   const jumpToExec = useCallback((execId: string, role: ExecLinkRole) => {
     const target = counterpartRole(role)
     if (!(target === 'receipt' ? execLinkIndex.receipts : execLinkIndex.completions).has(execId)) return
-    leaveBottomFollow()
-    if (revealExecLink(execId, target)) return
-    execJumpPendingRef.current = true
-    let match: SessionSearchMatch | null = null
-    if (timelineView !== 'conversation') {
+    let field: SearchField | undefined
+    if (!findExecLink(committedTimelineRef.current, execId, target)) {
       const query = `[${execId}]`
-      const field = projectSessionSearchFields(messages, timelineView, activeMessages, { showInterAgentMessages, showCommentary })
+      if (timelineView !== 'conversation') field = projectSessionSearchFields(messages, timelineView, activeMessages, { showInterAgentMessages, showCommentary })
         .find(candidate => candidate.surface === (target === 'receipt' ? 'response' : 'system') && candidate.text.includes(query + ' '))
-      if (field) {
-        match = { ...field, id: `exec:${execId}:${target}`, offset: field.text.indexOf(query), ordinal: 0, query }
-        const inGroup = match.groupKey && (match.surface === 'response' || match.surface === 'system')
-        const requiredIndex = inGroup ? Math.min(match.sourceIndex, match.groupStartIndex ?? match.sourceIndex) : match.sourceIndex
-        showTimelineAround(messages[requiredIndex])
-        if (historyMode === 'continuous') {
-          setContinuousProtectedRange(null)
-          setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, requiredIndex - 20)], 0))
-        } else if (!showFullTimeline && requiredIndex < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
-      }
+      setExecTarget(field ? { ...field, id: `exec:${execId}:${target}`, offset: field.text.indexOf(query), ordinal: 0, query } : null)
     }
-    // A loaded counterpart outside the mounted window is mounted first.
-    if (!match) showTimelineAround(messages[findExecLinkMessageIndex(messages, execId, target)])
-    setExecJump(previous => ({ target: match, execId, role: target, navigation: (previous?.navigation ?? 0) + 1 }))
-  }, [activeMessages, execLinkIndex, historyMode, leaveBottomFollow, messages, revealExecLink, showCommentary, showFullTimeline, showInterAgentMessages, showTimelineAround, timelineView])
-  useLayoutEffect(() => {
-    if (!execJump || execJump.navigation === execJumpAppliedRef.current) return
-    if (revealExecLink(execJump.execId, execJump.role)) {
-      execJumpAppliedRef.current = execJump.navigation
-      execJumpPendingRef.current = false
-    }
-  }, [execJump, revealExecLink, timelineMessages, showFullTimeline, timelineWindow])
-  useLayoutEffect(() => {
-    setExecJump(null)
-    execJumpPendingRef.current = false
-  }, [sessionId, searchOpen, timelineView])
+    jump({
+      index: field ? fieldMountIndex(field) : findExecLinkMessageIndex(messages, execId, target), rows: field ? undefined : 'timeline',
+      direct: true, place: 'context', flash: true, find: timeline => findExecLink(timeline, execId, target),
+    })
+  }, [activeMessages, execLinkIndex, jump, messages, showCommentary, showInterAgentMessages, timelineView])
+  useLayoutEffect(() => { setExecTarget(null) }, [sessionId, searchOpen, timelineView])
   const execLinkController = useMemo<ExecLinkController>(() => ({
     hasCounterpart: (execId, role) => (counterpartRole(role) === 'receipt' ? execLinkIndex.receipts : execLinkIndex.completions).has(execId),
     jump: jumpToExec,
@@ -1713,6 +1717,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useLayoutEffect(() => {
     const registry = CSS.highlights
     registry?.delete(searchHighlightName)
+    searchRangeRef.current = null
     if (!searchOpen || !selectedSearchMatch || selectedSearchMatch.id !== searchMatchId) return
     const timeline = committedTimelineRef.current
     const surface = timeline ? findSearchSurface(timeline, selectedSearchMatch) : null
@@ -1720,6 +1725,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const ranges = surface ? findRenderedMatchRanges(surface, selectedSearchMatch.query, findWholeSession ? undefined : selectedSearchMatch.ordinal) : []
     const range = ranges[findWholeSession ? selectedSearchMatch.ordinal : 0]
     if (!range) return
+    searchRangeRef.current = range
     if (registry && typeof Highlight === 'function') {
       const highlight = new Highlight()
       // Each surface is read once, whatever its number of matches: its first match stands for it.
@@ -1734,21 +1740,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       for (const item of ranges) highlight.add(item)
       registry.set(searchHighlightName, highlight)
     }
-    if (searchNavigation !== searchAppliedNavigationRef.current) {
-      const container = messagesContainerRef.current
-      if (container) {
-        const rect = range.getBoundingClientRect()
-        const viewport = container.getBoundingClientRect()
-        // On phones the Find bar floats over the timeline.
-        const barBottom = chatRootRef.current?.querySelector('[data-chat-search]')?.getBoundingClientRect().bottom ?? viewport.top
-        container.scrollTop += rect.top - viewport.top - Math.max(Math.min(96, container.clientHeight * 0.25), barBottom - viewport.top + 12)
-        currentViewportGeometryRef.current = null
-        captureCurrentViewportState()
-        searchAppliedNavigationRef.current = searchNavigation
-      }
-    }
     return () => { registry?.delete(searchHighlightName) }
-  }, [captureCurrentViewportState, findWholeSession, searchHighlightName, searchMatchId, searchMatches, searchNavigation, searchOpen, selectedSearchMatch, showFullTimeline, timelineMessages])
+  }, [findWholeSession, jumpRevision, searchHighlightName, searchMatchId, searchMatches, searchOpen, selectedSearchMatch, showFullTimeline, timelineMessages])
 
   useLayoutEffect(() => {
     if (!pendingScrollToTrueTopRef.current) return
@@ -1777,8 +1770,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     userInteractionVersionRef.current += 1
     continuousPagingIntentRef.current = null
     capturedInteractionVersionRef.current = userInteractionVersionRef.current
-    pendingContextScrollbarNavigationRef.current = null
-    pendingTurnNavigationRef.current = null
+    dropJump()
     pendingScrollToTrueTopRef.current = false
     const storedState = getStoredChatViewportState(viewportSessionId, historyMode)
     const state = storedState || { kind: 'bottom' as const }
@@ -1789,7 +1781,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     currentViewportGeometryRef.current = null
     pendingViewportRestoreRef.current = { kind: 'state', state, interactionVersion: userInteractionVersionRef.current }
     setBottomFollow(state.kind === 'bottom')
-  }, [historyMode, viewportSessionId, setBottomFollow])
+  }, [dropJump, historyMode, viewportSessionId, setBottomFollow])
 
   useLayoutEffect(() => {
     const held = openingViewportHeldRef.current
@@ -1841,8 +1833,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         const messageKey = pending.state.messageKey
         const index = messages.findIndex(message => getMessageViewportAnchorKey(message) === messageKey)
         if (index >= 0 && (index < continuousWindowStart || index >= continuousWindowStart + visibleMessages.length)) {
-          setContinuousProtectedRange(null)
-          setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, index - 20)], 0))
+          showHistoryAround(index)
           return
         }
       }
@@ -1911,89 +1902,55 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
   }, [applyViewportAnchorCandidates, applyViewportState, extendTimelineForAnchor, historyLoaded, isContentLayoutReady, messages.length, readCurrentViewportState, setBottomFollow, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, continuousWindowKey, continuousProtectedRange, visibleMessages])
 
+  // Carries on with a jump in each commit from the one it asked for: lands, mounts a loaded
+  // message, loads the pages around an unloaded one, or gives up.
   useLayoutEffect(() => {
-    const pending = pendingContextScrollbarNavigationRef.current
-    if (!pending) return
-    if (scrollToContextScrollbarAnchor(pending.anchorKey, pending.fraction)) {
-      pendingContextScrollbarNavigationRef.current = null
-    }
-    // The navigation's own window change may be the commit that mounts its target.
-  }, [scrollToContextScrollbarAnchor, showFullTimeline, timelineMessages, timelineWindow])
-
-  useLayoutEffect(() => {
-    const pending = pendingTurnNavigationRef.current
-    if (!pending || historyMode !== 'continuous') return
+    const pending = jumpRef.current
+    if (!pending || pending.revision !== jumpRevision) return
+    const { seq } = pending
     // Continuous history keeps every loaded row, including ones the view folds or filters,
-    // so a loaded turn is found by its exact seq. An exact jump doesn't settle for the rows
-    // around a gap: its seq must be loaded, or it isn't in this projection.
-    const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
-    if ((!pending.exact || index >= 0) && scrollToTurn(pending.seq, pending.flash, timelineMessages.some(message => message.__meta?.seq === pending.seq))) {
-      pendingTurnNavigationRef.current = null
-      // The row reached is the reading position from here on, in place of the follow state and
-      // corrections from before the jump, so later layout and history loads keep it.
-      pendingContentResizeRef.current = null
-      pendingViewportRestoreRef.current = null
-      setBottomFollow(false, true)
-      captureCurrentViewportState()
-      pending.settle?.(true)
-      return
-    }
-    // A loaded turn mounts with the rows around it; an unloaded one loads Archive pages
-    // around its seq first. Scrubbing through unloaded history loads only where it stops.
-    if (index >= 0) {
-      if (pending.windowed) {
-        // The rows around it are mounted and none shows it (the view leaves it out).
-        if (!pending.exact) return
-        pendingTurnNavigationRef.current = null
-        pending.settle?.(false)
+    // so a loaded message is found by its exact seq.
+    const index = seq === undefined ? -1 : messages.findIndex(message => message.__meta?.seq === seq)
+    jumpRef.current = null
+    if ((!pending.exact || index >= 0) && landJump(pending, true)) { pending.settle?.(true); return }
+    jumpRef.current = pending
+    if (index >= 0 && !pending.mounted) { mountJump(pending, index); return }
+    if (index < 0 && seq !== undefined && historyMode === 'continuous') {
+      if (!pending.page) {
+        // Scrubbing through unloaded history loads only where it stops.
+        pending.page = 'loading'
+        if (turnLoadTimerRef.current !== null) window.clearTimeout(turnLoadTimerRef.current)
+        turnLoadTimerRef.current = window.setTimeout(() => {
+          turnLoadTimerRef.current = null
+          if (jumpRef.current !== pending) return
+          const loaded = () => {
+            if (jumpRef.current !== pending) return
+            pending.page = 'loaded'
+            pending.mounted = false
+            wakeJump(pending)
+          }
+          void loadArchivePage('around', () => jumpRef.current === pending, seq).then(loaded, loaded)
+        }, 120)
         return
       }
-      pending.windowed = true
-      setTurnNavigationRevision(revision => revision + 1)
-      showTimelineAround(messages[index])
-      setContinuousProtectedRange(null)
-      setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, index - 20)], 0))
-      return
+      // Originals under a merged CTX-BLOCK join the loaded rows only once its ranges are read.
+      if (pending.page === 'loading' || !continuousHistoryReady && !earlierHistoryError) return
     }
-    if (pending.loading) return
-    // Originals under a merged CTX-BLOCK join the loaded rows only once its ranges are read.
-    if (pending.loaded && !continuousHistoryReady && !earlierHistoryError) return
-    // One load around the turn; a seq it does not contain is not a displayable row (cleared
-    // or deleted history, which only the History view still reads).
-    // A message jump that finds no row returns the view to the latest messages from the page
-    // it loaded around the message.
-    if (pending.loaded) {
-      pendingTurnNavigationRef.current = null
-      if (pending.exact) handleBottomNavigation()
-      pending.settle?.(false)
-      return
-    }
-    pending.loading = true
-    if (turnLoadTimerRef.current !== null) window.clearTimeout(turnLoadTimerRef.current)
-    turnLoadTimerRef.current = window.setTimeout(() => {
-      turnLoadTimerRef.current = null
-      if (pendingTurnNavigationRef.current !== pending) return
-      const loaded = () => {
-        if (pendingTurnNavigationRef.current !== pending) return
-        pending.loading = false
-        pending.loaded = true
-        pending.windowed = false
-        setTurnNavigationRevision(revision => revision + 1)
-      }
-      void loadArchivePage('around', () => pendingTurnNavigationRef.current === pending, pending.seq).then(loaded, loaded)
-    }, 120)
-  }, [captureCurrentViewportState, continuousHistoryReady, earlierHistoryError, handleBottomNavigation, historyMode, loadArchivePage, messages, scrollToTurn, setBottomFollow, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
+    // The rows around the target are mounted and none shows it (the view leaves it out), or the
+    // load didn't bring it (cleared or deleted history, which only the History view still reads).
+    dropJump()
+    // A message jump returns from the page it loaded to the latest messages.
+    if (pending.exact && pending.page && index < 0) handleBottomNavigation()
+    pending.settle?.(false)
+  }, [continuousHistoryReady, earlierHistoryError, historyMode, jumpRevision, loadArchivePage, messages, showFullTimeline, timelineMessages, timelineWindow])
 
   // A question's timeline card, for the dock: left alone when fully visible, otherwise its top
-  // goes to the top of the visible timeline, below an overlaying header (the container's
-  // scroll-padding-top). The composer, with the dock, overlays the timeline's bottom. An
-  // attached reader is judged where the dock's resize is about to pin it. False when the card
-  // is not mounted.
-  const findQuestionCard = useCallback((questionId: string) => committedTimelineRef.current?.querySelector<HTMLElement>(`[data-ask-user-card="${CSS.escape(questionId)}"]`) ?? null, [])
-  const placeQuestionCard = useCallback((questionId: string): boolean => {
+  // goes to the top of the visible timeline. The composer, with the dock, overlays the timeline's
+  // bottom. An attached reader is judged where the dock's resize is about to pin it.
+  const showQuestionCard = useCallback(({ id, callSeq }: QuestionRecord) => {
     const container = messagesContainerRef.current
-    const card = findQuestionCard(questionId)
-    if (!container || !card) return false
+    const card = container && findQuestionCard(committedTimelineRef.current, id)
+    if (!container || !card) return
     const viewportTop = container.getBoundingClientRect().top
     const offset = card.getBoundingClientRect().top - viewportTop
     const inset = Math.max(8, parseFloat(getComputedStyle(container).scrollPaddingTop) || 0)
@@ -2002,106 +1959,43 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       ? Math.min(container.clientHeight, composer.getBoundingClientRect().top + (parseFloat(getComputedStyle(composer).paddingTop) || 0) - viewportTop)
       : container.clientHeight
     const pinned = shouldAutoScrollRef.current ? Math.max(0, container.scrollHeight - container.clientHeight - container.scrollTop) : 0
-    if (offset - pinned >= inset && offset - pinned + card.offsetHeight <= visibleBottom) return true
-    leaveBottomFollow()
-    container.scrollTop += offset - inset
-    currentViewportGeometryRef.current = null
-    captureCurrentViewportState()
-    return true
-  }, [captureCurrentViewportState, findQuestionCard, leaveBottomFollow])
-  // The card is placed two frames after the request: the dock's resize reaches the Composer
-  // offset and the timeline's bottom spacer through ResizeObservers, and an attached reader is
-  // pinned to the new bottom before the card is judged. A card not mounted yet (a window
-  // mounting) is looked for again over the next frames. In active history the
-  // reveal ends if the card hasn't mounted within a few seconds (mounting the full timeline can
-  // take many frames), so it can't fire later on an unrelated update; Conversation keeps waiting
-  // for its Archive load.
-  const questionRevealFrameRef = useRef<number | null>(null)
-  const questionRevealDeadlineRef = useRef(0)
-  const scheduleQuestionPlacement = useCallback((questionId: string, attempts = 10) => {
-    if (questionRevealFrameRef.current !== null) window.cancelAnimationFrame(questionRevealFrameRef.current)
-    questionRevealFrameRef.current = window.requestAnimationFrame(() => {
-      questionRevealFrameRef.current = window.requestAnimationFrame(() => {
-        questionRevealFrameRef.current = null
-        if (pendingQuestionRevealRef.current !== questionId) return
-        if (!pendingTurnNavigationRef.current && placeQuestionCard(questionId)) pendingQuestionRevealRef.current = null
-        else if (historyMode === 'continuous' ? attempts > 0 : performance.now() < questionRevealDeadlineRef.current) scheduleQuestionPlacement(questionId, attempts - 1)
-        else if (historyMode !== 'continuous') pendingQuestionRevealRef.current = null
+    if (offset - pinned >= inset && offset - pinned + card.offsetHeight <= visibleBottom) return
+    jump({ seq: callSeq, direct: true, find: () => card })
+  }, [jump])
+  const revealQuestionCard = useCallback((record: QuestionRecord) => {
+    const { id, callSeq } = record
+    if (callSeq === undefined) return
+    if (!findQuestionCard(committedTimelineRef.current, id)) {
+      // Continuous history goes to the asking message first, loading it when needed.
+      jump(historyMode === 'continuous'
+        ? { seq: callSeq, find: (timeline, reached) => findMessageRow(timeline, callSeq, reached), settle: shown => { if (shown) showQuestionCard(record) } }
+        : { seq: callSeq, find: timeline => findQuestionCard(timeline, id) })
+      return
+    }
+    // A mounted card is judged two frames later: the dock's resize reaches the Composer offset and
+    // the timeline's bottom spacer through ResizeObservers, and an attached reader is pinned to
+    // the new bottom first.
+    dropJump()
+    questionFrameRef.current = window.requestAnimationFrame(() => {
+      questionFrameRef.current = window.requestAnimationFrame(() => {
+        questionFrameRef.current = null
+        showQuestionCard(record)
       })
     })
-  }, [historyMode, placeQuestionCard])
-  useEffect(() => () => { if (questionRevealFrameRef.current !== null) window.cancelAnimationFrame(questionRevealFrameRef.current) }, [])
-  const questionMessageIndex = useCallback((record: QuestionRecord) => messages.findIndex(message => record.callSeq !== undefined
-    ? message.__meta?.seq === record.callSeq
-    : !!record.toolCallId && !!message.parts?.some(part => part.functionCall?.id === record.toolCallId)), [messages])
-  // A card outside the mounted rows is reached the way the turn rail and exec links reach a
-  // row: continuous history navigates to its message's seq (loading Archive pages around it
-  // when needed); active history mounts the loaded message. The card is placed once mounted;
-  // reader input before then cancels it.
-  const revealQuestionCard = useCallback((record: QuestionRecord) => {
-    pendingQuestionRevealRef.current = null
-    questionRevealNavigatedRef.current = !findQuestionCard(record.id)
-    if (questionRevealNavigatedRef.current) {
-      const index = questionMessageIndex(record)
-      const seq = record.callSeq ?? messages[index]?.__meta?.seq
-      if (historyMode === 'continuous') {
-        if (typeof seq !== 'number') return
-        handleTurnNavigate(seq)
-      } else {
-        if (index < 0) return
-        leaveBottomFollow()
-        showTimelineAround(messages[index])
-        if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
-      }
-    }
-    pendingQuestionRevealRef.current = record.id
-    questionRevealDeadlineRef.current = performance.now() + 3000
-    if (historyMode !== 'continuous' || findQuestionCard(record.id)) scheduleQuestionPlacement(record.id)
-  }, [findQuestionCard, handleTurnNavigate, historyMode, leaveBottomFollow, messages, questionMessageIndex, scheduleQuestionPlacement, showFullTimeline, showTimelineAround])
-  useLayoutEffect(() => {
-    const questionId = pendingQuestionRevealRef.current
-    if (!questionId || pendingTurnNavigationRef.current || !findQuestionCard(questionId)) return
-    if (questionRevealNavigatedRef.current) {
-      if (placeQuestionCard(questionId)) pendingQuestionRevealRef.current = null
-    } else if (questionRevealFrameRef.current === null) scheduleQuestionPlacement(questionId)
-  }, [findQuestionCard, placeQuestionCard, scheduleQuestionPlacement, showFullTimeline, timelineMessages, timelineWindow, turnNavigationRevision])
+  }, [dropJump, historyMode, jump, showQuestionCard])
   const questionCards = useMemo(() => ({
     // Active history after compaction no longer holds the asking message.
-    reachable: (record: QuestionRecord) => record.callSeq !== undefined && (historyMode === 'continuous' || questionMessageIndex(record) >= 0),
+    reachable: ({ callSeq }: QuestionRecord) => callSeq !== undefined && (historyMode === 'continuous' || messages.some(message => message.__meta?.seq === callSeq)),
     reveal: revealQuestionCard,
-  }), [historyMode, questionMessageIndex, revealQuestionCard])
+  }), [historyMode, messages, revealQuestionCard])
 
   // Global search opens a Session at a message (D-webui-global-search). Continuous history
   // reaches an Archive sequence its projection holds, like the turn scrollbar; active history
   // shows only a loaded message. Either way the jump settles once: shown (the row reached is
   // highlighted briefly) or not, which sends the caller to the History view.
-  const [messageReveal, setMessageReveal] = useState<{ seq?: number; blockId?: number; nonce: number; settle: (shown: boolean) => void } | null>(null)
-  const messageRevealAppliedRef = useRef(0)
-  const revealLoaded = useCallback((target: { seq: number } | { blockId: number }, matches: (message: Message) => boolean, settle: (shown: boolean) => void) => {
-    const index = messages.findIndex(matches)
-    if (index < 0) { settle(false); return }
-    leaveBottomFollow()
-    showTimelineAround(messages[index])
-    if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
-    setMessageReveal(current => ({ ...target, nonce: (current?.nonce ?? 0) + 1, settle }))
-  }, [leaveBottomFollow, messages, showFullTimeline, showTimelineAround])
-  const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => {
-    if (historyMode === 'continuous') {
-      leaveBottomFollow()
-      pendingTurnNavigationRef.current = { seq, windowed: false, loading: false, flash: true, exact: true, settle }
-      setTurnNavigationRevision(revision => revision + 1)
-      return
-    }
-    revealLoaded({ seq }, message => message.__meta?.seq === seq, settle)
-  }, [historyMode, leaveBottomFollow, revealLoaded])
-  useLayoutEffect(() => {
-    if (!messageReveal || messageReveal.nonce === messageRevealAppliedRef.current) return
-    // The window around it mounted in this same commit, so a row that isn't there won't come.
-    messageRevealAppliedRef.current = messageReveal.nonce
-    messageReveal.settle(messageReveal.blockId !== undefined
-      ? scrollToContextBlock(messageReveal.blockId)
-      : scrollToTurn(messageReveal.seq!, true, timelineMessages.some(message => message.__meta?.seq === messageReveal.seq)))
-  }, [messageReveal, scrollToContextBlock, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
+  const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => jump({
+    seq, exact: true, flash: true, settle, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
+  }), [jump])
   useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
 
   // Find over the whole Session (D-webui-find-whole-session). It counts messages, newest first,
@@ -2112,7 +2006,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [wholeFindHidden, setWholeFindHidden] = useState(false)
   const wholeFindSeqRef = useRef<number | null>(null)
   // The jump this Find started, while it loads; a quote's or the scrollbar's isn't Find's to drop.
-  const wholeFindJumpRef = useRef<typeof pendingTurnNavigationRef.current>(null)
+  const wholeFindJumpRef = useRef<PendingJump | null>(null)
   const wholeFindIndex = wholeFindSeq === null ? -1 : wholeFind.seqs.indexOf(wholeFindSeq)
   const showLoadedFindRef = useRef<(seq: number) => boolean>(() => false)
   showLoadedFindRef.current = seq => {
@@ -2130,23 +2024,22 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     setWholeFindHidden(false)
     if (showLoadedFindRef.current(seq)) return
     setSearchMatchId(null)
-    searchAppliedNavigationRef.current = searchNavigation
     revealMessage(seq, shown => {
       if (wholeFindSeqRef.current !== seq) return
       if (shown) showLoadedFindRef.current(seq)
       else setWholeFindHidden(true)
     })
-    wholeFindJumpRef.current = pendingTurnNavigationRef.current
-  }, [revealMessage, searchNavigation])
+    wholeFindJumpRef.current = jumpRef.current
+  }, [revealMessage])
   // Another query or view, closing Find and leaving the whole-Session scope end this Find.
   useLayoutEffect(() => {
-    if (wholeFindJumpRef.current && pendingTurnNavigationRef.current === wholeFindJumpRef.current) pendingTurnNavigationRef.current = null
+    if (wholeFindJumpRef.current && jumpRef.current === wholeFindJumpRef.current) dropJump()
     wholeFindJumpRef.current = null
     wholeFindSeqRef.current = null
     setWholeFindSeq(null)
     setWholeFindHidden(false)
     if (wholeFind.key) setSearchMatchId(null)
-  }, [wholeFind.key])
+  }, [dropJump, wholeFind.key])
   useEffect(() => {
     if (wholeFindSeq === null && wholeFindSeqRef.current === null && wholeFind.seqs.length) goToWholeFind(wholeFind.seqs[0])
   }, [goToWholeFind, wholeFind.seqs, wholeFindSeq])
@@ -2206,7 +2099,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       else setQuoteSourceGone(true)
     }
     if (target.kind === 'message') revealMessage(target.start, settle)
-    else revealLoaded({ blockId: target.id }, message => message.__meta?.contextBlock?.id === target.id, settle)
+    else jump({
+      index: messages.findIndex(message => message.__meta?.contextBlock?.id === target.id), flash: true, settle,
+      find: timeline => timeline.querySelector(`[data-chat-message-anchor-key^="ctx-block-"][data-chat-message-anchor-key$="-${target.id}"]`),
+    })
   }
   const openQuote = useCallback((reference: QuoteReference) => openQuoteRef.current(reference), [])
   const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote }), [canQuote, insertQuote, openQuote])
@@ -2825,7 +2721,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 <ToolCallActivityContext.Provider value={!displayingLatest ? NO_RUNNING_TOOL_CALLS : toolCallActivity ?? (sessionRecord?.runtimeState?.perCallToolActivity ? NO_RUNNING_TOOL_CALLS : undefined)}>
                 <ToolScriptProgressContext.Provider value={toolScriptProgress}>
                 <SentVersionContext.Provider value={sentVersion}>
-                  <ConnectionCardContext.Provider value={connectionCard}><ExecLinkContext.Provider value={execLinkController}><ChatTimeline sessionId={sessionId} historyMessages={messages} contextMessages={contextMessages} currentHistoryMessages={activeMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execJump?.target ?? null} renderMessageFooter={displayingLatest && queueFooterCount > 0 && queuedMessages.length === 0 ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></ExecLinkContext.Provider></ConnectionCardContext.Provider>
+                  <ConnectionCardContext.Provider value={connectionCard}><ExecLinkContext.Provider value={execLinkController}><ChatTimeline sessionId={sessionId} historyMessages={messages} contextMessages={contextMessages} currentHistoryMessages={activeMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execTarget} renderMessageFooter={displayingLatest && queueFooterCount > 0 && queuedMessages.length === 0 ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></ExecLinkContext.Provider></ConnectionCardContext.Provider>
                 </SentVersionContext.Provider>
                 </ToolScriptProgressContext.Provider>
                 </ToolCallActivityContext.Provider>
