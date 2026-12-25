@@ -410,7 +410,7 @@ internal sealed partial class SessionToolExecutor(
                 {
                     Target = preparations[index]?.Target,
                     Project = preparations[index]?.Project,
-                    Resolution = waited ? null : value.Resolution,
+                    Resolution = waited ? new ToolCallResolution(fresh: true) : value.Resolution,
                     PreparationTime = preparations[index]?.PreparationTime ?? TimeSpan.Zero,
                 }
                 : null;

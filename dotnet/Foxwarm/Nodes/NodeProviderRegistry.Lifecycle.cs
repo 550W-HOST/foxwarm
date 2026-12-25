@@ -132,7 +132,7 @@ internal sealed partial class NodeProviderRegistry
                 ValidateId(nodeId!);
                 // Resolve the exact namespace owner without requiring readiness.
                 var existing =
-                    await ResolveAsync(nodeId!, token, mutation)
+                    await ResolveAsync(nodeId!, token, mutation, fresh: true)
                     ?? throw new NodeProviderException(
                         "NODE_EXECUTION_NODE_UNAVAILABLE",
                         "Node is not available: " + nodeId,
@@ -211,6 +211,7 @@ internal sealed partial class NodeProviderRegistry
                         $"This tenant has reached its limit of {quotas.Nodes} Nodes on Provider '{provider.Id}'. Remove a Node to create another."
                     );
             }
+            using var changing = action == "inspect" ? null : provider.ChangingNodes();
             if (provider.ChargeLifecycle is { } charge)
                 await charge(token).ConfigureAwait(false);
             if (creating && provider.TenantId.HasValue && description["createTimeZone"]?.GetValue<bool>() == true

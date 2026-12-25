@@ -14,11 +14,15 @@ public sealed partial class ProviderFileConsumerTests
             ? "fs:" + request["request"]!["operation"]!.GetValue<string>()
             : request["operation"]!.GetValue<string>();
 
+    // Requests of one step. A cold step starts without a cached inventory.
     private static async Task<(JsonObject Response, string[] Requests)> Counted(
         Fixture f,
-        Func<Task<JsonObject>> call
+        Func<Task<JsonObject>> call,
+        bool cold = true
     )
     {
+        if (cold)
+            f.Manager.NodeProviders.ForgetInventories();
         var before = File.Exists(Path.Combine(f.Target, "calls.jsonl"))
             ? (await f.Requests()).Length
             : 0;
@@ -177,7 +181,7 @@ public sealed partial class ProviderFileConsumerTests
         Success(await f.Manager.SelectNodeAsync(f.Owner, f.Node));
         await f.Seed("notes.txt", "one\ntwo\n"u8.ToArray());
 
-        // Each ToolScript subcall is its own call with its own discovery.
+        // Each ToolScript subcall is its own call; both are served by one recent inventory.
         var (script, requests) = await Counted(
             f,
             () =>
@@ -191,9 +195,8 @@ public sealed partial class ProviderFileConsumerTests
                 )
         );
         Success(script);
-        Assert.Equal(2, requests.Count(value => value == "list"));
+        Assert.Equal(1, requests.Count(value => value == "list"));
         Assert.Equal("list", requests[0]);
-        Assert.Equal("list", requests[Array.IndexOf(requests, "exec-start") - 1]);
 
         // A prepared direct exec reuses its preparation's discovery when it starts at once.
         var call = new JsonObject
@@ -218,8 +221,8 @@ public sealed partial class ProviderFileConsumerTests
         Assert.Equal(1, execs.Count(value => value == "list"));
         Assert.Equal(["list", "exec-start"], execs[..2]);
 
-        // Within a call, a wait (an approval) makes the next step discover again; outside a
-        // call every resolution is fresh.
+        // Within a call, a wait (an approval) makes the next step list again; other calls
+        // within a few seconds reuse the inventory.
         var providers = f.Manager.NodeProviders;
         string[] lists;
         using (NodeProviderRegistry.EnterToolCall(new ToolCallResolution()))
@@ -242,7 +245,8 @@ public sealed partial class ProviderFileConsumerTests
                     _ = await providers.FileOperationsAsync(f.Node, true, null, default);
                     _ = await providers.FileOperationsAsync(f.Node, false, null, default);
                     return new JsonObject();
-                }
+                },
+                cold: false
             );
             Assert.Equal(["list"], lists);
         }
@@ -253,11 +257,13 @@ public sealed partial class ProviderFileConsumerTests
                 _ = await providers.FileOperationsAsync(f.Node, false, null, default);
                 _ = await providers.FileOperationsAsync(f.Node, false, null, default);
                 return new JsonObject();
-            }
+            },
+            cold: false
         );
-        Assert.Equal(["list", "list"], lists);
+        Assert.Empty(lists);
 
-        // The next call sees a capability change and an unavailable Provider.
+        // Once the inventory is dropped, the next call sees a capability change and an
+        // unavailable Provider.
         await File.WriteAllTextAsync(Path.Combine(f.Target, "target-readonly"), "");
         var (write, writes) = await Counted(
             f,

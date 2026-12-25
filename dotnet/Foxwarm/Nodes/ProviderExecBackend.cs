@@ -104,6 +104,7 @@ internal sealed class ProviderExecBackend(ExecutableNodeProvider provider, strin
         }
         if (state == "lost")
         {
+            provider.InvalidateInventory();
             ExecutableNodeProvider.Keys(value, ["state", "reason"]);
             return new(
                 new JsonObject

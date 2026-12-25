@@ -45,6 +45,7 @@ internal sealed partial class NodeProviderRegistry : IAsyncDisposable
                 var channel = new ProviderServiceChannel(provider, id[(slash + 1)..], id);
                 channel.ServiceReceived += forwardEvent;
                 channel.Disconnected += forwardDisconnect;
+                channel.Disconnected += (_, _) => provider.InvalidateInventory();
                 return channel;
             }
         );
@@ -104,7 +105,15 @@ internal sealed partial class NodeProviderRegistry : IAsyncDisposable
                 $"Node '{id}' does not advertise '{service}' version {minimumVersion} or newer.",
                 501
             );
-        return channel.Target(await channel.EnsureAsync(token), service, minimumVersion);
+        try
+        {
+            return channel.Target(await channel.EnsureAsync(token), service, minimumVersion);
+        }
+        catch when (!token.IsCancellationRequested)
+        {
+            providers[id[..id.IndexOf('/')]].InvalidateInventory();
+            throw;
+        }
     }
 
     // Code opens with many concurrent requests; one discovery serves them instead of exhausting

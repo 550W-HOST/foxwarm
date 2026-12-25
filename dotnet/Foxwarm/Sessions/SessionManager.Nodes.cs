@@ -73,10 +73,11 @@ internal sealed partial class SessionManager
     internal async Task<JsonArray> NodeSummariesAsync(
         bool hasPty = false,
         CancellationToken token = default,
-        string? session = null
+        string? session = null,
+        bool fresh = false
     )
     {
-        await NodeProviders.ListAsync(token);
+        await NodeProviders.ListAsync(token, fresh);
         var nodes = NodeSummaries(hasPty);
         if (session is not null)
             foreach (var project in AcpProjects.Values)
@@ -112,7 +113,7 @@ internal sealed partial class SessionManager
         var project = AcpProjects.GetValueOrDefault(id);
         bool Online() => project?.Includes(owner) ?? NodeProviders.Online(id);
         if (project is null)
-            await NodeProviders.RefreshAsync(id, token);
+            await NodeProviders.RefreshAsync(id, token, fresh: true);
         if (!Online())
             throw new InvalidOperationException("Node is offline or incompatible: " + id);
         token.ThrowIfCancellationRequested();

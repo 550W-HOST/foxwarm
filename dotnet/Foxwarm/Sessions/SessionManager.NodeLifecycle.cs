@@ -226,7 +226,7 @@ internal sealed partial class SessionManager
         var full = false;
         var totalBytes = Encoding.UTF8.GetByteCount("{\"nodes\":[]}");
         var current = context.CurrentNode;
-        foreach (var summary in (await NodeSummariesAsync(token: token, session: context.Session)).OfType<JsonObject>())
+        foreach (var summary in (await NodeSummariesAsync(token: token, session: context.Session, fresh: true)).OfType<JsonObject>())
         {
             var id = SessionWait.Text(summary["id"])!;
             var type = SessionWait.Text(summary["type"]);

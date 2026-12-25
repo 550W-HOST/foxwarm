@@ -94,8 +94,8 @@ internal sealed partial class NodeProviderRegistry
             : native.ShellDefaultCwd(id);
 
     // Synchronous readers consume a projection only; subprocess discovery never runs under their locks.
-    // Actual effects resolve the exact owner/capability asynchronously: once per tool call (see
-    // ToolCallResolution), and freshly outside one.
+    // Actual effects resolve the exact owner/capability asynchronously, once per tool call (see
+    // ToolCallResolution), against an inventory at most a few seconds old.
     internal JsonArray Snapshot()
     {
         var values = discovered.ToDictionary(
@@ -163,18 +163,27 @@ internal sealed partial class NodeProviderRegistry
             : null;
 
     private async Task<Dictionary<string, JsonArray>> DiscoverProvidersAsync(
+        bool fresh,
         CancellationToken token
     )
     {
         var inventories = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
         foreach (var provider in providers.Values)
-            inventories.Add(provider.Id, await provider.ListAsync(token));
+            inventories.Add(provider.Id, (await provider.InventoryAsync(_ => !fresh, token)).Nodes);
         return inventories;
     }
 
-    internal async Task<JsonArray> ListAsync(CancellationToken token)
+    /// <summary>Drops every cached inventory, for a caller that knows the Providers changed.</summary>
+    internal void ForgetInventories()
     {
-        var inventories = await DiscoverProvidersAsync(token);
+        foreach (var provider in providers.Values)
+            provider.InvalidateInventory();
+    }
+
+    /// <summary>Every Provider's Nodes; <paramref name="fresh"/> is the user's own request to look again.</summary>
+    internal async Task<JsonArray> ListAsync(CancellationToken token, bool fresh = false)
+    {
+        var inventories = await DiscoverProvidersAsync(fresh, token);
         native.Registry.ObserveProviders(inventories);
         discovered.Clear();
         foreach (var value in inventories.Values.SelectMany(nodes => nodes.OfType<JsonObject>()))
@@ -183,20 +192,39 @@ internal sealed partial class NodeProviderRegistry
         return Snapshot();
     }
 
+    // A cached inventory answers only for an admitted Node it shows ready. Anything else, and
+    // every lifecycle step, lists again.
     private async Task<JsonArray> DiscoverProviderAsync(
         ExecutableNodeProvider provider,
         CancellationToken token,
-        ApprovedNodeRegistry.Mutation? mutation
+        ApprovedNodeRegistry.Mutation? mutation,
+        string? wanted = null
     )
     {
         var parent = provider.ParentNode;
-        var inventories =
-            parent is not null && parent.Contains('/') && !native.Registry.Forest().Contains(parent)
-                ? await DiscoverProvidersAsync(token)
-                : new Dictionary<string, JsonArray>(StringComparer.Ordinal)
-                {
-                    [provider.Id] = await provider.ListAsync(token),
-                };
+        Dictionary<string, JsonArray> inventories;
+        if (parent is not null && parent.Contains('/') && !native.Registry.Forest().Contains(parent))
+            inventories = await DiscoverProvidersAsync(true, token);
+        else
+        {
+            var (nodes, cached) = await provider.InventoryAsync(
+                known =>
+                    wanted is not null
+                    && mutation is null
+                    && known
+                        .OfType<JsonObject>()
+                        .Any(value =>
+                            SessionWait.Text(value["id"]) == wanted
+                            && SessionWait.Text(value["availability"]) == "ready"
+                        )
+                    && native.Registry.Forest().Contains(wanted),
+                token
+            );
+            // The request that listed a cached inventory already observed it.
+            if (cached)
+                return nodes;
+            inventories = new(StringComparer.Ordinal) { [provider.Id] = nodes };
+        }
         native.Registry.ObserveProviders(inventories, mutation);
         return inventories[provider.Id];
     }
@@ -224,7 +252,8 @@ internal sealed partial class NodeProviderRegistry
     internal async Task<JsonObject?> ResolveAsync(
         string id,
         CancellationToken token,
-        ApprovedNodeRegistry.Mutation? mutation = null
+        ApprovedNodeRegistry.Mutation? mutation = null,
+        bool fresh = false
     )
     {
         ValidateId(id);
@@ -248,7 +277,7 @@ internal sealed partial class NodeProviderRegistry
         JsonArray nodes;
         try
         {
-            nodes = await DiscoverProviderAsync(provider, token, mutation);
+            nodes = await DiscoverProviderAsync(provider, token, mutation, fresh ? null : id);
         }
         catch
         {
@@ -320,10 +349,10 @@ internal sealed partial class NodeProviderRegistry
         return forest;
     }
 
-    internal async Task RefreshAsync(string id, CancellationToken token)
+    internal async Task RefreshAsync(string id, CancellationToken token, bool fresh = false)
     {
         if (IsProviderNode(id))
-            _ = await ResolveAsync(id, token);
+            _ = await ResolveAsync(id, token, fresh: fresh);
     }
 
     internal JsonArray Definitions(string id)

@@ -395,7 +395,7 @@ internal sealed partial class MessageRouter
             reply += node is null ? "💡 Current node: none\n\n" : $"💡 Current node: `{node}`\n\n";
         }
         var filter = new NodeListFilter(command.Text("query"), command.Text("availability"));
-        foreach (var node in (await manager.NodeSummariesAsync()).OfType<JsonObject>())
+        foreach (var node in (await manager.NodeSummariesAsync(fresh: true)).OfType<JsonObject>())
             if (filter.Matches(node))
                 reply += NodeRow(node) + "\n";
         await command.Reply(reply + "\n" + NodePairList());
@@ -443,7 +443,7 @@ internal sealed partial class MessageRouter
     {
         var id = command.Text("nodeId")!;
         var summary =
-            (await runtime.Manager.NodeSummariesAsync())
+            (await runtime.Manager.NodeSummariesAsync(fresh: true))
                 .OfType<JsonObject>()
                 .FirstOrDefault(node => SessionWait.Text(node["id"]) == id)
             ?? throw new UserCommandException($"❌ Node `{id}` not found.");

@@ -97,7 +97,7 @@ public sealed partial class ProviderTenancyTests
             c => Assert.Contains(c["tenantId"]!.GetValue<int>(), new[] { firstId, secondId }));
         Assert.All(calls.Where(c => c["type"]?.ToString() == "node_service_request"), c => Assert.False(c.ContainsKey("tenantId")));
         File.WriteAllText(Path.Combine(temp.Path,"mismatch-list"),"");
-        Assert.Equal("NODE_PROVIDER_TENANT_MISMATCH",(await Assert.ThrowsAsync<NodeProviderException>(()=>b.ListAsync(default))).Code);
+        Assert.Equal("NODE_PROVIDER_TENANT_MISMATCH",(await Assert.ThrowsAsync<NodeProviderException>(()=>b.ListAsync(default, fresh: true))).Code);
         File.Delete(Path.Combine(temp.Path,"mismatch-list"));
         File.WriteAllText(Path.Combine(temp.Path,"mismatch-connect"),"");
         await Assert.ThrowsAsync<Foxwarm.Code.CodeServiceException>(()=>b.RequestServiceAsync("shared/second","vscode-fs","stat",new(),default));
