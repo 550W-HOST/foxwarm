@@ -30,6 +30,7 @@ import {
   type ModelsYamlOutline,
   type PricingNote,
   type RedundantSetting,
+  supportsWebSearch,
 } from '../setupModels'
 import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
@@ -360,6 +361,9 @@ export default function ModelsOverview({
       : isFileSet(aud?.source)
         ? aud?.source
         : img?.source ?? 'standard'
+    // The file can leave search on for a protocol whose requests carry no search tool.
+    const provider = effective?.providers[pKey]
+    const searches = leaf.webSearch && provider?.kind === 'concrete' && supportsWebSearch(provider.providerType)
     const conn = outline.modelConnections[leaf.key]
     const ownConnection = hasConnectionOverride(conn)
     const connectionProblem =
@@ -391,7 +395,7 @@ export default function ModelsOverview({
             {t('setup.models.badge.noInfo')}
           </span>
         )}
-        {leaf.webSearch && <WebSearchBadge />}
+        {searches && <WebSearchBadge />}
         {leaf.match.step === 'family' && leaf.match.name && (
           <span className="whitespace-nowrap rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
             {t('setup.models.badge.family', { family: leaf.match.name })}

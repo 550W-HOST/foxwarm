@@ -44,7 +44,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 - Usage refreshes the snapshot itself (`usePlatformBudget`): on entry, again with each new usage report, and once the budget week ends. When that reset read fails or still returns the outgoing week (a browser clock ahead of the server), it checks again after 5, 15, 30, 60 and 120 seconds, then waits for the next report. A 404 is final. A charged failure without a successful request produces no `usage-changed`, so an open card can show the balance from before it until the next report or reload.
 - Strings are in the `platformModels` catalog area.
 
-**Web search badge** (2026-12-18 coordinator decision). A model with hosted web search carries a Web search badge (`WebSearchBadge`) in Management › Models: platform models from the `webSearch` flag of `GET /api/platform-usage`, own models from the `webSearch` flag of their resolved leaf (`ModelProvenance.LeafJson`). A model without search tells the user to switch to one that can ([conditional memory](./conditional-memory.md)); the badge is where they find it.
+**Web search badge** (2026-12-18 coordinator decision). A model with hosted web search carries a Web search badge (`WebSearchBadge`) in Management › Models: platform models from the `webSearch` flag of `GET /api/platform-usage`, own models from the `webSearch` flag of their resolved leaf (`ModelProvenance.LeafJson`), shown only when the provider's effective protocol [sends the search tool](./webui-provider-settings.md#d-setup-provider-web-search) (`supportsWebSearch`). A model without search tells the user to switch to one that can ([conditional memory](./conditional-memory.md)); the badge is where they find it.
 
 ## Function index
 

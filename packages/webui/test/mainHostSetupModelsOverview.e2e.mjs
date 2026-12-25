@@ -1163,6 +1163,17 @@ providers:
     const on = yaml.replace('enabled: false', 'enabled: true')
     await until(async () => (await readFile(fixture.modelPath, 'utf8')) === on, 'switch saved')
 
+    // The file keeps search on under Chat Completions, whose requests carry no search tool.
+    const protocol = async (from, to) => {
+      await open('tuned')
+      await chooseSelectOption(page, `[data-provider-settings-dialog] [role="combobox"][value="${from}"]`, to)
+      await apply()
+    }
+    await protocol('openai-responses', 'openai-completions')
+    await until(async () => !(await badge('tuned/b')), 'badge goes with the protocol')
+    await protocol('openai-completions', 'openai-responses')
+    await until(async () => await badge('tuned/b'), 'badge returns with the protocol')
+
     await open('tuned')
     await page.click(control)
     await apply()

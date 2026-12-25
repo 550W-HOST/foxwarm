@@ -22,7 +22,7 @@ The settings of one provider in Management › Models, opened from its row in th
 - Its short description says models can search for current information and that some services charge per search. ChatGPT, which runs on the plan, has no per-search wording.
 - It applies to the draft like every other setting and is saved by Save.
 - `webSearch` may be a [boolean or an options object](./model-configuration.md). An object is switched through its `enabled` key, so options such as `allowedDomains` and `userLocation` survive off and on.
-- It reads and writes the provider level only. A model with its own `webSearch` keeps it, and the model row's [Web search badge](./webui-models-platform.md) follows the draft.
+- It reads and writes the provider level only. A model with its own `webSearch` keeps it, and the model row's [Web search badge](./webui-models-platform.md) follows the draft, including a change of protocol.
 
 ## Tests
 
