@@ -59,9 +59,14 @@ before(async () => {
     if (commas) all[299].parts = [{ text: 'x,'.repeat(commas) }]
     const card = (blockId, level, sourceKind, start, end, sources) => ({ role: 'model', parts: [{ text: '[CTX-BLOCK B#' + blockId + '] Summary' }],
       __meta: { timestamp: 1765000000000, contextBlock: { id: blockId, level, sourceKind, sourceStart: sources?.[0] ?? start, sourceEnd: sources?.[1] ?? end, rawStartSeq: start, rawEndSeq: end } } })
-    const leaves = [card(1, 1, 'message', 1, 200), card(2, 1, 'message', 201, KEPT - 1)]
-    const active = [...(merged ? [card(3, 2, 'block', 1, KEPT - 1, [1, 2])] : leaves), ...all.slice(KEPT - 1)]
-    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
+    // Messages 1 to 20 and 81 on stay in the context around a merged block, whose message 42 asks
+    // a question still open.
+    const gap = new URLSearchParams(location.search).has('gap')
+    const question = { question: 'Which way?', options: [{ label: 'Left' }, { label: 'Right' }] }
+    if (gap) all[41].parts = [{ functionCall: { id: 'call-ask', name: 'ask_user', args: { context: 'What to weigh.', afterAsk: 'continue', questions: [question] } } }]
+    const leaves = gap ? [card(1, 1, 'message', 21, 48), card(2, 1, 'message', 49, 80)] : [card(1, 1, 'message', 1, 200), card(2, 1, 'message', 201, KEPT - 1)]
+    const active = gap ? [...all.slice(0, 20), card(3, 2, 'block', 21, 80, [1, 2]), ...all.slice(80)] : [...(merged ? [card(3, 2, 'block', 1, KEPT - 1, [1, 2])] : leaves), ...all.slice(KEPT - 1)]
+    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1, ...(gap ? { questions: { open: 1, revision: 1 } } : {}) }
     const turns = all.filter(message => message.role === 'user').map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
     // A held read waits here until the test releases it.
     window.held = {}; window.hold = {}; window.fallbacks = []
@@ -93,6 +98,7 @@ before(async () => {
         const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
         return Response.json({ messages, firstSeq, lastSeq, latestSeq: all.length, historyVersion: 1, hasMore: after ? lastSeq < all.length : firstSeq > 1 })
       }
+      if (url.pathname.endsWith('/questions')) return Response.json({ questions: gap ? [{ id: 'q-1', status: 'open', toolCallId: 'call-ask', callSeq: 42, context: 'What to weigh.', questions: [question] }] : [] })
       if (url.pathname.includes('/context-blocks/')) {
         await gate('block')
         return window.failBlocks ? new Response('{}', { status: 500 }) : Response.json({ messages: leaves })
@@ -263,6 +269,29 @@ test('a message under a merged CTX-BLOCK is shown once the block ranges are read
   await page.waitForSelector('[data-chat-message-anchor-key="seq-local-5"].fw-exec-link-flash')
   await staysAt(page, 5, await rowTop(page, 5))
   assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
+  await page.close()
+})
+
+// Rows on both sides of a merged block are loaded before its originals: they don't stand for one.
+for (const [name, selector, start] of [
+  ['the question dock', '[data-ask-user-card="q-1"]', page => page.click('[data-question-dock] > button[aria-expanded="false"]')],
+  ['the turn scrollbar', '[data-chat-message-anchor-key="seq-local-41"]', async page => {
+    await page.focus('.foxwarm-turn-rail-focus')
+    for (const key of ['Home', 'PageDown', 'Enter']) await page.keyboard.press(key)
+  }],
+]) test(`${name} waits for a message under a merged CTX-BLOCK between loaded messages`, async () => {
+  const page = await openAtLatest('?gap', { width: 1440, height: 900 })
+  await page.waitForSelector('[data-question-dock]')
+  await page.evaluate(() => { window.hold.block = true })
+  await start(page)
+  await heldRead(page, 'block')
+  await frames(page, 12)
+  assert.equal(await page.$(selector), null)
+  await page.evaluate(() => window.release('block'))
+  await page.waitForSelector(selector)
+  await frames(page, 25)
+  const top = await page.$eval(selector, (element, scroller) => element.getBoundingClientRect().top - document.querySelector(scroller).getBoundingClientRect().top, SCROLLER)
+  assert.ok(top >= 0 && top < 160, `the target is at the top of the timeline (${top})`)
   await page.close()
 })
 

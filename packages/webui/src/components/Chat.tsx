@@ -1029,12 +1029,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     } else if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
   }
 
+  // Originals under a merged CTX-BLOCK join the loaded rows only once its ranges are read, or a
+  // failed read leaves them out.
+  const historySettled = historyMode !== 'continuous' || continuousHistoryReady || earlierHistoryError
   // Scrolls to a mounted target and highlights it; false while it isn't mounted. `waited`: rows
   // were rendered for this jump since it started.
   const landJump = (jump: ChatJump, waited: boolean): boolean => {
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline) return false
+    // Rows around an unloaded message stand for it only once the loaded rows are settled: until
+    // then it may still join them.
+    if (jump.seq !== undefined && (jump.exact || !historySettled) && !messages.some(message => message.__meta?.seq === jump.seq)) return false
     const reached = waited && !timelineWindowStateRef.current.hiddenAfter && timelineMessages.some(message => message.__meta?.seq === jump.seq)
     const target = jump.find(timeline, reached)
     if (!target) return false
@@ -1059,7 +1065,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       setBottomFollow(false, true)
     }
     currentViewportGeometryRef.current = null
-    captureCurrentViewportState()
+    // Dragging the overview lands on every move; the scroll event it causes captures the position.
+    if (waited || typeof jump.place !== 'number') captureCurrentViewportState()
     return true
   }
 
@@ -1912,7 +1919,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // so a loaded message is found by its exact seq.
     const index = seq === undefined ? -1 : messages.findIndex(message => message.__meta?.seq === seq)
     jumpRef.current = null
-    if ((!pending.exact || index >= 0) && landJump(pending, true)) { pending.settle?.(true); return }
+    if (landJump(pending, true)) { pending.settle?.(true); return }
     jumpRef.current = pending
     if (index >= 0 && !pending.mounted) { mountJump(pending, index); return }
     if (index < 0 && seq !== undefined && historyMode === 'continuous') {
@@ -1933,8 +1940,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         }, 120)
         return
       }
-      // Originals under a merged CTX-BLOCK join the loaded rows only once its ranges are read.
-      if (pending.page === 'loading' || !continuousHistoryReady && !earlierHistoryError) return
+      if (pending.page === 'loading' || !historySettled) return
     }
     // The rows around the target are mounted and none shows it (the view leaves it out), or the
     // load didn't bring it (cleared or deleted history, which only the History view still reads).
@@ -1942,7 +1948,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // A message jump returns from the page it loaded to the latest messages.
     if (pending.exact && pending.page && index < 0) handleBottomNavigation()
     pending.settle?.(false)
-  }, [continuousHistoryReady, earlierHistoryError, historyMode, jumpRevision, loadArchivePage, messages, showFullTimeline, timelineMessages, timelineWindow])
+  }, [historyMode, historySettled, jumpRevision, loadArchivePage, messages, showFullTimeline, timelineMessages, timelineWindow])
 
   // A question's timeline card, for the dock: left alone when fully visible, otherwise its top
   // goes to the top of the visible timeline. The composer, with the dock, overlays the timeline's
