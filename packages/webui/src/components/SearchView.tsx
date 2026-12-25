@@ -130,12 +130,12 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     return parsed?.kind === 'task' && !onOpenTask ? null : parsed
   }
   const parsed = useMemo(() => asReference(trimmed), [trimmed, !onOpenTask])
-  const reference = useReferenceCheck(parsed, sessionId || null)
+  const reference = useReferenceCheck(parsed, sessionId || null, visible)
   const [more, setMore] = useState({ query: '', limit: SESSION_PAGE })
   const sessionLimit = more.query === trimmed ? more.limit : SESSION_PAGE
   // Sessions as you type, within the Agent scope; not for a reference or within one Session.
   const sessionsShown = !parsed && !sessionId
-  const sessions = useSessionSearch(sessionsShown ? trimmed : '', sessionLimit, SESSION_PAGE, agentName ? { agent: agentName } : {})
+  const sessions = useSessionSearch(sessionsShown ? trimmed : '', sessionLimit, SESSION_PAGE, agentName ? { agent: agentName } : {}, visible)
   // Read again each time the page shows: Sessions opened meanwhile come first.
   const recent = useRecentSessions(undefined, RECENT_SHOWN, mobileHome && visible)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])

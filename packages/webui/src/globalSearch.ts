@@ -266,13 +266,15 @@ export interface SessionsState {
  * Ranked Sessions for `query` (trimmed), read as one page of `limit` rows from the top: a larger
  * limit reads again and replaces the rows, so pages never mix rankings or queries. Typing is
  * debounced and the latest request wins; a larger limit than `firstPage` reads at once. A failed
- * read keeps the rows already shown for the same text.
+ * read keeps the rows already shown for the same text. Without `enabled` (a hidden Search tab)
+ * nothing is read and the rows stay; enabling reads again.
  */
-export function useSessionSearch(query: string, limit: number, firstPage: number, scope: SearchScope = {}): SessionsState {
+export function useSessionSearch(query: string, limit: number, firstPage: number, scope: SearchScope = {}, enabled = true): SessionsState {
   const key = `${scope.agent || ''}\n${scope.topics ? 'topics' : ''}\n${query}`
   const [state, setState] = useState<{ key: string; limit: number; page: SessionSearchPage | null; error: string }>({ key: '', limit: 0, page: null, error: '' })
   useEffect(() => {
     if (!query) { setState({ key: '', limit: 0, page: null, error: '' }); return }
+    if (!enabled) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       void searchSessions(query, limit, 0, controller.signal, scope).then(
@@ -284,7 +286,7 @@ export function useSessionSearch(query: string, limit: number, firstPage: number
     }, limit > firstPage ? 0 : SEARCH_DEBOUNCE_MS)
     return () => { window.clearTimeout(timer); controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, limit, firstPage])
+  }, [key, limit, firstPage, enabled])
   const current = !!query && state.key === key
   return { page: current ? state.page : null, error: current ? state.error : '', current, limit: current ? state.limit : 0 }
 }
@@ -322,7 +324,7 @@ export type ReferenceState = { status: 'checking' } | ReferenceCheck
  * The check of a parsed reference, after the same short delay as Session search; `checking`
  * until the answer for this reference (and fallback Session) arrives. Null without a reference.
  */
-export function useReferenceCheck(reference: SearchReference | null, fallbackSessionId: string | null | undefined): ReferenceState | null {
+export function useReferenceCheck(reference: SearchReference | null, fallbackSessionId: string | null | undefined, enabled = true): ReferenceState | null {
   const key = reference
     ? `${reference.kind === 'task' ? '' : reference.sessionId ?? `\n${fallbackSessionId || ''}`} ${formatReference(reference)}`
     : ''
@@ -331,7 +333,7 @@ export function useReferenceCheck(reference: SearchReference | null, fallbackSes
   referenceRef.current = reference
   useEffect(() => {
     const target = referenceRef.current
-    if (!target) return
+    if (!target || !enabled) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       void checkReference(target, fallbackSessionId, controller.signal).then(
@@ -341,7 +343,7 @@ export function useReferenceCheck(reference: SearchReference | null, fallbackSes
     }, SEARCH_DEBOUNCE_MS)
     return () => { window.clearTimeout(timer); controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
+  }, [key, enabled])
   if (!reference) return null
   return state.key === key ? state.check : { status: 'checking' }
 }
