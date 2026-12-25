@@ -76,9 +76,12 @@ const { history, keep, interrupt, background, watch, review, transfer, fork, san
     <InterruptDemo t={interrupt} />
   </section>
 
-  <section class="story container story-side is-flipped" id={fork.id} aria-labelledby="fork-title">
+  <section class="story container" id={fork.id} aria-labelledby="fork-title">
+    <p class="part-lead">{fork.lead.body} <a class="more" href={`${strings[lang].path}#hands`}>{fork.lead.link} →</a></p>
+    <div class="story-side is-flipped">
     <div><h2 id="fork-title">{fork.title}</h2><p class="deck">{fork.lede}</p></div>
     <ForkPicture art={fork.art} />
+    </div>
   </section>
 
   <section class="story container story-side" id={review.id} aria-labelledby="review-title">

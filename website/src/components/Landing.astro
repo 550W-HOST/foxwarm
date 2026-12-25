@@ -11,6 +11,7 @@ import ReachMatrix from './landing/ReachMatrix.astro';
 import DeviceShelf from './landing/DeviceShelf.astro';
 import RulesDemo from './landing/RulesDemo.astro';
 import MaskingSample from './landing/MaskingSample.astro';
+import OnePlace from './landing/OnePlace.astro';
 import FeaturesTeaser from './landing/FeaturesTeaser.astro';
 import { demoLinks, docsPath, githubUrl, type Lang } from '../i18n/home';
 import { landingZh } from '../i18n/landing.zh';
@@ -25,7 +26,7 @@ import '../styles/stories.css';
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = lang === 'en' ? landingEn : landingZh;
-const { hero, scale, reach, team, devices, rules, secrets, download, close } = t;
+const { hero, scale, hands, reach, team, devices, rules, secrets, download, close } = t;
 ---
 <HomeFrame lang={lang} meta={t.meta}>
   <HeroPreload slot="head" lang={lang} />
@@ -74,6 +75,12 @@ const { hero, scale, reach, team, devices, rules, secrets, download, close } = t
       </div>
       <ScaleTopology t={scale} />
     </div>
+  </section>
+  <section class="chapter container" id="hands" aria-labelledby="hands-title">
+    <h2 id="hands-title">{hands.title}</h2>
+    <p class="deck">{hands.lede}</p>
+    <OnePlace art={hands.art} />
+    <a class="more hands-more" href={hands.link.href}>{hands.link.label} →</a>
   </section>
   <FeaturesTeaser lang={lang} />
   <section class="chapter container" id="features" aria-labelledby="reach-title">

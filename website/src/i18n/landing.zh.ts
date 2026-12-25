@@ -75,6 +75,19 @@ export const landingZh = {
       budget: '本周预算'
     }
   },
+  hands: {
+    title: '多接一台机器，不用再装一个 Agent。',
+    lede: 'Agent 都在你的 Foxwarm 服务器上。给新机器装好节点程序，配对后就能派活，模型密钥不用拷过去。换台机器接着干，消息和工具调用还在原来的会话里。谁能在哪台机器上做什么，也在服务器上统一设。',
+    link: { label: '接入第一台机器', href: docs('nodes/') },
+    art: {
+      usual: '每台机器各跑一个 Agent', ours: 'Foxwarm：Agent 在一处，机器分头干活',
+      machines: ['开发机', '构建机'], layers: ['Agent', '模型与 MCP 配置', '本机会话记录'],
+      proxy: '可选：模型与 MCP 代理', ties: '另接消息和文件传输',
+      server: '你的 Foxwarm 服务器', agents: ['开发 Agent', '审核 Agent'], config: '模型与 MCP 配置', rules: '工具规则与审批',
+      result: '构建机 · 21 项测试通过', builtin: '发消息、传文件，Foxwarm 都能办', node: '节点', work: ['改代码', '跑测试'],
+      alt: '左图：开发机和构建机里各有一个 Agent、一份模型与 MCP 配置和一份会话记录，密钥想留在外面可以另设代理，消息和文件传输也要另接。右图：两个 Agent、模型与 MCP 配置、工具规则与审批都在 Foxwarm 服务器上，两台机器里各只有一个节点，一台改代码，一台跑测试，21 项测试通过的结果回到服务器上的会话里。'
+    }
+  },
   strip: [
     { label: '模型', items: ['OpenAI 兼容 API', 'Anthropic', '本地网关'] },
     { label: '渠道', items: ['Telegram', 'Matrix', 'QQ', '微信', '企业微信'] },
@@ -187,7 +200,7 @@ export const landingZh = {
       'support/production': '客服只能用工单系统的 MCP 工具，没有节点命令权限。'
     },
     approval: { reason: '理由：生产服务器上的命令' },
-    note: '工具规则决定能否发起调用。获准执行的命令能访问哪些文件和网络资源，由节点的操作系统和网络配置决定。',
+    note: 'Foxwarm 按规则决定工具能不能调用。命令在那台机器上以节点账户的权限运行，文件和网络能访问到哪儿，由执行环境决定。',
     link: { label: '访问控制', href: docs('access-control/') }
   },
   secrets: {

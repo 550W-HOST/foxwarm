@@ -198,6 +198,7 @@ export const featuresEn: FeaturesStrings = {
 
   fork: {
     id: 'fork',
+    lead: { body: 'Agents work together on one Foxwarm server. They can edit code on one machine and run tests on another.', link: 'See how they connect' },
     title: 'It splits in two, and each half knows which one it is.',
     lede: 'Fork a child session here and it starts with the context as it stands. Parts already turned into summaries can still be looked up in the archive. The trick is that one call returns twice. Here the answer is “you are the parent”, there it is “you are the child”, so each gets on with its own part. Operating systems have forked processes this way for decades.',
     art: {

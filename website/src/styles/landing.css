@@ -75,6 +75,7 @@ html.landing[data-theme='dark'] {
 .chapter + .chapter.container { border-top: 1px solid var(--line); }
 .chapter .deck { max-width: 42em; font-size: clamp(1rem, 1.4vw, 1.16rem); color: var(--ink-soft); margin: 16px 0 0; text-wrap: pretty; }
 .kicker { margin-bottom: 16px; }
+.hands-more { margin-top: 28px; }
 .reach-more { margin-top: 22px; color: var(--ink-soft); }
 .reach-more .more { margin-left: 16px; }
 /* The devices continue the entry-and-target matrix above them. */

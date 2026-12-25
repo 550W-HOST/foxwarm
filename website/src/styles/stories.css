@@ -152,3 +152,58 @@
   .tree .tree-branch, .tree .child-of-admin { margin-left: 13px; }
   .tree label::before, .tree .tree-branch::before { left: -8px; width: 5px; }
 }
+
+/* Two machines opened up: a whole agent in each, beside a Node in each. */
+.places { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 7%; margin-top: 48px; }
+.place { display: flex; flex-direction: column; }
+.place .icon { flex: none; width: 17px; height: 17px; }
+.place-name { margin-bottom: 18px; color: var(--ink-soft); font-size: 1.04rem; font-weight: 600; }
+.is-ours .place-name { color: var(--accent-strong); }
+.place-top { display: grid; justify-items: center; }
+.place-proxy { display: flex; justify-content: center; align-items: center; gap: 8px; min-width: 58%; padding: 10px 18px; border: 1.5px dashed var(--muted); border-radius: 10px; color: var(--ink-soft); font-size: .92rem; }
+.place-server { display: grid; gap: 12px; width: 100%; padding: 16px 20px; border: 2px solid var(--brand); border-radius: 14px; background: var(--accent-soft); }
+.place-server > b { color: var(--ink); }
+.place-agents, .place-shared { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.place-agents span, .place-shared span, .place-result { display: flex; align-items: center; gap: 7px; }
+.place-agents { color: var(--ink); font-weight: 600; }
+.place-shared { color: var(--ink-soft); font-size: .92rem; }
+.place-result { width: fit-content; margin-left: auto; padding: 6px 13px; border-radius: 8px; background: var(--surface); color: var(--ink); font-size: .92rem; font-weight: 600; }
+.place-result .icon { color: var(--accent-strong); }
+/* Wires stand over the middle of each machine; the orange one brings the result back. */
+.place-wires { position: relative; flex: 1 0 34px; }
+.place-wires i { position: absolute; left: 24%; top: 0; bottom: 0; border-left: 1.5px dashed var(--muted); }
+.place-wires i:nth-child(2) { left: 74%; }
+.is-ours .place-wires i { border-left: 2px solid var(--ink-soft); }
+.is-ours .place-wires .is-back { left: 80%; border-left: 3px solid var(--brand); }
+.place-wires .is-back::before { content: ''; position: absolute; left: -7px; top: 2px; width: 8px; height: 8px; border: solid var(--brand); border-width: 3px 0 0 3px; transform: rotate(45deg); }
+.place-machines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.place-machine { display: flex; flex-direction: column; gap: 6px; min-height: 204px; padding: 13px; border: 2px solid var(--ink-soft); border-radius: 12px; background: var(--surface); }
+.place-machine p { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; color: var(--ink); font-weight: 600; }
+.place-machine span { padding: 6px 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg-alt); color: var(--ink); font-size: .92rem; }
+.place-machine .place-node { border-color: var(--brand); background: var(--accent-soft); }
+.place-node b { color: var(--accent-strong); }
+.place-ties { position: relative; margin: 16px 24% 0; padding: 7px 10px; border: 1.5px dashed var(--muted); border-radius: 8px; color: var(--ink-soft); font-size: .92rem; text-align: center; }
+.place-ties::before { content: ''; position: absolute; inset: -17px 12% auto; height: 15px; border: dashed var(--muted); border-width: 0 1.5px; }
+.is-ours .place-ties { border: 2px solid var(--brand); background: var(--accent-soft); color: var(--ink); }
+.is-ours .place-ties::before { border: solid var(--brand); border-width: 0 2px; }
+@media (max-width: 980px) {
+  .places { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .places { gap: 28px; margin-top: 24px; }
+  .place-name { margin-bottom: 11px; font-size: .98rem; }
+  .place-server { gap: 7px; padding: 10px 12px; }
+  .place-agents, .place-shared { gap: 3px 14px; }
+  .place-shared, .place-result, .place-proxy, .place-ties { font-size: .84rem; }
+  .place-proxy { padding-block: 6px; }
+  .place-result { padding: 3px 10px; }
+  .place-wires { flex-basis: 24px; }
+  .place-machines { gap: 10px; }
+  .place-machine { gap: 4px; min-height: 144px; padding: 8px; }
+  .is-ours .place-machine { min-height: 116px; }
+  .place-machine p { margin-bottom: 2px; font-size: .94rem; }
+  .place-machine span { padding: 3px 7px; font-size: .84rem; }
+  .landing:lang(en) .place-machine span { padding-inline: 5px; font-size: .77rem; }
+  .place-ties { margin: 13px 8% 0; padding-block: 4px; }
+  .place-ties::before { inset: -14px 18% auto; height: 12px; }
+}

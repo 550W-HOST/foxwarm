@@ -62,6 +62,19 @@ export const landingEn: LandingStrings = {
       budget: 'Weekly budget'
     }
   },
+  hands: {
+    title: 'Add a machine without installing another agent.',
+    lede: 'Your agents run together on your Foxwarm server. Install the Node client on a new machine and pair it with the server. Your model keys can stay put. When the work moves to another machine, messages and tool calls stay in the same conversation. The server is also where you decide who can do what, and on which machine.',
+    link: { label: 'Connect your first machine', href: docs('nodes/') },
+    art: {
+      usual: 'An agent on each machine', ours: 'Foxwarm: agents in one place, work on both machines',
+      machines: ['Dev machine', 'Build machine'], layers: ['Agent', 'Model & MCP settings', 'Local session history'],
+      proxy: 'Optional: model & MCP proxy', ties: 'Set up messaging and file transfers',
+      server: 'Your Foxwarm server', agents: ['Coding agent', 'Review agent'], config: 'Model & MCP settings', rules: 'Tool rules & approvals',
+      result: 'Build machine · 21 tests passed', builtin: 'Built-in messaging and file transfers', node: 'Node', work: ['Edit code', 'Run tests'],
+      alt: 'First picture: a dev machine and a build machine each hold an agent, model and MCP settings and a session history. A proxy is an option for keeping keys off both, and messaging and file transfers are set up separately. Second picture: two agents, the model and MCP settings, and tool rules and approvals are on the Foxwarm server. Each machine holds only a Node. One edits code, the other runs tests, and the result, 21 tests passed, returns to the conversation on the server.'
+    }
+  },
   strip: [
     { label: 'Models', items: ['OpenAI-compatible APIs', 'Anthropic', 'Local gateways'] },
     { label: 'Chat', items: ['Telegram', 'Matrix', 'QQ', 'WeChat', 'WeCom'] },
@@ -173,7 +186,7 @@ export const landingEn: LandingStrings = {
       'support/production': 'Support can use the ticketing system’s MCP tools, but has no shell access.'
     },
     approval: { reason: 'Reason: Command on the production server' },
-    note: 'Tool rules govern which calls can run. The Node’s operating system and network settings determine which files and services an approved command can reach.',
+    note: 'Foxwarm’s rules decide which calls can run. A command runs with the permissions of the account the Node uses, and that environment determines which files and services it can reach.',
     link: { label: 'Access control', href: docs('access-control/') }
   },
   secrets: {
