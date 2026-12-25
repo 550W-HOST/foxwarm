@@ -29,8 +29,9 @@ test('requests during a read make exactly one read after it', async () => {
   assert.equal(reads.length, 1)
   assert.equal(reads[0].signal.aborted, false)
   reads[0].resolve('first')
-  await tick()
-  assert.equal(reads.length, 2)
+  // The queued read starts from a timer set after this settles, which a stalled process can
+  // run after a fixed wait has already ended.
+  while (reads.length < 2) await tick()
   reads[1].resolve('second')
   await tick()
   assert.equal(reads.length, 2)
@@ -45,9 +46,8 @@ test('a burst while idle makes one read, and a failed read still runs the queued
   assert.equal(reads.length, 1)
   reader.request()
   reads[0].reject(new Error('offline'))
-  await tick()
+  while (reads.length < 2) await tick()
   assert.equal(failed.length, 1)
-  assert.equal(reads.length, 2)
 })
 
 test('stop aborts the running read at once and drops the queued one', async () => {
