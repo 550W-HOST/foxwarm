@@ -39,6 +39,7 @@ function result(kind) {
     case 'array': return { content: [text([1, { n: null }, false])] };
     case 'text': return { content: [text('hello')] };
     case 'primitive-text': return { content: [text('false')] };
+    case 'large-integer': return { content: [{ type: 'text', text: '{"id":25984997032579563}' }] };
     case 'structured': return { content: [], structuredContent: structured };
     case 'duplicate': return { content: [text({ a: 1, b: [2, null] })], structuredContent: structured };
     case 'mixed': return { content: [text(structured), text('explanation')], structuredContent: structured };

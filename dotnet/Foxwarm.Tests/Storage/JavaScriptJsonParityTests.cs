@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Models;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
@@ -80,6 +81,41 @@ public sealed class JavaScriptJsonParityTests
             .ToArray();
         var expected = StressMessages().Select(EcmaJson.Stringify).ToArray();
         Assert.Equal(actual, expected);
+    }
+
+    [Theory]
+    [InlineData("9007199254740991", "9007199254740991")]
+    [InlineData("9007199254740993", "9007199254740993")]
+    [InlineData("-9007199254740993", "-9007199254740993")]
+    // Exactly representable, but JSON.stringify would print 1152921504606847000.
+    [InlineData("1152921504606846976", "1152921504606846976")]
+    [InlineData("18446744073709551615", "18446744073709551615")]
+    [InlineData("123456789012345678901234567890", "123456789012345678901234567890")]
+    [InlineData("1.0", "1")]
+    [InlineData("1e21", "1e+21")]
+    public void Archive_and_journal_keep_the_digits_of_large_integers(string literal, string expected)
+    {
+        var parsed = JsonNode.Parse("{\"id\":" + literal + "}")!;
+        var json = "{\"id\":" + expected + "}";
+        var archived = EcmaJson.Stringify(parsed);
+        var journaled = LlmRequestJournalStore.Codec.Write(parsed);
+        Assert.Equal(json, archived);
+        Assert.Equal(json, journaled);
+        // Stored text must read back and encode to the same bytes.
+        Assert.Equal(json, EcmaJson.Stringify(JsonNode.Parse(archived)!));
+        Assert.Equal(
+            json,
+            LlmRequestJournalStore.Codec.Write(LlmRequestJournalStore.Codec.Parse(journaled))
+        );
+    }
+
+    [Fact]
+    public void Archive_and_journal_keep_large_CLR_integers()
+    {
+        var value = new JsonObject { ["signed"] = long.MinValue, ["unsigned"] = ulong.MaxValue };
+        const string json = "{\"signed\":-9223372036854775808,\"unsigned\":18446744073709551615}";
+        Assert.Equal(json, EcmaJson.Stringify(value));
+        Assert.Equal(json, LlmRequestJournalStore.Codec.Write(value));
     }
 
     private static JsonObject[] StressMessages()

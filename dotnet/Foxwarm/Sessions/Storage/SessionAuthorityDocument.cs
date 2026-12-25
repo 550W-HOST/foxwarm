@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -792,20 +791,7 @@ public static class EcmaJson
                 throw new InvalidDataException(
                     "Archive JSON numbers must be finite binary64 values."
                 );
-            if (
-                raw.IndexOfAny(['.', 'e', 'E']) < 0
-                && BigInteger.TryParse(
-                    raw,
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out var integer
-                )
-                && new BigInteger(number) != integer
-            )
-                throw new UnsupportedSessionAuthorityException(
-                    $"Archive integer {raw} is not exactly representable as an ECMAScript Number."
-                );
-            return JsonNode.Parse(EcmaNumber.Format(number))!;
+            return JsonNode.Parse(EcmaNumber.FormatLiteral(raw, number))!;
         }
         if (value.TryGetValue<double>(out var doubleValue))
             return JsonNode.Parse(EcmaNumber.Format(doubleValue))!;
@@ -834,20 +820,8 @@ public static class EcmaJson
         return value.DeepClone();
     }
 
-    private static JsonNode NormalizeInteger<T>(T value)
-        where T : IBinaryInteger<T>
-    {
-        var integer = BigInteger.Parse(
-            value.ToString(null, CultureInfo.InvariantCulture),
-            CultureInfo.InvariantCulture
-        );
-        var number = (double)integer;
-        if (!double.IsFinite(number) || new BigInteger(number) != integer)
-            throw new UnsupportedSessionAuthorityException(
-                $"Archive integer {integer} is not exactly representable as an ECMAScript Number."
-            );
-        return JsonNode.Parse(EcmaNumber.Format(number))!;
-    }
+    private static JsonNode NormalizeInteger(IFormattable value) =>
+        JsonNode.Parse(EcmaNumber.FormatInteger(value))!;
 
     private static JsonObject NormalizeObject(JsonObject value)
     {
