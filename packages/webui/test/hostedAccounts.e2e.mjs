@@ -465,6 +465,9 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     service.stdout.pipe(log); service.stderr.pipe(log)
     await until(() => new Promise(done => httpRequest({ host: '127.0.0.33', port: accountsPort, path: '/api/me', headers: { host: APEX } }, reply => { reply.resume(); done(reply.statusCode === 401) }).on('error', () => done(false)).end()), 'the account service listens', 30000)
     await env.start('r1')
+    // Wait for it: until it listens the tenant origin answers 502, and the next CLI call rewrites
+    // the deployment file it may still be reading.
+    await until(() => fetch(env.replicaUrl('r1')).catch(() => null), 'the replica listens')
     const bearer = (await env.cli(['operator', 'token', 'create'])).stdout.trim()
     assert.match(bearer, /^fwop_/)
 
