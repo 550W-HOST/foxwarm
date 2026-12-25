@@ -422,8 +422,6 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "childModelEffortDefault",
                 "effectiveCompactThresholdTokens",
                 "questions",
-                "brief",
-                "textRedaction",
             }
         )
             SessionCatalog.Copy(source, result, key);

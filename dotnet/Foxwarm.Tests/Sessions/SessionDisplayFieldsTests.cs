@@ -87,11 +87,13 @@ public sealed class SessionDisplayFieldsTests
             state.AuthorityEnvelope["effort"] = "low";
             state.AuthorityEnvelope["compactPrewarm"] = "always";
         });
+        await manager.Catalog.ArchiveAsync(owner.Id, true);
         var history = WebUiContract.Session(snapshot, manager.Models, false, false);
         var current = owner.BuildDto();
         SessionDisplayFields.OverlayHistory(history, current);
         foreach (var key in new[] { "runningExecs", "childPolicyChain", "effectiveCompactPrewarm", "asyncCompact" })
             Assert.True(current.ContainsKey(key) && JsonNode.DeepEquals(current[key], history[key]), key);
+        Assert.True((bool)history["archived"]!);
         Assert.Equal("Snapshot title", (string?)history["displayName"]);
         Assert.Equal("high", (string?)history["effort"]);
         Assert.Equal("always", (string?)history["compactPrewarm"]);

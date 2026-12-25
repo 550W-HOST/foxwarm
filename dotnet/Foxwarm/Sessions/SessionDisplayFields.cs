@@ -45,7 +45,7 @@ internal static class SessionDisplayFields
         new("childModelDefault", Envelope, Text, true, Scoped, ModelPolicy),
         new("childEffortDefault", Envelope, Text, true, Scoped, ModelPolicy, OmitLocalNull: true),
         new("compactPrewarm", Envelope, Text, true, NativeOnly, Owner, OmitLocalNull: true),
-        new("archived", Main, Flag, false, Scoped, Omit),
+        new("archived", Main, Flag, false, Scoped, Owner),
         new("pinned", Main, Flag, false, Private, Omit),
         new("compactThresholdTokens", Envelope, Number, true, Private, ModelPolicy),
         new("lastMessageTime", Meta, ZeroDefault, true, Private, Omit),
@@ -54,10 +54,13 @@ internal static class SessionDisplayFields
 
     internal static readonly Field[] Root = All.Where(f => f.From != Meta).ToArray();
     internal static readonly Field[] Nested = All.Where(f => f.From == Meta).ToArray();
-    // History replaces Chat's Session record. These derived values need the owner's ancestry,
-    // process registry or compaction policy. Member requests further remove the ancestry chain.
+
+    // History replaces Chat's Session record. Include the current catalog stamp and live
+    // policy/activity along with the snapshot. Member requests further remove the ancestry chain.
     private static readonly (string Key, Visibility Access)[] OwnerDerived =
     [
+        ("brief", Scoped),
+        ("textRedaction", Scoped),
         ("childPolicyChain", Scoped),
         ("runningExecs", Private),
         ("effectiveCompactPrewarm", NativeOnly),

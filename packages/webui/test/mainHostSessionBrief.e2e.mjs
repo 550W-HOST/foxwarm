@@ -147,6 +147,14 @@ test('a bound brief follows writes, has personal read marks and opens in the all
     assert.equal(await page.$('[data-brief-changes]'), null)
     assert.equal(await page.$eval(`${panel} .foxwarm-code-link`, a => a.dataset.codeStartLine), '28')
     assert.equal(await page.$eval(`${panel} a[href*="/news/"]`, a => a.textContent), 'https://example.test/news/')
+    // A queue change makes Chat reread history. No turn runs to repair a lost stamp via realtime.
+    const queued = await api('POST', '/api/sessions/release/message', {
+      text: 'Review the release notes later', delivery: 'no-wake', clientMessageId: 'brief-refresh',
+    })
+    assert.ok(queued.status === 200 || queued.status === 202)
+    await page.waitForSelector('[data-queued-preview]')
+    assert.ok(await page.$(`${panel} [data-brief-expand]`), 'the brief stays visible after the queue refresh')
+    assert.equal((await api('DELETE', '/api/sessions/release/queue/brief-refresh')).status, 200)
     await page.click(toggle)
     assert.equal(await page.$(dot), null)
     await send('Update the schedule and the preview version.')

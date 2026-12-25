@@ -79,6 +79,7 @@ try {
   assert.ok([200, 201].includes(created.status), JSON.stringify(created.body))
   const id = created.body.sessionId || created.body.id || 'lead'
   assert.equal((await fixture.api('GET', route(id) + '/state')).body.session.textRedaction, true)
+  assert.equal((await fixture.api('GET', route(id) + '/history')).body.session.textRedaction, true)
 
   for (const [text, count] of [[`Please email ${PERSON} at ${EMAIL} about Friday.`, 1], [`Remind ${PERSON} again tomorrow, cc ${EMAIL}.`, 2]]) {
     assert.equal((await fixture.api('POST', route(id) + '/message', { text })).status, 202)
