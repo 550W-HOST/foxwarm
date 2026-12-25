@@ -78,37 +78,7 @@ internal sealed class TaskService : IDisposable
                 warnings,
                 receipt
             );
-        if (result.CommentOwner is { } commentOwner && taskId is not null)
-        {
-            try
-            {
-                var title = Text(result.Payload["task"]?["title"]) ?? taskId;
-                await manager.SendTaskNotificationAsync(
-                    null,
-                    commentOwner,
-                    $"Note on task {taskId} — {title}\n{Text(normalized["note"])}",
-                    true,
-                    taskId,
-                    "note",
-                    "note"
-                );
-                receipt.Count++;
-            }
-            catch
-            {
-                warnings.Add("Comment saved, but the owner notification could not be delivered.");
-            }
-        }
-        if (result.Completed)
-            await DeliverCompletionAsync(result.Payload["task"]!.AsObject(), null, warnings, receipt, null);
-        if (result.Cancelled)
-            await DeliverCancellationAsync(
-                result.Payload["task"]!.AsObject(), null, Text(normalized["reason"]), warnings, receipt, null);
-        if (warnings.Count > 0)
-            result.Payload["warning"] = string.Join(" ", warnings);
-        if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
-            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId! }, null, work: work))
-                .Payload["task"]!.DeepClone();
+        await DeliverOutcomeAsync(result, normalized, null, taskId, warnings, receipt, null, work);
         result.Payload["sentNotifications"] = receipt.Count;
         return result.Payload;
     }
@@ -222,22 +192,40 @@ internal sealed class TaskService : IDisposable
                 delivered: delivered
             );
         }
+        await DeliverOutcomeAsync(result, args, actor, resultTaskId, warnings, receipt, delivered, work);
+        if (action is not ("list" or "get"))
+            result.Payload["sentNotifications"] = receipt.Count;
+        return result;
+    }
+
+    // What follows any operation's assignment notices: the note, completion or cancellation
+    // notice, the warnings, and the Task as it is after delivery. A null actor is the user.
+    private async Task DeliverOutcomeAsync(
+        TaskStoreResult result,
+        JsonObject args,
+        string? actor,
+        string? taskId,
+        List<string> warnings,
+        NotificationReceipt receipt,
+        Action<SessionDelivery>? delivered,
+        TaskWorkScope? work
+    )
+    {
         if (result.CommentOwner is { } commentOwner && commentOwner != actor)
         {
             try
             {
                 // TaskStore sets CommentOwner only after loading the Task by its required ID.
-                var taskId = resultTaskId!;
-                var title = Text(result.Payload["task"]?["title"]) ?? taskId;
+                var title = Text(result.Payload["task"]?["title"]) ?? taskId!;
                 await manager.SendTaskNotificationAsync(
                     actor,
                     commentOwner,
                     $"Note on task {taskId} — {title}\n{Text(args["note"])}",
                     true,
-                    taskId,
+                    taskId!,
                     "note",
                     "note",
-                    TaskDelivery(delivered, taskId, "note", title, "note")
+                    TaskDelivery(delivered, taskId!, "note", title, "note")
                 );
                 receipt.Count++;
             }
@@ -248,11 +236,11 @@ internal sealed class TaskService : IDisposable
         }
         if (result.Completed)
         {
-            if (resultTaskId is null)
+            if (taskId is null)
                 throw new InvalidDataException("Task completion did not return a task ID.");
             await DeliverCompletionAsync(
                 result.Payload["task"]!.AsObject(),
-                actor!,
+                actor,
                 warnings,
                 receipt,
                 delivered
@@ -260,15 +248,12 @@ internal sealed class TaskService : IDisposable
         }
         if (result.Cancelled)
             await DeliverCancellationAsync(
-                result.Payload["task"]!.AsObject(), actor!, Text(args["reason"]), warnings, receipt, delivered);
+                result.Payload["task"]!.AsObject(), actor, Text(args["reason"]), warnings, receipt, delivered);
         if (warnings.Count > 0)
             result.Payload["warning"] = string.Join(" ", warnings);
         if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
-            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = resultTaskId! }, null, work: work))
+            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId! }, null, work: work))
                 .Payload["task"]!.DeepClone();
-        if (action is not ("list" or "get"))
-            result.Payload["sentNotifications"] = receipt.Count;
-        return result;
     }
 
     internal Task MigrateLegacyGoalAsync(string sessionId, string goal, long anchorSeq)
@@ -639,8 +624,6 @@ internal sealed class TaskService : IDisposable
             );
             receipt.Count++;
             await store.MarkNotificationAsync(taskId, field, "sent", revision);
-            if (recipient == "new")
-                return true;
             return true;
         }
         catch
