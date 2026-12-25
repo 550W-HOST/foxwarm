@@ -165,7 +165,9 @@ internal sealed class PortableBounds
                 case JsonTokenType.Number:
                     var number = reader.GetDouble();
                     if (!double.IsFinite(number) || Math.Abs(number) > SafeInteger)
-                        throw new InvalidDataException("Unsafe Agent package JSON number.");
+                        throw sessionId is null
+                            ? new InvalidDataException("Unsafe Agent package JSON number.")
+                            : SessionRefusal.NumberLimit(sessionId);
                     break;
             }
         }

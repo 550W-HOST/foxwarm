@@ -37,6 +37,9 @@ internal sealed class SessionRefusal : Exception
     internal static InvalidDataException RecordLimit(string id) =>
         Reject(id, "A Session record exceeds the export limit of 2 MiB or 100,000 JSON tokens.");
 
+    internal static InvalidDataException NumberLimit(string id) =>
+        Reject(id, "The Session contains a number outside the export range (−9007199254740991 to 9007199254740991). Large integer IDs must be stored as text for export.");
+
     internal static InvalidDataException InlineMedia(string id) =>
         Reject(id, "Session history contains inline media, which cannot be exported.");
 

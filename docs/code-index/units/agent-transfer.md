@@ -123,7 +123,7 @@ Inventory kinds are the camel-case record names `header`, `agent`, `member` (Ses
 
 Transfer errors use `{code,error,sessionIds?}` with a stable code, a safe display string and optional affected Session IDs. Authentication, Origin, gateway and listener errors can have other bodies; handle status first. 400 `invalid_request`, `invalid_agent`, `invalid_part`, `invalid_display_name`; 401 sign in again; 403 administrator or Origin denied; 404 `not_found` or unsupported route; 409 `job_occupied`, `request_conflict`, `invalid_state`, `agent_frozen`, `busy`, `part_conflict`, `missing_parts`, `stale_plan`, `plan_blocked`; 410 `expired`; 413 `too_large`; 415 `unsupported_encoding`; 422 `invalid_package`, `unsupported_version`, `unsupported_agent`, `digest_mismatch`; 429 `capacity` or ordinary rate limiting (respect `Retry-After`); 503 `admissions_closed`, `unavailable`. Retry network errors and 502/503 with backoff. Asynchronous failures use the same codes or `source_changed`, `interrupted`, `timeout`, `verification_failed`, `quota_exceeded`, `publication_failed`, `internal_error`; rely on `retryable` and never retry a confirmation with a new key after a lost reply.
 
-Export `busy` covers running work and pending input. `invalid_package` gives a fixed reason and `sessionIds` for external runtimes, oversized state or records, incomplete tool calls and inline media. Keep exceptions and history private.
+Export `busy` covers running work and pending input. `invalid_package` gives a fixed reason and `sessionIds` for external runtimes, oversized state or records, numbers outside the portable range, incomplete tool calls and inline media. Keep exceptions and history private.
 
 ### Publication boundary
 
