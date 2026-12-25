@@ -128,6 +128,18 @@ async function open(page, sessionId, view, mode) {
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), mode === 'dark')
 }
 
+// The context card is the oldest one, and a view opens with its newest rows only. An answer that
+// gets its own turn before the next prompt adds a reply, which can leave the card above them.
+// After a reload the card shows the call at once and its status when the records arrive.
+async function scrollToCard(page, status, label) {
+  await page.mouse.move(700, 400)
+  return until(async () => {
+    const seen = await card(page)
+    if (!seen) await page.mouse.wheel({ deltaY: -400 })
+    return seen?.context && seen.status === status
+  }, label)
+}
+
 let failed = false
 try {
   if (shots) await mkdir(shots, { recursive: true })
@@ -160,7 +172,7 @@ try {
 
   // Pending after a reload, dark.
   await open(page, sessionId, 'detailed', 'dark')
-  await until(async () => (await card(page))?.context, 'reloaded pending context')
+  await scrollToCard(page, 'open', 'reloaded pending context')
   assertContext(await card(page), 'open', 'pending reload')
   await page.waitForSelector('[data-question-dock] [data-question-form]')
   assert.equal(await page.$('[data-question-dock] [data-question-context]'), null)
@@ -310,28 +322,15 @@ try {
 
   // Answered after a reload, light; then Conversation's question row.
   await open(page, sessionId, 'detailed', 'light')
-  await until(async () => (await card(page))?.status === 'answered', 'reloaded answered card')
+  await scrollToCard(page, 'answered', 'reloaded answered card')
   assertContext(await card(page), 'answered', 'answered reload')
   await screenshot(page, 'answered-light', CARD)
   await open(page, sessionId, 'conversation', 'light')
-  await until(async () => (await card(page))?.context, 'conversation context').catch(async error => {
-    // Tells a card that never mounted from one whose record came without its context.
-    console.error('conversation context: ' + JSON.stringify(await page.evaluate(() => {
-      const keys = [...document.querySelectorAll('[data-chat-message-anchor-key]')].map(row => row.dataset.chatMessageAnchorKey)
-      return {
-        view: localStorage.getItem('foxwarm_timeline_view_v1'),
-        loaded: [keys.length, keys[0], keys.at(-1)],
-        cards: [...document.querySelectorAll('[data-ask-user-card]')].map(element => ({ id: element.dataset.askUserCard,
-          status: element.dataset.questionStatus, context: !!element.querySelector('[data-question-context]'),
-          timeline: element.closest('[data-chat-timeline]')?.dataset.chatTimeline })),
-      }
-    })))
-    throw error
-  })
+  await scrollToCard(page, 'answered', 'conversation context')
   assertContext(await card(page), 'answered', 'conversation')
   await screenshot(page, 'answered-conversation-light', CARD)
 
-  // (Last, so the context card above stays within the mounted rows.) A submitted set that leaves a choice question unanswered says so under its options.
+  // A submitted set that leaves a choice question unanswered says so under its options.
   const partialId = await ask('PARTIAL-ASK', 'PARTIAL-DONE', OUTCOME_QUESTIONS[0].question)
   await resolve(partialId, { answers: [{}, { selected: ['Errors'] }] })
   const partial = await until(async () => { const value = await outcome(partialId, 'answered'); return value?.rows.length && value }, 'expanded partial card')
