@@ -230,17 +230,19 @@ internal sealed partial class SessionCompactor
         );
         if (cutoff <= 0)
             return result;
-        var bySeq = store
-            .Archive.ReadEffectiveMessagesRange(1, 9007199254740991)
-            .GroupBy(row => row.Seq)
-            .ToDictionary(group => group.Key, group => group.ToArray());
         var counts = originalRows
             .Select(row =>
                 CompactCandidateBuilder.Number(CompactCandidateBuilder.Meta(row)?["seq"])
             )
-            .Where(seq => seq is > 0)
+            .Where(seq => seq is > 0 and <= 9007199254740991)
             .GroupBy(seq => seq!.Value)
             .ToDictionary(group => group.Key, group => group.Count());
+        if (counts.Count == 0)
+            return result;
+        var bySeq = store
+            .Archive.ReadEffectiveMessagesRange(counts.Keys.Min(), counts.Keys.Max())
+            .GroupBy(row => row.Seq)
+            .ToDictionary(group => group.Key, group => group.ToArray());
         var skillLoads = SkillLoadIds(originalRows);
         var replaced = 0;
         var rewritten = originalRows.Select(row => (JsonObject)row.DeepClone()).ToArray();
@@ -291,17 +293,14 @@ internal sealed partial class SessionCompactor
             return result;
         foreach (var seq in affected)
         {
-            var latest = store
-                .Archive.ReadEffectiveMessagesRange(1, 9007199254740991)
-                .Where(row => row.Seq == seq)
-                .ToArray();
+            var latest = store.Archive.ReadEffectiveMessagesRange(seq, seq);
             var originals = originalRows
                 .Where(row =>
                     CompactCandidateBuilder.Number(CompactCandidateBuilder.Meta(row)?["seq"]) == seq
                 )
                 .ToArray();
             if (
-                latest.Length != 1
+                latest.Count != 1
                 || originals.Length != 1
                 || !JsonNode.DeepEquals(
                     NormalizeArchiveComparison(latest[0].Message),
