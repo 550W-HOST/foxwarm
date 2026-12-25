@@ -36,6 +36,41 @@ public sealed class ToolScriptBudgetTests
     }
 
     [Fact]
+    public void Large_integer_tokens_and_repeated_arena_references_pay_for_their_digits()
+    {
+        var literal = "1" + new string('0', 300);
+        var bytes = Encoding.UTF8.GetBytes(literal);
+        Assert.Throws<ToolScriptDataLimitException>(() => new ToolScriptDataBudget(1024).ParseJson(bytes));
+        var node = new ToolScriptDataBudget().ParseJson(bytes);
+        var (arena, root) = MontyValues.FromJson(node, new());
+        Assert.Equal(literal, MontyValues.ToJson(arena, root, new())!.ToJsonString());
+        arena.Nodes.Add(new MontyNode { List = new Indexes { Items = { root, root } } });
+        Assert.Throws<ToolScriptDataLimitException>(() => MontyValues.ToJson(arena, 1, new(4096)));
+    }
+
+    [Fact]
+    public void Out_of_range_integer_inputs_fail_before_worker_dispatch()
+    {
+        var literal = "1" + new string('0', 400);
+        Assert.Throws<System.Text.Json.JsonException>(() =>
+            new ToolScriptDataBudget().ParseJson(Encoding.UTF8.GetBytes(literal)));
+        Assert.Throws<InvalidDataException>(() => MontyValues.FromJson(JsonNode.Parse(literal), new()));
+    }
+
+    [Fact]
+    public void Overflowing_worker_numbers_do_not_turn_into_null_or_round_down()
+    {
+        var arena = new Arena();
+        arena.Nodes.Add(new MontyNode { Float = double.PositiveInfinity });
+        arena.Nodes.Add(new MontyNode
+        {
+            Bigint = new BigInt { Magnitude = ByteString.CopyFrom(Enumerable.Repeat((byte)255, 128).ToArray()) },
+        });
+        Assert.Throws<InvalidDataException>(() => MontyValues.ToJson(arena, 0, new()));
+        Assert.Throws<InvalidDataException>(() => MontyValues.ToJson(arena, 1, new()));
+    }
+
+    [Fact]
     public void Arena_nodes_must_precede_their_holder_and_stay_inside_the_arena()
     {
         var values = new Arena();

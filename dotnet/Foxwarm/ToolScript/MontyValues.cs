@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Google.Protobuf;
@@ -89,14 +90,56 @@ internal static class MontyValues
             return builder.Add(new() { Int = int32 });
         if (scalar.TryGetValue<uint>(out var uint32))
             return builder.Add(new() { Int = uint32 });
-        if (scalar.TryGetValue<ulong>(out var uint64) && uint64 <= long.MaxValue)
-            return builder.Add(new() { Int = (long)uint64 });
+        if (scalar.TryGetValue<ulong>(out var uint64))
+            return uint64 <= long.MaxValue
+                ? builder.Add(new() { Int = (long)uint64 })
+                : AddBigInteger(builder, uint64, budget);
+        // JsonElement also exposes every number as a float. Inspect the literal before
+        // taking that path, including for negative integers below Int64.MinValue.
+        if (
+            scalar.TryGetValue<JsonElement>(out var element)
+            && element.ValueKind == JsonValueKind.Number
+        )
+        {
+            var parsed = element.GetDouble();
+            if (!double.IsFinite(parsed))
+                throw new InvalidDataException(NumberRangeError);
+            var literal = element.GetRawText();
+            if (EcmaNumber.KeepsDigits(literal, parsed))
+                return AddBigInteger(
+                    builder,
+                    BigInteger.Parse(literal, CultureInfo.InvariantCulture),
+                    budget
+                );
+            return builder.Add(new() { Float = parsed });
+        }
         if (scalar.TryGetValue<float>(out var floatValue) && float.IsFinite(floatValue))
             return builder.Add(new() { Float = floatValue });
         if (scalar.TryGetValue<double>(out var number) && double.IsFinite(number))
             return builder.Add(new() { Float = number });
         throw new InvalidDataException(
             "ToolScript host value is not a supported finite JSON value."
+        );
+    }
+
+    internal const string NumberRangeError =
+        "ToolScript number exceeds the finite JSON range. Use a string to preserve its digits.";
+
+    private static uint AddBigInteger(Builder builder, BigInteger integer, ToolScriptDataBudget budget)
+    {
+        var magnitude = BigInteger.Abs(integer);
+        budget.Charge(8L * magnitude.GetByteCount(isUnsigned: true));
+        return builder.Add(
+            new MontyNode
+            {
+                Bigint = new BigInt
+                {
+                    Negative = integer.Sign < 0,
+                    Magnitude = ByteString.CopyFrom(
+                        magnitude.ToByteArray(isUnsigned: true, isBigEndian: true)
+                    ),
+                },
+            }
         );
     }
 
@@ -135,7 +178,7 @@ internal static class MontyValues
                 budget.Charge(128);
                 return double.IsFinite(value.Float)
                     ? JsonValue.Create(JsonData.SerializeToElement(value.Float))
-                    : null;
+                    : throw new InvalidDataException(NumberRangeError);
             case MontyNode.KindOneofCase.Str:
                 return JsonValue.Create(value.Str);
             case MontyNode.KindOneofCase.Bytes:
@@ -262,10 +305,22 @@ internal static class MontyValues
             case MontyNode.KindOneofCase.Cycle:
                 return JsonValue.Create(value.Cycle);
             case MontyNode.KindOneofCase.Bigint:
+                // Finite binary64 values have at most 1024 bits. Bound conversion before
+                // expanding a worker magnitude into decimal, once per arena reference.
+                var bytes = value.Bigint.Magnitude;
+                if (bytes.Length > 128)
+                    throw new InvalidDataException(NumberRangeError);
+                budget.Charge(128 + 8L * (3 * bytes.Length + 1));
+                var magnitude = new BigInteger(bytes.Span, isUnsigned: true, isBigEndian: true);
+                var integer = value.Bigint.Negative ? -magnitude : magnitude;
+                var literal = integer.ToString(CultureInfo.InvariantCulture);
+                var element = JsonElement.Parse(literal);
+                if (!double.IsFinite(element.GetDouble()))
+                    throw new InvalidDataException(NumberRangeError);
+                return JsonValue.Create(element);
             case MontyNode.KindOneofCase.ClassInstance:
-                // Source's normalized JS BigInt (also a class instance's identity) cannot be persisted by its JSON writer.
                 throw new InvalidDataException(
-                    "ToolScript result contains a non-JSON integer or class instance. Return a JSON-compatible projection."
+                    "ToolScript result contains a class instance. Return a JSON-compatible projection."
                 );
             default:
                 throw new InvalidDataException(
