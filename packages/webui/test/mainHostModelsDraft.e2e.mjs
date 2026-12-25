@@ -23,6 +23,14 @@ const center = '[data-management-center="center"]'
 const save = `${bar} [data-save-bar-save]`
 const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`
 
+// Models rechecks its draft a moment after it is shown again and disables Add while that runs, so a
+// click aimed at Add just before is lost. Wait for the check before acting there.
+async function shownModels(page, open) {
+  const checked = page.waitForResponse(response => response.url().endsWith('/api/setup/models/effective'))
+  await open()
+  await checked
+}
+
 async function assertBelowHeaders(page) {
   const { top, bottoms } = await page.evaluate(() => {
     const shown = [...document.querySelectorAll('[data-tab-id], [data-content-header-title]')].filter(node => node.getClientRects().length)
@@ -447,7 +455,7 @@ test('Leaving Models with an unsaved draft says so once per draft, and can save 
       await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
       await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('main'))
     }
-    const manage = async () => { await click('[data-sidebar-nav="management"]'); await chooseManagementSection(page, 'models') }
+    const manage = () => shownModels(page, async () => { await click('[data-sidebar-nav="management"]'); await chooseManagementSection(page, 'models') })
     const stays = async () => { await sleep(600); assert.equal(await page.$(notice), null) }
     const addModel = async id => {
       await click('[data-provider-add-models="local"]:enabled')
@@ -610,8 +618,12 @@ test('A save from the notice is dropped with its draft, and an input method Esca
 
     // Closing the Models tab while another settings tab keeps the settings alive.
     await chooseManagementSection(page, 'appearance')
-    await click('[data-management-open-beside]'); await visible(`${detached} [data-setup-section="appearance"]`)
-    await chooseManagementSection(page, 'models'); await addModel('discarded-tab')
+    // Open beside may leave Models in the center, so the check can start with either step.
+    await shownModels(page, async () => {
+      await click('[data-management-open-beside]'); await visible(`${detached} [data-setup-section="appearance"]`)
+      await chooseManagementSection(page, 'models')
+    })
+    await addModel('discarded-tab')
     await chooseManagementSection(page, 'overview')
     await click(saveNotice); await until(() => held, 'impact check started')
     await click(close('system:agents')); await hidden(center)
@@ -621,7 +633,8 @@ test('A save from the notice is dropped with its draft, and an input method Esca
     // Closing simple mode's Settings.
     await click('[data-global-ui-settings-split] button[aria-haspopup="dialog"]')
     await click('[data-switch-simple-mode]')
-    await click('[data-simple-account-card]'); await click('[data-simple-menu-model]')
+    await click('[data-simple-account-card]')
+    await shownModels(page, () => click('[data-simple-menu-model]'))
     await addModel('discarded-simple')
     await chooseManagementSection(page, 'appearance')
     await click(saveNotice); await until(() => held, 'impact check started')
