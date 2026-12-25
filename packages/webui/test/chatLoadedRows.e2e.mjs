@@ -121,6 +121,7 @@ before(async () => {
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
 
 const SCROLLER = '.foxwarm-chat-messages'
+// Sequences that run in the page keep their promise on `window`: Chromium may collect one only the driver waits for.
 const row = seq => `[data-chat-message-anchor-key="seq-local-${seq}"]`
 const pause = ms => new Promise(done => setTimeout(done, ms))
 const loaded = page => page.evaluate(() => window.loaded())
@@ -397,7 +398,7 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   await scroll(page, -700, at => at.seq <= LAST - 330)
   await pause(400)
   // Scrolls down without a pause and switches in the frame after, before the rows above can leave.
-  const { before, rows } = await page.evaluate(async selector => {
+  const { before, rows } = await page.evaluate(selector => window.kept = (async () => {
     const scroller = document.querySelector(selector), all = () => [...scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')]
     const seq = element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1)), start = all().length
     const first = () => { const { top } = scroller.getBoundingClientRect(), row = all().find(element => element.getBoundingClientRect().bottom > top); return { seq: seq(row), top: Math.round(row.getBoundingClientRect().top - top) } }
@@ -409,7 +410,7 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
     const state = { before: first(), rows: all().length }
     window.show('detailed')
     return state
-  }, SCROLLER)
+  })(), SCROLLER)
   await pause(800)
   assert.equal(await mounted(), detailed)
   await page.evaluate(() => window.show('conversation'))
@@ -426,7 +427,7 @@ test('loading newer messages from the top uses the loaded ones first, however fa
   await page.waitForSelector(row(1))
   const newer = '.foxwarm-chat-messages-content > button'
   await page.waitForSelector(newer + ':not(:disabled)')
-  const before = await page.evaluate(async newer => {
+  const before = await page.evaluate(newer => window.kept = (async () => {
     const frame = () => new Promise(requestAnimationFrame), until = async done => { while (!done()) await frame() }
     // A press on a button in the timeline is a pointer press on the timeline.
     const press = button => {
@@ -443,7 +444,7 @@ test('loading newer messages from the top uses the loaded ones first, however fa
     const count = window.requests.length
     press(document.querySelector(newer))
     return count
-  }, newer)
+  })(), newer)
   await page.waitForSelector(row(210), { timeout: 5000 })
   assert.deepEqual(await page.evaluate(count => window.requests.slice(count), before), [])
   assert.equal((await loaded(page)).last, 301)
@@ -454,7 +455,7 @@ test('a long task while scrolling down does not pass for a pause', async () => {
   const page = await open()
   await scroll(page, -700, at => at.seq <= LAST - 330)
   await pause(400)
-  const counts = await page.evaluate(async selector => {
+  const counts = await page.evaluate(selector => window.kept = (async () => {
     const scroller = document.querySelector(selector), count = () => scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]').length
     const step = async () => {
       scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
@@ -472,7 +473,7 @@ test('a long task while scrolling down does not pass for a pause', async () => {
       counts.push(count() - start)
     }
     return counts
-  }, SCROLLER)
+  })(), SCROLLER)
   assert.ok(counts.every(count => count > 0), `rows left while scrolling: ${counts}`)
   await page.close()
 })
