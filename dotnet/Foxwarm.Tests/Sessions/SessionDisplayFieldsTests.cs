@@ -43,40 +43,63 @@ public sealed class SessionDisplayFieldsTests
         owner.PublishStateChanged();
         var cold = owner.BuildDto(manager.CatalogMetadata(owner.Id)!);
         var dto = owner.BuildDto();
+        // Exercise optional values even when the fixture has no brief, questions or redaction.
+        dto["brief"] = new JsonObject { ["state"] = "ok", ["generation"] = "17" };
+        dto["questions"] = new JsonObject { ["open"] = 1 };
+        dto["textRedaction"] = true;
         dto["unregistered"] = "private";
         var scoped = member.Session(dto);
         var acp = (JsonObject)dto.DeepClone();
         acp["runtime"] = "acp";
         var external = member.Session(acp);
-        Assert.False(scoped.ContainsKey("unregistered"));
-        Assert.False(scoped.ContainsKey("childPolicyChain"));
-        Assert.False(scoped.ContainsKey("runningExecs"));
-        Assert.False(scoped.ContainsKey("parentSessionId"));
-        Assert.False(scoped.ContainsKey("pinned"));
-        Assert.False(external.ContainsKey("compactPrewarm"));
-        Assert.False(external.ContainsKey("effectiveCompactPrewarm"));
-        Assert.False(external.ContainsKey("asyncCompact"));
+        string[] commonMemberKeys =
+        [
+            "id", "agent", "aliases", "displayName", "archived", "currentNode", "cwd",
+            "busy", "busyStartedAt", "queueLength", "messageCount", "latestMessageSeq",
+            "historyVersion", "runtimeState", "questions", "lastResultAt", "brief", "textRedaction",
+            "model", "modelKey", "defaultModelKey", "effort", "effectiveEffort", "effortAllowed",
+            "effortDefault", "childModelDefault", "childModelPolicySource", "effectiveChildModelKey",
+            "childEffortDefault", "effectiveChildEffort", "childEffortAllowed", "childModelEffortDefault",
+        ];
+        string[] nativeMemberKeys =
+        [
+            .. commonMemberKeys,
+            "compactPrewarm", "effectiveCompactPrewarm", "asyncCompact", "effectiveCompactThresholdTokens",
+        ];
+        Assert.Equal(nativeMemberKeys.Order(), scoped.Select(pair => pair.Key).Order());
+        Assert.Equal(commonMemberKeys.Order(), external.Select(pair => pair.Key).Order());
         Assert.Equal("Catalog title", (string?)dto["displayName"]);
         Assert.True((bool)dto["pinned"]!);
         Assert.Equal(117, SessionWait.Number(dto["lastResultAt"]));
 
-        // Each list-visible value alone must retain a local projection until it matches storage.
+        // Check both partitions so even a new private field with a false default gets reviewed.
+        string[] signatureKeys =
+        [
+            "effort", "childModelDefault", "childEffortDefault", "compactPrewarm",
+            "compactThresholdTokens", "lastMessageTime", "lastResultAt",
+        ];
+        var fields = SessionDisplayFields.All;
+        Assert.Equal(signatureKeys.Order(), fields.Where(f => f.InSignature).Select(f => f.Key).Order());
+        Assert.Equal(["archived", "displayName", "parentSessionId", "pinned"],
+            fields.Where(f => !f.InSignature).Select(f => f.Key).Order());
+
+        // Each expected value alone must retain a local projection until it matches storage.
         Assert.Null(manager.LocalProjection(owner.Id));
-        foreach (var field in SessionDisplayFields.All.Where(f => f.InSignature))
+        foreach (var key in signatureKeys)
         {
             var original = owner.Entry.WithState(state =>
             {
-                var source = field.From == SessionDisplayFields.Source.Meta ? state.Meta : state.AuthorityEnvelope;
-                var value = source[field.Key];
-                source.Remove(field.Key);
+                var source = key is "lastMessageTime" or "lastResultAt" ? state.Meta : state.AuthorityEnvelope;
+                var value = source[key];
+                source.Remove(key);
                 return value;
             });
             owner.PublishStateChanged();
-            Assert.True(manager.LocalProjection(owner.Id) is not null, field.Key);
+            Assert.True(manager.LocalProjection(owner.Id) is not null, key);
             owner.Entry.WithState(state =>
             {
-                var source = field.From == SessionDisplayFields.Source.Meta ? state.Meta : state.AuthorityEnvelope;
-                source[field.Key] = original;
+                var source = key is "lastMessageTime" or "lastResultAt" ? state.Meta : state.AuthorityEnvelope;
+                source[key] = original;
             });
             owner.PublishStateChanged();
             Assert.Null(manager.LocalProjection(owner.Id));
@@ -103,9 +126,7 @@ public sealed class SessionDisplayFieldsTests
             Assert.True(dto[key] is not null, key);
             Assert.True(hot.ContainsKey(key) && JsonNode.DeepEquals(dto[key], hot[key]), "hot: " + key);
             Assert.True(cold.ContainsKey(key) && JsonNode.DeepEquals(dto[key], cold[key]), "cold: " + key);
-            if (field.Access == SessionDisplayFields.Visibility.Private)
-                Assert.False(scoped.ContainsKey(key));
-            else
+            if (nativeMemberKeys.Contains(key))
                 Assert.True(JsonNode.DeepEquals(dto[key], scoped[key]), "member: " + key);
             if (field.Refresh == SessionDisplayFields.History.Omit)
                 Assert.False(history.ContainsKey(key));
