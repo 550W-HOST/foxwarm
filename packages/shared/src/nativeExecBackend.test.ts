@@ -70,7 +70,9 @@ test('a shell ended by a signal records 128 + the signal number instead of succe
     }
     // A stop signals the whole process group while the shell waits for a child.
     const ready = path.join(root, 'ready');
-    const entry = await manager.startPersistentExec({ command: `touch '${ready}'\nsleep 30` });
+    // The child reports ready itself: a signal sent between bash forking it and its exec is lost on
+    // the child, and bash then runs its trap only after the child ends.
+    const entry = await manager.startPersistentExec({ command: `sh -c 'touch "$0"; exec sleep 30' '${ready}'\ntrue` });
     while (!await fs.pathExists(ready)) await new Promise(resolve => setTimeout(resolve, 20));
     process.kill(-entry.pid!, 'SIGTERM');
     const status = await manager.waitForExecCompletion(entry.id, 10_000);
