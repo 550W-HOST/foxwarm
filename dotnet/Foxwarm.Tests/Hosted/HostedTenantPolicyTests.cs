@@ -1,4 +1,7 @@
+using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Models;
 using Foxwarm.Hosted;
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Limits;
@@ -59,6 +62,88 @@ public sealed class HostedTenantPolicyTests
         );
         ((Foxwarm.Models.ILlmJournalStore)store).EndRequest(id);
         return id;
+    }
+
+    [Fact]
+    public async Task UnrecordedPlannerReleasesTheRejectedManifestAfterShortening()
+    {
+        var (database, tenant) = await TenantAsync();
+        await using var db = database;
+        await using var store = new PgLlmJournalStore(tenant) { Recording = false };
+        var baseline = store.UnrecordedLiveCount;
+        await using var peer = new ScriptedResponsesSequenceServer(2, (index, stream, _) =>
+            LoopbackResponsesServer.WriteResponseAsync(stream, index == 0 ? 413 : 200,
+                index == 0 ? "application/json" : "text/event-stream",
+                Encoding.UTF8.GetBytes(index == 0 ? "{}" : "data: {\"type\":\"response.completed\",\"response\":"
+                    + ResponsesWsTests.Response(1).ToJsonString() + "}\n\n")));
+        var defaults = ResponsesWsTests.Options(peer.BaseUri);
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, defaults, new(), journal: store);
+        var plan = new CompactPlannerHistory(new CompactCandidates([.. Messages("keep"), .. Messages("tail")], 1, [], [], 0, 0, []));
+        var ids = new List<string>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await owner.RequestAsync(
+            "s", owner.Capture(HostModels.ForTest(defaults), defaults.ConcreteModelId, null), "cache", "turn",
+            plan.ForRequest(), (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
+            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", journalRequestStarted: ids.Add, plannerHistory: plan
+        );
+        Assert.False(plan.IncludesTail);
+        Assert.Equal(2, ids.Distinct().Count());
+        Assert.Equal(baseline, store.UnrecordedLiveCount);
+    }
+
+    [Fact]
+    public async Task UnrecordedSteeringReleasesTheParentAndChild()
+    {
+        await using var harness = await HostedRuntimeHarness.CreateAsync();
+        await using var runtime = await harness.StartAsync(PostgresServer.Tenant);
+        await using var peer = await WsPeer.StartAsync();
+        var sessions = runtime.Main.Sessions;
+        var store = (PgLlmJournalStore)sessions.Journal;
+        store.Recording = false;
+        var baseline = store.UnrecordedLiveCount;
+        var yaml = $"default: local/wire\nproviders:\n  local:\n    providerType: openai-ws\n    baseUrl: {peer.Uri}\n    models: [{{id: wire, wsSteering: true}}]\n";
+        var saved = await runtime.Client.PostAsJsonAsync("api/setup/models", new { yaml });
+        Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+        var owner = await sessions.CreateNamedAsync("main", "steer", "Steering", null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        static JsonObject Event(string type, JsonObject response) => new() { ["type"] = type, ["response"] = response };
+        static JsonObject Answer(int number)
+        {
+            var response = ResponsesWsTests.Response(number);
+            response["usage"] = new JsonObject { ["input_tokens"] = 10, ["output_tokens"] = 5 };
+            return Event("response.completed", response);
+        }
+        peer.Exchange = async (wire, n, send) =>
+        {
+            if (n == 1)
+            {
+                await send(Event("response.created", new() { ["id"] = "response-1" }));
+                ready.SetResult();
+                return;
+            }
+            if ((string?)wire["type"] == "response.steer")
+            {
+                await send(new JsonObject
+                {
+                    ["type"] = "response.steer.accepted",
+                    ["steer"] = new JsonObject { ["id"] = "s", ["previous_response_id"] = "response-1" },
+                });
+                await send(Answer(1));
+                await send(Event("response.created", new() { ["id"] = "response-2", ["previous_response_id"] = "response-1" }));
+            }
+            await send(Answer(n));
+        };
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("first"));
+        var turn = owner.StartProcessing();
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("correction"));
+        await turn.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("response.steer", (string?)peer.Requests[1]["type"]);
+        Assert.Empty(await store.ListAsync(owner.Id, null, null, null, 10));
+        Assert.Equal(2L, await harness.Database.ScalarAsync("SELECT count(DISTINCT request_id) FROM llm_usage WHERE purpose='normal-turn'"));
+        Assert.Equal(baseline, store.UnrecordedLiveCount);
     }
 
     private sealed class JournalClock : TimeProvider

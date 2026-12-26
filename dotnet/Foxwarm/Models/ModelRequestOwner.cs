@@ -381,6 +381,7 @@ internal sealed class ModelRequestOwner(
                 {
                     history = plannerHistory.OmitTail();
                     // This attempt may have selected a smaller failover leaf.
+                    EndJournalRequest(journal, journalRequestId);
                     journalRequestId = null;
                     journalAttempt = 0;
                 }
@@ -797,6 +798,7 @@ internal sealed class ModelRequestOwner(
                                         captured.RouteKey,
                                         cacheKey
                                     );
+                                    EndJournalRequest(journal, parentId);
                                     currentJournalRequestId = journalRequestId = child.RequestId;
                                     currentJournalAttempt = journalAttempt = 1;
                                     await child.Completion;
@@ -1109,6 +1111,7 @@ internal sealed class ModelRequestOwner(
                     // Preserve the route and redaction requirement. The rejected input is already
                     // journaled. Dropping the tail alone could bring older images back into view.
                     history = plannerHistory.OmitTail(omitImages: bodyLimit);
+                    EndJournalRequest(journal, journalRequestId);
                     journalRequestId = null;
                     journalAttempt = 0;
                     if (attempt == maxAttempts)
