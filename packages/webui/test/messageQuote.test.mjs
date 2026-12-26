@@ -10,7 +10,8 @@ const { outputFiles } = await build({
       export * from './src/composerEditorModel.ts'
       export { getTurnPreview, mergeTurnPages } from './src/conversationTurns.ts'
       export { combineQuoteSources, placeSelectionBar } from './src/components/timelineSelection.ts'
-      export { undo, history } from '@codemirror/commands'`,
+      export { Transaction } from '@codemirror/state'
+      export { undo, redo, history } from '@codemirror/commands'`,
     resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts',
   },
   bundle: true, platform: 'node', format: 'esm', write: false, jsx: 'automatic', logLevel: 'silent',
@@ -91,6 +92,26 @@ test('the bar sits past the released end, within the visible timeline, and leave
   assert.deepEqual(place(line(50, -900), line(350, 1200)), { left: 312, top: 560 })
   assert.equal(place(line(50, -40), line(50, 20)), null)
   assert.equal(place(line(50, 600), line(50, 700)), null)
+})
+
+test('a saved block survives dictation and undo/redo in the shifted document', () => {
+  const block = { type: 'pasted-text', id: 'p', text: 'original long text' }
+  const saved = { ...block, text: 'short' }
+  let state = quote.createComposerState(quote.makeComposerDraft([block]), [quote.composerChipExtensions, quote.history()])
+  state = state.update(quote.insertChipsSpec(state, [saved], 0, state.doc.length)).state
+  const dictate = (from, insert) => {
+    state = state.update({ changes: { from, insert }, annotations: quote.Transaction.addToHistory.of(false) }).state
+  }
+  dictate(state.doc.length, 'after')
+  dictate(0, 'before')
+  const dispatch = transaction => { state = transaction.state }
+  quote.undo({ state, dispatch })
+  const prefix = { type: 'text', text: 'before' }
+  const suffix = { type: 'text', text: 'after' }
+  assert.deepEqual(quote.documentToDraft(state).segments, [prefix, block, suffix])
+  dictate(0, 'more ')
+  quote.redo({ state, dispatch })
+  assert.deepEqual(quote.documentToDraft(state).segments, [{ ...prefix, text: 'more before' }, saved, suffix])
 })
 
 test('quotes persist, restore after a failed send and undo as whole chips', () => {

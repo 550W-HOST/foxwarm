@@ -7,8 +7,8 @@
 // text. A change never edits inside a chip: it is widened to the whole chip,
 // and a chip whose text is touched no longer exists. History restores removed
 // chips and metadata through inverted effects.
-import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type Extension, type TransactionSpec } from '@codemirror/state'
-import { invertedEffects } from '@codemirror/commands'
+import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeDesc, type Extension, type TransactionSpec } from '@codemirror/state'
+import { invertedEffects, isolateHistory } from '@codemirror/commands'
 import {
   makeComposerDraft,
   serializeComposerDraft,
@@ -53,8 +53,9 @@ export const composerChipField = StateField.define<readonly ComposerChip[]>({
         .map(chip => ({ ...chip, from: tr.changes.mapPos(chip.from, 1), to: tr.changes.mapPos(chip.to, -1) }))
     }
     for (const effect of tr.effects) {
-      if (effect.is(addComposerChips)) {
-        const added = effect.value.filter(chip => chip.to <= tr.state.doc.length
+      if (effect.is(addComposerChips) || effect.is(restoreChips)) {
+        const chips = effect.is(addComposerChips) ? effect.value : effect.value.chips
+        const added = chips.filter(chip => chip.to <= tr.state.doc.length
           && tr.state.doc.sliceString(chip.from, chip.to) === serializeComposerSegment(chip.segment))
         next = [...next.filter(existing => !added.some(chip => chip.from < existing.to && chip.to > existing.from)), ...added]
       } else if (effect.is(updateComposerChip)) {
@@ -125,16 +126,32 @@ const keepChipsAtomic = EditorState.transactionFilter.of(tr => {
   return spec
 })
 
+// History maps effects in the current document, but the restored chips live in
+// the document after undo. Carry the inverse description across each mapping.
+const restoreChips = StateEffect.define<{ chips: ComposerChip[]; inverse: ChangeDesc }>({
+  map: ({ chips, inverse }, mapping) => {
+    if (mapping.empty) return { chips, inverse }
+    const restored = mapping.mapDesc(inverse, true)
+    return {
+      chips: chips.map(chip => ({ ...chip, from: restored.mapPos(chip.from, 1), to: restored.mapPos(chip.to, -1) })),
+      inverse: inverse.mapDesc(mapping),
+    }
+  },
+})
+
+function removedChips(tr: Transaction): ComposerChip[] {
+  const removed: ComposerChip[] = []
+  const before = getComposerChips(tr.startState)
+  tr.changes.iterChangedRanges((from, to) => {
+    for (const chip of before) if (chip.from >= from && chip.to <= to) removed.push(chip)
+  })
+  return removed
+}
+
 const chipHistory = invertedEffects.of(tr => {
   const inverted: StateEffect<unknown>[] = []
-  if (tr.docChanged) {
-    const restored: ComposerChip[] = []
-    const before = getComposerChips(tr.startState)
-    tr.changes.iterChangedRanges((fromA, toA) => {
-      for (const chip of before) if (chip.from >= fromA && chip.to <= toA && chip.from < chip.to) restored.push(chip)
-    })
-    if (restored.length) inverted.push(addComposerChips.of(restored))
-  }
+  const restored = removedChips(tr)
+  if (restored.length) inverted.push(restoreChips.of({ chips: restored, inverse: tr.changes.invertedDesc }))
   for (const effect of tr.effects) {
     if (effect.is(updateComposerChip)) inverted.push(updateComposerChip.of({ from: effect.value.from, segment: effect.value.previous, previous: effect.value.segment }))
   }
@@ -147,6 +164,8 @@ export const composerChipExtensions: Extension = [
   EditorState.lineSeparator.of('\n'),
   composerChipField,
   keepChipsAtomic,
+  // A chip removal owns its inverse; adjacent typing must not join that event.
+  EditorState.transactionExtender.of(tr => removedChips(tr).length ? { annotations: isolateHistory.of('full') } : null),
   chipHistory,
 ]
 
