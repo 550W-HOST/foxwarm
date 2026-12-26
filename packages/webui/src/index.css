@@ -3824,3 +3824,8 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   .foxwarm-transfer-indeterminate { animation: foxwarm-transfer-indeterminate 1.4s ease-in-out infinite; }
 }
 @keyframes foxwarm-transfer-indeterminate { from { left: -33%; } to { left: 100%; } }
+
+/* Links of message, block and Task references (referenceLinks.ts), in replies and briefs. */
+.foxwarm-markdown a.foxwarm-ref { color: var(--foxwarm-color-accent); text-decoration: none; }
+.foxwarm-markdown a.foxwarm-ref:hover { text-decoration: underline; }
+.foxwarm-markdown a.foxwarm-ref code { color: inherit; }

@@ -15,13 +15,14 @@ import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, Pan
 import { API_BASE_PATH } from '../config'
 import ChatComposer, { type InsertQuote } from './ChatComposer'
 import { MessageQuoteContext, type MessageQuoteController } from './MessageQuote'
+import { ReferenceLinksContext, type ReferenceLinks } from './referenceLinks'
 import TimelineSelectionBar from './SelectionActionBar'
-import { formatQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
+import { formatQuoteReference, messageQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
 import { findRenderedMatchRanges, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SearchField, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
-import { useMessageRevealRequests } from '../globalSearch'
+import { formatReference, useMessageRevealRequests } from '../globalSearch'
 import { useSessionFind } from './useSessionFind'
 import { formatCount } from '../i18n/format'
 import ContextScrollbar from './ContextScrollbar'
@@ -2300,6 +2301,28 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const openQuote = useCallback((reference: QuoteReference) => openQuoteRef.current(reference), [])
   const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote }), [canQuote, insertQuote, openQuote])
 
+  // References in replies: this Session's open like a quote does; other Sessions and Tasks need
+  // the App's openers. Simple mode, members and guests keep them as text.
+  const linksOffered = workbench && !webUiIdentityMode && !isMember()
+  const openReferencedMessage = briefActions?.onOpenMessage
+  const openReferencedTask = briefActions?.onOpenTask
+  const ownIds = JSON.stringify([sessionId, viewportSessionId, ...sessionRecord?.aliases ?? []])
+  const referenceLinks = useMemo<ReferenceLinks | null>(() => {
+    if (!linksOffered) return null
+    const own = new Set<string>(JSON.parse(ownIds))
+    const isOwn = (id: string | null) => id === null || own.has(id)
+    return {
+      // With both openers every reference links, whichever Session shows it.
+      key: openReferencedMessage && openReferencedTask ? 'all' : JSON.stringify([!!openReferencedMessage, !!openReferencedTask, ownIds]),
+      accepts: ref => ref.kind === 'task' ? !!openReferencedTask : !!openReferencedMessage || isOwn(ref.sessionId),
+      open: ref => {
+        if (ref.kind === 'task') openReferencedTask?.(ref.taskId)
+        else if (isOwn(ref.sessionId)) openQuote(ref.kind === 'block' ? `B#${ref.block}` : messageQuoteReference(ref.start, ref.end ?? ref.start))
+        else openReferencedMessage?.(ref.sessionId!, ref.kind === 'message' ? ref.start : null, formatReference(ref))
+      },
+    }
+  }, [linksOffered, ownIds, openReferencedMessage, openReferencedTask, openQuote])
+
   useEffect(() => {
     const content = messagesContentRef.current
     const container = messagesContainerRef.current
@@ -2661,6 +2684,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     <QuestionCardRevealContext.Provider value={questionCards}>
     <ReviewBlockContext.Provider value={reviewBlock}>
     <MessageQuoteContext.Provider value={quoteController}>
+    <ReferenceLinksContext.Provider value={referenceLinks}>
     <div ref={chatRootRef} data-chat-session-id={sessionId} data-chat-surface={workbench ? undefined : surface} style={readOnly ? { ['--chat-composer-offset' as string]: '3rem' } : undefined} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
       {workbench && <ContentHeader
@@ -3084,6 +3108,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       )}
       {canQuote && <TimelineSelectionBar containerRef={messagesContainerRef} composerRootRef={chatRootRef} resetKey={sessionId} onQuote={insertQuote} />}
     </div>
+    </ReferenceLinksContext.Provider>
     </MessageQuoteContext.Provider>
     </ReviewBlockContext.Provider>
     </QuestionCardRevealContext.Provider>

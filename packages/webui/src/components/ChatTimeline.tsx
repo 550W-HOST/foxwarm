@@ -934,6 +934,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
                 streaming={!!message.__meta?.streaming}
                 linkBase={linkBase}
                 onCodeLink={codeLinks.activate}
+                references
               />
             ) : segment.kind === 'commit' ? (
               <div key={`commit-${index}-${segment.target.commitId}`} data-search-exclude className="contents"><CommitMarkerCard target={segment.target} onOpen={onOpenCodeCommit} /></div>

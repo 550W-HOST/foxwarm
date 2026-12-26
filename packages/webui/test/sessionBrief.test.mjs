@@ -17,24 +17,24 @@ const render = (text, work = true) => renderBrief(text, undefined, work, fileLin
 
 test('brief links use the copied and natural message forms, Task IDs and file lines', () => {
   const html = render('- task_123456abcdef, sessionId=alpha/dev msg#1-4\n- alpha/test msg#42, msg#11 and `msg#6`, src/app.ts:28')
-  assert.deepEqual([...html.matchAll(/data-brief-ref="([^"]+)"/g)].map(m => m[1]),
+  assert.deepEqual([...html.matchAll(/data-reference="([^"]+)"/g)].map(m => m[1]),
     ['task_123456abcdef', 'sessionId=alpha/dev msg#1-4', 'alpha/test msg#42', 'msg#11', 'msg#6'])
   assert.match(html, /data-code-label="src\/app.ts:28"/)
-  assert.match(render('参考：sessionId=alpha/发布 msg#42'), /data-brief-ref="sessionId=alpha\/发布 msg#42"/)
-  assert.doesNotMatch(render('See <a href="https://example.test">msg#1</a>.'), /data-brief-ref/)
+  assert.match(render('参考：sessionId=alpha/发布 msg#42'), /data-reference="sessionId=alpha\/发布 msg#42"/)
+  assert.doesNotMatch(render('See <a href="https://example.test">msg#1</a>.'), /data-reference/)
 })
 
 test('prose before a bare message reference stays outside the link', () => {
   const html = render('见 msg#12。用户的决定见 msg#95629。decided in msg#95629. Answer: q-1 msg#3.\n参考：sessionId=main msg#7-9 和 alpha/简报 msg#18。')
-  assert.deepEqual([...html.matchAll(/data-brief-ref="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, target, label]) => [target, label]),
+  assert.deepEqual([...html.matchAll(/data-reference="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, target, label]) => [target, label]),
     ['msg#12', 'msg#95629', 'msg#95629', 'msg#3', 'sessionId=main msg#7-9', 'alpha/简报 msg#18'].map(value => [value, value]))
 })
 
 test('IDs inside links and fenced code, hashes, invalid ranges and ordinary text stay literal', () => {
   const raw = '[msg#8](https://example.test) [task_123456abcdef](https://example.test) q-c7cd4be3cd 0987abc 123456789 deadline msg#9-4 msg#0 task_123456abcdef0\n\n```\nmsg#5\n```'
-  assert.doesNotMatch(render(raw), /data-brief-ref/)
+  assert.doesNotMatch(render(raw), /data-reference/)
   const chat = renderAssistantMarkdownSegmentsWithSanitizer('msg#8 task_123456abcdef', html => html)
-  assert.doesNotMatch(chat[0].html, /data-brief-ref/)
+  assert.doesNotMatch(chat[0].html, /data-reference/)
 })
 
 test('block changes ignore moves, compare child bullets and table rows independently and count deletions', () => {
@@ -69,9 +69,9 @@ test('only standalone commit markers outside code are projected; simple readers 
   const { parts } = renderBrief(text, undefined, false, undefined, html => html)
   assert.deepEqual(parts.map(part => part.kind), ['markdown', 'commit', 'markdown'])
   assert.equal(parts[1].target.path, '/project')
-  assert.doesNotMatch(parts[0].rendered[0].html, /data-brief-ref/)
+  assert.doesNotMatch(parts[0].rendered[0].html, /data-reference/)
   const simple = render('`msg#8` task_123456abcdef src/app.ts:28', false)
-  assert.doesNotMatch(simple, /data-brief-ref/)
+  assert.doesNotMatch(simple, /data-reference/)
   assert.match(simple, /data-code-label="src\/app.ts:28"/)
 })
 

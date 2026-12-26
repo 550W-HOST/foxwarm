@@ -322,7 +322,8 @@ if (purifier.isSupported) {
   })
 }
 
-const sanitizeHtml = (html: string, allowTableScrollWrapper = false, localLinks = false): string => {
+// `localLinks`: any fragment (`true`), or only the bare `#` of a reference link (`'references'`).
+const sanitizeHtml = (html: string, allowTableScrollWrapper = false, localLinks: boolean | 'references' = false): string => {
   return purifier.sanitize(html, {
     FORBID_TAGS: ['video', 'audio', 'iframe', 'embed', 'object', 'script', 'style'],
     FORBID_ATTR: ['xlink:href', 'action', 'formaction'],
@@ -334,7 +335,8 @@ const sanitizeHtml = (html: string, allowTableScrollWrapper = false, localLinks 
     ],
     ALLOWED_ATTR: ['class', 'href', 'target', 'rel', 'src', 'alt', 'loading', 'title', 'role'],
     ALLOW_UNKNOWN_PROTOCOLS: false,
-    ALLOWED_URI_REGEXP: localLinks ? /^(?:#|(?:https?|mailto|tel):)/i : /^(?:https?|mailto|tel):/i,
+    ALLOWED_URI_REGEXP: localLinks === 'references' ? /^(?:#$|(?:https?|mailto|tel):)/i
+      : localLinks ? /^(?:#|(?:https?|mailto|tel):)/i : /^(?:https?|mailto|tel):/i,
   })
 }
 
@@ -535,12 +537,12 @@ export const renderAssistantMarkdownSegments = (text: string, artifacts?: { enab
  * Sanitized assistant output is reused by later mounts of the same committed text in this
  * browser context, such as returning to a Session. The key holds every input of the output:
  * the renderer/sanitizer policy, artifact projection, citation annotations and offsets, the
- * file-link base and the complete text. Streaming output is never stored. Entries are
+ * file-link base, which references link and the complete text. Streaming output is never stored. Entries are
  * immutable segment lists, never DOM; the least recently used are evicted beyond the bounds.
  */
 export const ASSISTANT_MARKDOWN_CACHE_LIMITS = Object.freeze({ entries: 400, bytes: 8 * 1024 * 1024, entryBytes: 512 * 1024 })
 // Change with the renderer, its extensions or the assistant sanitizer allowlists.
-const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-3'
+const ASSISTANT_MARKDOWN_CACHE_POLICY = 'assistant-markdown-4'
 const assistantMarkdownCache = new Map<string, { segments: readonly MarkdownRenderSegment[]; bytes: number }>()
 const assistantMarkdownCacheStats = { bytes: 0, hits: 0, misses: 0 }
 
@@ -551,17 +553,22 @@ const segmentChars = (segment: MarkdownRenderSegment): number => segment.kind ==
 
 export type AssistantMarkdownFileLinks = { key: string; render: FileLinkRenderer }
 
+/** Turns references in the text into links; `key` names which ones. */
+export type AssistantMarkdownReferences = { key: string; decorate: MarkdownDecorator }
+
 export const renderCachedAssistantMarkdownSegments = (
   text: string,
   artifacts: { enabled: boolean; streaming?: boolean },
   citations: CitationRenderOptions | false | undefined,
   fileLinks?: AssistantMarkdownFileLinks,
+  references?: AssistantMarkdownReferences,
 ): readonly MarkdownRenderSegment[] => {
-  const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, undefined, artifacts, citations, fileLinks?.render)
+  const sanitize = references ? (html: string) => sanitizeHtml(html, true, 'references') : undefined
+  const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, sanitize, artifacts, citations, fileLinks?.render, references?.decorate)
   if (artifacts.streaming || (citations && citations.streaming)) return render()
   const citationKey = citations === false ? false : citations ? [citations.annotations ?? null, citations.sourceText ?? null, citations.sourceOffset ?? null] : null
   // The locale names external images ("Image: …").
-  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, getLocale(), artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, text])
+  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, getLocale(), artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, references ? references.key : null, text])
   const cached = assistantMarkdownCache.get(key)
   if (cached) {
     assistantMarkdownCacheStats.hits++

@@ -17,7 +17,7 @@ import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
-import { readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
+import { checkReference, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -1263,9 +1263,18 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }
   // Opens a Session at a message. Where its timeline can't show it, or the Session is gone (a
   // deleted fork's Archive stays readable), the Search tab shows the reference: `reference`
-  // when given (a CTX-BLOCK's `B#N`), else the message.
-  const openSessionAtMessage = (sessionId: string, seq: number, reference?: string) => {
+  // when given (a CTX-BLOCK's `B#N`), else the message. A null `seq` looks the block up first.
+  const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string) => {
     const inHistory = () => openSearchTab(`sessionId=${sessionId} ${reference || `msg#${seq}`}`, { submit: true, reuse: true })
+    if (seq === null) {
+      const block = parseSearchReference(reference || '')
+      if (!block) return
+      void checkReference(block, sessionId, new AbortController().signal).then(check => {
+        if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference)
+        else inHistory()
+      })
+      return
+    }
     const open = (id: string) => {
       requestMessageReveal(id, seq, inHistory)
       void openChatTab(id)
