@@ -621,6 +621,14 @@ internal sealed class ToolRegistry(
     /// </summary>
     internal void RequireAvailable(ResolvedTool resolved, string currentNode, string invocation, JsonObject args)
     {
+        // Check only the declared shape. Looking up a Session or invoking a handler
+        // here would cross the policy boundary. Optional targets keep their defaults.
+        if (resolved.Source == "builtin"
+            && ToolAuthorizationPolicy.TargetResolvers.TryGetValue(resolved.Name, out var target)
+            && entries[resolved.Name].Definition["parameters"]?["required"] is JsonArray required
+            && required.Any(key => SessionWait.Text(key) == target.Argument)
+            && string.IsNullOrWhiteSpace(SessionWait.Text(resolved.Args[target.Argument])))
+            throw new InvalidDataException($"{target.Argument} must be a non-empty string.");
         if (MasterNode)
             return;
         var (expanded, expandedArgs, _) = Unwrap(invocation, args);
