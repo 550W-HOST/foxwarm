@@ -33,6 +33,7 @@ internal sealed record PlanContext(string CurrentNode)
     // The Node a new Session of an Agent starts on without an explicit or inherited Node (its
     // default, the installation default, then master); null when unknown.
     internal Func<string, string?>? AgentDefaultNode { get; init; }
+    internal Func<JsonObject, string>? NewChildAgentName { get; init; }
 
     // The channel target a send reaches (ChannelRegistry.CanonicalTarget; the flag: a file
     // delivery); null when it can't be established before delivery.
@@ -402,7 +403,8 @@ internal sealed partial record OperationPlan(
                 : SourceAgent();
 
         private string? ChildAgent() =>
-            !args.ContainsKey("newAgent") && facts?.Agent is string parentAgent
+            args.ContainsKey("newAgent") ? context.NewChildAgentName?.Invoke(args)
+            : facts?.Agent is string parentAgent
                 ? SessionCreationDefaults.ChildAgent(SessionWait.Text(args["agentName"]), parentAgent)
                 : null;
 
@@ -858,6 +860,9 @@ internal sealed partial record OperationPlan(
                             parentAgent,
                             context.CurrentNode
                         ) ?? context.AgentDefaultNode?.Invoke(childTarget);
+                    if (value is null && args["newAgent"] is JsonObject settings)
+                        value = SessionCreationDefaults.PlacedNode(null, SessionCreationDefaults.EffectiveDefaultNode(
+                            SessionWait.Text(settings["defaultNode"]), context.InstallDefaultNode));
                     return value is not null;
                 }
                 case "session-node":

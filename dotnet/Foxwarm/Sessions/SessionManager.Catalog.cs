@@ -105,6 +105,8 @@ internal sealed partial class SessionManager
         if (snapshot.BusyStartedAt is { } started)
             raw["busyStartedAt"] = started;
         raw["queueLength"] = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit);
+        if (snapshot.Queue.Count > 0 && !snapshot.Queue.Any(item => item.Trigger))
+            raw["passiveQueue"] = true;
         var excerpt = SessionReplyExcerpt.FromHistory(snapshot.History);
         if (excerpt is not null)
             raw["lastReplyExcerpt"] = excerpt;

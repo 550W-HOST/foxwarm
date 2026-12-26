@@ -43,6 +43,7 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject[] QuestionRows(int limit);
     // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
     // busy, nothing queued), false for all others.
+    JsonObject[] AgentSessions(string agent);
     JsonObject[] AgentRoots(string agent, int limit, bool? empty = null);
     string[] SubtreeQuestionSessions(string root, int limit);
     JsonObject Resolve(string requested);

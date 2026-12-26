@@ -420,40 +420,13 @@ internal sealed partial class SessionManager
                 }
                 case "create_child_session":
                 {
-                    Keys(
-                        args,
-                        [
-                            "agentName",
-                            "suffix",
-                            "displayName",
-                            "message",
-                            "currentSessionTurnAction",
-                            "runtime",
-                            "forceModel",
-                            "model",
-                            "node",
-                            "fork",
-                            "taskId",
-                            .. RemovedHandoffFields,
-                        ],
-                        ["suffix"]
-                    );
-                    var forceModel = OptionalModelRequest(args, "forceModel");
-                    var suggestedModel = OptionalModelRequest(args, "model");
+                    var (forceModel, suggestedModel, after, taskId, initialMessage, initialNode, fork, runtime) =
+                        ChildArguments(args);
+                    var targetAgent = args.ContainsKey("newAgent")
+                        ? ToolApprovalScope.Current?.CreatedChildAgent
+                            ?? throw new InvalidDataException("Missing newly created Agent.")
+                        : OptionalString(args, "agentName");
                     CreationModelPlan? modelPlan = null;
-                    var after = CurrentSessionTurnAction(args);
-                    var taskId = OptionalString(args, "taskId");
-                    if (
-                        after == "wait"
-                        && taskId is null
-                        && string.IsNullOrWhiteSpace(OptionalString(args, "message"))
-                    )
-                        throw new InvalidDataException(
-                            "create_child_session with currentSessionTurnAction=wait requires a nonempty initial message."
-                        );
-                    var initialMessage = OptionalString(args, "message");
-                    var initialNode = CreationNode(args);
-                    var fork = OptionalBool(args, "fork") ?? false;
                     SessionOwner child;
                     var delivered = false;
                     var callVisible = false;
@@ -463,17 +436,14 @@ internal sealed partial class SessionManager
                         await CreateChildCoreAsync(
                             source,
                             RequiredString(args, "suffix"),
-                            OptionalString(args, "agentName"),
+                            targetAgent,
                             OptionalString(args, "displayName"),
                             initialMessage,
                             forceModel,
                             fork,
                             taskId,
                             initialNode,
-                            runtime: ExternalRuntimeState.ValidateSelection(
-                                args["runtime"],
-                                args.ContainsKey("runtime")
-                            ),
+                            runtime: runtime,
                             creatorCallId: modelCallId,
                             model: suggestedModel,
                             scriptRootCallId: scriptRootCallId,
@@ -669,6 +639,41 @@ internal sealed partial class SessionManager
         if (waitTarget is not null)
             output["__waitTarget"] = waitTarget;
         return output;
+    }
+
+    private static (JsonObject? Force, JsonObject? Suggested, string After, string? TaskId,
+        string? Message, string? Node, bool Fork, string Runtime) ChildArguments(JsonObject args)
+    {
+        Keys(args, ["agentName", "newAgent", "suffix", "displayName", "message", "currentSessionTurnAction",
+            "runtime", "forceModel", "model", "node", "fork", "taskId", .. RemovedHandoffFields], ["suffix"]);
+        var after = CurrentSessionTurnAction(args);
+        var taskId = OptionalString(args, "taskId");
+        var message = OptionalString(args, "message");
+        if (after == "wait" && taskId is null && string.IsNullOrWhiteSpace(message))
+            throw new InvalidDataException(
+                "create_child_session with currentSessionTurnAction=wait requires a nonempty initial message."
+            );
+        var fork = OptionalBool(args, "fork") ?? false;
+        if (args.ContainsKey("newAgent") && (args.ContainsKey("agentName") || fork))
+            throw new InvalidDataException("newAgent cannot be combined with agentName or fork: true.");
+        return (OptionalModelRequest(args, "forceModel"), OptionalModelRequest(args, "model"), after,
+            taskId, message, CreationNode(args), fork,
+            ExternalRuntimeState.ValidateSelection(args["runtime"], args.ContainsKey("runtime")));
+    }
+
+    internal async Task ValidateNewAgentChildAsync(SessionOwner source, JsonObject args)
+    {
+        var child = ChildArguments(args);
+        _ = OptionalString(args, "displayName");
+        RequireCreationRuntime(child.Runtime, child.Force);
+        var external = ExternalRuntimeState.IsExternalSelection(child.Runtime);
+        var plan = PlanCreationModel(source.Entry.Snapshot().AuthorityEnvelope, child.Force, child.Suggested, external);
+        if (!external)
+            _ = ValidateModelSettings(plan.Inherited, plan.Force);
+        if (child.Node is not null)
+            _ = StartingNode(child.Node, explicitPlacement: true);
+        if (child.TaskId is not null)
+            await Tasks.RequireAssignableAsync(child.TaskId, source.Id);
     }
 
     // Persisted ToolScripts, skills and models with older history still pass the removed handoff

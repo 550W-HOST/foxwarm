@@ -1019,8 +1019,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.ProcessingEnded = async () =>
         {
             await RecheckListeningParentAsync(owner);
-            if (agents.Temporary(owner.Agent))
-                await ArchiveIdleAgentAsync(owner.Agent);
+            await ArchiveIdleAgentAsync(owner.Agent);
         };
         owner.Entry.TurnStopped = async () =>
         {

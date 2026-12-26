@@ -105,7 +105,7 @@ Notation:
 | `ctl` | front end | resolves to the target capability |
 | `ask_user` | `user.ask[(secret)]`; `[secret.manage(name)]` per secret question; `[secret.use]` for referenced names | P. Answer-time storage happens after the invocation, without its scope. |
 | `send_to_session` | `session.send` | P |
-| `create_child_session` | `session.create(kind: child, parent: caller, targetAgent, node, prospective child)`; `[task.assign(task, prospective child)]` | P; `newAgent` first dispatches a separate `create_agent` call, then the child with its allocated Agent name. Task-local rights; the final child ID is bound after allocation. Subsumed: initial message, fork. |
+| `create_child_session` | `session.create(kind: child, parent: caller, targetAgent, node, prospective child)`; `[task.assign(task, prospective child)]` | P; `newAgent` previews the child target before a separate `create_agent` call, then binds the allocated Agent for child operations. Argument rules see the original child arguments throughout. Task-local rights; the final child ID is bound after allocation. Subsumed: initial message, fork. |
 | `create_session` | `session.create(kind: session, …)`; its Session is the caller's child when `parentSessionId` resolves to the caller | P; S each prompt file as `node:master/read` |
 | `task` (one branch per action) | `task.create(assigned)` with `[task.assign]` / `task.list` / `task.read` / `task.assign(caller)` for claim / `task.assign` / `task.update` / `task.complete` / `task.cancel` | P. Subsumed: notifications. |
 | `session` (one branch per action) | status: `session.view` / list: `session.list` / rename: `session.control(rename)` / archive, unarchive: `session.control(archive)` / set-parent, clear-parent: `session.manage(reparent)` | P |

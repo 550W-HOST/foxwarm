@@ -176,26 +176,64 @@ internal sealed partial class SessionManager
         }
     }
 
+    // A terminal Task triggers one archive, possibly deferred until processing drains.
+    // Old completed Tasks must never re-arm it after a manual unarchive or a new chat.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> pendingArchives = new();
+
+    private bool IdleForArchive(JsonObject row)
+    {
+        if (FindCanonical(SessionCatalog.Text(row["id"])!) is { } owner)
+            return !owner.Processing && owner.Entry.WithState(state => !state.Busy && !state.Stopping
+                && !state.Queue.Any(item => item.Trigger) && SessionRuntimeState.WaitProjection(state.Meta) is null);
+        var current = Metadata(row);
+        return !current.Busy && !current.Stopping && current.Wait is null
+            && (current.QueueLength == 0 || SessionCatalog.Flag(row["passiveQueue"]));
+    }
+
+    private bool ArchivedTemporaryAgent(string agent)
+    {
+        var rows = Catalog.AgentSessions(agent);
+        return rows.Length > 0 && rows.All(row => SessionCatalog.Flag(row["archived"]) && IdleForArchive(row))
+            && !Tasks.HasOpenOwnedTasks(rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray());
+    }
+
+    internal async Task TaskEndedForArchiveAsync(string owner)
+    {
+        try
+        {
+            var agent = await Catalog.QueryAsync(() => Find(owner)?.Agent ?? CatalogMetadata(owner)?.Agent);
+            if (agent is null || !agents.Temporary(agent))
+                return;
+            pendingArchives[agent] = 0;
+            await ArchiveIdleAgentAsync(agent);
+        }
+        catch (Exception error)
+        {
+            LogArchiveFailure(error);
+        }
+    }
+
     private async Task ArchiveIdleAgentAsync(string agent)
     {
-        var rows = await Catalog.QueryAsync(() => Catalog.List()
-            .Where(row => SessionCatalog.Text(row["agent"]) == agent)
-            .Select(Metadata)
-            .ToArray());
-        if (rows.All(row => row.Archived))
+        if (!pendingArchives.ContainsKey(agent))
             return;
-        var ids = rows.Select(row => row.Id).ToArray();
-        if (!await Tasks.AllOwnedTasksEndedAsync(ids))
-            return;
-        foreach (var row in rows)
+        try
         {
-            var owner = Find(row.Id);
-            var current = owner?.Metadata() ?? row;
-            if (owner?.Processing == true || current.Busy || current.QueueLength > 0)
+            var rows = await Catalog.QueryAsync(() => Catalog.AgentSessions(agent));
+            var ids = rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray();
+            if (await Tasks.HasOpenOwnedTasksAsync(ids) || !rows.All(IdleForArchive))
                 return;
+            if (pendingArchives.TryRemove(agent, out _) && rows.Any(row => !SessionCatalog.Flag(row["archived"])))
+                await ChangePresentationAsync(catalog => catalog.ArchiveManyAsync(ids, true));
         }
-        await ChangePresentationAsync(catalog => catalog.ArchiveManyAsync(ids, true));
+        catch (Exception error)
+        {
+            LogArchiveFailure(error);
+        }
     }
+
+    private static void LogArchiveFailure(Exception error) =>
+        MainLog.Diagnostic("Temporary Agent archival failed: " + MainLog.SafeFailure(error), failure: true);
 
     internal async Task RestoreRetainedAgentAsync(string name)
     {
@@ -783,6 +821,20 @@ internal sealed partial class SessionManager
         return modelId;
     }
 
+    private void RequireCreationRuntime(string runtime, JsonObject? forceModel)
+    {
+        RequireRuntimeAvailable(runtime);
+        if (ExternalRuntimeState.IsExternalSelection(runtime) && forceModel is not null)
+        {
+            var name = ExternalRuntimeState.SelectionDisplayName(runtime);
+            throw new InvalidDataException(
+                $"forceModel is not supported for {name} Sessions; {name} manages its model."
+            );
+        }
+        if (ExternalRuntimeState.SelectionKind(runtime) == ExternalRuntimeState.Acp && !AcpRuntimes.ContainsKey(runtime))
+            throw new InvalidDataException(AcpRuntimeConfiguration.UnknownSelection(AcpRuntimes));
+    }
+
     private async Task<SessionOwner> CreateNamedLockedAsync(
         string agentName,
         string sessionName,
@@ -805,23 +857,7 @@ internal sealed partial class SessionManager
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
-        RequireRuntimeAvailable(runtime);
-        if (ExternalRuntimeState.IsExternalSelection(runtime) && forceModel is not null)
-        {
-            var name = ExternalRuntimeState.SelectionDisplayName(runtime);
-            throw new InvalidDataException(
-                "forceModel is not supported for "
-                    + name
-                    + " Sessions; "
-                    + name
-                    + " manages its model."
-            );
-        }
-        if (
-            ExternalRuntimeState.SelectionKind(runtime) == ExternalRuntimeState.Acp
-            && !AcpRuntimes.ContainsKey(runtime)
-        )
-            throw new InvalidDataException(AcpRuntimeConfiguration.UnknownSelection(AcpRuntimes));
+        RequireCreationRuntime(runtime, forceModel);
         using var membership = BeginAgentAdmission(agentName);
         if (!accepting)
             throw new HostShuttingDownException();

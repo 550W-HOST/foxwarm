@@ -175,6 +175,24 @@ internal sealed partial class AgentCatalog
             throw new InvalidDataException($"Agent names can be at most {MaxNewNameLength} characters.");
     }
 
+    internal string NewChildAgentName(JsonObject args)
+    {
+        var suffix = SessionWait.Text(args["suffix"]) ?? "";
+        ValidateName(suffix);
+        var stem = args["newAgent"] is JsonObject settings && settings.ContainsKey("name")
+            ? SessionWait.Text(settings["name"]) ?? "" : suffix;
+        ValidateName(stem);
+        ValidateNewName(stem);
+        var snapshot = MetadataSnapshot();
+        var name = stem;
+        for (var serial = 2; Exists(name) || snapshot.ContainsKey(name) || DirectoryReserved(name); serial++)
+        {
+            var tail = "_" + serial.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            name = stem[..Math.Min(stem.Length, MaxNewNameLength - tail.Length)] + tail;
+        }
+        return name;
+    }
+
     public bool Exists(string name)
     {
         lock (stateGate)

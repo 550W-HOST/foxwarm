@@ -74,8 +74,9 @@ internal sealed partial class SessionManager
             foreach (var file in copy.Files)
             {
                 var source = PhysicalFolderFiles.ConfinedPath(copy.Skill.SourceAgent!, file.Target);
-                var bytes = await File.ReadAllBytesAsync(source);
-                await FolderFiles.WriteAsync(target, file.Target, bytes, null, CancellationToken.None);
+                var destination = PhysicalFolderFiles.ConfinedPath(target, file.Target);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(source, destination);
             }
         }
     }

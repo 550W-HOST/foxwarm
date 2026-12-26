@@ -86,7 +86,8 @@ internal sealed class TaskService : IDisposable
 
     internal JsonObject Summaries(IReadOnlyList<string> ids) => store.Summaries(ids);
 
-    internal Task<bool> AllOwnedTasksEndedAsync(string[] sessions) => store.AllOwnedTasksEndedAsync(sessions);
+    internal bool HasOpenOwnedTasks(string[] sessions) => store.HasOpenOwnedTasks(sessions);
+    internal Task<bool> HasOpenOwnedTasksAsync(string[] sessions) => store.HasOpenOwnedTasksAsync(sessions);
 
     internal Task<Dictionary<string, JsonObject>> SessionTasksAsync(IReadOnlyList<string> sessionIds) =>
         store.SessionTasksAsync(sessionIds);
@@ -253,6 +254,8 @@ internal sealed class TaskService : IDisposable
         if (result.Cancelled)
             await DeliverCancellationAsync(
                 result.Payload["task"]!.AsObject(), actor, Text(args["reason"]), warnings, receipt, delivered);
+        if ((result.Completed || result.Cancelled) && Text(result.Payload["task"]?["ownerSessionId"]) is { } owner)
+            await manager.TaskEndedForArchiveAsync(owner);
         if (warnings.Count > 0)
             result.Payload["warning"] = string.Join(" ", warnings);
         if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
@@ -271,6 +274,20 @@ internal sealed class TaskService : IDisposable
         IReadOnlyList<long> sequences,
         bool consume
     ) => store.TaskContext(sessionId, sequences, consume);
+
+    internal async Task RequireAssignableAsync(string taskId, string source)
+    {
+        var task = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId }, source))
+            .Payload["task"]!.AsObject();
+        if (Text(task["status"]) is "completed" or "cancelled")
+            throw new TaskError("TASK_TERMINAL", $"Task {taskId} is terminal.", 409);
+        if (Text(task["createdBySessionId"]) != source && Text(task["ownerSessionId"]) != source)
+            throw new TaskError(
+                "TASK_FORBIDDEN",
+                $"Session {source} cannot assign task {taskId} (creator or owner required).",
+                403
+            );
+    }
 
     internal Task<AttachedChildResult> CreateAttachedChildAsync(
         string taskId,
@@ -296,18 +313,7 @@ internal sealed class TaskService : IDisposable
         await mutationLane.WaitAsync().ConfigureAwait(false);
         try
         {
-            var task = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId }, source))
-                .Payload["task"]!.AsObject();
-            if (Text(task["status"]) is "completed" or "cancelled")
-                throw new TaskError("TASK_TERMINAL", $"Task {taskId} is terminal.", 409);
-            var owner = Text(task["ownerSessionId"]);
-            var creator = Text(task["createdBySessionId"]);
-            if (creator != source && owner != source)
-                throw new TaskError(
-                    "TASK_FORBIDDEN",
-                    $"Session {source} cannot assign task {taskId} (creator or owner required).",
-                    403
-                );
+            await RequireAssignableAsync(taskId, source);
             child = await create().ConfigureAwait(false);
             try
             {

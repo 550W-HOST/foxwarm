@@ -354,6 +354,12 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 .ToArray();
     }
 
+    public JsonObject[] AgentSessions(string agent)
+    {
+        using (ReadGate())
+            return Rows($"SELECT {Columns} FROM session_catalog WHERE agent=$p0", agent).ToArray();
+    }
+
     public JsonObject[] BriefRows()
     {
         lock (gate)

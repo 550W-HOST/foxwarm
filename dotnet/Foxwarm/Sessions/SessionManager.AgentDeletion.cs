@@ -141,6 +141,7 @@ internal sealed partial class SessionManager
                 retainMetadata: command,
                 BeforeAgentDeletionStage
             );
+            pendingArchives.TryRemove(name, out _);
             TopologyChanged?.Invoke();
             return deleted.ToArray();
         }

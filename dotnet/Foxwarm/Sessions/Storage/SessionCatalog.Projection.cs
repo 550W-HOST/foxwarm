@@ -232,6 +232,11 @@ internal sealed partial class SessionCatalog
                 ? nodeName
                 : "master",
         };
+        if (Number(result["queueLength"]) > 0 && (raw["queue"] is JsonArray queue
+            ? queue.All(item => item is JsonObject entry && entry["trigger"] is JsonValue trigger
+                && trigger.TryGetValue<bool>(out var wake) && !wake)
+            : Flag(raw["passiveQueue"])))
+            result["passiveQueue"] = true;
         if (meta.Count > 0)
             result["meta"] = meta;
         if (AcpBinding.Read(raw) is { } binding)

@@ -29,6 +29,11 @@ internal sealed partial class SessionManager
             .Select(operation => SessionWait.Text(operation.Resources["targetAgent"]))
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
+        if (resolved is { Source: "builtin", Name: "create_child_session" } && resolved.Args.ContainsKey("newAgent")
+            && ToolApprovalScope.Current?.CreatedChildAgent is null)
+            foreach (var operation in operations)
+                if (SessionWait.Text(operation.Resources["targetAgent"]) is { } childAgent)
+                    created.Add(childAgent);
         var result = new List<AuthorizationOperation>(operations.Count);
         foreach (var operation in operations)
             result.Add(await WithFactsAsync(owner, operation, created));
@@ -79,6 +84,7 @@ internal sealed partial class SessionManager
                     return null;
                 }
             },
+            NewChildAgentName = args => ToolApprovalScope.Current?.CreatedChildAgent ?? agents.NewChildAgentName(args),
             AgentDefaultNode = agent =>
             {
                 try

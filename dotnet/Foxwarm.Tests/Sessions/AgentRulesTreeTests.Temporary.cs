@@ -11,6 +11,7 @@ public sealed partial class AgentRulesTreeTests
     [Theory]
     [InlineData("tool: create_agent")]
     [InlineData("op: agent.create")]
+    [InlineData("op: session.create, targetAgent: {id: reader}")]
     public async Task New_agent_honors_creation_denials_before_publication(string selector)
     {
         await using var f = await Fixture();
@@ -48,7 +49,7 @@ public sealed partial class AgentRulesTreeTests
     }
 
     [Fact]
-    public async Task New_agent_reports_a_failed_child_and_rejects_conflicting_destinations()
+    public async Task New_agent_rejects_conflicting_destinations_and_denied_children_before_publication()
     {
         await using var f = await Fixture();
         foreach (var key in new[] { "agentName", "fork" })
@@ -61,9 +62,61 @@ public sealed partial class AgentRulesTreeTests
         await ListPolicy(f, "version: 1\nrules:\n- {tool: create_child_session, action: deny}\n");
         var result = await f.ToolAsync("create_child_session", Obj(NewChild));
         Denied(result);
-        Assert.Equal("reader", (string?)result!["agentName"]);
-        Assert.Contains("reader", f.Manager.Agents());
-        Assert.Null(await f.Manager.GetExistingAsync("reader/reader"));
+        Assert.DoesNotContain("reader", f.Manager.Agents());
+    }
+
+    [Theory]
+    [InlineData("newAgent", "deny")]
+    [InlineData("agentName", "allow")]
+    public async Task Child_argument_rules_match_explain_and_the_original_call(string field, string decision)
+    {
+        await using var f = await Fixture();
+        await ListPolicy(f, $"version: 1\nrules:\n- {{tool: create_child_session, args: {{{field}: {{exists: true}}}}, action: deny}}\n");
+        var args = Obj(NewChild);
+        args["fork"] = false;
+        var explained = await f.ToolAsync("explain_tool_authorization", new JsonObject
+        {
+            ["probes"] = new JsonArray(new JsonObject
+            {
+                ["sessionId"] = f.Owner.Id, ["source"] = "builtin", ["name"] = "create_child_session", ["args"] = args.DeepClone(),
+            }),
+        });
+        Successful(explained);
+        Assert.Equal(decision, (string?)explained!["probes"]![0]!["active"]!["decision"]);
+        var result = await f.ToolAsync("create_child_session", args);
+        if (decision == "deny")
+        {
+            Denied(result);
+            Assert.DoesNotContain("reader", f.Manager.Agents());
+        }
+        else
+        {
+            Successful(result);
+            Assert.Equal("reader/reader", (string?)result!["sessionId"]);
+        }
+    }
+
+    [Fact]
+    public async Task Invalid_children_leave_no_temporary_agent()
+    {
+        await using var f = await Fixture();
+        var task = (await f.Manager.Tasks.ExecuteAsync(Obj("""{"action":"create","title":"done"}"""), f.Owner.Id)).Payload["task"]!;
+        var id = (string)task["id"]!;
+        await f.Manager.Tasks.ExecuteAsync(new() { ["action"] = "cancel", ["taskId"] = id }, f.Owner.Id);
+        foreach (var invalid in new JsonObject[]
+        {
+            new() { ["taskId"] = id }, new() { ["taskId"] = "missing" }, new() { ["unknown"] = true },
+            new() { ["runtime"] = "unknown" }, new() { ["currentSessionTurnAction"] = "wait" },
+            new() { ["displayName"] = 1 }, new() { ["node"] = "@agent" }, new() { ["fork"] = "false" },
+            Obj("""{"model":{"modelId":"absent"}}"""), Obj("""{"forceModel":{"modelId":"absent"}}"""),
+        })
+        {
+            invalid["suffix"] = "reader";
+            invalid["newAgent"] = new JsonObject();
+            var result = await f.ToolAsync("create_child_session", invalid);
+            Denied(result);
+            Assert.False(f.Manager.AgentCatalog.Exists("reader"), $"{invalid}: {result}");
+        }
     }
 
     [Fact]
@@ -74,6 +127,10 @@ public sealed partial class AgentRulesTreeTests
         var root = Path.Combine(manager.AgentDirectory(f.Owner.Agent), "skills", "notes");
         Directory.CreateDirectory(root);
         await File.WriteAllTextAsync(Path.Combine(root, "SKILL.md"), "Notes.\n");
+        var script = Path.Combine(root, "run.sh");
+        await File.WriteAllTextAsync(script, "#!/bin/sh\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         await ListPolicy(f, "version: 1\nrules:\n- {tool: skill, args: {action: load}, action: ask}\n");
         var call = f.ToolAsync("create_child_session", Obj("""
             {"suffix":"job","newAgent":{"name":"reader","copySkills":["notes"],"defaultNode":"reserved"}}
@@ -85,12 +142,79 @@ public sealed partial class AgentRulesTreeTests
         Successful(await call);
         var owner = await manager.RequiredAsync("reader/job");
         Assert.Equal("reserved", manager.CurrentNode(owner));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(File.GetUnixFileMode(script), File.GetUnixFileMode(Path.Combine(manager.AgentDirectory("reader"), "skills", "notes", "run.sh")));
         Assert.Equal("reader", (await manager.SkillCatalog.ResolveAsync("notes", "reader")).SourceAgent);
         await manager.CreateAgentAsync("consumer", createMainSession: false, inherit: "reader");
         await Assert.ThrowsAsync<InvalidOperationException>(() => manager.DeleteAgentAsync("reader"));
         await manager.DeleteAgentAsync("consumer");
         await ChildAgent(f, "nested", owner);
         await Assert.ThrowsAsync<InvalidDataException>(() => manager.DeleteAgentAsync("reader"));
+    }
+
+    [Fact]
+    public async Task Cancelling_an_idle_workers_task_archives_even_with_the_passive_notice()
+    {
+        await using var f = await Fixture();
+        var manager = f.Manager;
+        Successful(await f.ToolAsync("create_child_session", Obj(NewChild)));
+        var owner = await manager.RequiredAsync("reader/reader");
+        var assigned = await manager.Tasks.ExecuteAsync(new()
+        {
+            ["action"] = "create", ["title"] = "Read", ["ownerSessionId"] = owner.Id,
+        }, f.Owner.Id);
+        await manager.Tasks.ExecuteAsync(new()
+        {
+            ["action"] = "cancel", ["taskId"] = assigned.Payload["task"]!["id"]!.DeepClone(),
+        }, f.Owner.Id);
+        Assert.False(Assert.Single(owner.Entry.Snapshot().Queue).Trigger);
+        Assert.True(manager.AgentListEntries().Single(row => row.Id == "reader").Archived);
+        manager.IdleReleaseDelay = TimeSpan.Zero;
+        manager.ReleaseIdleOwners();
+        Assert.DoesNotContain(owner, manager.Owners());
+        Assert.True(manager.AgentListEntries().Single(row => row.Id == "reader").Archived);
+    }
+
+    [Fact]
+    public async Task Failed_archive_does_not_fail_the_turn_or_suppress_its_state_event()
+    {
+        await using var f = await Fixture();
+        var manager = f.Manager;
+        Successful(await f.ToolAsync("create_child_session", Obj(NewChild)));
+        var owner = await manager.RequiredAsync("reader/reader");
+        var task = await manager.Tasks.ExecuteAsync(new()
+        {
+            ["action"] = "create", ["title"] = "Read", ["ownerSessionId"] = owner.Id,
+        }, f.Owner.Id);
+        owner.Entry.WithState(state => state.Busy = true);
+        await manager.Tasks.ExecuteAsync(new()
+        {
+            ["action"] = "complete", ["taskId"] = task.Payload["task"]!["id"]!.DeepClone(), ["result"] = "done",
+        }, owner.Id);
+        owner.Entry.WithState(state => state.Busy = false);
+        var attempted = false;
+        var notified = false;
+        manager.Changed += change =>
+        {
+            if (attempted && change.SessionId == owner.Id && change.Kind == SessionEventKind.StateChanged)
+                notified = true;
+        };
+        var before = manager.Catalog.BeforePresentationMutation;
+        manager.Catalog.BeforePresentationMutation = _ =>
+        {
+            attempted = true;
+            throw new IOException("archive failed");
+        };
+        try
+        {
+            await owner.StartProcessing();
+            Assert.True(attempted);
+            Assert.True(notified);
+        }
+        finally
+        {
+            manager.Catalog.BeforePresentationMutation = before;
+        }
     }
 
     [Fact]
@@ -117,8 +241,8 @@ public sealed partial class AgentRulesTreeTests
         await Complete(owner, a);
         await owner.ProcessingEnded!();
         Assert.False(Archived());
-        await Complete(peer, b);
         owner.Entry.WithState(state => state.Busy = true);
+        await Complete(peer, b);
         await peer.ProcessingEnded!();
         Assert.False(Archived());
         owner.Entry.WithState(state => state.Busy = false);
@@ -127,8 +251,34 @@ public sealed partial class AgentRulesTreeTests
         var list = await f.ToolAsync("list_agents", new JsonObject());
         var row = list!["agents"]!.AsArray().Single(item => (string?)item!["id"] == "reader")!;
         Assert.True((bool)row["temporary"]! && (bool)row["archived"]!);
-        await manager.CreateNamedAsync("reader", "again", null, null);
+        var next = await Assign(owner);
         Assert.False(Archived());
+        owner.Entry.WithState(state => state.Meta["wait"] = new JsonObject { ["waitForInput"] = true });
+        await Complete(owner, next);
+        await owner.ProcessingEnded!();
+        Assert.False(Archived());
+        owner.Entry.WithState(state => state.Meta.Remove("wait"));
+        owner.Entry.WithState(state => state.Queue.Add(QueueItem.UserText("next")));
+        Assert.False(Archived());
+        owner.Entry.WithState(state => state.Queue.Clear());
+        owner.Entry.WithState(state => state.Busy = true);
+        Assert.False(Archived());
+        owner.Entry.WithState(state => state.Busy = false);
+        await owner.ProcessingEnded!();
+        Assert.True(Archived());
+        await manager.ChangePresentationAsync(catalog => catalog.ArchiveManyAsync([owner.Id], false));
+        await owner.StartProcessing();
+        Assert.False(Archived());
+        var again = await manager.CreateNamedAsync("reader", "again", null, null);
+        await again.StartProcessing();
+        Assert.False(Archived());
+        again.Entry.WithState(state => state.Meta["wait"] = new JsonObject { ["waitForInput"] = true });
+        await Complete(owner, await Assign(owner));
+        await again.ProcessingEnded!();
+        Assert.False(manager.CatalogMetadata(again.Id)!.Archived);
+        again.Entry.WithState(state => state.Meta.Remove("wait"));
+        await again.ProcessingEnded!();
+        Assert.True(Archived());
         var folder = manager.AgentDirectory("reader");
         Assert.Equal(3, (await manager.DeleteAgentAsync("reader")).Length);
         Assert.False(Directory.Exists(folder));

@@ -93,9 +93,9 @@ Neither archive nor closing a tab establishes that work completed. Returning to 
 
 ## Temporary Agents
 
-[2026-12-18, user decision] `ctl agent create --temporary` or `create_child_session` with `newAgent` gives delegated work its own memory and permission boundary. When a Session finishes processing, the Agent's Sessions are archived together if all are idle with empty queues and they own at least one Task, all completed or cancelled. Work without Tasks can be archived manually. Archiving only changes presentation; running background work, timers, messages and retained history keep their normal lifetimes.
+[2026-12-18, user decision] `ctl agent create --temporary` or `create_child_session` with `newAgent` gives delegated work its own memory and permission boundary. Completing or cancelling an owned Task triggers an archive check. Once the Agent owns no open or active Tasks and every Session is idle (no processing, busy state, stop, wait or waking queue item), all its Sessions are archived together. Passive notices such as a cancellation do not block it. A deferred check runs again when processing ends; consumed checks do not re-arm for a new chat or a manual unarchive. The deferred flag is process-local. Work without Tasks can be archived manually. Archiving only changes presentation; running background work, timers, messages and retained history keep their normal lifetimes.
 
-`ctl agent list` and the administrator list derive `archived` from a temporary Agent's nonempty set of Sessions all being archived. Unarchiving one or starting another makes it active again. It still counts toward the creator's child limit until removed. Only the user can clean it up, through the existing Agent deletion checks and effects.
+`ctl agent list` and the administrator list report `archived` only for a temporary Agent with at least one Session, every Session archived and idle, and no open or active owned Task. Unarchiving one or starting another makes it active again. It still counts toward the creator's child limit until removed. Only the user can clean it up, through the existing Agent deletion checks and effects.
 
 ## Change and test entry points
 

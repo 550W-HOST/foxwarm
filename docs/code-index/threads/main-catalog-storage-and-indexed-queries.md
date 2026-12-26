@@ -240,6 +240,10 @@ schema migrations and the same narrow admission test.
 The Session `metadata_json` projection is an explicit allowlist, not a filtered
 copy of a legacy row. Queue/managed-inbox/history/prompt/cache/mailbox,
 goal, prompt-file, indexing, deferred-wait, and message bodies are prohibited.
+A nonempty queue with no waking item carries `passiveQueue: true` for the
+[temporary Agent idle check](../behaviors/sessions-and-agents.md#temporary-agents)
+after owner release. Older rows with a positive queue length and no such flag
+conservatively count as work until the next publication.
 Optional raw `effort` and `childEffortDefault` values are admitted only as
 bounded semantic presentation projections alongside `model` and
 `childModelDefault`; they add no SQL columns or schema-version change and never

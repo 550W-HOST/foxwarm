@@ -47,6 +47,7 @@ internal static partial class OperationDeclarations
     internal static readonly IReadOnlyList<ObligationSite> Inventory =
     [
         Site("Sessions/SessionManager.AgentOps.cs", "SendAsync", 1, Tool, "builtin:send_to_session#primary"),
+        Site("Tools/SessionToolExecutor.NewAgent.cs", "CreateChildWithAgentAsync", 1, Assess, "builtin:create_child_session#primary"),
         Site(Agent, "ExecuteAgentToolCoreAsync", 1, Tool, "builtin:create_agent#skill-load"),
         Site(
             Agent,

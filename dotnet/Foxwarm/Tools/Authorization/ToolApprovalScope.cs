@@ -61,6 +61,9 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
 
     // The call the gate authorizes, for attribution of the checks made on its behalf.
     internal ResolvedTool? Primary { get; set; }
+    // Bound only after the nested create_agent succeeds. Keep the caller's actual arguments
+    // on every child check, including the check immediately before the effect.
+    internal string? CreatedChildAgent { get; set; }
     internal JsonObject? Connection { get; set; }
 
     // Input bytes admitted before the plan was derived, which the effect consumes instead of

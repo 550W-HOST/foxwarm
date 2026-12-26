@@ -172,7 +172,6 @@ internal sealed partial record OperationPlan
             case "recall-mode":
             case "timer-kind":
             case "timer-owner":
-            case "agent-or-caller":
             case "skill-agent":
             case "named-agent":
             case "has-secret-questions":
@@ -208,8 +207,9 @@ internal sealed partial record OperationPlan
                 return ("ChannelRegistry.FileDeliveryTarget, then the transport's canonical conversation", ["ChannelTarget"]);
             case "channel-target":
                 return ("ChannelRegistry.CanonicalTarget (the transport's canonical conversation)", ["ChannelTarget"]);
+            case "agent-or-caller":
             case "prospective-child":
-                return ("SessionCreationDefaults (prospective Session)", []);
+                return ("SessionCreationDefaults and new Agent allocation", ["NewChildAgentName"]);
             case "prospective-session":
                 return ("SessionCreationDefaults (prospective Session), parent by catalog", ["CanonicalSession"]);
             case "creation-runtime":
@@ -217,6 +217,7 @@ internal sealed partial record OperationPlan
             case "source-node":
                 return ("source Session's Agent default Node", ["SessionAgent", "AgentDefaultNode"]);
             case "child-node":
+                return ("child placement", ["NewChildAgentName", "AgentDefaultNode", "InstallDefaultNode"]);
             case "session-node":
                 return ("creation Node default", ["AgentDefaultNode"]);
             case "move-agent":

@@ -310,6 +310,12 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
+    public JsonObject[] AgentSessions(string agent)
+    {
+        using (ReadGate())
+            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE agent=$1", agent)).ToArray();
+    }
+
     public JsonObject[] BriefRows()
     {
         using (ReadGate())

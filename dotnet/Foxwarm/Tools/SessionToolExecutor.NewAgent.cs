@@ -6,36 +6,29 @@ namespace Foxwarm.Tools;
 
 internal sealed partial class SessionToolExecutor
 {
-    // Run the Agent creation as a separate invocation with its own approval scope. Then the
-    // original invocation dispatches an ordinary cross-Agent child, with a concrete target for
-    // both version-1 argument rules and operation rules (including the Agent's default Node).
+    // Screen denials and invalid child inputs before creating anything. Each effect still
+    // dispatches through its own full approval gate and repeats its live checks.
     private async Task<JsonNode?> CreateChildWithAgentAsync(
         JsonObject call,
-        JsonObject args,
+        ResolvedTool resolved,
         CancellationToken token,
         Activity? span,
         ToolApprovalScope scope
     )
     {
-        if (args.ContainsKey("agentName") || args.ContainsKey("fork"))
-            throw new InvalidDataException("newAgent cannot be combined with agentName or fork.");
+        var args = resolved.Args;
+        var assessment = await sessions.AssessToolAsync(hosted, resolved, Files, token);
+        if (assessment.Denied is not null)
+        {
+            sessions.Overview.ToolDenied(hosted.Id, resolved, assessment);
+            throw SessionManager.Denial(hosted, resolved, assessment);
+        }
+        await sessions.ValidateNewAgentChildAsync(hosted, args);
         if (args["newAgent"] is not JsonObject settings)
             throw new InvalidDataException("newAgent must be an object.");
         ToolRegistry.Keys(settings, ["name", "displayName", "description", "rules", "rulesFrom",
             "inherit", "inheritMemory", "copySkills", "defaultNode", "defaultCwd"]);
-        var suffix = SessionWait.Text(args["suffix"]) ?? "";
-        AgentCatalog.ValidateName(suffix);
-        var stem = settings.ContainsKey("name") ? SessionWait.Text(settings["name"]) ?? "" : suffix;
-        AgentCatalog.ValidateName(stem);
-        AgentCatalog.ValidateNewName(stem);
-        var catalog = sessions.AgentCatalog;
-        var metadata = catalog.MetadataSnapshot();
-        var name = stem;
-        for (var serial = 2; catalog.Exists(name) || metadata.ContainsKey(name) || catalog.DirectoryReserved(name); serial++)
-        {
-            var tail = "_" + serial.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            name = stem[..Math.Min(stem.Length, AgentCatalog.MaxNewNameLength - tail.Length)] + tail;
-        }
+        var name = sessions.AgentCatalog.NewChildAgentName(args);
         var create = (JsonObject)settings.DeepClone();
         create.Remove("name");
         create["agentName"] = name;
@@ -48,17 +41,11 @@ internal sealed partial class SessionToolExecutor
         if (agent is not JsonObject receipt || receipt["error"] is not null)
             return agent;
 
-        var child = (JsonObject)args.DeepClone();
-        child.Remove("newAgent");
-        child["agentName"] = name;
-        var request = new JsonObject
-        {
-            ["id"] = call["id"]?.DeepClone(), ["name"] = "create_child_session", ["args"] = child,
-        };
+        scope.CreatedChildAgent = name;
         JsonObject result;
         try
         {
-            result = (await ExecuteCoreAsync(request, token, span, scope))!.AsObject();
+            result = (await ExecuteCoreAsync(call, token, span, scope))!.AsObject();
         }
         catch (Exception error) when (error is ToolAuthorizationDeniedException or InvalidDataException or InvalidOperationException or IOException)
         {

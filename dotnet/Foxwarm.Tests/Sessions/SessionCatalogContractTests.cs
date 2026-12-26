@@ -671,6 +671,8 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             With(Row("child", 6, "talked"), "messageCount", 2),
             With(Row("other", 7, agent: "other"), "messageCount", 2),
         ]);
+        Assert.Equal(["child", "empty-new", "empty-old", "queued", "sending", "talked"],
+            Ids(catalog.AgentSessions("main")).Order(StringComparer.Ordinal));
         Assert.Equal(["empty-new", "empty-old"], Ids(catalog.AgentRoots("main", 2)));
         Assert.Equal(["queued", "sending"], Ids(catalog.AgentRoots("main", 2, empty: false)));
         Assert.Equal(["queued", "sending", "talked"], Ids(catalog.AgentRoots("main", 10, empty: false)));

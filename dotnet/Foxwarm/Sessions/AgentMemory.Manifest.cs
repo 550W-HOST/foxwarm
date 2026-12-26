@@ -154,7 +154,7 @@ internal sealed partial class SessionManager
                     agents.DisplayName(name),
                     agents.Description(name),
                     temporary,
-                    temporary && owned.Total > 0 && Catalog.ArchivedCount(name) == owned.Total
+                    temporary && ArchivedTemporaryAgent(name)
                 );
             })
             .ToArray();
@@ -292,7 +292,7 @@ internal sealed partial class SessionManager
                     ["restricted"] = RestrictedLayer(name, rawRules),
                     ["isolationMigration"] = IsolationMigrationSummary(name),
                     ["temporary"] = temporary,
-                    ["archived"] = temporary && owned.Total > 0 && Catalog.ArchivedCount(name) == owned.Total,
+                    ["archived"] = temporary && ArchivedTemporaryAgent(name),
                     ["sessionCount"] = owned.Total,
                     ["lastActivity"] =
                         lastActivity.GetValueOrDefault(name) is > 0 and var last
