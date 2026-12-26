@@ -69,7 +69,7 @@ In hosted mode an optional [platform catalog](./hosted-platform-models.md) suppl
 
 ### Connection, routing and installation
 
-Weixin command confirmation reuses this owner's ordered app persistence, validation, channel field editor and atomic replacement without acquiring the Setup save-plus-apply lane; Setup keeps its ordinary serialized reload-all contract. The exact Source caller distinction and cross-instance lifecycle evidence are owned by [Matrix/Weixin](./dotnet-matrix-weixin.md#configuration-setup-and-lifecycle-ordering).
+Weixin command confirmation reuses this owner's ordered app persistence, validation, channel field editor and atomic replacement without acquiring the Setup save-plus-apply lane; Setup serializes installation and reloads affected channels. The exact Source caller distinction and cross-instance lifecycle evidence are owned by [Matrix/Weixin](./dotnet-matrix-weixin.md#configuration-setup-and-lifecycle-ordering).
 
 Nonempty provider strings win untrimmed. Empty `baseUrl` and `apiKey` inherit startup `llm.openaiBaseUrl` / `openaiApiKey` or `llm.anthropicBaseUrl` / `anthropicApiKey`, then the family URL and no authentication. SDK environment variables are ignored. Reopen the configuration to adopt saved app defaults; reinstalling models alone retains the startup values.
 
