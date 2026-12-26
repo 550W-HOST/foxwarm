@@ -10,7 +10,7 @@ namespace Foxwarm.Tests.Hosted;
 public sealed class RuntimeWakeupSourcesTests
 {
     [Fact]
-    public async Task ReleasedDeadlineUsesTheCanonicalWaitRetentionAndConfiguredPoller()
+    public async Task ReleasedDeadlineUsesTheCanonicalWaitRetentionAndConfiguredReceiver()
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         await using var runtime = await harness.StartAsync("clock-sources");
@@ -43,12 +43,27 @@ public sealed class RuntimeWakeupSourcesTests
         Assert.InRange(journal.NextRetention!.Value - DateTimeOffset.UtcNow, TimeSpan.FromMinutes(14), TimeSpan.FromMinutes(15));
 
         // Install the configuration after stopping ingress, so the adapter cannot initiate a
-        // poll. A configured poller still needs the next owner to start immediately.
+        // connection. A configured receiver still needs the next owner to start immediately.
         await sources.StopProducersAsync();
         await sources.SettleAsync();
-        await new PgConfigDocuments(tenantDb).ReplaceAsync(ConfigDocumentName.Config,
-            "channels: {telegram: {botToken: test-token}}\n"u8.ToArray(), default);
-        var before = DateTimeOffset.UtcNow;
-        Assert.InRange((await sources.NextDueAsync(default))!.DueAt, before, DateTimeOffset.UtcNow);
+        var documents = new PgConfigDocuments(tenantDb);
+        foreach (var (channel, immediate) in new[]
+        {
+            ("telegram: {botToken: test-token}", true),
+            ("group: {type: qqbot, appId: app, clientSecret: test}", true),
+            ("qqbot: {enabled: false, appId: app, clientSecret: test}", false),
+            ("wework: {aibot: {websocket: {enabled: true, botId: bot, secret: test}}}", true),
+            ("wework: {webhookUrl: 'https://example.test/hook'}", false),
+        })
+        {
+            await documents.ReplaceAsync(ConfigDocumentName.Config,
+                System.Text.Encoding.UTF8.GetBytes("channels: {" + channel + "}\n"), default);
+            var before = DateTimeOffset.UtcNow;
+            var due = (await sources.NextDueAsync(default))!.DueAt;
+            if (immediate)
+                Assert.InRange(due, before, DateTimeOffset.UtcNow);
+            else
+                Assert.True(due > DateTimeOffset.UtcNow);
+        }
     }
 }

@@ -175,17 +175,18 @@ internal sealed partial class ModelConfiguration
                     && !string.IsNullOrWhiteSpace(SessionWait.Text(config["token"]))
                     && !string.IsNullOrWhiteSpace(SessionWait.Text(config["encodingAESKey"]))
                 )
-                || (
-                    config["aibot"] is JsonObject aibot
-                    && aibot["websocket"] is JsonObject websocket
-                    && websocket["enabled"] is JsonValue enabled
-                    && enabled.TryGetValue<bool>(out var active)
-                    && active
-                    && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["botId"]))
-                    && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["secret"]))
-                ),
+                || WeWorkWebSocketConfigured(config),
             _ => false,
         };
+
+    internal static bool WeWorkWebSocketConfigured(JsonObject config) =>
+        config["aibot"] is JsonObject aibot
+        && aibot["websocket"] is JsonObject websocket
+        && websocket["enabled"] is JsonValue enabled
+        && enabled.TryGetValue<bool>(out var active)
+        && active
+        && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["botId"]))
+        && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["secret"]));
 
     public HostModels Models { get; }
     internal JsonObject AppConfiguration => (JsonObject)app.DeepClone();

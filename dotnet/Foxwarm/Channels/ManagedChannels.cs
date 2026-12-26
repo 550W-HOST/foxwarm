@@ -91,8 +91,9 @@ internal sealed class ManagedChannels(
         get { lock (gate) return running.Count != 0 || starting.Count != 0 || initialStarts.Count != 0; }
     }
 
-    internal bool ConfiguredPoller => configuration.CurrentChannels().Any(entry =>
-        entry.Value is JsonObject settings && Eligible(entry.Key, settings) && Type(entry.Key, settings) is "telegram" or "matrix" or "weixin");
+    internal bool HasConfiguredReceiver => configuration.CurrentChannels().Any(entry =>
+        entry.Value is JsonObject settings && Eligible(entry.Key, settings)
+        && (Type(entry.Key, settings) != "wework" || ModelConfiguration.WeWorkWebSocketConfigured(settings)));
 
     internal JsonArray Statuses(bool webUiRunning = false) => Statuses(configuration.CurrentChannels(), webUiRunning);
 

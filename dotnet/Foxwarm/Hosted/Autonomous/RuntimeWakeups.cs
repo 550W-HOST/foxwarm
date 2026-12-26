@@ -53,7 +53,7 @@ internal sealed class RuntimeWakeups(SessionManager sessions, TenantDb database)
         Earlier(sessions.NextScriptDue());
         Earlier(Journal?.NextRetention);
         Earlier(sessions.Proposals.NextFactPromotion());
-        if (sessions.ManagedChannels?.ConfiguredPoller == true)
+        if (sessions.ManagedChannels?.HasConfiguredReceiver == true)
             Earlier(DateTimeOffset.UtcNow);
         return due;
     }
