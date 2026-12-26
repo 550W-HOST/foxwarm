@@ -190,6 +190,8 @@ One persisted engine implements both modes. The observable initial-slice, pause 
 
 ToolScript exposes `ask_agent`, not a separate direct-user prompt primitive. The current agent receives the question and resumes the run through `continue_script`.
 
+See [`previous_call`](./tools-registry.md#retrying-a-direct-call).
+
 ### D-toolscript-history-boundary
 
 **Directly selected presentation boundary for [native script values](../behaviors/execution-and-waiting.md#tool-values-presentation-and-turn-controls-have-different-consumers).** Keep nested activity inspectable without pretending every inner call was an outer model call. Persisted activity metadata and lean rendering implement visibility, not another canonical conversation.

@@ -37,6 +37,10 @@ The discoverable hidden `node_create_auth_token` builtin always resolves to Main
 
 Local callable declarations carry `type: function`; the channel, notification, artifact and Main browser declarations follow the same function schema contract as other builtins and Node capabilities. `ToolRegistry` and `ToolCallControls.ForModel` preserve that discriminator when projecting definitions. This is separate from MCP discovery's `inputSchema` objects and from provider-native tools added by the [Responses request plan](./model-responses.md). Discovery-only declarations remain hidden by default. Ordinary description rendering and schema selection follow [unified discovery](#d-tools-unified-discovery); `UnifiedTools` keeps comment escaping without the former per-description clipping or displayed injection marker.
 
+### Retrying a direct call
+
+`previous_call(reference)` returns a fresh `{name, args}` descriptor to an attended script. `SessionToolExecutor.RememberCall` records valid direct proposals after batch execution, taking the provider copy when text redaction restored local values. Secret masking precedes retention; no environment values are resolved. `dotnet/Foxwarm/Tools/PreviousToolCalls.cs` on the exact live Session retains up to 64 descriptors and 2 MiB of UTF-8 JSON, surviving compaction but neither owner eviction nor restart. It never reads archives or follows a fork. Lookups accept the latest matching call ID or a retry reference. Failures with descriptors of at least 1 KiB carry a usage hint in the persisted result. The script calls `call_tool` separately under current policy and placement. Unattended and granted dispatchers have no lookup access.
+
 ### D-tool-error-shape
 
 **User-assigned correction (2026-11-19).** A failed tool call returns `{error: "<message>"}`, built by `ToolFailure.Result`. This is the original shape (`{ error: message }`, plus `code` only when the thrown error had one); the 2026-09-29 C# port had wrapped every failure as `{error: {type, message}}`, which models read as an escaped one-line object.

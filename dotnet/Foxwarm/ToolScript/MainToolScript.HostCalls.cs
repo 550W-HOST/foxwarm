@@ -34,6 +34,12 @@ internal sealed partial class MainToolScript
         {
             switch (name)
             {
+                case "previous_call":
+                    if (!context.CanReadPreviousCalls)
+                        throw new InvalidDataException("previous_call requires an attended Session script.");
+                    if (kwargs.Count != 0 || positional.Count != 1 || Text(positional[0]) is not { } reference)
+                        throw new InvalidDataException("previous_call requires one string reference.");
+                    return context.Owner.PreviousCalls.Get(reference, budget);
                 case "ctl":
                 case "call_tool":
                     var wrapper =

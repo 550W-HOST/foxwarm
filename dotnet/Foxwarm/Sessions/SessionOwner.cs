@@ -61,6 +61,7 @@ internal sealed partial class SessionOwner
     public SessionCompactor Compactor { get; set; } = null!;
     internal SessionAutoTitle.OwnerState AutoTitle { get; } = new();
     internal RecallWindowStore RecallWindows { get; } = new();
+    internal PreviousToolCalls PreviousCalls { get; } = new();
     internal Foxwarm.Tools.ToolApprovalWaiters ApprovalWaiters { get; } = new();
     internal IArchiveSession Archive { get; set; } = null!;
     public LocalExecManager Executor { get; set; } = null!;

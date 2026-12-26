@@ -883,6 +883,26 @@ internal sealed partial class SessionToolExecutor(
         BatchCompacted = false;
     }
 
+    internal void RememberCall(JsonObject call, JsonObject? response)
+    {
+        if (call.ContainsKey("argsParseError") || SessionWait.Text(call["id"]) is not { } id
+            || SessionWait.Text(call["name"]) is not { } name)
+            return;
+        var proposal = call;
+        if (wireParts is not null)
+        {
+            var matches = wireParts.OfType<JsonObject>()
+                .Select(part => part["functionCall"] as JsonObject)
+                .Where(c => SessionWait.Text(c?["id"]) == id && SessionWait.Text(c?["name"]) == name)
+                .Take(2).ToArray();
+            if (matches.Length != 1)
+                return;
+            proposal = matches[0]!;
+        }
+        if (proposal["args"] is JsonObject args)
+            hosted.PreviousCalls.Remember(id, name, sessions.RedactActivity(args, hosted.Id), response);
+    }
+
     internal async Task EndBatchAsync()
     {
         var sequence = foregroundBatch;

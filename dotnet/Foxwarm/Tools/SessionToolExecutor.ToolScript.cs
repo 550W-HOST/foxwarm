@@ -466,6 +466,7 @@ internal sealed partial class SessionToolExecutor
             SourceSkill = skill,
             Nested = nested,
             Grant = grant,
+            CanReadPreviousCalls = !unattended && grant is null,
         };
         try
         {

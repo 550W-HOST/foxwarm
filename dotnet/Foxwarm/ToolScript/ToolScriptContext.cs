@@ -24,6 +24,7 @@ internal sealed record ToolScriptContext(
 )
 {
     internal GrantedToolScript? Grant { get; init; }
+    internal bool CanReadPreviousCalls { get; init; }
     internal SessionManager? Sessions { get; init; }
     internal ScriptResume? Automatic { get; init; }
     // The unattended delivery owns this cancellation through nested VMs and host effects.
