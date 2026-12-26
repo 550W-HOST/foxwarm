@@ -25,7 +25,7 @@ internal static class ToolCallControls
                 ["description"] = "For calls with side effects, check all arguments, then put true here as the last property.",
             };
             if (name is not ("ctl" or "task"))
-                (parameters["required"] ??= new JsonArray()).AsArray().Add("__confirm");
+                (parameters["required"] ??= new JsonArray()).AsArray().Add(JsonValue.Create("__confirm"));
         }
         return copy;
     }
