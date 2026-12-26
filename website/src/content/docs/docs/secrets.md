@@ -96,7 +96,7 @@ providers:
 - Detected email addresses, phone numbers and street addresses are remembered: if one appears again in any session, it is replaced even when the detector misses it that time.
 - If detection fails, the request isn't sent, and Foxwarm doesn't fall back to a model without redaction.
 
-Once it's on, the **Sent version** button next to a message marks what was replaced, and **System › Usage** has a Text redaction section.
+Once it's on, the **Sent version** button next to a message marks what was replaced, and **Management › Usage** has a Text redaction section.
 
 These go through secret masking only, not text redaction: vector requests for history search, the model requests an external runtime such as Claude Code makes itself, audio, and the model's reasoning.
 
