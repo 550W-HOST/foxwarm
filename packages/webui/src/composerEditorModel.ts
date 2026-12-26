@@ -7,7 +7,7 @@
 // text. A change never edits inside a chip: it is widened to the whole chip,
 // and a chip whose text is touched no longer exists. History restores removed
 // chips and metadata through inverted effects.
-import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeDesc, type Extension, type TransactionSpec } from '@codemirror/state'
+import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type Extension, type TransactionSpec } from '@codemirror/state'
 import { invertedEffects, isolateHistory } from '@codemirror/commands'
 import {
   makeComposerDraft,
@@ -54,7 +54,7 @@ export const composerChipField = StateField.define<readonly ComposerChip[]>({
     }
     for (const effect of tr.effects) {
       if (effect.is(addComposerChips) || effect.is(restoreChips)) {
-        const chips = effect.is(addComposerChips) ? effect.value : effect.value.chips
+        const chips = effect.is(addComposerChips) ? effect.value : restoredChips(tr, effect.value.removed)
         const added = chips.filter(chip => chip.to <= tr.state.doc.length
           && tr.state.doc.sliceString(chip.from, chip.to) === serializeComposerSegment(chip.segment))
         next = [...next.filter(existing => !added.some(chip => chip.from < existing.to && chip.to > existing.from)), ...added]
@@ -126,32 +126,43 @@ const keepChipsAtomic = EditorState.transactionFilter.of(tr => {
   return spec
 })
 
-// History maps effects in the current document, but the restored chips live in
-// the document after undo. Carry the inverse description across each mapping.
-const restoreChips = StateEffect.define<{ chips: ComposerChip[]; inverse: ChangeDesc }>({
-  map: ({ chips, inverse }, mapping) => {
-    if (mapping.empty) return { chips, inverse }
-    const restored = mapping.mapDesc(inverse, true)
-    return {
-      chips: chips.map(chip => ({ ...chip, from: restored.mapPos(chip.from, 1), to: restored.mapPos(chip.to, -1) })),
-      inverse: inverse.mapDesc(mapping),
-    }
-  },
-})
+// Store offsets in the removed text only. IME updates can extend the history
+// event and dictation can move it. The actual undo owns the final positions.
+const restoreChips = StateEffect.define<{ removed: ComposerChip[] }>()
 
 function removedChips(tr: Transaction): ComposerChip[] {
   const removed: ComposerChip[] = []
   const before = getComposerChips(tr.startState)
+  let offset = 0
   tr.changes.iterChangedRanges((from, to) => {
-    for (const chip of before) if (chip.from >= from && chip.to <= to) removed.push(chip)
+    for (const chip of before) {
+      if (chip.from >= from && chip.to <= to) {
+        removed.push({ ...chip, from: offset + chip.from - from, to: offset + chip.to - from })
+      }
+    }
+    offset += to - from
   })
   return removed
+}
+
+function restoredChips(tr: Transaction, chips: ComposerChip[]): ComposerChip[] {
+  const restored: ComposerChip[] = []
+  let offset = 0
+  tr.changes.iterChangedRanges((_from, _to, start, end) => {
+    for (const chip of chips) {
+      if (chip.from >= offset && chip.to <= offset + end - start) {
+        restored.push({ ...chip, from: start + chip.from - offset, to: start + chip.to - offset })
+      }
+    }
+    offset += end - start
+  })
+  return restored
 }
 
 const chipHistory = invertedEffects.of(tr => {
   const inverted: StateEffect<unknown>[] = []
   const restored = removedChips(tr)
-  if (restored.length) inverted.push(restoreChips.of({ chips: restored, inverse: tr.changes.invertedDesc }))
+  if (restored.length) inverted.push(restoreChips.of({ removed: restored }))
   for (const effect of tr.effects) {
     if (effect.is(updateComposerChip)) inverted.push(updateComposerChip.of({ from: effect.value.from, segment: effect.value.previous, previous: effect.value.segment }))
   }

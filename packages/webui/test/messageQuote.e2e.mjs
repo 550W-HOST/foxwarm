@@ -28,6 +28,7 @@ before(async () => {
     import React from 'react'
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
+    import InlineComposerEditor from './src/components/InlineComposerEditor'
     import { setLocalePreference } from './src/i18n'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
     const params = new URLSearchParams(location.search)
@@ -74,7 +75,11 @@ before(async () => {
     }
     window.WebSocket = Socket
     window.__history = []
-    const Page = () => <div style={{ display: 'flex', height: '100%' }}>
+    const Page = () => params.has('ime') ? <InlineComposerEditor
+      ref={editor => window.editor = editor} draftId="ime" disabled={false} placeholder=""
+      value={{ version: 1, segments: [{ type: 'text', text: 'prefix' }, { type: 'pasted-text', id: 'block', text: 'original' }] }}
+      onChange={draft => window.draft = draft} onBlur={() => {}} onCommandKeyDown={() => false}
+    /> : <div style={{ display: 'flex', height: '100%' }}>
       <div style={{ flex: 1, minWidth: 0, height: '100%' }}><Chat historyMode={params.get('historyMode') || 'active'} sessionId="fixture/quote" canonicalSessionId="fixture/quote" sessionDisplayName={zh ? '账单问题' : 'Invoice question'} timelineView={params.get('view') || 'detailed'} showUsageBadge={false}
         surface={params.get('surface') || 'workbench'} onOpenHistoryReference={params.get('history') ? (sessionId, reference) => window.__history.push(sessionId + ' ' + reference) : undefined} /></div>
       {!params.get('clean') && <p id="outside" style={{ width: 80 }}>Outside text</p>}
@@ -104,6 +109,38 @@ async function mount(options = {}, viewport = DESKTOP) {
   await page.evaluate(() => document.fonts.ready)
   await wait(300)
 }
+
+test('IME replacing a pasted block followed by dictation restores the block on undo', async () => {
+  await page.goto(`${fixtureUrl}/?ime`)
+  await page.waitForSelector('[data-composer-pasted-text-id]')
+  await page.focus(EDITOR)
+  const chord = async key => {
+    await page.keyboard.down('Control')
+    await page.keyboard.press(key)
+    await page.keyboard.up('Control')
+  }
+  await chord('a')
+  const cdp = await page.createCDPSession()
+  for (const text of ['n', 'ni', 'nih']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+  }
+  await cdp.send('Input.insertText', { text: '你好' })
+  await cdp.detach()
+  await page.waitForFunction(() => window.draft?.segments[0]?.text === '你好')
+  await page.evaluate(() => {
+    window.editor.beginTranscription()
+    window.editor.updateTranscription('语音')
+    window.editor.endTranscription(true)
+  })
+  const segments = () => page.evaluate(() => window.editor.flushForSubmit().segments)
+  assert.deepEqual(await segments(), [{ type: 'text', text: '你好语音' }])
+  await chord('z')
+  await chord('z')
+  assert.deepEqual(await segments(), [{ type: 'text', text: 'prefix' }, { type: 'pasted-text', id: 'block', text: 'original' }])
+  await chord('y')
+  await chord('y')
+  assert.deepEqual(await segments(), [{ type: 'text', text: '你好语音' }])
+})
 
 /** The viewport box of one piece of rendered text, scrolled into the middle first. */
 async function textBox(text, scroll = true) {
