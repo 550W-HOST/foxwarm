@@ -1,6 +1,6 @@
 # Unit: webui-nodes
 
-Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/PublishedPorts.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/nodeAppPairing.ts, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/useNodeDirectory.ts
+Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/AcpEditorsPanel.tsx, packages/webui/src/components/PublishedPorts.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/nodeAppPairing.ts, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/useNodeDirectory.ts
 Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/components/NodePicker.tsx, packages/webui/src/App.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/components/NodePortsDialog.tsx
 
 ## Purpose
@@ -10,6 +10,7 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 ## Exports and function index
 
 - `SystemNodes` — the Node table (a compact list below 640 px of pane width and on phones), Online/Total summary, pending approval count ("1 pending approval", "N pending approvals") and the New nodes action. Online/Total count only the `/nodes` directory; a pending pairing is not a Node until approved and appears only in the pending count.
+- `AcpEditorsPanel` — hidden when unavailable or empty. Each visible Node directory refresh also checks for new editor requests, even with no rows, until the endpoint reports it is unavailable. Administrators compare a pending editor's code and device, approve its Agents and optional permissions, confirm a token rotation, or revoke an editor. [Editor grants](./acp-agent.md) use a separate list under Nodes because the attached projects never join the resident Node directory.
 - `NodeLaunchActions` — the Code and Terminal icon actions of a Node row, shared by Management › Nodes (table and list) and the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation). Unavailable actions stay focusable with `aria-disabled` and give the reason in the tooltip.
 - `NodeTargetStatus` (StatusBadge.tsx) — a Node's Online/Offline badge with separate Unavailable and Upgrade required warnings, used by both lists; a neutral `Loading…` badge for a Node listed before the first directory load has settled.
 - `NodeActionsModal` — native modal dialog for descendant-aware deletion, with abortable requests. Reconnecting is [New nodes' reconnect mode](./webui-node-onboarding.md#reconnect-mode).

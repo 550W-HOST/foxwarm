@@ -5,6 +5,7 @@ import type { ManagementSection, SystemSectionId } from '../management/sections'
 import type { Session } from './SessionListCore'
 import type { TokenUsage } from './TokenUsageDetails'
 import AgentCreationMenu from './AgentCreationMenu'
+import AcpEditorsPanel from './AcpEditorsPanel'
 import SystemNodes, { type SystemNodeLaunch } from './SystemNodes'
 import type { useNodePendingApprovals } from './NodeOnboardingModal'
 import SystemTimers, { SessionTimersSection } from './SystemTimers'
@@ -20,7 +21,7 @@ import { SessionFilterBar, SessionInspector, SystemSessionsList } from './System
 import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
 import SegmentedControl from './SegmentedControl'
 import { useSessionSelection } from './SessionSelection'
-import { createAgent, type AgentCreationRequest, type SessionRuntimeSelection } from '../agentCreation'
+import { agentDisplayNames, createAgent, type AgentCreationRequest, type SessionRuntimeSelection } from '../agentCreation'
 import { deleteAgent } from '../temporaryAgents'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
@@ -132,6 +133,7 @@ export default function SystemView({
   const openSection = useManagementNavigator(setSection)
   const agentsActive = targets.some(target => target.section === 'agents' && target.active)
   const [agentRegistry, setAgentRegistry] = useState<AgentRegistryEntry[]>([])
+  const pairingAgentNames = useMemo(() => agentDisplayNames(agentRegistry), [agentRegistry])
   // An Agent request applies once; a remount doesn't replay it.
   const pendingAgentRequest = agentRequest && agentRequest.nonce !== agentSelectionMemory.request ? agentRequest : null
   const [selectedRegistryAgentId, setSelectedRegistryAgentId] = useState<string | null>(pendingAgentRequest?.agent || agentSelectionMemory.agent || 'main')
@@ -719,6 +721,7 @@ export default function SystemView({
         {nodeTargetsError ? <ManagementSectionActions>{renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning')}</ManagementSectionActions> : null}
         <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} onOpenConfig={() => setSection('config')}
           onOpenPermissions={nodeId => openSection({ section: 'authorization', focus: { authorizationNode: nodeId } })} />
+        <AcpEditorsPanel agentNames={pairingAgentNames} directory={nodeTargets} />
       </>
     )
   )

@@ -28,14 +28,16 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
             return await AcpProject.RunAsync(token);
         if (args is ["--help"] or ["-h"])
         {
-            Console.Error.WriteLine("acp login --profile NAME --url BASE_URL\nacp --profile NAME --agent ID [--live-updates]\nacp disconnect --profile NAME");
+            Console.Error.WriteLine("acp pair --profile NAME --url BASE_URL\nacp rotate --profile NAME\nacp login --profile NAME --url BASE_URL\nacp --profile NAME --agent ID [--live-updates]\nacp disconnect --profile NAME");
             return 0;
         }
-        var login = args.FirstOrDefault() == "login";
+        var action = args.FirstOrDefault();
+        var login = action is "login" or "pair";
+        var rotate = action == "rotate";
         var disconnect = args.FirstOrDefault() == "disconnect";
         var options = new Dictionary<string, string>();
         var live = false;
-        for (var i = login || disconnect ? 1 : 0; i < args.Length; i++)
+        for (var i = login || rotate || disconnect ? 1 : 0; i < args.Length; i++)
         {
             var option = args[i];
             if (option == "--live-updates")
@@ -50,6 +52,8 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
         var profile = new AcpProfile(options.GetValueOrDefault("--profile") ?? "default");
         if (disconnect)
             profile.Disconnect();
+        else if (rotate || action == "pair")
+            await profile.PairAsync(rotate ? null : options.GetValueOrDefault("--url") ?? "", token);
         else if (login)
             await profile.LoginAsync(options.GetValueOrDefault("--url") ?? "", token);
         else

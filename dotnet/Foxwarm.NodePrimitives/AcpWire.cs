@@ -10,6 +10,7 @@ internal static class AcpWire
     internal const string Protocol = "foxwarm-acp-v1";
     internal const int Limit = 16 * 1024 * 1024;
     internal const string Route = "/acp_ws";
+    internal const string PairRoute = "/acp_pair";
 
     internal static string? Text(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
@@ -26,7 +27,7 @@ internal static class AcpWire
         ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
     };
 
-    internal static async Task<JsonObject?> ReadAsync(WebSocket socket, CancellationToken token)
+    internal static async Task<JsonObject?> ReadAsync(WebSocket socket, CancellationToken token, int limit = Limit)
     {
         var data = new System.Buffers.ArrayBufferWriter<byte>();
         while (true)
@@ -34,7 +35,7 @@ internal static class AcpWire
             var result = await socket.ReceiveAsync(data.GetMemory(8192), token);
             if (result.MessageType == WebSocketMessageType.Close)
                 return null;
-            if (result.MessageType != WebSocketMessageType.Text || result.Count + data.WrittenCount > Limit)
+            if (result.MessageType != WebSocketMessageType.Text || result.Count + data.WrittenCount > limit)
                 throw new InvalidDataException("Invalid ACP bridge message.");
             data.Advance(result.Count);
             if (result.EndOfMessage)

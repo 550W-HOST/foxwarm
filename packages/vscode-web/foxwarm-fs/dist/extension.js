@@ -1669,8 +1669,9 @@ var APP_CONFIG_SCHEMA = {
                     properties: {
                       grantId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" },
                       agents: { type: "array", minItems: 1, maxItems: 256, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" } },
-                      modelSelection: { const: false },
-                      usage: { const: false }
+                      device: { type: "string", minLength: 1, maxLength: 80 },
+                      modelSelection: { type: "boolean" },
+                      usage: { type: "boolean" }
                     }
                   },
                   webhook: {

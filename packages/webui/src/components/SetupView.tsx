@@ -156,12 +156,12 @@ const DEFAULT_CONFIG_YAML = `# Foxwarm settings.
 #     allowAllUsers: false
 `
 
-function configEditorText(config: SetupStatus['config'] | undefined) {
+function configEditorText(config: { rawYaml?: string; channelsYaml?: string } | undefined) {
   const yaml = config?.rawYaml ?? config?.channelsYaml
   return yaml?.trim() ? yaml : DEFAULT_CONFIG_YAML
 }
 
-type SaveResult = { kind: 'success' | 'error'; message: string }
+type SaveResult = { kind: 'success' | 'error'; message: string; conflict?: boolean }
 type ModelsView = 'overview' | 'yaml'
 
 function SaveFeedback({ section, result }: { section: 'models' | 'config'; result: SaveResult | null }) {
@@ -188,6 +188,7 @@ function SaveFeedback({ section, result }: { section: 'models' | 'config'; resul
 export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved, simple = false }: SetupViewProps) {
   const { t } = useI18n()
   const { confirm, dialog: defaultModelConfirm } = useConfirm()
+  const { confirm: confirmConfig, dialog: configConfirmDialog } = useConfirm()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
   const modelsOwner = forced ? 'first-run' : targets.find(target => target.section === 'models')?.owner
@@ -219,12 +220,13 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [panelRefresh, setPanelRefresh] = useState<Partial<Record<SetupSectionId, number>>>({})
   const refreshSection = (section: SetupSectionId) => {
     if (section === 'models' && !confirmDiscardModels()) return
-    if (section === 'models' || section === 'config' || section === 'channels') {
+    if (section === 'config') { void reloadConfig(); return }
+    if (section === 'models' || section === 'channels') {
       if (savingConfigRef.current && section !== 'models') return
       void loadStatus({
         clearSaveResults: section !== 'channels',
         hydrateModels: !status || section === 'models',
-        hydrateConfig: !status || section === 'config',
+        hydrateConfig: !status,
       })
     } else {
       setPanelRefresh(current => ({ ...current, [section]: (current[section] || 0) + 1 }))
@@ -241,6 +243,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   // Models and Config render nothing editable until the first status load succeeds.
   const [rawModelsYaml, setRawModelsYaml] = useState(DEFAULT_MODELS_YAML)
   const [configYaml, setConfigYaml] = useState(DEFAULT_CONFIG_YAML)
+  const [configBaseline, setConfigBaseline] = useState<string | null>(null)
   const [savingModels, setSavingModels] = useState(false)
   const [savingConfig, setSavingConfig] = useState(false)
   const [modelsSaveResult, setModelsSaveResult] = useState<SaveResult | null>(null)
@@ -252,7 +255,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
   const rawModelsYamlRef = useRef(rawModelsYaml)
   const configYamlRef = useRef(configYaml)
-  const configDirty = !!status && configYaml !== configEditorText(status.config)
+  const configDirty = configBaseline !== null && configYaml !== configEditorText({ rawYaml: configBaseline })
   const configDirtyRef = useRef(configDirty)
   const modelsRevisionRef = useRef(0)
   const configRevisionRef = useRef(0)
@@ -330,6 +333,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setConfigSaveResult(null)
   }
 
+  const resetConfig = (config: SetupStatus['config']) => {
+    setConfigBaseline(config.rawYaml ?? '')
+    updateConfigYaml(configEditorText(config))
+  }
+
   const loadStatus = async ({
     clearSaveResults = true,
     hydrateModels = true,
@@ -387,11 +395,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         setSavedModelsYaml(yaml)
         if (!inspectModelsYaml(yaml).ok) setModelsView('yaml')
       }
-      // Any winning status request advances the shared config baseline, including
-      // a Models reload that overtook a channel save or QR confirmation. Keep a
-      // clean editor in sync, but only an explicit file reload can replace a draft.
+      // Pair the draft with the config.rawYaml it was read from. A clean editor follows any
+      // status refresh; an edited draft keeps its text and its original baseline until an
+      // explicit reload or a successful save replaces them.
       if ((hydrateConfig || !configDirtyRef.current) && configRevisionRef.current === expectedConfigRevision) {
-        updateConfigYaml(configEditorText(data.config))
+        resetConfig(data.config)
       }
     } catch (err) {
       if (loadGeneration === loadGenerationRef.current) setError(err instanceof Error ? err.message : String(err))
@@ -404,6 +412,21 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     void loadStatus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Reloading the config file replaces an unsaved draft, so it asks first when there are edits.
+  // The Config header Refresh and the conflict message's Reload both use this path.
+  const reloadConfig = async () => {
+    if (savingConfigRef.current) return
+    if (configDirtyRef.current) {
+      const confirmed = await confirmConfig({
+        title: t('management.channels.discardTitle'),
+        confirmLabel: t('management.channels.discard'),
+        tone: 'danger',
+      })
+      if (!confirmed || savingConfigRef.current) return
+    }
+    await loadStatus({ clearSaveResults: true, hydrateModels: false, hydrateConfig: true })
+  }
 
   useEffect(() => {
     if (modelsActive || configActive || authorizationActive) preloadYamlEditor()
@@ -604,13 +627,25 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       const res = await fetch(`${API_BASE_PATH}/setup/config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ yaml: submittedYaml }),
+        body: JSON.stringify({ yaml: submittedYaml, baseYaml: configBaseline ?? '' }),
       })
       const data = await res.json().catch(() => ({}))
+      if (res.status === 409) {
+        if (saveGeneration === configSaveGenerationRef.current
+          && configRevisionRef.current === submittedRevision
+          && configYamlRef.current === submittedYaml) {
+          setConfigSaveResult({ kind: 'error', conflict: true, message: t('management.config.conflict') })
+        }
+        return
+      }
       if (!res.ok) throw yamlSaveError(data, t('setup.error.saveConfig', { status: res.status }))
       if (saveGeneration !== configSaveGenerationRef.current) return
       const submissionIsCurrent = configRevisionRef.current === submittedRevision && configYamlRef.current === submittedYaml
+      const savedRawYaml = typeof data.rawYaml === 'string' ? data.rawYaml : submittedYaml
+      // Typing during a successful save changes the draft, but not the bytes that reached disk.
+      setConfigBaseline(savedRawYaml)
       if (submissionIsCurrent) {
+        updateConfigYaml(configEditorText({ rawYaml: savedRawYaml }))
         const startedChannels = (data.reload?.started || []).join(', ')
         const message = data.notApplied?.length ? t('management.config.partial')
           : data.restartRequired?.length ? t('management.config.restart')
@@ -618,7 +653,6 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           : data.reload?.available === false ? t('management.config.later')
           : t('management.config.saved')
         setConfigSaveResult({ kind: 'success', message })
-        if (typeof data.rawYaml === 'string') updateConfigYaml(data.rawYaml)
       }
       await loadStatus({ clearSaveResults: false, hydrateModels: false, expectedConfigRevision: submittedRevision })
       onSetupChanged?.()
@@ -1099,8 +1133,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
     </div>
     <SaveBar className="mt-4 shrink-0" dirty={configDirty} saving={savingConfig} saveLabel={t('management.config.save')} onSave={() => void saveConfig()}
-      onCancel={() => updateConfigYaml(configEditorText(status.config))}
-      status={configSaveResult ? <SaveFeedback section="config" result={configSaveResult} /> : undefined} />
+      onCancel={() => resetConfig(status.config)}
+      status={configSaveResult ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <SaveFeedback section="config" result={configSaveResult} />
+        {configSaveResult.conflict && <button type="button" data-config-reload disabled={savingConfig} onClick={() => void reloadConfig()} className="fw-button fw-button-compact">{t('sequence.reload')}</button>}
+      </div> : undefined} />
+    {configConfirmDialog}
   </div>
 
   const modelsReady = !!status && (platform !== undefined || !!platformFailed)

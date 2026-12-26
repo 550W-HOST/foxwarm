@@ -17,7 +17,8 @@ internal sealed record AccessIdentity(
     IReadOnlyList<string>? Agents = null
 );
 
-internal sealed record AcpSurface(string GrantId, ImmutableHashSet<string> Agents);
+internal sealed record AcpSurface(string GrantId, ImmutableHashSet<string> Agents,
+    bool ModelSelection = false, bool Usage = false, string? Device = null);
 
 internal enum WebhookVerification
 {
@@ -128,7 +129,7 @@ internal sealed class AccessConfiguration
             {
                 if (surfaces.Count != 1 || surfaces["acp"] is not JsonObject editor)
                     throw new InvalidDataException("ACP requires its own access identity.");
-                Keys(editor, "access identity surfaces.acp", "grantId", "agents", "modelSelection", "usage");
+                Keys(editor, "access identity surfaces.acp", "grantId", "agents", "modelSelection", "usage", "device");
                 static bool Valid(string? name) =>
                     name is not null && Regex.IsMatch(name, @"^[A-Za-z0-9_-]{1,128}\z");
                 if (Text(editor["grantId"]) is not { } grant || !Valid(grant) || !grants.Add(grant))
@@ -139,10 +140,13 @@ internal sealed class AccessConfiguration
                 foreach (var item in allowed)
                     if (Text(item) is not { } name || !Valid(name) || !agents.Add(name))
                         throw new InvalidDataException("ACP requires distinct, exact Agent IDs.");
-                foreach (var field in new[] { "modelSelection", "usage" })
-                    if (editor.ContainsKey(field) && editor[field]?.GetValueKind() != System.Text.Json.JsonValueKind.False)
-                        throw new InvalidDataException("ACP model selection and usage are unavailable.");
-                acp = new(grant, agents.ToImmutable());
+                bool Flag(string key) => !editor.ContainsKey(key) ? false
+                    : editor[key] is JsonValue flag && flag.TryGetValue<bool>(out var enabled) ? enabled
+                    : throw new InvalidDataException("ACP permissions must be boolean.");
+                var device = Text(editor["device"]);
+                if (editor.ContainsKey("device") && (device is null || !ValidDevice(device)))
+                    throw new InvalidDataException("Invalid editor device name.");
+                acp = new(grant, agents.ToImmutable(), Flag("modelSelection"), Flag("usage"), device);
             }
             if (surfaces.ContainsKey("webhook"))
             {
@@ -448,10 +452,14 @@ internal sealed class AccessConfiguration
     internal bool Current(string id, AccessIdentity original) =>
         Snapshot.TryGetValue(id, out var next) && SameWebUi(original, next);
 
+    internal static bool ValidDevice(string device) => device.Length is > 0 and <= 80
+        && device.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or ' ') && device.Trim().Length > 0;
+
     internal static bool SameAcp(AccessIdentity? old, AccessIdentity? next) =>
         old?.Acp is { } before && next?.Acp is { } after
         && Equal(old.Token, next.Token) && before.GrantId == after.GrantId
-        && before.Agents.SetEquals(after.Agents);
+        && before.ModelSelection == after.ModelSelection && before.Usage == after.Usage
+        && before.Device == after.Device && before.Agents.SetEquals(after.Agents);
 
     private static bool SameWebUi(AccessIdentity old, AccessIdentity next) =>
         next.WebUi && old.Token == next.Token && old.Sessions.SequenceEqual(next.Sessions)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -79,6 +79,131 @@ const completed = (route, marker) => until(async () => {
   return !view.session.busy && JSON.stringify(view.messages).includes(marker) && view
 }, marker)
 
+async function checkPairing() {
+  const editors = '/api/acp/editors'
+  const list = async () => (await f.api('GET', editors)).body
+  const manage = body => f.api('POST', editors, body)
+  const pair = async (rotate = false) => {
+    const child = cli(rotate ? ['rotate'] : ['pair', '--url', f.origin])
+    let output = ''
+    child.stderr.on('data', bytes => { output += bytes })
+    const exited = once(child, 'exit')
+    const pending = await until(async () => (await list()).pending?.[0], 'editor pairing')
+    await until(() => output.includes(pending.code), 'CLI confirmation code')
+    assert.match(pending.code, /^\d{6}$/)
+    assert.equal(Boolean(pending.rotate), rotate)
+    const approve = { action: 'approve', id: pending.id, agents: ['main'], usage: true }
+    assert.equal((await manage(approve)).status, 200)
+    assert.equal((await manage(approve)).status, 409)
+    assert.equal((await exited)[0], 0)
+    const profile = JSON.parse(await readFile(join(f.root, 'Foxwarm/acp/profile-default.json'), 'utf8'))
+    const state = await list()
+    assert(!output.includes(profile.credential) && !JSON.stringify(state).includes(profile.credential))
+    return state.editors.find(row => row.device === pending.device && row.id !== 'editor' && row.usage)
+  }
+  const abandoned = cli(['pair', '--url', f.origin])
+  const waiting = await until(async () => (await list()).pending[0], 'request before disconnect')
+  abandoned.kill()
+  await until(async () => !(await list()).pending.length, 'withdraw abandoned pairing')
+  assert.equal((await manage({ action: 'approve', id: waiting.id, agents: ['main'] })).status, 409)
+  const unconfirmed = async (credential, device) => {
+    const ws = new WebSocket(f.origin.replace('http:', 'ws:') + '/acp_pair', 'foxwarm-acp-v1',
+      { headers: credential ? { authorization: 'Bearer ' + credential } : {} })
+    sockets.add(ws)
+    ws.once('close', () => sockets.delete(ws))
+    await once(ws, 'open')
+    ws.send(JSON.stringify({ device }))
+    const [raw] = await once(ws, 'message')
+    const { code } = JSON.parse(raw)
+    return { ws, code }
+  }
+  const approve = item => manage({ action: 'approve', id: item.id, agents: ['main'] })
+  const silent = await unconfirmed(null, 'Lost device')
+  const firstApproval = approve((await list()).pending[0])
+  await once(silent.ws, 'message')
+  // A silent device can stay connected without acknowledging the proposed credential.
+  assert.equal((await firstApproval).status, 409)
+  silent.ws.terminate()
+  assert.equal((await list()).editors.length, 1)
+  const enrolled = await pair()
+  const file = join(f.root, 'Foxwarm/acp/profile-default.json')
+  const profile = async () => JSON.parse(await readFile(file, 'utf8'))
+  const original = await profile()
+  // A new pairing cannot clobber a candidate that its original server could not verify.
+  const offline = { ...original, url: 'http://127.0.0.1:0' }
+  await writeFile(file + '.pending', JSON.stringify(offline), { mode: 0o600 })
+  const blocked = cli(['pair', '--url', f.origin])
+  let diagnostic = ''
+  blocked.stderr.on('data', data => { diagnostic += data })
+  assert.notEqual((await once(blocked, 'exit'))[0], 0)
+  assert.match(diagnostic, /--profile/)
+  assert.deepEqual(JSON.parse(await readFile(file + '.pending', 'utf8')), offline)
+  assert.deepEqual(await profile(), original)
+  // Authentication succeeds, but the local profile cannot be replaced. Keep the
+  // candidate for recovery even if the rename reports access denied.
+  await writeFile(file + '.pending', JSON.stringify(original))
+  await rm(file)
+  await mkdir(file)
+  assert.notEqual((await once(cli(['rotate']), 'exit'))[0], 0)
+  assert.deepEqual(JSON.parse(await readFile(file + '.pending', 'utf8')), original)
+  await rm(file, { recursive: true })
+  // A directory at the candidate path makes atomic replacement fail even as root.
+  const failed = cli(['rotate'])
+  const failedExit = once(failed, 'exit')
+  const item = await until(async () => (await list()).pending[0], 'rotation before failed write')
+  await mkdir(file + '.pending')
+  assert.equal((await approve(item)).status, 409)
+  assert.notEqual((await failedExit)[0], 0)
+  await rm(file + '.pending', { recursive: true })
+  assert.deepEqual(await profile(), original)
+  // Fill the anonymous queue. A rotation still has its own slot.
+  const other = await Promise.all(Array.from({ length: 32 }, (_, i) => unconfirmed(null, `device-${i}`)))
+  const rotation = await unconfirmed(original.credential, 'Rotation')
+  const request = (await list()).pending.find(x => x.code === rotation.code)
+  assert.equal(request.rotate, enrolled.id)
+  for (const { ws } of other) ws.terminate()
+  const uncertain = approve(request)
+  const candidate = JSON.parse((await once(rotation.ws, 'message'))[0])
+  await writeFile(file + '.pending', JSON.stringify({ url: f.origin, credential: candidate.credential }), { mode: 0o600 })
+  // The save receipt never reached Main. On startup discard the rejected candidate
+  // and use the still-authorized original without another pairing.
+  rotation.ws.terminate()
+  assert.equal((await uncertain).status, 409)
+  await init()
+  const project = (await rpc('session/new', { cwd, mcpServers: [] })).result.sessionId
+  await assert.rejects(stat(file + '.pending'), { code: 'ENOENT' })
+  assert.deepEqual(await profile(), original)
+  // Conversely, lose the final response after Main received the receipt. The next
+  // rotation must pick up the installed candidate before authenticating.
+  const recovery = await unconfirmed(original.credential, 'Recovery')
+  const commit = approve((await list()).pending.find(x => x.code === recovery.code))
+  const proposal = JSON.parse((await once(recovery.ws, 'message'))[0])
+  await writeFile(file + '.pending', JSON.stringify({ url: f.origin, credential: proposal.credential }), { mode: 0o600 })
+  const revoked = once(bridge, 'exit')
+  recovery.ws.send(JSON.stringify({ saved: proposal.receipt }))
+  assert.equal((await commit).status, 200)
+  recovery.ws.terminate()
+  await revoked
+  assert.deepEqual(await pair(true), enrolled)
+  await assert.rejects(stat(file + '.pending'), { code: 'ENOENT' })
+  await init()
+  assert((await rpc('session/load', { sessionId: project, cwd, mcpServers: [] })).result)
+  const baseline = await readFile(join(f.data, 'state/config.yaml'), 'utf8')
+  const disconnected = once(bridge, 'exit')
+  assert.equal((await manage({ action: 'revoke', id: enrolled.id, grantId: enrolled.grantId })).status, 200)
+  await disconnected
+  const stale = await f.api('POST', '/api/setup/config', { baseYaml: baseline, yaml: baseline + '\n# edit' })
+  assert.equal(stale.status, 409)
+  assert(!(await list()).editors.some(row => row.id === enrolled.id))
+  const fresh = await pair()
+  assert.notEqual(fresh.grantId, enrolled.grantId)
+  await init()
+  assert.equal((await rpc('session/load', { sessionId: project, cwd, mcpServers: [] })).error.code, -32002)
+  const freshClosed = once(bridge, 'exit')
+  assert.equal((await manage({ action: 'revoke', id: fresh.id, grantId: fresh.grantId })).status, 200)
+  await freshClosed
+}
+
 async function peer() {
   const ws = new WebSocket(f.origin.replace('http:', 'ws:') + '/acp_ws', 'foxwarm-acp-v1', { headers: { authorization: 'Bearer ' + token } })
   sockets.add(ws)
@@ -108,7 +233,9 @@ try {
   model.listen(0, '127.0.0.1'); await once(model, 'listening')
   await mkdir(cwd)
   await writeFile(f.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'], contextLimit: 20000, asyncCompact: false } } }))
-  await writeFile(join(f.data, 'state/config.yaml'), grant('first-device'))
+  grant('first-device')
+  config.access.identities.viewer = { token: 'synthetic-viewer', surfaces: { webui: { sessions: ['main'] } } }
+  await writeFile(join(f.data, 'state/config.yaml'), JSON.stringify(config))
   await writeFile(join(f.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-write\n    action: ask\n    match: {tool: {source: node, name: write}}\n    approval: {approvers: [editor]}\n')
   await writeFile(join(f.data, 'state/mcp.json'), JSON.stringify({ servers: {
     'editor-conflict': { command: process.execPath, transport: 'stdio', enable: false },
@@ -121,6 +248,11 @@ try {
     const denied = new WebSocket(f.origin.replace('http:', 'ws:') + '/acp_ws', 'foxwarm-acp-v1', { headers })
     await assert.rejects(once(denied, 'open'), new RegExp(`Unexpected server response: ${status}`))
   }
+  for (const method of ['GET', 'POST']) {
+    const response = await fetch(f.origin + '/api/acp/editors', { method, headers: { authorization: 'Bearer synthetic-viewer' } })
+    assert.equal(response.status, 403)
+  }
+  await checkPairing()
   // Observe exactly what the CLI forwards from a setup. Even successful MCP launches
   // must keep argv, environment and vendor metadata on the editor side of the socket.
   proxy = new WebSocketServer({ host: '127.0.0.1', port: 0 })

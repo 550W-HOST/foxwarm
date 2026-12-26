@@ -6,6 +6,8 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Models;
 
+internal sealed class ConfigChangedException() : InvalidOperationException("Configuration changed.");
+
 internal sealed partial class ModelConfiguration
 {
     internal Task<JsonObject> SaveAsync(JsonObject input) =>
@@ -20,8 +22,13 @@ internal sealed partial class ModelConfiguration
             requireKnownDefault: true
         );
 
-    internal Task<JsonObject> SaveAppAsync(string raw) =>
-        InstallAsync("config", _ => Task.FromResult(Encoding.UTF8.GetBytes(raw)));
+    internal Task<JsonObject> SaveAppAsync(string raw, string? baseline = null) =>
+        InstallAsync("config", _ =>
+        {
+            if (baseline is not null && ReadCurrentAppRaw() != baseline)
+                throw new ConfigChangedException();
+            return Task.FromResult(Encoding.UTF8.GetBytes(raw));
+        });
 
     // Every candidate factory and section read runs after prior installations settle.
     internal async Task<JsonObject> InstallAsync(
@@ -31,7 +38,8 @@ internal sealed partial class ModelConfiguration
         Func<CancellationToken, Task>? authorize = null,
         CancellationToken token = default,
         bool webhooksLocked = false,
-        bool requireKnownDefault = false
+        bool requireKnownDefault = false,
+        bool acceptCommittedApp = false
     )
     {
         await mutation.WaitAsync(token);
@@ -41,7 +49,7 @@ internal sealed partial class ModelConfiguration
                 await authorize(token);
             token.ThrowIfCancellationRequested();
             if (target == "config")
-                return await InstallAppAsync(candidate, token, webhooksLocked);
+                return await InstallAppAsync(candidate, token, webhooksLocked, acceptCommittedApp);
             var bytes = await candidate(token);
             if (target == "tool-rules")
             {
@@ -104,10 +112,11 @@ internal sealed partial class ModelConfiguration
     private async Task<JsonObject> InstallAppAsync(
         Func<CancellationToken, Task<byte[]>> candidate,
         CancellationToken token,
-        bool webhooksLocked = false
+        bool webhooksLocked,
+        bool acceptCommittedApp
     )
     {
-        var (config, access) = await PersistAppAsync(candidate, token, webhooksLocked);
+        var (config, access) = await PersistAppAsync(candidate, token, webhooksLocked, acceptCommittedApp);
         var restart = app.Select(pair => pair.Key)
             .Concat(config.Select(pair => pair.Key))
             .Distinct(StringComparer.Ordinal)
@@ -233,7 +242,8 @@ internal sealed partial class ModelConfiguration
     )> PersistAppAsync(
         Func<CancellationToken, Task<byte[]>> candidate,
         CancellationToken token,
-        bool webhooksLocked = false
+        bool webhooksLocked = false,
+        bool acceptCommittedApp = false
     )
     {
         // Only persistence is shared with direct command saves. Release before access/runtime
@@ -249,7 +259,15 @@ internal sealed partial class ModelConfiguration
             var validated = await ValidateAppCandidateAsync(raw, saved);
             if (webhooksLocked)
                 RequireProtectedIdentities(validated.Access);
-            await ReplaceRawAsync(ConfigDocumentName.Config, bytes, token);
+            try
+            {
+                await ReplaceRawAsync(ConfigDocumentName.Config, bytes, token);
+            }
+            catch (AuthorityCommittedException) when (acceptCommittedApp)
+            {
+                // Pairing must activate and acknowledge the credential already on disk.
+                // Rejecting it would make the bridge discard its only copy on reconnect.
+            }
             Secrets.Invalidate();
             return validated;
         }

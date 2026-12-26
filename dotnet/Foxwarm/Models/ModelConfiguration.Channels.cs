@@ -61,11 +61,23 @@ internal sealed class ChannelDocument
         {
             ["channels"] = new JsonObject { [id] = changes.DeepClone() },
         };
+        return Apply(patch);
+    }
+
+    internal string EditIdentity(string id, JsonObject? changes)
+    {
+        var identities = new JsonObject { [id] = changes };
+        return Apply(new JsonObject { ["access"] = new JsonObject { ["identities"] = identities } });
+    }
+
+    private string Apply(JsonObject patch)
+    {
         string next;
         if (source is null)
         {
             next = raw + (raw.Length > 0 && !raw.EndsWith('\n') ? newline : "") + Block(patch, "") + newline;
-            app["channels"] = patch["channels"]!.DeepClone();
+            foreach (var (key, value) in patch)
+                app[key] = value!.DeepClone();
         }
         else
         {
@@ -90,6 +102,11 @@ internal sealed class ChannelDocument
         var added = new JsonObject();
         foreach (var (key, value) in patch)
         {
+            if (value is null && ReferenceEquals(current, app["access"]?["identities"]) && current.Remove(key))
+            {
+                RemoveIdentity(map, key);
+                continue;
+            }
             if (value is null || key == "<<")
                 throw UseFile();
             if (!current.TryGetPropertyValue(key, out var previous))
@@ -114,7 +131,8 @@ internal sealed class ChannelDocument
             return;
         // Appending a new instance keeps the first configured Weixin selected for
         // callers that omit the ID. Other maps can insert fields at the first key.
-        var append = ReferenceEquals(current, app["channels"]) && map.Children.Count > 0;
+        var append = map.Children.Count > 0 && (ReferenceEquals(current, app["channels"])
+            || ReferenceEquals(current, app["access"]?["identities"]));
         if (map.Style == MappingStyle.Flow)
         {
             var offset = append ? LastMemberEnd(map) : (int)map.Start.Index + 1;
@@ -134,6 +152,48 @@ internal sealed class ChannelDocument
             else
                 edits.Add((start, start, Block(added, indent) + newline));
         }
+    }
+
+    private void RemoveIdentity(YamlMappingNode map, string id)
+    {
+        var fields = map.Children.ToList();
+        var index = fields.FindIndex(p => p.Key is YamlScalarNode k && k.Value == id);
+        if (index < 0 || fields[index].Value is not YamlMappingNode identity || !identity.Anchor.IsEmpty)
+            throw UseFile();
+        var start = (int)fields[index].Key.Start.Index;
+        var end = LastMemberEnd(identity);
+        if (identity.Style == MappingStyle.Flow)
+            end = raw.IndexOf('}', end) + 1;
+        if (end <= start)
+            throw UseFile();
+        if (map.Style == MappingStyle.Flow && fields.Count > 1)
+        {
+            if (index + 1 < fields.Count)
+                end = (int)fields[index + 1].Key.Start.Index;
+            else
+                start = raw.LastIndexOf(',', start);
+        }
+        if (map.Style == MappingStyle.Flow)
+        {
+            edits.Add((start, end, ""));
+            return;
+        }
+        var indent = (int)fields[index].Key.Start.Column - 1;
+        start = raw.LastIndexOf('\n', start - 1) + 1;
+        while (start > 0)
+        {
+            var previous = start < 2 ? 0 : raw.LastIndexOf('\n', start - 2) + 1;
+            var line = raw[previous..start];
+            if (!line.StartsWith(new string(' ', indent) + "#", StringComparison.Ordinal))
+                break;
+            start = previous;
+        }
+        if (raw[end - 1] != '\n')
+        {
+            var eol = raw.IndexOf('\n', end);
+            end = eol < 0 ? raw.Length : eol + 1;
+        }
+        edits.Add((start, end, fields.Count == 1 ? new string(' ', indent) + "{}" + newline : ""));
     }
 
     // A collection node's End is the end of its opening event. Find the last

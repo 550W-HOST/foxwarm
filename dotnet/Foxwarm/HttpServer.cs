@@ -256,10 +256,21 @@ internal sealed class HttpServer
         accessConfiguration.AcpRuntimeAvailable = sessions.Catalog is SessionCatalog
             && sessions.Capabilities.MasterNode && !sessions.NodeProviders.HasProvider(AcpBinding.Provider);
         app.Lifetime.ApplicationStopping.Register(() => accessConfiguration.AcpRuntimeAvailable = false);
+        var pairing = WebUiEnabled && sessions.Models.ConfigurationOwner is { } configuration
+            ? new AcpPairing(sessions, configuration) : null;
+        if (pairing is not null)
+            app.MapMethods("/api/acp/editors", ["GET", "POST"], async (HttpContext context) =>
+                await (await pairing.ManageAsync(context)).ExecuteAsync(context));
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path == AcpWire.Route)
+            if (context.Request.Path == AcpWire.PairRoute && pairing is not null)
+                await pairing.AcceptAsync(context, app.Lifetime.ApplicationStopping);
+            else if (context.Request.Path == AcpWire.Route)
+            {
+                if (pairing is not null)
+                    await pairing.AwaitInstallAsync(context);
                 await AcpEditorConnection.AcceptAsync(context, sessions, accessConfiguration, app.Lifetime.ApplicationStopping);
+            }
             else
                 await next();
         });
