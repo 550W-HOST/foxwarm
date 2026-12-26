@@ -41,7 +41,7 @@ With Docker, `docker run` doesn't print a sign-in link. Once the container is ru
 
 ## 2. Add a model
 
-Open the sign-in link. A new installation first shows **Connect a model**:
+Open the sign-in link. A new installation first shows **Connect a model**. If the page offers **Use your ChatGPT plan**, you can choose **Continue with ChatGPT**, sign in and pick models without an API key; see [Use your ChatGPT plan](/docs/model-setup/#use-your-chatgpt-plan). With an API key:
 
 1. Choose your service, for example **OpenAI** or **Anthropic**. For a local server, a gateway or any other compatible endpoint, choose **Other service** and enter its **Base URL** and **API type**.
 2. Paste your API key and select **List models**. Foxwarm checks the key, shows **Connected** with the number of models found and selects the recommended ones.

@@ -65,7 +65,7 @@ Common commands:
 | `/session rename <name>` | Change the display name |
 | `/session move --new-session-id <new-id>` | Rename the Session ID; add `--new-agent-name <agent>` to move it to another Agent |
 | `/session set-parent <parent-id>` / `/session clear-parent` | Change where a Session sits in the tree |
-| `/session archive` / `/session unarchive` | Hide or restore a finished Session; data is kept |
+| `/session archive` / `/session unarchive` | Hide or restore a finished Session; data is kept. The WebUI can also do [several at once](#choose-an-agent-or-a-session) |
 | `/session delete <id>` | Delete a Session |
 | `/model [name\|default]` | Show or change the Session's model |
 | `/node list` / `/node select <node-id>` | Show the Nodes or change the Session's current Node |
@@ -83,9 +83,11 @@ To start a Session in a particular directory, choose the arrow next to **New ses
 - **New Agent:** separate memory, workspace, rules, default Node or role.
 - **Archive:** finished work you want out of the list but not deleted.
 
+In the WebUI, archived Sessions are under **Archived** in **Management › Sessions**, where you can **Unarchive** them one by one. To handle several at once, choose **Select** (on a phone, press and hold a Session), check the Sessions, then archive or unarchive them.
+
 ## Agents that create Agents
 
-An agent can create another Agent, for example a helper that should only work on one build server. Foxwarm records the creator. The new Agent's [rules](/docs/access-control/#rules-for-each-agent) apply on top of its creator's, and its creator's on top of theirs, so no Agent can do more than the Agents above it allow. Only an Agent's creators, or you as administrator, can change its rules.
+An agent can create another Agent, for example a helper that should only work on one build server. Foxwarm records the creator. The new Agent's [rules](/docs/access-control/#rules-for-each-agent) apply on top of its creator's, and its creator's on top of theirs, so every call has to pass the rules of each Agent above. A creator can change the new Agent's rules, and the new Agent can restrict itself further; an Agent that can change the instance rules can change any Agent's rules, and by default every Agent can. Before creating a restricted helper, see [Keep a restricted Agent restricted](/docs/access-control/#keep-a-restricted-agent-restricted).
 
 An Agent can also have a **default Node**, where its new Sessions start. This only chooses placement; whether the Agent may use that Node is decided by its rules.
 

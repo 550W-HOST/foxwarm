@@ -43,6 +43,13 @@ A live instance needs a SQLite-consistent online backup. A simpler option is to 
 
 To back up or move a single Agent, see [Export and convert an Agent](/docs/agent-transfers/).
 
+## Upgrading from 0.13 or earlier
+
+If you restrict any Agents with rules, check two things before you upgrade:
+
+- **Whether restricted Agents can change rules.** After the upgrade, an Agent that can change the instance rules, even by default, can clear its own rules and its creators'. Check restricted Agents, especially those that serve external guests, and adjust their rules as described in [Keep a restricted Agent restricted](/docs/access-control/#keep-a-restricted-agent-restricted).
+- **Absolute directories in rules.** After the upgrade they apply on every matching Node, not just `master`. Add `node: { exact: master }` to rules meant for `master` alone. Update resident Node clients too; otherwise directory conditions match only deny and ask rules, not allow rules.
+
 ## Update a release installation
 
 Make a consistent backup before updating an important instance, then run from the parent of the program directory:

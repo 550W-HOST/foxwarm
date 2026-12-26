@@ -31,9 +31,12 @@ rules:
 
 - Rules are checked in order and the **first matching rule wins**. An early allow is not overridden by a later deny.
 - Within a rule, all conditions must match. `agent` and `session` select the **calling** Agent or Session; `tool` selects the concrete tool (`source: builtin`, `node` or `mcp`); `node` selects where it runs; `args` and `path` match arguments and file paths.
+- An absolute directory in `path` applies on every Node the rule matches, and means that Node's own directory. To cover `master` alone, add `node: { exact: master }`. When a file is copied between Nodes, both the source and the destination are checked. If a file's real location can't be determined, for example because the Node client is too old, directory conditions match deny and ask rules but not allow rules.
 - A call that matches no rule gets `defaultAction`. Calls from external MCP clients that match no rule are always denied.
 
-In the WebUI, edit these rules in **Management › Tool authorization**. Without any rules, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
+In the WebUI, edit these rules in **Management › Tool authorization**. Before there is a policy, you can choose **Choose management Agents…** to draft one that lets only the Agents you pick use tools to change configuration, models and tool authorization. Review the draft and choose **Save policy** to apply it. It limits only the configuration tools: other Agents that can run commands or write files on `master` may still edit the configuration files directly, so add rules for them too.
+
+To write your own, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
 
 To restrict one Agent, list what it may do and finish with a deny for that Agent, as above. Ask the agent to load the `access-control` Skill for the complete matcher reference and safe update steps.
 
@@ -97,7 +100,30 @@ For each tool call, Foxwarm checks the instance rules first, then the rule list 
 - action: deny
 ```
 
-Agents get their rules when they are created (`create_agent` with `rules` and an optional `defaultNode`) and can have them replaced with `set_agent_rules`. Only an Agent's creators, or you as administrator, can change its rules, and a creator's own rules still apply on top. So an agent can set up a helper with less access than itself, but never more. See [Agents that create Agents](/docs/agents-sessions-memory/#agents-that-create-agents).
+Agents get their rules when they are created (`create_agent` with `rules` and an optional `defaultNode`) and can have them replaced by a complete new list with `set_agent_rules`. Agents that can call this tool can change rules as follows:
+
+- **An Agent that can change the instance rules** can replace any Agent's rules, including its own and its creators'. **By default, every internal Agent can do this.**
+- **A creator** can replace the rules of Agents it created, directly or indirectly. See [Agents that create Agents](/docs/agents-sessions-memory/#agents-that-create-agents).
+- **Any other Agent** can only restrict itself: it can set initial rules while its list is empty, and after that only add `deny` rules at the top, leaving the existing rules and their order unchanged.
+
+As administrator, you can change any Agent's rules.
+
+### Keep a restricted Agent restricted
+
+An Agent with just a few `deny` rules and no final `- action: deny` can still change the instance rules by default, so it can clear its own rules and its creators'. To keep restrictions in place, do one of the following:
+
+- **Make its rules an allow list:** list the operations it needs, end with `- action: deny`, and check that no earlier rule allows `set_agent_rules` or `set_config`.
+- **Deny rule changes in the instance rules**, above any allow. `agent` in an instance rule doesn't include Agents created by that Agent, so list those too:
+
+```yaml
+- agent: [guest-bot, guest-helper]
+  tool: { source: builtin, name: set_agent_rules }
+  action: deny
+- agent: [guest-bot, guest-helper]
+  tool: { source: builtin, name: set_config }
+  args: { target: tool-rules }
+  action: deny
+```
 
 ## Node trees
 

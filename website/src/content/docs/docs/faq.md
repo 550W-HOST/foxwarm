@@ -11,11 +11,11 @@ No. The site only hosts documentation and installers. Foxwarm runs on your own m
 
 ### What does it cost?
 
-Foxwarm is free and open source under the MIT license. You pay your model provider for the tokens you use, or nothing if you run a local model. Add [pricing](/docs/model-options/#per-model-settings) to a model to see an estimated cost for each reply.
+Foxwarm is free and open source under the MIT license. With an API key, you pay your model provider for the tokens you use. If you sign in with ChatGPT, models use your plan's included usage or credits, including for timers and background tasks. A local model costs nothing. Add [pricing](/docs/model-options/#per-model-settings) to a model to see an estimated cost for each reply.
 
 ### Which models can I use?
 
-Any endpoint that speaks the OpenAI Chat Completions, OpenAI Responses or Anthropic Messages format, including local servers and gateways. You can configure several providers and switch per Session. See [Set up your first model](/docs/model-setup/) and [Model options and routing](/docs/model-options/).
+Any endpoint that speaks the OpenAI Chat Completions, OpenAI Responses or Anthropic Messages format, including local servers and gateways. You can also sign in to ChatGPT and [use your plan](/docs/model-setup/#use-your-chatgpt-plan). You can configure several providers and switch per Session. See [Set up your first model](/docs/model-setup/) and [Model options and routing](/docs/model-options/).
 
 ### How is this different from a coding agent in my terminal or editor?
 

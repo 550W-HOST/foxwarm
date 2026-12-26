@@ -31,9 +31,12 @@ rules:
 
 - 规则按顺序检查，**第一条匹配的规则生效**。前面的 allow 不会被后面的 deny 推翻。
 - 一条规则里的所有条件都要满足。`agent` 和 `session` 选择**发起调用**的 Agent 或会话；`tool` 选择具体的工具（`source: builtin`、`node` 或 `mcp`）；`node` 选择工具在哪里运行；`args` 和 `path` 匹配参数和文件路径。
+- `path` 里的绝对目录在规则匹配的每个节点上都生效，指的是那个节点自己的目录。只想管 `master` 时，加上 `node: { exact: master }`。在节点之间复制文件时，来源和目标都会检查。无法确定文件的实际位置时，例如节点客户端版本太旧，目录条件会匹配拒绝和询问规则，不会匹配允许规则。
 - 没有匹配任何规则的调用使用 `defaultAction`。来自外部 MCP 客户端、没有匹配任何规则的调用一律拒绝。
 
-在 WebUI 里，到**管理 › 工具授权**编辑这些规则。还没有规则时，编辑器里有三条加了注释的示例：节点只读、执行任何命令前审批、写入 `master` 上某个目录前审批。要启用某条示例，去掉 `rules:` 和这条示例各行开头的 `#`。在**管理 › 节点**里节点那一行的菜单（**…**）中选**权限…**，会为这个节点打开编辑器。文件有错误时，报错会指出所在的行、列和字段。
+在 WebUI 里，到**管理 › 工具授权**编辑这些规则。还没有策略时，可以点**选择管理 Agent…**，生成一份只允许所选 Agent 用工具修改配置、模型和工具授权的草稿；检查后点**保存策略**才会生效。这份策略只限制配置工具，能在 `master` 上运行命令或写文件的其他 Agent 仍可能直接改写配置文件，需要另外为它们加规则。
+
+如果想自己写，编辑器里有三条加了注释的示例：节点只读、执行任何命令前审批、写入 `master` 上某个目录前审批。要启用某条示例，去掉 `rules:` 和这条示例各行开头的 `#`。在**管理 › 节点**里节点那一行的菜单（**…**）中选**权限…**，会为这个节点打开编辑器。文件有错误时，报错会指出所在的行、列和字段。
 
 要限制某个 Agent，先列出它可以做的事，最后为这个 Agent 加一条 deny，如上例所示。完整的匹配写法和安全的更新步骤，可以让 Agent 加载 `access-control` 技能查看。
 
@@ -97,7 +100,30 @@ rules:
 - action: deny
 ```
 
-Agent 的规则在创建时设定（`create_agent` 的 `rules` 和可选的 `defaultNode`），之后可以用 `set_agent_rules` 替换。只有 Agent 的创建者，或者作为管理员的你，可以修改它的规则，而创建者自己的规则仍然叠加在上面。所以 Agent 可以给帮手设置比自己更少的权限，但不能更多。见[由 Agent 创建 Agent](/zh/docs/agents-sessions-memory/#由-agent-创建-agent)。
+Agent 的规则在创建时设定（`create_agent` 的 `rules` 和可选的 `defaultNode`），之后可以用 `set_agent_rules` 提交完整的规则列表来替换。能调用这个工具的 Agent 可以这样修改规则：
+
+- **能修改实例规则的 Agent**，可以替换任何 Agent 的规则，包括它自己和它的创建者。**默认情况下，所有内部 Agent 都有这项权限。**
+- **创建者**可以替换自己直接或间接创建的 Agent 的规则。见[由 Agent 创建 Agent](/zh/docs/agents-sessions-memory/#由-agent-创建-agent)。
+- **其他 Agent** 只能收紧自己：规则为空时可以设置初始规则；已有规则时，只能在开头添加 `deny`，原有规则和顺序不变。
+
+作为管理员，你可以修改任何 Agent 的规则。
+
+### 防止受限 Agent 解除限制
+
+如果一个 Agent 只有几条 `deny`，末尾没有 `- action: deny`，它默认仍能修改实例规则，也就能清空自己和创建者的规则。要让限制保持有效，选一种做法：
+
+- **把它的规则写成允许列表**：列出它需要的操作，以 `- action: deny` 结尾，并确认前面的规则没有放行 `set_agent_rules` 和 `set_config`。
+- **在实例规则里禁止它修改规则**，放在其他 allow 之前。实例规则里的 `agent` 不包括它创建的 Agent，所以下级也要列出：
+
+```yaml
+- agent: [guest-bot, guest-helper]
+  tool: { source: builtin, name: set_agent_rules }
+  action: deny
+- agent: [guest-bot, guest-helper]
+  tool: { source: builtin, name: set_config }
+  args: { target: tool-rules }
+  action: deny
+```
 
 ## 节点树
 

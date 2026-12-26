@@ -93,7 +93,7 @@ Executable providers use the [provider protocol](https://github.com/550W-HOST/fo
 
 ## Access and trust
 
-Node authentication identifies a client. [Tool rules](/docs/access-control/) decide which Agents may use it; **Permissions…** in a Node's row menu in **Management › Nodes** opens them for that Node; with [Node trees](/docs/access-control/#node-trees), granting a Node also covers the Nodes created under it. Neither replaces the host's file permissions or network controls.
+Node authentication identifies a client. [Tool rules](/docs/access-control/) decide which Agents may use it; **Permissions…** in a Node's row menu in **Management › Nodes** opens them for that Node; with [Node trees](/docs/access-control/#node-trees), granting a Node also covers the Nodes created under it. Absolute directories in rules apply on every matching Node; update resident Node clients together with the server so that it can check paths there (see [Instance-wide rules](/docs/access-control/#instance-wide-rules)). None of this replaces the host's file permissions or network controls.
 
 Grant shell access only to environments suitable for the task.
 

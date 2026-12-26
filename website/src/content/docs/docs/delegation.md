@@ -15,7 +15,7 @@ edge cases and another draft CHANGELOG.md from the git history. Wait for both, t
 give me a short summary.
 ```
 
-The agent creates the child Sessions, gives each a self-contained brief, waits for their reports and summarizes. While it waits it is not polling: the children's reports wake it up.
+The agent creates the child Sessions, gives each a self-contained brief, waits for their reports and summarizes. While it waits it is not polling: the children's reports wake it up. With many children, the agent can also create them and collect their reports in one background script; see [Combine calls with ToolScript](/docs/tools-skills-mcp/#combine-calls-with-toolscript).
 
 A child Session can:
 
@@ -52,7 +52,7 @@ Sessions that are not parent and child can still exchange messages with `send_to
 
 A **Task** is a shared, lightweight record of something that needs doing: a title, a description, an owner Session and notes. Agents use Tasks to assign work to a child and to keep track of what is still open across Sessions. When a Task is completed, the Session that created it is notified with the result.
 
-In Full mode, **Tasks** in the status bar shows how many Tasks are active and open; **Management › Session tasks** lists them with their owners, progress and results.
+In Full mode, **Tasks** in the status bar shows how many Tasks are active and open; **Management › Session tasks** lists them with their owners, progress and results. Open an unfinished Task to choose **Complete…** and enter a result, or **Cancel task…** and give a reason; the owner is notified when you cancel.
 
 ## Good habits
 

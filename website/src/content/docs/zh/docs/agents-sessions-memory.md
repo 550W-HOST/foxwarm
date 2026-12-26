@@ -65,7 +65,7 @@ exclude-session: main/experiments
 | `/session rename <name>` | 修改显示名称 |
 | `/session move --new-session-id <new-id>` | 修改会话 ID；加上 `--new-agent-name <agent>` 可以移到另一个 Agent |
 | `/session set-parent <parent-id>` / `/session clear-parent` | 调整会话在树中的位置 |
-| `/session archive` / `/session unarchive` | 隐藏或恢复已完成的会话，数据会保留 |
+| `/session archive` / `/session unarchive` | 隐藏或恢复已完成的会话，数据会保留；也可以在 WebUI 里[批量处理](#选-agent-还是会话) |
 | `/session delete <id>` | 删除会话 |
 | `/model [name\|default]` | 查看或切换会话的模型 |
 | `/node list` / `/node select <node-id>` | 查看节点，或切换会话的当前节点 |
@@ -83,9 +83,11 @@ exclude-session: main/experiments
 - **新 Agent**：单独的记忆、工作区、规则、默认节点或角色。
 - **归档**：已完成、想从列表里拿掉但不想删除的工作。
 
+在 WebUI 里，归档的会话在**管理 › 会话**的**已归档**里，可以在那里逐个**取消归档**。要一次处理多个，点**选择**（手机上长按一个会话），勾选会话，再归档或取消归档。
+
 ## 由 Agent 创建 Agent
 
-Agent 可以创建另一个 Agent，比如一个只在某台构建服务器上工作的帮手。Foxwarm 会记录创建者。新 Agent 的[规则](/zh/docs/access-control/#每个-agent-的规则)叠加在创建者的规则之上，创建者的规则又叠加在它自己的创建者之上，所以任何 Agent 能做的事都不会超过上层 Agent 允许的范围。只有 Agent 的创建者，或者作为管理员的你，可以修改它的规则。
+Agent 可以创建另一个 Agent，比如一个只在某台构建服务器上工作的帮手。Foxwarm 会记录创建者。新 Agent 的[规则](/zh/docs/access-control/#每个-agent-的规则)叠加在创建者的规则之上，创建者的规则又叠加在它自己的创建者之上，所以任何 Agent 的调用都要通过上层每个 Agent 的规则。创建者可以修改它的规则，它也可以收紧自己的规则；能修改实例规则的 Agent 则可以修改任何 Agent 的规则，默认所有 Agent 都能。要创建受限的帮手，先看[防止受限 Agent 解除限制](/zh/docs/access-control/#防止受限-agent-解除限制)。
 
 Agent 还可以有一个**默认节点**，它的新会话从这里开始。这只决定位置，至于 Agent 能不能使用这个节点，由它的规则决定。
 

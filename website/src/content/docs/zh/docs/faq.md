@@ -11,11 +11,11 @@ description: 关于 Foxwarm 是什么、安装与登录、模型、对话、节�
 
 ### 收费吗？
 
-Foxwarm 免费开源，采用 MIT 协议。你只需要为模型服务商的 token 用量付费；如果用本地模型，则完全不用付费。给模型配置 [pricing](/zh/docs/model-options/#单模型设置) 后，可以看到每条回复的估算费用。
+Foxwarm 免费开源，采用 MIT 协议。使用 API 密钥时，你为模型服务商的 token 用量付费；登录 ChatGPT 使用套餐时，消耗套餐里的用量或点数，定时器和后台任务也一样；用本地模型则完全不用付费。给模型配置 [pricing](/zh/docs/model-options/#单模型设置) 后，可以看到每条回复的估算费用。
 
 ### 能用哪些模型？
 
-任何兼容 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 格式的端点都可以，包括本地服务和网关。可以配置多个服务商，并按会话切换。见[配置第一个模型](/zh/docs/model-setup/)和[模型选项与路由](/zh/docs/model-options/)。
+任何兼容 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 格式的端点都可以，包括本地服务和网关。也可以登录 ChatGPT，[使用你的套餐](/zh/docs/model-setup/#使用-chatgpt-套餐)。可以配置多个服务商，并按会话切换。见[配置第一个模型](/zh/docs/model-setup/)和[模型选项与路由](/zh/docs/model-options/)。
 
 ### 和终端或编辑器里的编程 Agent 有什么不同？
 
