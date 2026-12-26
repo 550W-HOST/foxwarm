@@ -129,6 +129,8 @@ const Select = forwardRef<HTMLElement, SelectProps>(function Select({
           className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed"
           {...dataAttributes}
         >
+          {/* Without this the browser preselects the first option, and choosing it changes nothing. */}
+          {options.some(option => option.value === value) ? null : <option value={value} disabled hidden />}
           {options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
         </select>
       </span>

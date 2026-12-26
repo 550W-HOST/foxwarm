@@ -1,0 +1,40 @@
+# Unit: webui-agent-creation
+
+Files: packages/webui/src/agentPermissions.ts, packages/webui/src/temporaryAgents.ts, packages/webui/src/components/AgentPermissionPicker.tsx, packages/webui/src/components/AgentSettingsSummaries.tsx, packages/webui/src/components/TemporaryAgents.tsx, packages/webui/src/components/useAgentSkills.ts, packages/webui/test/agentPermissions.test.mjs, packages/webui/test/mainHostAgentCreation.e2e.mjs
+Secondary files: packages/webui/src/agentCreation.ts, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/components/AgentSettingsFields.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemView.tsx, skills/agent-management/references/memory-templates/restricted-worker.rules.json, skills/agent-management/references/memory-templates/channel-assistant.rules.json
+
+## Purpose
+
+What New agent can choose beyond names and placement (memory source, skill copies, permissions), how an existing Agent's permissions are summarised and replaced, and the cleanup of [temporary Agents](../behaviors/sessions-and-agents.md#temporary-agents). The form itself follows [D-webui-agent-settings-form](./webui-system-agents.md#d-webui-agent-settings-form); the routes are in [dotnet-webui-agents-setup](./dotnet-webui-agents-setup.md).
+
+## Key Exports
+
+- `agentPermissions.ts` — `PERMISSION_TEMPLATES` (imported from the agent-management skill at build time), `describeAgentRules` (what a stored layer amounts to), `chosenRules` (the layer a choice stands for), `uncopiedAncestors`, `rulesNamingAgent`, `isAllowlistLayer`, `expandedAgentRules`, `joinNames`.
+- `createAgent(request)`, `buildAgentCreationBody`, `AgentPartlyCreatedError` (`agentCreation.ts`) — the one creation request, used by the App, the embedded sidebar and Management.
+- `AgentPermissionPicker` — the choice, its explanation and its warnings. `AgentPermissionsSummary` and `AgentSkillsSummary` — the inspector's counterparts.
+- `cleanableAgents`, `cleanUpAgents`, `deleteAgent`, `isFinishedTemporary` (`temporaryAgents.ts`); `FinishedTemporaryAgents`, `TemporaryAgentCleanup` (`TemporaryAgents.tsx`).
+- `useAgentSkills(agentId)` — the skill listing with refresh on return, shared with the Skills tab.
+
+## Permissions
+
+- Choices: No extra limits (default), Restricted worker, Chat assistant, Same as an agent, and for a new Agent Custom. A template shows what the Agent can and can't do in fixed plain sentences; the rules themselves stay behind Show rules. **When a template changes, check these sentences against it.**
+- The choice only fills `rules`, so nothing records which preset or Agent a layer came from. A layer equal to a template, whatever its key order, is described as that preset. A copy sends the source's stored form, including `{ script, data? }`; an Agent whose layer is invalid can't be a source.
+- A copy says what it leaves out, and only when something is missing: creator ancestors of the source with rules of their own (those that already bind the target are not missing), and enabled installation rules that name the source or its Sessions. The second test mirrors Main's `GlobalRulesNaming`. A policy that can't be read is reported as unchecked, with Retry.
+- Both templates refuse everything on master, where new Sessions start by default. The picker warns when the Agent would start there, and New agent then opens Session defaults.
+- Custom creates the Agent without rules and opens its Rules tab instead of its main Session; the form says it has no extra limits until then.
+- In the inspector, Change permissions replaces the whole own layer through `PUT /api/agents/{id}` `{rules}` after a dialog that names how many rules go.
+
+## Memory and skills
+
+- Memory starts empty, is copied once (`copyMemoryFrom`) or stays shared (`inheritAgent`). Copying is an action at creation, so the inspector shows only the share.
+- Skills to copy come from the own and inherited skills of any Agent (`copySkills: [{agent, name}]`, `agent` being the Agent whose lookup finds the skill). Several source Agents may be used; a name equal to, inside or around a chosen one is disabled, as Main refuses overlapping destinations. An existing Agent has no copy route, so the inspector only counts its skills and links to the Skills tab.
+
+## Creation that stopped halfway
+
+A `409` with `agentCreated: true` means the Agent exists although a later step failed. The dialog then replaces the form with that statement and the error, offers View agent, and can't submit again. Agent and Session lists are read again either way.
+
+## Temporary Agents
+
+- A temporary Agent is finished when Main reports `archived`, or when it has no Session because its child was never created. Finished ones fold into one group under the creator tree, newest activity first when open, and aren't offered for a new Session unless requested by name. One that an unfinished or ordinary Agent was created by or shares memory from stays in the tree, since Main would refuse its deletion.
+- Clean up deletes through the ordinary per-Agent route, filling in `confirmAgentId`: Agents that depend on others first. The confirmation lists each Agent with its Session count and folder and asks for no ID. It reads the Agents again before deleting and keeps those that work again. A failure doesn't stop the rest; the dialog then stays open with the remaining Agents and reasons.
+- Deleting one temporary Agent from its Settings uses the same confirmation. The form offers no way to create a temporary Agent: they exist for delegated work.

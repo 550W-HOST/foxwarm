@@ -62,7 +62,7 @@ Memory. See what an Agent remembers, edit it, and review the memory changes it p
 
 ### J08 agents
 
-Agents, permissions and skills. Create an Agent, adjust what it may do, give it skills and move Agents between installations. Steps: `agents-section`, `create-agent`, `agent-detail`, `skills`, `permissions`, `approval`, `transfers`. Behaviors: [sessions-and-agents](../behaviors/sessions-and-agents.md), [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
+Agents, permissions and skills. Create an Agent, adjust what it may do, give it skills and move Agents between installations. Steps: `agents-section`, `create-agent`, `agent-choices`, `agent-detail`, `skills`, `permissions`, `approval`, `transfers`. Behaviors: [sessions-and-agents](../behaviors/sessions-and-agents.md), [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
 
 ### J09 usage-cost
 

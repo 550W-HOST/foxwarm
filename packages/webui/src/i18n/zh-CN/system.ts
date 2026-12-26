@@ -14,7 +14,6 @@ const zh: Translation<typeof en> = {
   'system.header.nodeStatusUnavailable': '节点状态不可用',
 
   'system.agents.count': '{count} 个 Agent',
-  'system.agents.error.create': '创建 Agent 失败',
   'system.agents.error.createSession': '创建会话失败',
   'system.agents.error.update': '更新 Agent 失败',
   'system.agents.error.delete': '删除 Agent 失败',

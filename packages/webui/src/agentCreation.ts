@@ -1,3 +1,5 @@
+import type { AgentRuleLayer } from './agentPermissions'
+import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 
 /** Persisted model loop of a Session. An `acp` Session also reports its `runtimeName`: `claude-code` or a configured ACP runtime. */
@@ -78,6 +80,17 @@ export type AgentSummary = {
   startingNode?: string | null
   /** Frozen for an Agent transfer: its Sessions don't start new work until it is unfrozen. */
   frozenForTransfer?: boolean
+  /** Created for delegated work; `archived` once that work has ended. */
+  temporary?: boolean
+  archived?: boolean
+  sessionCount?: number
+  /** Root-first creator ancestry ending with this Agent; null when it can't be resolved. */
+  creatorChain?: string[] | null
+  /** This Agent's own rule layer, and the rule list it expands to. */
+  rules?: AgentRuleLayer
+  expandedRules?: unknown[]
+  /** Why the stored layer can't be used. */
+  rulesError?: string
 }
 
 /** Mutable Agent settings as sent to the Agent API; null clears a setting. */
@@ -104,14 +117,47 @@ export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): 
   return names
 }
 
+/** A skill to copy into a new Agent: its name as `agent` finds it. */
+export type SkillCopy = { agent: string; name: string }
+
+/** Everything New agent submits. */
+export type AgentCreationRequest = {
+  agentId: string
+  settings: AgentSettingsChanges
+  copyMemoryFrom?: string
+  copySkills?: SkillCopy[]
+  rules?: AgentRuleLayer
+  /** Show the new Agent's Rules tab instead of its main Session. */
+  editRules?: boolean
+}
+
 /** Creation sends only the settings that were chosen. */
-export function buildAgentCreationBody(agentId: string, settings?: Partial<AgentSettingsChanges>): { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> {
-  const body: { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> = { agentId: agentId.trim() }
+export function buildAgentCreationBody({ agentId, settings, copyMemoryFrom, copySkills, rules }: AgentCreationRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = { agentId: agentId.trim() }
   for (const key of ['displayName', 'description', 'inheritAgent', 'defaultNode', 'defaultCwd'] as const) {
-    const value = settings?.[key]?.trim()
+    const value = settings[key]?.trim()
     if (value) body[key] = value
   }
+  if (copyMemoryFrom) body.copyMemoryFrom = copyMemoryFrom
+  if (copySkills?.length) body.copySkills = copySkills
+  if (rules && (!Array.isArray(rules) || rules.length)) body.rules = rules
   return body
+}
+
+/** The Agent exists, but a later step of its creation failed. Creating it again can't succeed. */
+export class AgentPartlyCreatedError extends Error {
+  constructor(readonly agentId: string, message: string) { super(message) }
+}
+
+/** Creates an Agent and returns its main Session's ID. */
+export async function createAgent(request: AgentCreationRequest): Promise<string> {
+  const response = await fetch(`${API_BASE_PATH}/agents`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(request)),
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (payload.agentCreated === true) throw new AgentPartlyCreatedError(request.agentId, payload.error || t('agentCreation.error.createAgent'))
+  if (!response.ok || typeof payload.sessionId !== 'string') throw new Error(payload.error || t('agentCreation.error.createAgent'))
+  return payload.sessionId
 }
 
 /**

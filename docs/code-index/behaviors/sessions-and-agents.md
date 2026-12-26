@@ -97,6 +97,8 @@ Neither archive nor closing a tab establishes that work completed. Returning to 
 
 `ctl agent list` and the administrator list report `archived` only for a temporary Agent with at least one Session, every Session archived and idle, and no open or active owned Task. Unarchiving one or starting another makes it active again. It still counts toward the creator's child limit until removed. Only the user can clean it up, through the existing Agent deletion checks and effects.
 
+In Management › Agents, the user cleans up finished temporary Agents together, without typing their IDs ([WebUI cleanup](../units/webui-agent-creation.md#temporary-agents)).
+
 ## Change and test entry points
 
 - `packages/webui/src/components/AgentCreationMenu.tsx` and `packages/webui/src/App.tsx` connect UI creation, opening, label, tree, and lifecycle actions; [WebUI Agent and setup routes](../units/dotnet-webui-agents-setup.md) and [WebUI deletion routes](../units/dotnet-webui-lifecycle-terminal.md) own the server routes.

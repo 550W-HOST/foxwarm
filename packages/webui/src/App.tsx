@@ -46,7 +46,8 @@ import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findAdjacentPanes, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
 import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { codeTitle, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
-import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
+import type { AgentTab } from './components/SystemAgents'
+import { buildSessionCreationBody, createAgent, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId } from './nodeTargets'
 import { refreshNodeDirectory, useNodeDirectoryState, useNodeDirectoryUpdates } from './useNodeDirectory'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
@@ -1799,16 +1800,16 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     return targetTabId
   }
 
-  const handleCreateAgent = async (agentId: string, settings: AgentSettingsChanges) => {
-    const res = await fetch(`${API_BASE_PATH}/agents`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildAgentCreationBody(agentId, settings)),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok || !data.sessionId) throw new Error(data.error || t('agentCreation.error.createAgent'))
-    await Promise.all([fetchSessions(), fetchAgents()])
-    openChatTab(data.sessionId)
+  const handleCreateAgent = async (request: AgentCreationRequest) => {
+    const refresh = () => Promise.all([fetchSessions(), fetchAgents()])
+    let sessionId: string
+    try { sessionId = await createAgent(request) } catch (error) {
+      // An Agent whose creation stopped halfway is in the lists all the same.
+      await refresh()
+      throw error
+    }
+    await refresh()
+    if (!request.editRules) openChatTab(sessionId)
   }
 
   const handleCreateSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string, cwd?: string) => {
@@ -1861,11 +1862,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     setRoute(getHashState())
   }
 
-  const [agentSettingsRequest, setAgentSettingsRequest] = useState<{ agent: string; nonce: number } | null>(null)
-  const openAgentSettings = (agent: string) => {
-    setAgentSettingsRequest(current => ({ agent, nonce: (current?.nonce || 0) + 1 }))
+  const [agentRequest, setAgentRequest] = useState<{ agent: string; tab: AgentTab; nonce: number } | null>(null)
+  const openAgent = (agent: string, tab: AgentTab = 'overview') => {
+    setAgentRequest(current => ({ agent, tab, nonce: (current?.nonce || 0) + 1 }))
     openManagementSection('agents')
   }
+  const openAgentSettings = (agent: string) => openAgent(agent, 'settings')
 
   const openBrief = (sessionId: string, paneId?: string) => {
     const id = `brief:${sessionId}`
@@ -2393,7 +2395,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,
                 onAgentsChanged: () => { void Promise.all([fetchAgents(), fetchSessions()]) },
-                agentRequest: agentSettingsRequest, sessionsRequest: sessionsFilterRequest, usageRequest,
+                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest,
                 nodeLaunch, nodePendingApprovals: isMobile ? undefined : nodePendingApprovals,
                 onOpenAgentMemory: (workspace, filePath) => {
                   if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)
@@ -2527,6 +2529,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           terminalList={terminalListOptions}
           noTerminalNode={noTerminalNode}
           onCreateAgent={handleCreateAgent}
+            onShowAgent={openAgent}
           onCreateSession={handleCreateSession}
           idleNotificationModes={idleNotificationModes}
           newResultIds={newResultIds}
@@ -2563,6 +2566,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             openProposalCount={openProposalCount}
             nodesMenu={nodesMenuOptions}
             onCreateAgent={handleCreateAgent}
+            onShowAgent={openAgent}
             onCreateSession={handleCreateSession}
             onToggleCollapsed={() => setSidebarCollapsed(true)}
             isPeek={false}

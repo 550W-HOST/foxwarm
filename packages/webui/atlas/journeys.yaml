@@ -315,6 +315,12 @@ journeys:
         titleZh: 创建 Agent
         sources:
           - tour: sessions
+      - id: agent-choices
+        title: Memory, skills and permissions of a new Agent; temporary Agents
+        titleZh: 新 Agent 的记忆、技能与权限；临时 Agent
+        sources:
+          - test: mainHostAgentCreation.e2e.mjs
+            shots: ['*']
       - id: agent-detail
         title: An Agent's settings
         titleZh: Agent 设置

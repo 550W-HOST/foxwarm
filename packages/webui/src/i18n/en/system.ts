@@ -13,7 +13,6 @@ export default {
   'system.header.nodeStatusUnavailable': 'node status unavailable',
 
   'system.agents.count': { one: '{count} agent', other: '{count} agents' },
-  'system.agents.error.create': 'Failed to create agent',
   'system.agents.error.createSession': 'Failed to create session',
   'system.agents.error.update': 'Failed to update agent',
   'system.agents.error.delete': 'Failed to delete agent',

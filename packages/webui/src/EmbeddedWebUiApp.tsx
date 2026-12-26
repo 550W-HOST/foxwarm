@@ -9,7 +9,7 @@ import GlobalUiSettingsMenu from './components/GlobalUiSettingsMenu'
 import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
 import { useI18n } from './i18n/react'
-import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
+import { buildSessionCreationBody, createAgent as postAgent, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { useNewResults } from './sessionSeen'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
@@ -108,14 +108,12 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-setup' })
   }
 
-  const createAgent = async (agentId: string, settings: AgentSettingsChanges) => {
-    const response = await fetch(`${API_BASE_PATH}/agents`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(agentId, settings)),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok || typeof data.sessionId !== 'string') throw new Error(data.error || t('agentCreation.error.createAgent'))
-    await Promise.all([fetchSessions(), fetchAgents()])
-    openSession(data.sessionId)
+  const createAgent = async (request: AgentCreationRequest) => {
+    const refresh = () => Promise.all([fetchSessions(), fetchAgents()])
+    let sessionId: string
+    try { sessionId = await postAgent(request) } catch (error) { await refresh(); throw error }
+    await refresh()
+    if (!request.editRules) openSession(sessionId)
   }
 
   const createSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string, cwd?: string) => {
@@ -166,7 +164,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
               <LayoutDashboard className="h-4 w-4" />
               <span>{t('sidebar.nav.management')}</span>
             </button>
-            <AgentCreationMenu agents={agents} currentAgent={currentRecord?.agent} compact onCreateAgent={createAgent} onCreateSession={createSession} creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} />
+            <AgentCreationMenu agents={agents} currentAgent={currentRecord?.agent} compact onCreateAgent={createAgent} onShowAgent={openAgents} onCreateSession={createSession} creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} />
           </div>
           {nodeTargets.some(node => node.id === terminalNodeId && getNodeTargetAvailability(node, 'vscode-pty').available) && <div className="mt-2">
             <CreateTabButton

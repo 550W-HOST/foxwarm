@@ -11,7 +11,7 @@ import InstanceBrand, { type InstanceBranding } from './InstanceBrand'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
 import { useState } from 'react'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
-import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
+import type { AgentCreationRequest, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 
@@ -33,7 +33,8 @@ interface SidebarProps {
   openProposalCount?: number
   /** The Nodes menu: Code and terminals on each Node, approvals and running terminals. */
   nodesMenu: NodesMenuOptions
-  onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
+  onCreateAgent: (request: AgentCreationRequest) => Promise<void>
+  onShowAgent: (agent: string, tab?: 'overview' | 'rules') => void
   onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   onToggleCollapsed: () => void
   isPeek?: boolean
@@ -64,6 +65,7 @@ export default function Sidebar({
   openProposalCount = 0,
   nodesMenu,
   onCreateAgent,
+  onShowAgent,
   onCreateSession,
   onToggleCollapsed,
   isPeek = false,
@@ -138,7 +140,7 @@ export default function Sidebar({
               <AgentCreationMenu
                 agents={agents}
                 currentAgent={currentSessionRecord?.agent}
-                onCreateAgent={onCreateAgent}
+                onCreateAgent={onCreateAgent} onShowAgent={onShowAgent}
                 onCreateSession={onCreateSession}
                 creationRequest={creationRequest}
                 onCreationRequestHandled={() => setCreationRequest(null)}

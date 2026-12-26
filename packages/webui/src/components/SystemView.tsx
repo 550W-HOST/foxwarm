@@ -20,7 +20,8 @@ import { SessionFilterBar, SessionInspector, SystemSessionsList } from './System
 import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
 import SegmentedControl from './SegmentedControl'
 import { useSessionSelection } from './SessionSelection'
-import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
+import { createAgent, type AgentCreationRequest, type SessionRuntimeSelection } from '../agentCreation'
+import { deleteAgent } from '../temporaryAgents'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
@@ -48,14 +49,14 @@ export interface SystemViewProps {
   navigate: (section: ManagementSection) => void
   currentSession?: string
   onSelectSession: (sessionId: string) => void
-  onCreateAgent?: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
+  onCreateAgent?: (request: AgentCreationRequest) => Promise<void>
   onCreateSession?: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection) => Promise<void>
   onAgentsChanged?: () => void | Promise<void>
   onOpenAgentMemory?: OpenInCode
   /** Opens Tool authorization in Management. */
   onOpenSetupAuthorization?: () => void
   /** Opens the Agents section with this Agent's settings; a new nonce repeats the request. */
-  agentRequest?: { agent: string; nonce: number } | null
+  agentRequest?: { agent: string; tab: AgentTab; nonce: number } | null
   /** Opens the Sessions list filtered by this state; a new nonce repeats the request. */
   sessionsRequest?: { status: ArchitectureStatusFilter; nonce: number } | null
   /** Opens the Usage section for this period; a new nonce repeats the request. */
@@ -136,7 +137,7 @@ export default function SystemView({
   const [selectedRegistryAgentId, setSelectedRegistryAgentId] = useState<string | null>(pendingAgentRequest?.agent || agentSelectionMemory.agent || 'main')
   const [agentFiles, setAgentFiles] = useState(false)
   const [installationPrompt, setInstallationPrompt] = useState<InstallationPrompt>(null)
-  const [agentTab, setAgentTab] = useState<AgentTab>(pendingAgentRequest ? 'settings' : agentSelectionMemory.tab)
+  const [agentTab, setAgentTab] = useState<AgentTab>(pendingAgentRequest?.tab ?? agentSelectionMemory.tab)
   // Opening a file in Code replaces this tab's content; coming back restores the inspected Agent.
   useEffect(() => { agentSelectionMemory.agent = selectedRegistryAgentId; agentSelectionMemory.tab = agentTab }, [selectedRegistryAgentId, agentTab])
   // Requests that open a selection's details when the pane shows the list alone.
@@ -146,7 +147,7 @@ export default function SystemView({
     if (!agentRequest || agentRequest.nonce === agentSelectionMemory.request) return
     agentSelectionMemory.request = agentRequest.nonce
     setSelectedRegistryAgentId(agentRequest.agent)
-    setAgentTab('settings')
+    setAgentTab(agentRequest.tab)
     setAgentDetailRequest(value => value + 1)
   }, [agentRequest?.agent, agentRequest?.nonce])
   useEffect(() => {
@@ -428,15 +429,19 @@ export default function SystemView({
   ]
 
 
-  const createAgentFromRegistry = async (agentId: string, settings: AgentSettingsChanges) => {
-    if (onCreateAgent) await onCreateAgent(agentId, settings)
-    else {
-      const response = await fetch(`${API_BASE_PATH}/agents`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(agentId, settings)) })
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(payload.error || t('system.agents.error.create'))
-      if (payload.sessionId) onSelectSession(payload.sessionId)
+  const createAgentFromRegistry = async (request: AgentCreationRequest) => {
+    try {
+      if (onCreateAgent) await onCreateAgent(request)
+      else {
+        const sessionId = await createAgent(request)
+        if (!request.editRules) onSelectSession(sessionId)
+      }
+    } catch (error) {
+      // An Agent whose creation stopped halfway is in the list all the same.
+      await loadAgentRegistry()
+      throw error
     }
-    await loadAgentRegistry(); setSelectedRegistryAgentId(agentId); await onAgentsChanged?.()
+    await loadAgentRegistry(); setSelectedRegistryAgentId(request.agentId); await onAgentsChanged?.()
   }
 
   const createSessionFromRegistry = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm') => {
@@ -463,11 +468,10 @@ export default function SystemView({
   }
 
   const deleteRegistryAgent = async (agentId: string) => {
-    const response = await fetch(`${API_BASE_PATH}/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmAgentId: agentId }) })
-    const payload = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(payload.error || t('system.agents.error.delete'))
-    setSelectedRegistryAgentId(null); await loadAgentRegistry(); await onAgentsChanged?.()
+    await deleteAgent(agentId)
+    setSelectedRegistryAgentId(null); await reloadAgents()
   }
+  const reloadAgents = async () => { await loadAgentRegistry(); await onAgentsChanged?.() }
 
   const sessionsSummary = [
     { id: 'active' as const, label: 'system.sessions.summary.active' as const, value: summary.activeCount },
@@ -497,9 +501,9 @@ export default function SystemView({
     setSessionsView('list')
     setSection('sessions')
   }
-  const showAgent = (agent: string) => {
+  const showAgent = (agent: string, tab: AgentTab = 'overview') => {
     setSelectedRegistryAgentId(agent)
-    setAgentTab('overview')
+    setAgentTab(tab)
     setSection('agents')
     setAgentDetailRequest(value => value + 1)
   }
@@ -612,7 +616,7 @@ export default function SystemView({
     <>
       <ManagementSectionActions>
         <AgentCreationMenu kind="agent" agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} triggerLabel={t('agentCreation.title.agent')}
-          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
+          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} onShowAgent={showAgent} />
       </ManagementSectionActions>
       <span className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
     </>
@@ -622,7 +626,7 @@ export default function SystemView({
     section === 'overview' ? (
       <div className="pb-4">
         {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
-        <SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={showAgent}
+        <SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
           onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} />
       </div>
     ) : section === 'sessions' ? (
@@ -686,6 +690,7 @@ export default function SystemView({
         onOpenSetupAuthorization={onOpenSetupAuthorization}
         onSave={saveRegistryAgent}
         onDelete={deleteRegistryAgent}
+        onDeleted={reloadAgents}
       />
     ) : section === 'webhooks' ? (
       <>
