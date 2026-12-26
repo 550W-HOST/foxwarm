@@ -61,7 +61,8 @@ export type AgentRegistryEntry = {
   memoryLastModified: number | null
 }
 
-export type AgentRegistryChanges = AgentSettingsChanges | { rules: AgentRuleLayer }
+/** `expectedRules`: the layer the change was based on; Main refuses it when another one is stored by then. */
+export type AgentRegistryChanges = AgentSettingsChanges | { rules: AgentRuleLayer; expectedRules?: AgentRuleLayer }
 
 export type AgentMemoryFile = { path: string; absolutePath: string; size: number; modifiedAt: number }
 
@@ -140,7 +141,7 @@ function AgentRow({ agent, depth, selected, onSelect, onCreateSession }: { agent
 }
 
 /** The creator tree, then the finished temporary Agents nothing else depends on, folded together. */
-function AgentList({ agents, selectedId, onSelect, onCreateSession, onDeleted }: { agents: AgentRegistryEntry[]; selectedId: string | null; onSelect: (id: string) => void; onCreateSession?: (id: string) => void; onDeleted: () => Promise<void> }) {
+function AgentList({ agents, selectedId, onSelect, onCreateSession, onDeleted }: { agents: AgentRegistryEntry[]; selectedId: string | null; onSelect: (id: string) => void; onCreateSession?: (id: string) => void; onDeleted: () => Promise<AgentRegistryEntry[]> }) {
   const finished = useMemo(() => cleanableAgents(agents), [agents])
   const rows = useMemo(() => { const folded = new Set(finished); return creatorTreeOrder(agents.filter(agent => !folded.has(agent))) }, [agents, finished])
   const row = (agent: AgentRegistryEntry, depth: number) => <AgentRow key={agent.id} agent={agent} depth={depth} selected={agent.id === selectedId} onSelect={onSelect} onCreateSession={onCreateSession} />
@@ -208,7 +209,7 @@ function AgentSessionList({ sessions, total, onInspect, onOpen, onShowAll }: { s
 function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, onDelete, onDeleted, onShowTab }: {
   agent: AgentRegistryEntry; agents: AgentRegistryEntry[]; nodes: WebUiNodeTarget[]; installDefaultNode: string | null
   onSave: (agentId: string, changes: AgentRegistryChanges) => Promise<void>; onDelete: (agentId: string) => Promise<void>
-  onDeleted: () => Promise<void>; onShowTab: (tab: AgentTab) => void
+  onDeleted: () => Promise<AgentRegistryEntry[]>; onShowTab: (tab: AgentTab) => void
 }) {
   const { t, rich } = useI18n()
   const [draft, setDraft] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
@@ -239,7 +240,7 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
     <div data-agent-settings={agent.id}>
       <AgentSettingsFields value={draft} onChange={setDraft} agentId={agent.id} agents={agents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={saving}
         skillsSummary={<AgentSkillsSummary agent={agent} onView={() => onShowTab('skills')} />}
-        permissionsSummary={<AgentPermissionsSummary agent={agent} agents={agents} startNodeLabel={nodeDisplayName(nodes, agent.startingNode || 'master')} onSave={rules => onSave(agent.id, { rules })} onView={() => onShowTab('rules')} />}
+        permissionsSummary={<AgentPermissionsSummary agent={agent} agents={agents} startNodeLabel={nodeDisplayName(nodes, agent.startingNode || 'master')} onSave={(rules, expectedRules) => onSave(agent.id, { rules, expectedRules })} onView={() => onShowTab('rules')} />}
         inheritanceChain={<div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-fw-text-muted">{agent.inheritanceChain.map((item, index) => <span key={item} className="inline-flex items-center gap-1"><span className={`rounded px-1.5 py-0.5 ${item === agent.id ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'bg-fw-neutral-surface dark:bg-fw-surface-raised'}`}>{item}</span>{index < agent.inheritanceChain.length - 1 ? <ChevronRight className="h-3 w-3" /> : null}</span>)}</div>} />
       <div ref={barRef} data-agent-settings-bar className="sticky bottom-0 z-10 mt-4">
         <SaveBar dirty={dirty} saving={saving} surface="surface" saveLabel={t('systemAgents.settings.save')}
@@ -293,7 +294,7 @@ export type SystemAgentsProps = {
   onSave: (agentId: string, changes: AgentRegistryChanges) => Promise<void>
   onDelete: (agentId: string) => Promise<void>
   /** Reads the Agents again after temporary ones were deleted. */
-  onDeleted: () => Promise<void>
+  onDeleted: () => Promise<AgentRegistryEntry[]>
 }
 
 /** A frozen Agent's state in the inspector, with Unfreeze. */

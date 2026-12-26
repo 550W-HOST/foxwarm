@@ -38,37 +38,30 @@ export function cleanableAgents<T extends TemporaryAgent>(agents: readonly T[]):
   return ordered
 }
 
-/** Deletes one Agent. One that is already gone counts as deleted. */
-export async function deleteAgent(agentId: string): Promise<void> {
+/**
+ * Deletes one Agent. One that is already gone counts as deleted. With `finishedOnly` Main deletes it
+ * only while it is still a finished temporary Agent, deciding and deleting in one step.
+ */
+export async function deleteAgent(agentId: string, finishedOnly = false): Promise<void> {
   const response = await fetch(`${API_BASE_PATH}/agents/${encodeURIComponent(agentId)}`, {
-    method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmAgentId: agentId }),
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmAgentId: agentId, ...(finishedOnly ? { finishedTemporaryOnly: true } : {}) }),
   })
   if (response.ok || response.status === 404) return
   const payload = await response.json().catch(() => ({}))
-  throw new Error(payload.error || t('system.agents.error.delete'))
+  throw new Error(payload.code === 'AGENT_NOT_FINISHED' ? t('systemAgents.temporary.inUse') : payload.error || t('system.agents.error.delete'))
 }
 
 export type CleanupFailure<T> = { agent: T; reason: string }
 
-async function readAgents(): Promise<TemporaryAgent[]> {
-  const response = await fetch(`${API_BASE_PATH}/agents`, { cache: 'no-store' })
-  const payload = await response.json().catch(() => ({}))
-  if (!response.ok || !Array.isArray(payload.agents)) throw new Error(payload.error || t('common.requestFailed', { status: response.status }))
-  return payload.agents
-}
-
 /**
  * Deletes the Agents one after another and returns the ones that remain, each with its reason. With
- * `finishedOnly` it reads the Agents again first and keeps those that are working again.
+ * `finishedOnly` an Agent that works again by the time its turn comes is kept.
  */
-export async function cleanUpAgents<T extends { id: string }>(agents: readonly T[], onProgress: (current: number) => void, { finishedOnly = true, read = readAgents, remove = deleteAgent }: { finishedOnly?: boolean; read?: () => Promise<TemporaryAgent[]>; remove?: (agentId: string) => Promise<void> } = {}): Promise<CleanupFailure<T>[]> {
-  const latest = finishedOnly ? new Map((await read()).map(agent => [agent.id, agent])) : null
+export async function cleanUpAgents<T extends { id: string }>(agents: readonly T[], onProgress: (current: number) => void, finishedOnly = true): Promise<CleanupFailure<T>[]> {
   const failures: CleanupFailure<T>[] = []
   for (const [index, agent] of agents.entries()) {
     onProgress(index + 1)
-    const now = latest?.get(agent.id)
-    if (now && !isFinishedTemporary(now)) { failures.push({ agent, reason: t('systemAgents.temporary.inUse') }); continue }
-    try { await remove(agent.id) } catch (cause) { failures.push({ agent, reason: cause instanceof Error ? cause.message : String(cause) }) }
+    try { await deleteAgent(agent.id, finishedOnly) } catch (cause) { failures.push({ agent, reason: cause instanceof Error ? cause.message : String(cause) }) }
   }
   return failures
 }

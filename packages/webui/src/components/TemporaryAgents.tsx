@@ -20,8 +20,8 @@ export function TemporaryAgentCleanup({ agents, finishedOnly = true, onDeleted, 
   agents: AgentRegistryEntry[]
   /** Leave out Agents that started working again since the dialog opened. */
   finishedOnly?: boolean
-  /** Runs after every attempt, so the list shows what is left. */
-  onDeleted: () => Promise<void>
+  /** Runs after every attempt and returns the Agents as they are now. */
+  onDeleted: () => Promise<AgentRegistryEntry[]>
   onClose: () => void
 }) {
   const { t } = useI18n()
@@ -31,10 +31,10 @@ export function TemporaryAgentCleanup({ agents, finishedOnly = true, onDeleted, 
   const failed = remaining.some(item => item.reason)
   const sessions = remaining.reduce((sum, item) => sum + item.agent.sessionCount, 0)
   const run = async () => {
-    const failures = await cleanUpAgents(remaining.map(item => item.agent), setCurrent, { finishedOnly })
+    const failures = await cleanUpAgents(remaining.map(item => item.agent), setCurrent, finishedOnly)
     setCurrent(0)
-    if (failures.length) setRemaining(failures)
-    await onDeleted()
+    const latest = await onDeleted()
+    if (failures.length) setRemaining(failures.map(item => ({ ...item, agent: latest.find(agent => agent.id === item.agent.id) ?? item.agent })))
     if (failures.length) throw new Error(t('systemAgents.temporary.partial', { deleted: total - failures.length, total, count: failures.length }))
   }
   return (
@@ -60,7 +60,7 @@ export function TemporaryAgentCleanup({ agents, finishedOnly = true, onDeleted, 
 }
 
 /** The folded group at the end of the Agent list; `children` are its rows. */
-export function FinishedTemporaryAgents({ agents, containsSelection, onDeleted, children }: { agents: AgentRegistryEntry[]; containsSelection: boolean; onDeleted: () => Promise<void>; children: ReactNode }) {
+export function FinishedTemporaryAgents({ agents, containsSelection, onDeleted, children }: { agents: AgentRegistryEntry[]; containsSelection: boolean; onDeleted: () => Promise<AgentRegistryEntry[]>; children: ReactNode }) {
   const { t } = useI18n()
   const [toggled, setToggled] = useState<boolean | null>(null)
   // Set while the confirmation is open; the group stays mounted for it after its last Agent goes.

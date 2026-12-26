@@ -238,7 +238,7 @@ export default function SystemView({
     void replayArchitecture(rootTargetRef.current, new Map(branchTargetsRef.current)).catch(error => console.error('Failed Architecture focus replay', error))
   }, [currentSession])
 
-  const loadAgentRegistry = useCallback(async () => {
+  const loadAgentRegistry = useCallback(async (): Promise<AgentRegistryEntry[]> => {
     try {
       const response = await fetch(`${API_BASE_PATH}/agents`)
       const payload = await response.json().catch(() => ({}))
@@ -249,8 +249,10 @@ export default function SystemView({
       setInstallationPrompt(payload.prompt?.installation ? { ...payload.prompt.installation, hasOperatorPrompt: payload.prompt.operatorPrompt === true } : null)
       setSelectedRegistryAgentId(previous => previous && nextAgents.some(agent => agent.id === previous) ? previous : nextAgents.find(agent => agent.id === 'main')?.id || nextAgents[0]?.id || null)
       setAgentRegistryError('')
+      return nextAgents
     } catch (error) {
       setAgentRegistryError(error instanceof Error ? error.message : String(error))
+      return []
     }
   }, [])
 
@@ -463,6 +465,10 @@ export default function SystemView({
   const saveRegistryAgent = async (agentId: string, changes: AgentRegistryChanges) => {
     const response = await fetch(`${API_BASE_PATH}/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) })
     const payload = await response.json().catch(() => ({}))
+    if (payload.code === 'AGENT_RULES_CHANGED') {
+      await loadAgentRegistry()
+      throw new Error(t('agentCreation.permissions.changedMeanwhile'))
+    }
     if (!response.ok) throw new Error(payload.error || t('system.agents.error.update'))
     await loadAgentRegistry(); await onAgentsChanged?.()
   }
@@ -471,7 +477,7 @@ export default function SystemView({
     await deleteAgent(agentId)
     setSelectedRegistryAgentId(null); await reloadAgents()
   }
-  const reloadAgents = async () => { await loadAgentRegistry(); await onAgentsChanged?.() }
+  const reloadAgents = async () => { const agents = await loadAgentRegistry(); await onAgentsChanged?.(); return agents }
 
   const sessionsSummary = [
     { id: 'active' as const, label: 'system.sessions.summary.active' as const, value: summary.activeCount },

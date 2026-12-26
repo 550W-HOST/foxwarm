@@ -244,7 +244,7 @@ export default function AgentCreationMenu({
     if (mode === 'agent') {
       const validationError = validateAgentId(agentId)
       if (validationError) return setError(validationError)
-      const unfinished = unfinishedCreationChoice(agentSettings, agentChoices, allAgents)
+      const unfinished = unfinishedCreationChoice(agentSettings, agentChoices)
       if (unfinished) return setError(unfinished === 'memory' ? t('agentCreation.error.memorySource') : t('agentCreation.error.permissionSource'))
     } else if (mode === 'session') {
       if (!sessionAgent) return setError(t('agentCreation.error.chooseAgent'))
@@ -262,7 +262,7 @@ export default function AgentCreationMenu({
     setLoading(true)
     try {
       if (mode === 'agent') {
-        const request = agentCreationRequest(agentId, agentSettings, agentChoices, allAgents)
+        const request = agentCreationRequest(agentId, agentSettings, agentChoices)
         await onCreateAgent(request)
         if (request.editRules) onShowAgent(request.agentId, 'rules')
       } else {

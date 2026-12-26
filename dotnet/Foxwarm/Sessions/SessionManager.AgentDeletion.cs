@@ -1,11 +1,16 @@
 namespace Foxwarm.Sessions;
 
+/// <summary>The Agent is not a temporary one whose work has ended, so a cleanup leaves it alone.</summary>
+internal sealed class AgentNotFinishedException(string name)
+    : InvalidOperationException($"Agent \"{name}\" is not a finished temporary Agent.");
+
 internal sealed partial class SessionManager
 {
     internal Func<string, string, Task>? BeforeAgentDeletionStage { get; set; }
 
-    internal Task<string[]> DeleteAgentAsync(string name) =>
-        DeleteAgentCoreAsync(name, command: false);
+    /// <param name="finishedTemporaryOnly">Delete only a temporary Agent that is archived or has no Session.</param>
+    internal Task<string[]> DeleteAgentAsync(string name, bool finishedTemporaryOnly = false) =>
+        DeleteAgentCoreAsync(name, command: false, finishedTemporaryOnly);
 
     internal Task<string[]> DeleteAgentFromCommandAsync(string name) =>
         DeleteAgentCoreAsync(name, command: true);
@@ -45,7 +50,7 @@ internal sealed partial class SessionManager
         }
     }
 
-    private async Task<string[]> DeleteAgentCoreAsync(string name, bool command)
+    private async Task<string[]> DeleteAgentCoreAsync(string name, bool command, bool finishedTemporaryOnly = false)
     {
         await EnsureIdentityStartupAsync();
         agents.ValidateDeletion(name, command);
@@ -67,6 +72,9 @@ internal sealed partial class SessionManager
                 )
                 .ToArray();
             var ids = selected.Select(row => SessionCatalog.Text(row["id"])!).ToArray();
+            // The removal claim keeps new Sessions out from here on, so the answer still holds below.
+            if (finishedTemporaryOnly && !(agents.Temporary(name) && (ids.Length == 0 || ArchivedTemporaryAgent(name))))
+                throw new AgentNotFinishedException(name);
             if (!command)
             {
                 var inheritedBy = agents

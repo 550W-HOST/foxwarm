@@ -35,9 +35,10 @@ function TemplateAbilities({ template }: { template: PermissionTemplate }) {
   const noMaster = useMasterNodeOffered() === false
   const otherNodes = noMaster ? t('agentCreation.permissions.cannot.otherNodes') : t('agentCreation.permissions.cannot.masterAndOthers')
   const worker = template === 'restrictedWorker'
+  // skills/agent-management/references/memory-templates holds the rules these sentences describe.
   const can = worker
     ? [t('agentCreation.permissions.can.ownNode'), t('agentCreation.permissions.can.report'), t('agentCreation.permissions.can.skillsAndHistory')]
-    : [t('agentCreation.permissions.can.ownNode'), t('agentCreation.permissions.can.chatFiles'), t('agentCreation.permissions.can.skillsAndHistory')]
+    : [t('agentCreation.permissions.can.ownNode'), t('agentCreation.permissions.can.chatFiles'), t('agentCreation.permissions.can.loadSkillsAndHistory')]
   const cannot = worker
     ? [otherNodes, t('agentCreation.permissions.cannot.askOrMessage'), t('agentCreation.permissions.cannot.memory'), t('agentCreation.permissions.cannot.rest')]
     : [otherNodes, t('agentCreation.permissions.cannot.otherSessions'), t('agentCreation.permissions.cannot.memory'), t('agentCreation.permissions.cannot.rest')]
@@ -74,35 +75,34 @@ function RulesDisclosure({ rules }: { rules: unknown[] }) {
   )
 }
 
-type NamedRules = { agentId: string; ids: string[] } | { agentId: string; failed: true }
-
-/** The installation rules that name an Agent, read when it is chosen as the source of a copy. */
-function useRulesNaming(agentId: string) {
-  const [named, setNamed] = useState<NamedRules | null>(null)
+/** The installation rules, read when an Agent is chosen as the source of a copy. */
+function useInstallationRules(agentId: string) {
+  const [loaded, setLoaded] = useState<{ agentId: string; rules: unknown[] | null } | null>(null)
   const [generation, setGeneration] = useState(0)
   useEffect(() => {
-    if (!agentId) return
     let live = true
-    setNamed(null)
+    setLoaded(null)
     void fetch(`${API_BASE_PATH}/setup/authorization`).then(async response => {
       const payload = await response.json()
       // An installation without a policy file has no rules; an unusable file can't be checked.
       if (!response.ok || payload.error) throw new Error('unavailable')
-      return rulesNamingAgent(Array.isArray(payload.expandedRules) ? payload.expandedRules : [], agentId)
-    }).then(ids => { if (live) setNamed({ agentId, ids }) }, () => { if (live) setNamed({ agentId, failed: true }) })
+      return Array.isArray(payload.expandedRules) ? payload.expandedRules as unknown[] : []
+    }).then(rules => { if (live) setLoaded({ agentId, rules }) }, () => { if (live) setLoaded({ agentId, rules: null }) })
     return () => { live = false }
   }, [agentId, generation])
-  return { named: named?.agentId === agentId ? named : null, retry: () => setGeneration(value => value + 1) }
+  return { loaded: loaded?.agentId === agentId ? loaded : null, retry: () => setGeneration(value => value + 1) }
 }
 
 /** What binds the source Agent but doesn't come with a copy of its rules. Nothing when it is complete. */
-function CopyGaps({ source, agents, target }: { source: AgentSummary; agents: readonly AgentSummary[]; target?: AgentSummary }) {
+function CopyGaps({ source, agents, target, targetId }: { source: AgentSummary; agents: readonly AgentSummary[]; target?: AgentSummary; targetId: string }) {
   const { t } = useI18n()
-  const { named, retry } = useRulesNaming(source.id)
+  const { loaded, retry } = useInstallationRules(source.id)
   const name = agentDisplayName(source.id, source)
   const ancestors = uncopiedAncestors(source, agents, target)
-  const ids = named && 'ids' in named ? named.ids : []
-  const failed = !!named && 'failed' in named
+  // A rule that names the target as well applies there anyway.
+  const kept = new Set(targetId ? rulesNamingAgent(loaded?.rules ?? [], targetId) : [])
+  const ids = rulesNamingAgent(loaded?.rules ?? [], source.id).filter(id => !kept.has(id))
+  const failed = !!loaded && !loaded.rules
   if (!ancestors.length && !ids.length && !failed) return null
   const display = (id: string) => agentDisplayName(id, agents.find(agent => agent.id === id))
   const listed = ids.length > NAMED_RULES_SHOWN
@@ -123,7 +123,8 @@ const TEMPLATE_LABEL = { restrictedWorker: 'agentCreation.permissions.restricted
 /** One sentence on what an Agent's current own rules amount to. */
 export function usePermissionSummary() {
   const { t } = useI18n()
-  return (summary: PermissionSummary): string => summary.kind === 'none' ? t('agentCreation.permissions.summary.none')
+  return (summary: PermissionSummary): string => summary.kind === 'generatesNone' ? t('systemAgents.rules.emptyGenerated')
+    : summary.kind === 'none' ? t('agentCreation.permissions.summary.none')
     : summary.kind === 'invalid' ? t('agentCreation.permissions.summary.invalid')
     : summary.kind === 'template' ? t('agentCreation.permissions.summary.template', { preset: t(TEMPLATE_LABEL[summary.template]) })
     : summary.kind === 'allowlist' ? t('agentCreation.permissions.summary.allowlist', { count: summary.count })
@@ -131,18 +132,20 @@ export function usePermissionSummary() {
 }
 
 /** Whether the Agent would start on master under a template that refuses everything there. */
-export function startsWhereRefused(choice: PermissionChoice, agents: readonly AgentSummary[], startNode: string | null): boolean {
+export function startsWhereRefused(choice: PermissionChoice, startNode: string | null): boolean {
   if (startNode !== 'master') return false
   if (choice.preset === 'restrictedWorker' || choice.preset === 'channelAssistant') return true
-  return choice.preset === 'agent' && describeAgentRules(agents.find(agent => agent.id === choice.sourceAgent)).kind === 'template'
+  return choice.preset === 'agent' && !!choice.source && describeAgentRules(choice.source).kind === 'template'
 }
 
-export default function AgentPermissionPicker({ value, onChange, agents, target, startNode, startNodeLabel, disabled = false }: {
+export default function AgentPermissionPicker({ value, onChange, agents, target, targetId = target?.id ?? '', startNode, startNodeLabel, disabled = false }: {
   value: PermissionChoice
   onChange: (next: PermissionChoice) => void
   agents: readonly AgentSummary[]
   /** The existing Agent whose rules are replaced; absent for a new one, which can also defer its rules. */
   target?: AgentSummary
+  /** The ID the rules will apply to; for a new Agent, what has been typed so far. */
+  targetId?: string
   /** Where the Agent's new Sessions start; null without a Node. */
   startNode: string | null
   startNodeLabel: string
@@ -151,7 +154,7 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
   const { t } = useI18n()
   const summarize = usePermissionSummary()
   const sources = agents.filter(agent => agent.id !== target?.id)
-  const source = value.preset === 'agent' ? sources.find(agent => agent.id === value.sourceAgent) : undefined
+  const source = value.preset === 'agent' ? value.source : null
   const sourceSummary = source ? describeAgentRules(source) : null
   const template = value.preset === 'restrictedWorker' || value.preset === 'channelAssistant' ? value.preset
     : sourceSummary?.kind === 'template' ? sourceSummary.template : null
@@ -160,7 +163,7 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
     <div data-agent-permissions className="space-y-2">
       <Select data-agent-permission-preset aria-label={t('agentCreation.permissions.title')} value={value.preset} disabled={disabled} className="fw-field"
         placeholder={t('agentCreation.permissions.choose')}
-        onChange={preset => onChange({ preset: preset as PermissionChoice['preset'], sourceAgent: preset === 'agent' ? value.sourceAgent : '' })}
+        onChange={preset => onChange({ preset: preset as PermissionChoice['preset'], source: null })}
         options={[
           { value: 'none', label: t('agentCreation.permissions.none') },
           { value: 'restrictedWorker', label: t('agentCreation.permissions.restrictedWorker'), detail: t('agentCreation.permissions.restrictedWorkerFor') },
@@ -169,8 +172,8 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
           ...(target ? [] : [{ value: 'custom', label: t('agentCreation.permissions.custom') }]),
         ]} />
       {value.preset === 'agent' ? (
-        <Select data-agent-permission-source aria-label={t('agentCreation.permissions.source')} value={value.sourceAgent} disabled={disabled} className="fw-field" searchable={sources.length > 8}
-          placeholder={t('agentCreation.chooseAgent')} onChange={sourceAgent => onChange({ ...value, sourceAgent })}
+        <Select data-agent-permission-source aria-label={t('agentCreation.permissions.source')} value={source?.id ?? ''} disabled={disabled} className="fw-field" searchable={sources.length > 8}
+          placeholder={t('agentCreation.chooseAgent')} onChange={id => onChange({ ...value, source: sources.find(agent => agent.id === id) ?? null })}
           options={agentOptions(sources).map((option, index) => sources[index].rulesError ? { ...option, disabled: true, detail: t('agentCreation.permissions.invalidSource') } : option)} />
       ) : null}
       {value.preset === 'none' ? <p className="text-fw-small text-fw-text-muted">{t('agentCreation.permissions.noneHint')}</p>
@@ -182,8 +185,8 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
           </p>
         ) : null}
       {template ? <TemplateAbilities template={template} /> : null}
-      {startsWhereRefused(value, agents, startNode) ? <WarningNote data-permission-node-warning><p>{t('agentCreation.permissions.masterWarning', { node: startNodeLabel })}</p></WarningNote> : null}
-      {source ? <CopyGaps source={source} agents={agents} target={target} /> : null}
+      {startsWhereRefused(value, startNode) ? <WarningNote data-permission-node-warning><p>{t('agentCreation.permissions.masterWarning', { node: startNodeLabel })}</p></WarningNote> : null}
+      {source ? <CopyGaps source={source} agents={agents} target={target} targetId={targetId} /> : null}
       {rules.length ? <RulesDisclosure rules={rules} /> : null}
     </div>
   )

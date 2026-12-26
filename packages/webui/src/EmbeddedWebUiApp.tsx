@@ -10,7 +10,7 @@ import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
 import { useI18n } from './i18n/react'
 import { buildSessionCreationBody, createAgent as postAgent, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
-import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
+import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmShowAgentMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmAgentPage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { useNewResults } from './sessionSeen'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
@@ -98,9 +98,9 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }
   notificationOpenSessionRef.current = openSession
 
-  const openAgents = () => {
+  const openAgents = (page?: FoxwarmAgentPage) => {
     setActiveTarget({ kind: 'agents' })
-    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-agents' })
+    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-agents', ...page })
   }
 
   const openSetup = () => {
@@ -156,7 +156,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
           <div className="mt-3 flex items-stretch gap-1">
             <button
               type="button"
-              onClick={openAgents}
+              onClick={() => openAgents()}
               className={`inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${agentsActive ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'}`}
               title={t('sidebar.nav.managementTitle')}
               aria-pressed={agentsActive}
@@ -164,7 +164,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
               <LayoutDashboard className="h-4 w-4" />
               <span>{t('sidebar.nav.management')}</span>
             </button>
-            <AgentCreationMenu agents={agents} currentAgent={currentRecord?.agent} compact onCreateAgent={createAgent} onShowAgent={openAgents} onCreateSession={createSession} creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} />
+            <AgentCreationMenu agents={agents} currentAgent={currentRecord?.agent} compact onCreateAgent={createAgent} onShowAgent={(agent, tab = 'overview') => openAgents({ agent, tab })} onCreateSession={createSession} creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} />
           </div>
           {nodeTargets.some(node => node.id === terminalNodeId && getNodeTargetAvailability(node, 'vscode-pty').available) && <div className="mt-2">
             <CreateTabButton
@@ -191,10 +191,21 @@ export function EmbeddedAgentsApp({ target }: { target: Extract<FoxwarmEmbeddedT
   const openSession = (sessionId: string) => {
     postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId, title: sessionId })
   }
+  const [agentRequest, setAgentRequest] = useState<(FoxwarmAgentPage & { nonce: number }) | null>(null)
+  useEffect(() => {
+    const handleHostMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent) return
+      const page = readFoxwarmShowAgentMessage(event.data, target.nonce)
+      if (page) setAgentRequest(current => ({ ...page, nonce: (current?.nonce || 0) + 1 }))
+    }
+    window.addEventListener('message', handleHostMessage)
+    postFoxwarmEmbedHostMessage(target.nonce, { type: 'agents-ready' })
+    return () => window.removeEventListener('message', handleHostMessage)
+  }, [target.nonce])
   return (
     <div className="foxwarm-fixed-viewport-shell h-full min-h-0 overflow-hidden bg-fw-canvas">
       <Suspense fallback={<EmbeddedLeafFallback label="Agents" />}>
-        <StandaloneManagement initialSection="overview" onSelectSession={openSession} />
+        <StandaloneManagement initialSection="overview" agentRequest={agentRequest} onSelectSession={openSession} />
       </Suspense>
     </div>
   )

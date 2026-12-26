@@ -1,12 +1,12 @@
 // Management › Agents › Settings: what an existing Agent's skills and permissions are now, where to
 // see them in full, and the dialog that replaces its own rules with a preset or another Agent's.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import AgentPermissionPicker, { usePermissionSummary } from './AgentPermissionPicker'
 import FormDialog from './FormDialog'
 import type { AgentRegistryEntry } from './SystemAgents'
 import { useAgentSkills } from './useAgentSkills'
 import { agentDisplayName } from '../agentCreation'
-import { chosenRules, describeAgentRules, joinNames, type AgentRuleLayer, type PermissionChoice } from '../agentPermissions'
+import { chosenRules, describeAgentRules, hasOwnLayer, joinNames, same, type AgentRuleLayer, type PermissionChoice } from '../agentPermissions'
 import { useI18n } from '../i18n/react'
 
 export function AgentSkillsSummary({ agent, onView }: { agent: AgentRegistryEntry; onView: () => void }) {
@@ -29,22 +29,30 @@ export function AgentSkillsSummary({ agent, onView }: { agent: AgentRegistryEntr
 
 function ChangePermissionsDialog({ agent, agents, startNodeLabel, onSave, onClose }: {
   agent: AgentRegistryEntry; agents: AgentRegistryEntry[]; startNodeLabel: string
-  onSave: (rules: AgentRuleLayer) => Promise<void>; onClose: () => void
+  onSave: (rules: AgentRuleLayer, expectedRules: AgentRuleLayer) => Promise<void>; onClose: () => void
 }) {
   const { t } = useI18n()
-  const [choice, setChoice] = useState<PermissionChoice>({ preset: '', sourceAgent: '' })
+  const [choice, setChoice] = useState<PermissionChoice>({ preset: '', source: null })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const rules = chosenRules(choice, agents)
+  // The Agent whose rules the dialog says it replaces. A change to them, from a refused save or a
+  // list refresh, is shown and needs another confirmation.
+  const [shown, setShown] = useState(agent)
+  useEffect(() => {
+    if (busy || same(agent.rules ?? [], shown.rules ?? [])) return
+    setShown(agent)
+    setError(t('agentCreation.permissions.changedMeanwhile'))
+  }, [agent, busy, shown, t])
+  const rules = chosenRules(choice)
   const name = agentDisplayName(agent.id, agent)
   const submit = async () => {
     if (!rules) return
     setBusy(true); setError('')
-    try { await onSave(rules); onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); setBusy(false) }
+    try { await onSave(rules, shown.rules ?? []); onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); setBusy(false) }
   }
   return (
-    <FormDialog title={t('agentCreation.permissions.changeTitle')} submitLabel={agent.ruleCount || agent.rulesError ? t('agentCreation.permissions.replace') : t('agentCreation.permissions.apply')} busy={busy} canSubmit={!!rules} error={error}
-      description={agent.rulesError ? t('agentCreation.permissions.replaceInvalid', { agent: name }) : agent.ruleCount ? t('agentCreation.permissions.replaceDescription', { agent: name, count: agent.ruleCount }) : t('agentCreation.permissions.applyDescription', { agent: name })}
+    <FormDialog title={t('agentCreation.permissions.changeTitle')} submitLabel={hasOwnLayer(shown) ? t('agentCreation.permissions.replace') : t('agentCreation.permissions.apply')} busy={busy} canSubmit={!!rules} error={error}
+      description={shown.rulesError ? t('agentCreation.permissions.replaceInvalid', { agent: name }) : shown.ruleCount ? t('agentCreation.permissions.replaceDescription', { agent: name, count: shown.ruleCount }) : hasOwnLayer(shown) ? t('agentCreation.permissions.replaceScript', { agent: name }) : t('agentCreation.permissions.applyDescription', { agent: name })}
       onSubmit={() => { void submit() }} onClose={onClose} data-change-permissions>
       <AgentPermissionPicker value={choice} onChange={setChoice} agents={agents} target={agent} startNode={agent.startingNode ?? null} startNodeLabel={startNodeLabel} disabled={busy} />
     </FormDialog>
@@ -53,12 +61,12 @@ function ChangePermissionsDialog({ agent, agents, startNodeLabel, onSave, onClos
 
 export function AgentPermissionsSummary({ agent, agents, startNodeLabel, onSave, onView }: {
   agent: AgentRegistryEntry; agents: AgentRegistryEntry[]; startNodeLabel: string
-  onSave: (rules: AgentRuleLayer) => Promise<void>; onView: () => void
+  onSave: (rules: AgentRuleLayer, expectedRules: AgentRuleLayer) => Promise<void>; onView: () => void
 }) {
   const { t } = useI18n()
   const summarize = usePermissionSummary()
   const [changing, setChanging] = useState(false)
-  const ancestors = (agent.creatorChain || []).slice(0, -1).filter(id => agents.find(item => item.id === id)?.ruleCount)
+  const ancestors = (agent.creatorChain || []).slice(0, -1).filter(id => hasOwnLayer(agents.find(item => item.id === id)))
   const own = summarize(describeAgentRules(agent))
   return (
     <>

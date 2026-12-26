@@ -16,7 +16,7 @@ const bundle = await build({
   },
   bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
 })
-const { PERMISSION_TEMPLATES, describeAgentRules, chosenRules, uncopiedAncestors, rulesNamingAgent, buildAgentCreationBody, createAgent, AgentPartlyCreatedError, cleanableAgents, cleanUpAgents } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+const { PERMISSION_TEMPLATES, hasOwnLayer, describeAgentRules, chosenRules, uncopiedAncestors, rulesNamingAgent, buildAgentCreationBody, createAgent, AgentPartlyCreatedError, cleanableAgents, cleanUpAgents } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 
 const template = async name => JSON.parse(await readFile(new URL(`../../../skills/agent-management/references/memory-templates/${name}.rules.json`, import.meta.url), 'utf8'))
 const deny = { id: 'rest', action: 'deny', reason: 'Nothing else.' }
@@ -35,16 +35,20 @@ test('a layer is recognised as a preset whatever its key order, else by what it 
   assert.deepEqual(describeAgentRules(agent('a', [{ action: 'deny', tool: 'x' }])), { kind: 'narrowed', count: 1 })
   assert.deepEqual(describeAgentRules({ id: 'a', rules: { script: 's' }, expandedRules: [{ action: 'allow' }, deny] }), { kind: 'allowlist', count: 2 })
   assert.deepEqual(describeAgentRules({ ...agent('a'), rulesError: 'bad' }), { kind: 'invalid' })
+  // A script is a layer of its own even while it generates nothing.
+  const script = { id: 'a', rules: { script: 'return []' }, expandedRules: [] }
+  assert.equal(hasOwnLayer(script), true)
+  assert.deepEqual(describeAgentRules(script), { kind: 'generatesNone' })
+  assert.deepEqual([hasOwnLayer(agent('a')), hasOwnLayer({ id: 'a' }), hasOwnLayer(undefined)], [false, false, false])
 })
 
 test('a copied layer keeps its stored form; an unfinished or unusable choice has none', () => {
   const script = { script: 'return []', data: { a: 1 } }
-  const agents = [{ ...agent('s'), rules: script }, { ...agent('bad', [{}]), rulesError: 'bad' }]
-  assert.equal(chosenRules({ preset: 'agent', sourceAgent: 's' }, agents), script)
-  assert.equal(chosenRules({ preset: 'agent', sourceAgent: '' }, agents), null)
-  assert.equal(chosenRules({ preset: 'agent', sourceAgent: 'bad' }, agents), null)
-  assert.equal(chosenRules({ preset: '', sourceAgent: '' }, agents), null)
-  assert.deepEqual(chosenRules({ preset: 'custom', sourceAgent: '' }, agents), [])
+  assert.equal(chosenRules({ preset: 'agent', source: { ...agent('s'), rules: script } }), script)
+  assert.equal(chosenRules({ preset: 'agent', source: null }), null)
+  assert.equal(chosenRules({ preset: 'agent', source: { ...agent('bad', [{}]), rulesError: 'bad' } }), null)
+  assert.equal(chosenRules({ preset: '', source: null }), null)
+  assert.deepEqual(chosenRules({ preset: 'custom', source: null }), [])
 })
 
 test('only ancestors with rules that the target lacks are reported as uncopied', () => {
@@ -54,6 +58,8 @@ test('only ancestors with rules that the target lacks are reported as uncopied',
   // The target's own layer is being replaced, so it is missing from the result.
   assert.deepEqual(uncopiedAncestors(agents[3], agents, agents[2]), ['mid'])
   assert.deepEqual(uncopiedAncestors(agents[0], agents), [])
+  // `lead` has no layer until it stores a script, whatever that generates.
+  assert.deepEqual(uncopiedAncestors(agents[3], agents.map(item => item.id === 'lead' ? { ...item, rules: { script: 'return []' }, expandedRules: [] } : item)), ['root', 'lead', 'mid'])
 })
 
 test('installation rules name an Agent by its ID or its Sessions', () => {
@@ -71,9 +77,14 @@ test('installation rules name an Agent by its ID or its Sessions', () => {
     { id: 'similar', action: 'deny', session: 'worker-2/main' },
     { id: 'other-session', action: 'deny', agent: 'lead', session: 'worker/main' },
     { id: 'bare', action: 'deny', session: '0712_ab' },
+    { id: 'exact', action: 'deny', match: { session: { oneOf: ['worker/main'] } } },
+    { id: 'exact-bare', action: 'deny', match: { session: '0712_ab' } },
+    // match.session takes no wildcards, so these name nobody.
+    { id: 'not-a-pattern', action: 'deny', match: { session: 'work*' } },
+    { id: 'not-a-pattern-either', action: 'deny', match: { session: 'worker/*' } },
   ]
-  assert.deepEqual(rulesNamingAgent(rules, 'worker'), ['by-agent', 'in-list', 'one-of', 'session', 'glob', 'rule-6'])
-  assert.deepEqual(rulesNamingAgent(rules, 'main'), ['bare'])
+  assert.deepEqual(rulesNamingAgent(rules, 'worker'), ['by-agent', 'in-list', 'one-of', 'session', 'glob', 'rule-6', 'exact'])
+  assert.deepEqual(rulesNamingAgent(rules, 'main'), ['bare', 'exact-bare'])
 })
 
 test('creation sends only what was chosen', () => {
@@ -108,18 +119,21 @@ test('cleanup deletes dependents first and leaves out Agents something else need
   assert.deepEqual(cleanableAgents(agents).map(item => item.id), ['reader', 'child', 'parent', 'empty'])
 })
 
-test('cleanup rechecks the Agents, goes on after a failure and returns what remains with the reason', async () => {
-  const agents = ['a', 'b', 'c', 'gone'].map(id => temp(id))
-  const removed = []
-  const remove = async id => { if (id === 'b') throw new Error('b has active sessions'); removed.push(id) }
-  const read = async () => [temp('a', { archived: false, sessionCount: 1 }), temp('b'), temp('c')]
+test('cleanup deletes on Main\'s condition, goes on after a failure and returns what remains with the reason', async t => {
+  const answers = { a: [409, { error: 'x', code: 'AGENT_NOT_FINISHED' }], b: [409, { error: 'b has active sessions' }], c: [200, {}], gone: [404, { error: 'not found' }] }
+  const bodies = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const id = String(url).split('/').at(-1)
+    bodies.push(JSON.parse(init.body))
+    return new Response(JSON.stringify(answers[id][1]), { status: answers[id][0] })
+  })
   const progress = []
-  const failures = await cleanUpAgents(agents, current => progress.push(current), { read, remove })
+  const failures = await cleanUpAgents(['a', 'b', 'c', 'gone'].map(id => temp(id)), current => progress.push(current))
   assert.deepEqual(progress, [1, 2, 3, 4])
-  assert.deepEqual(failures.map(item => item.agent.id), ['a', 'b'])
-  assert.equal(failures[1].reason, 'b has active sessions')
-  assert.deepEqual(removed, ['c', 'gone'])
-  // One Agent deleted from its settings needs no recheck.
-  assert.deepEqual(await cleanUpAgents([temp('a')], () => {}, { finishedOnly: false, remove }), [])
-  await assert.rejects(cleanUpAgents(agents, () => {}, { read: async () => { throw new Error('offline') }, remove }), /offline/)
+  assert.deepEqual(failures.map(item => [item.agent.id, item.reason]), [['a', 'It is working again.'], ['b', 'b has active sessions']])
+  assert.ok(bodies.every(body => body.finishedTemporaryOnly === true))
+  assert.deepEqual(bodies.map(body => body.confirmAgentId), ['a', 'b', 'c', 'gone'])
+  // One Agent deleted from its settings carries no condition.
+  await cleanUpAgents([temp('c')], () => {}, false)
+  assert.deepEqual(bodies.at(-1), { confirmAgentId: 'c' })
 })

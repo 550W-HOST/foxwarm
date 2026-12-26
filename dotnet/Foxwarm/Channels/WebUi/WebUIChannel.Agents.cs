@@ -281,8 +281,21 @@ internal sealed partial class WebUIChannel
                         )
                     )
                         throw new InvalidDataException("retainedOnly must be a boolean.");
+                    var finishedTemporaryOnly = false;
+                    if (
+                        body.ContainsKey("finishedTemporaryOnly")
+                        && (
+                            body["finishedTemporaryOnly"] is not JsonValue finishedValue
+                            || !finishedValue.TryGetValue(out finishedTemporaryOnly)
+                        )
+                    )
+                        throw new InvalidDataException("finishedTemporaryOnly must be a boolean.");
                     if (SessionCatalog.Flag(body["retainedOnly"]))
                     {
+                        if (finishedTemporaryOnly)
+                            throw new InvalidDataException(
+                                "retainedOnly and finishedTemporaryOnly can't be combined."
+                            );
                         await sessions.CleanupRetainedAgentAsync(agentId);
                         return Results.Ok(
                             new JsonObject
@@ -294,7 +307,7 @@ internal sealed partial class WebUIChannel
                             }
                         );
                     }
-                    var deleted = await sessions.DeleteAgentAsync(agentId);
+                    var deleted = await sessions.DeleteAgentAsync(agentId, finishedTemporaryOnly);
                     return Results.Ok(
                         new JsonObject
                         {
@@ -302,6 +315,13 @@ internal sealed partial class WebUIChannel
                             ["agentId"] = agentId,
                             ["deletedSessions"] = JsonData.WebNode(deleted),
                         }
+                    );
+                }
+                catch (AgentNotFinishedException error)
+                {
+                    return Results.Json(
+                        new JsonObject { ["error"] = error.Message, ["code"] = "AGENT_NOT_FINISHED" },
+                        statusCode: 409
                     );
                 }
                 catch (Exception error)
@@ -520,6 +540,7 @@ internal sealed partial class WebUIChannel
                                 is not (
                                     "inheritAgent"
                                     or "rules"
+                                    or "expectedRules"
                                     or "defaultNode"
                                     or "defaultCwd"
                                     or "inheritable"
@@ -545,6 +566,8 @@ internal sealed partial class WebUIChannel
                         return Results.NotFound(new JsonObject { ["error"] = "Agent not found." });
                     // Reject an invalid name before any other change is applied.
                     AgentCatalog.NormalizeDisplayName(body["displayName"]?.GetValue<string>());
+                    if (body.ContainsKey("expectedRules") && !body.ContainsKey("rules"))
+                        throw new InvalidDataException("expectedRules needs rules.");
                     if (body.ContainsKey("rules"))
                     {
                         var replacement = body["rules"];
@@ -552,7 +575,11 @@ internal sealed partial class WebUIChannel
                             throw new InvalidDataException(
                                 "rules must be an array or a { script, data? } object."
                             );
-                        await sessions.SetAgentRulesAsync(agentId, replacement);
+                        if (body.ContainsKey("expectedRules") && body["expectedRules"] is not (JsonArray or JsonObject))
+                            throw new InvalidDataException(
+                                "expectedRules must be an array or a { script, data? } object."
+                            );
+                        await sessions.SetAgentRulesAsync(agentId, replacement, body["expectedRules"]);
                     }
                     if (body.ContainsKey("defaultNode") || body.ContainsKey("defaultCwd"))
                         await sessions.SetAgentDefaultPlacementAsync(
@@ -612,6 +639,13 @@ internal sealed partial class WebUIChannel
                                 ["inheritable"] = sessions.AgentInheritable(agentId),
                             },
                         }
+                    );
+                }
+                catch (AgentRulesChangedException error)
+                {
+                    return Results.Json(
+                        new JsonObject { ["error"] = error.Message, ["code"] = "AGENT_RULES_CHANGED" },
+                        statusCode: 409
                     );
                 }
                 catch (Exception error)

@@ -946,7 +946,8 @@ internal sealed partial class SessionManager
 
     internal Task SetAgentRulesAsync(string agent, JsonArray rules) => agents.SetRulesAsync(agent, rules);
 
-    internal Task SetAgentRulesAsync(string agent, JsonNode rules) => agents.SetRulesAsync(agent, rules);
+    internal Task SetAgentRulesAsync(string agent, JsonNode rules, JsonNode? expected = null) =>
+        agents.SetRulesAsync(agent, rules, expected: expected);
 
     private Task SetAgentRulesAsync(SessionOwner caller, JsonObject args) =>
         agents.SetRulesAsync(

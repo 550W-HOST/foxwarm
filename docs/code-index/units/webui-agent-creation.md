@@ -9,7 +9,7 @@ What New agent can choose beyond names and placement (memory source, skill copie
 
 ## Key Exports
 
-- `agentPermissions.ts` — `PERMISSION_TEMPLATES` (imported from the agent-management skill at build time), `describeAgentRules` (what a stored layer amounts to), `chosenRules` (the layer a choice stands for), `uncopiedAncestors`, `rulesNamingAgent`, `isAllowlistLayer`, `expandedAgentRules`, `joinNames`.
+- `agentPermissions.ts` — `PERMISSION_TEMPLATES` (imported from the agent-management skill at build time), `describeAgentRules` (what a stored layer amounts to), `chosenRules` (the layer a choice stands for), `uncopiedAncestors`, `rulesNamingAgent`, `hasOwnLayer`, `isAllowlistLayer`, `expandedAgentRules`, `joinNames`.
 - `createAgent(request)`, `buildAgentCreationBody`, `AgentPartlyCreatedError` (`agentCreation.ts`) — the one creation request, used by the App, the embedded sidebar and Management.
 - `AgentPermissionPicker` — the choice, its explanation and its warnings. `AgentPermissionsSummary` and `AgentSkillsSummary` — the inspector's counterparts.
 - `cleanableAgents`, `cleanUpAgents`, `deleteAgent`, `isFinishedTemporary` (`temporaryAgents.ts`); `FinishedTemporaryAgents`, `TemporaryAgentCleanup` (`TemporaryAgents.tsx`).
@@ -18,11 +18,12 @@ What New agent can choose beyond names and placement (memory source, skill copie
 ## Permissions
 
 - Choices: No extra limits (default), Restricted worker, Chat assistant, Same as an agent, and for a new Agent Custom. A template shows what the Agent can and can't do in fixed plain sentences; the rules themselves stay behind Show rules. **When a template changes, check these sentences against it.**
-- The choice only fills `rules`, so nothing records which preset or Agent a layer came from. A layer equal to a template, whatever its key order, is described as that preset. A copy sends the source's stored form, including `{ script, data? }`; an Agent whose layer is invalid can't be a source.
-- A copy says what it leaves out, and only when something is missing: creator ancestors of the source with rules of their own (those that already bind the target are not missing), and enabled installation rules that name the source or its Sessions. The second test mirrors Main's `GlobalRulesNaming`. A policy that can't be read is reported as unchecked, with Retry.
+- The choice only fills `rules`, so nothing records which preset or Agent a layer came from. A layer equal to a template, whatever its key order, is described as that preset. A copy sends the source's stored form, including `{ script, data? }`; an Agent whose layer is invalid can't be a source. The source's rules are the ones it had when it was chosen: the form explains and submits that copy, whatever a list refresh brings.
+- Whether an Agent has a layer follows the stored form (`hasOwnLayer`, Main's `HasLocalLayer`), so a script that generates no rules still counts, for the Agent and as an uncopied ancestor.
+- A copy says what it leaves out, and only when something is missing: creator ancestors of the source with rules of their own (those that already bind the target are not missing), and enabled installation rules that name the source or its Sessions. The second test mirrors Main's `GlobalRulesNaming`: `match.session` holds exact IDs and only the shorthand `session` takes wildcards. Rules that name the target too are left out, since they apply there anyway. A policy that can't be read is reported as unchecked, with Retry.
 - Both templates refuse everything on master, where new Sessions start by default. The picker warns when the Agent would start there, and New agent then opens Session defaults.
 - Custom creates the Agent without rules and opens its Rules tab instead of its main Session; the form says it has no extra limits until then.
-- In the inspector, Change permissions replaces the whole own layer through `PUT /api/agents/{id}` `{rules}` after a dialog that names how many rules go.
+- In the inspector, Change permissions replaces the whole own layer through `PUT /api/agents/{id}` `{rules, expectedRules}` after a dialog that names how many rules go. `expectedRules` is the layer the dialog described. When another one is stored by then, Main refuses, and the dialog describes the current layer and asks to confirm again; a list refresh that brings a change does the same.
 
 ## Memory and skills
 
@@ -33,8 +34,10 @@ What New agent can choose beyond names and placement (memory source, skill copie
 
 A `409` with `agentCreated: true` means the Agent exists although a later step failed. The dialog then replaces the form with that statement and the error, offers View agent, and can't submit again. Agent and Session lists are read again either way.
 
+In the embedded sidebar, View agent and a Custom creation send `open-agents` with the Agent and tab; the [Code extension](./vscode-web-extensions.md#foxwarm-webui) passes them on to its Agents editor.
+
 ## Temporary Agents
 
 - A temporary Agent is finished when Main reports `archived`, or when it has no Session because its child was never created. Finished ones fold into one group under the creator tree, newest activity first when open, and aren't offered for a new Session unless requested by name. One that an unfinished or ordinary Agent was created by or shares memory from stays in the tree, since Main would refuse its deletion.
-- Clean up deletes through the ordinary per-Agent route, filling in `confirmAgentId`: Agents that depend on others first. The confirmation lists each Agent with its Session count and folder and asks for no ID. It reads the Agents again before deleting and keeps those that work again. A failure doesn't stop the rest; the dialog then stays open with the remaining Agents and reasons.
-- Deleting one temporary Agent from its Settings uses the same confirmation. The form offers no way to create a temporary Agent: they exist for delegated work.
+- Clean up deletes through the ordinary per-Agent route, filling in `confirmAgentId`: Agents that depend on others first. The confirmation lists each Agent with its Session count and folder and asks for no ID. Each request sets `finishedTemporaryOnly`, so Main keeps an Agent that works again by the time its turn comes; one that is already gone is skipped. A failure doesn't stop the rest; the dialog then stays open with the remaining Agents, their current Session counts and the reasons.
+- Deleting one temporary Agent from its Settings uses the same confirmation without that condition. The form offers no way to create a temporary Agent: they exist for delegated work.

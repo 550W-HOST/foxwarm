@@ -34,18 +34,18 @@ export type AgentCreationChoices = {
 export const DEFAULT_CREATION_CHOICES: AgentCreationChoices = { memory: 'empty', copyMemoryFrom: '', copySkills: [], permissions: NO_EXTRA_LIMITS }
 
 /** The first unfinished choice, or null when New agent can be submitted. */
-export function unfinishedCreationChoice(settings: AgentSettingsDraft, choices: AgentCreationChoices, agents: readonly AgentSummary[]): 'memory' | 'permissions' | null {
+export function unfinishedCreationChoice(settings: AgentSettingsDraft, choices: AgentCreationChoices): 'memory' | 'permissions' | null {
   if (choices.memory === 'copy' && !choices.copyMemoryFrom || choices.memory === 'share' && !settings.inheritAgent) return 'memory'
-  return chosenRules(choices.permissions, agents) === null ? 'permissions' : null
+  return chosenRules(choices.permissions) === null ? 'permissions' : null
 }
 
-export function agentCreationRequest(agentId: string, settings: AgentSettingsDraft, choices: AgentCreationChoices, agents: readonly AgentSummary[]): AgentCreationRequest {
+export function agentCreationRequest(agentId: string, settings: AgentSettingsDraft, choices: AgentCreationChoices): AgentCreationRequest {
   return {
     agentId: agentId.trim(),
     settings: agentSettingsChanges({ ...settings, inheritAgent: choices.memory === 'share' ? settings.inheritAgent : '' }),
     ...(choices.memory === 'copy' ? { copyMemoryFrom: choices.copyMemoryFrom } : {}),
     copySkills: choices.copySkills,
-    rules: chosenRules(choices.permissions, agents) ?? [],
+    rules: chosenRules(choices.permissions) ?? [],
     editRules: choices.permissions.preset === 'custom',
   }
 }
@@ -180,7 +180,7 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
   const startNodeLabel = placeholderNode ? nodeDisplayName(nodeOptions, placeholderNode) : t('agentCreation.settings.noNode')
   // New agent folds the Session defaults away, except while the permissions ask for another Node.
   const [defaultsOpen, setDefaultsOpen] = useState<boolean | null>(null)
-  const nodeRefused = !!creation && startsWhereRefused(creation.value.permissions, agents, placeholderNode)
+  const nodeRefused = !!creation && startsWhereRefused(creation.value.permissions, placeholderNode)
 
   const displayName = (
       <label className={labelClass}>
@@ -246,7 +246,7 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
 
       <section className={sectionClass}>
         <SectionHeading level="inspector" title={t('agentCreation.permissions.title')} />
-        {creation ? <AgentPermissionPicker value={creation.value.permissions} onChange={permissions => choose({ permissions })} agents={others} startNode={placeholderNode} startNodeLabel={startNodeLabel} disabled={disabled} /> : permissionsSummary}
+        {creation ? <AgentPermissionPicker value={creation.value.permissions} onChange={permissions => choose({ permissions })} agents={others} targetId={agentId.trim()} startNode={placeholderNode} startNodeLabel={startNodeLabel} disabled={disabled} /> : permissionsSummary}
       </section>
 
       {creation ? (

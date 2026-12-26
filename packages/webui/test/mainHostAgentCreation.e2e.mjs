@@ -73,6 +73,14 @@ async function submit(id) {
   await openAgents()
 }
 
+/** Makes the lists read the Agents again, as a change elsewhere does. */
+async function refreshAgents() {
+  const refreshed = page.waitForResponse(response => response.url().endsWith('/api/agents') && response.request().method() === 'GET')
+  await page.evaluate(() => window.dispatchEvent(new Event('foxwarm:agents-changed')))
+  await refreshed
+  await new Promise(done => setTimeout(done, 200))
+}
+
 async function inspect(id, tab) {
   await page.click(`[data-architecture-agent-id="${id}"]`)
   await visible(`[data-architecture-agent-inspector-id="${id}"]`)
@@ -86,6 +94,7 @@ before(async () => {
   await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'], contextLimit: 100000 } } }))
   await writeFile(join(host.data, 'state/tool-authorization.yaml'), JSON.stringify({ version: 1, rules: [
     { id: 'reviewer-no-push', action: 'deny', agent: 'reviewer', tool: 'send_file' },
+    { id: 'both', action: 'deny', agent: ['reviewer', 'reviewer-3'], tool: 'send_file' },
     { id: 'everyone', action: 'deny', tool: 'export_agent' },
   ] }))
   // Only delegated work creates temporary Agents, so their records are written before the start.
@@ -233,6 +242,25 @@ test('an Agent whose creation stopped halfway is reported as created', async () 
   await visible('[data-architecture-agent-inspector-id="halfway"]')
 })
 
+test('a source keeps the rules it had when chosen, and rules naming both Agents are not reported', async () => {
+  await openNewAgent('reviewer-3')
+  await chooseSelectOption(page, PRESET, 'agent')
+  await chooseSelectOption(page, SOURCE, 'reviewer')
+  // `both` names reviewer and this ID; only the rule for reviewer alone is missing here.
+  await visible('[data-permission-gap="installation"]')
+  assert.match(await text('[data-permission-gap="installation"]'), /reviewer-no-push/)
+  assert.doesNotMatch(await text('[data-permission-gap="installation"]'), /both/)
+  const summary = await text('[data-permission-source-summary]')
+  const later = [...reviewerRules.slice(0, 1), { id: 'more', action: 'allow', tool: { source: 'node', name: 'write' } }, reviewerRules[1]]
+  assert.equal((await host.api('PUT', '/api/agents/reviewer', { rules: later })).status, 200)
+  await refreshAgents()
+  assert.equal(await text('[data-permission-source-summary]'), summary)
+  await submit('reviewer-3')
+  assert.deepEqual((await agent('reviewer-3')).rules, reviewerRules)
+  assert.equal((await host.api('PUT', '/api/agents/reviewer', { rules: reviewerRules })).status, 200)
+  await refreshAgents()
+})
+
 test('Settings summarises permissions and skills and replaces the whole layer', async () => {
   await inspect('reviewer', 'settings')
   await visible('[data-agent-skill-counts]')
@@ -246,6 +274,14 @@ test('Settings summarises permissions and skills and replaces the whole layer', 
   assert.equal(await page.$eval('[data-form-dialog-submit]', button => button.disabled), true)
   await chooseSelectOption(page, `[data-change-permissions] ${PRESET}`, 'channelAssistant')
   await shoot('inspector-change-permissions-en-light.png')
+  // Someone saves other rules while the dialog is open: Main refuses, and the dialog shows them.
+  const theirs = [...reviewerRules, { id: 'extra', action: 'deny' }]
+  assert.equal((await host.api('PUT', '/api/agents/reviewer', { rules: theirs })).status, 200)
+  await page.click('[data-form-dialog-submit]')
+  await page.waitForFunction(message => document.querySelector('[data-change-permissions] [role="alert"]')?.textContent === message, {}, texts.text('agentCreation.permissions.changedMeanwhile'))
+  await page.waitForFunction(message => document.querySelector('[data-change-permissions]').textContent.includes(message), {}, texts.text('agentCreation.permissions.replaceDescription', { agent: 'Reviewer', count: 3 }))
+  assert.deepEqual((await agent('reviewer')).rules, theirs)
+  await shoot('inspector-permissions-changed-en-light.png')
   await page.click('[data-form-dialog-submit]')
   await gone('[data-change-permissions]')
   assert.deepEqual((await agent('reviewer')).rules, chatRules)
@@ -352,15 +388,25 @@ test('cleanup says what goes, reports what remains and finishes on a second try'
   assert.match(await text('[data-cleanup-agent="eval-july"]'), /agents\/eval-july\//)
   assert.equal(await page.$('[data-temporary-cleanup] input'), null)
   await shoot('cleanup-confirm-en-light.png')
-  // After the dialog opened, one Agent goes back to work.
-  assert.equal((await host.api('POST', '/api/session-list/archive', { sessionIds: ['eval-july/run'], archived: false })).status, 200)
   // Another one's memory gets shared, so Main refuses to delete it.
   assert.equal((await host.api('PUT', '/api/agents/plain', { inheritAgent: 'cloud-walkthrough' })).status, 200)
+  // While the first Agent is being deleted, another one gets a new Session.
+  await page.setRequestInterception(true)
+  let deletions = 0
+  const intercept = async request => {
+    if (request.method() === 'DELETE' && ++deletions === 1) assert.equal((await host.api('POST', '/api/sessions', { agentId: 'eval-july', sessionId: 'again' })).status, 200)
+    void request.continue()
+  }
+  page.on('request', intercept)
   await page.click('[data-confirm-dialog-confirm]')
   await visible('[data-cleanup-failed]')
+  page.off('request', intercept)
+  await page.setRequestInterception(false)
   await visible('[data-confirm-dialog] [role="alert"]')
   assert.deepEqual(await page.$$eval('[data-cleanup-agent]', rows => rows.map(row => row.dataset.cleanupAgent)), ['eval-july', 'cloud-walkthrough'].sort((a, b) => order.indexOf(a) - order.indexOf(b)))
   assert.match(await text('[data-cleanup-agent="eval-july"]'), new RegExp(agentTexts.text('systemAgents.temporary.inUse')))
+  // The counts are current, so a second try says what it deletes.
+  assert.match(await text('[data-cleanup-agent="eval-july"]'), /3 sessions/)
   assert.match(await text('[data-cleanup-agent="cloud-walkthrough"]'), /inherited by: plain/)
   assert.equal(await text('[data-confirm-dialog] [role="alert"]'), agentTexts.text('systemAgents.temporary.partial', { deleted: 2, total: 4, count: 2 }))
   await shoot('cleanup-partly-failed-en-light.png')
@@ -369,7 +415,7 @@ test('cleanup says what goes, reports what remains and finishes on a second try'
   assert.equal(await exists(join(agentsDir, 'eval-july')), true)
   assert.equal(await exists(join(agentsDir, 'cloud-walkthrough')), true)
   assert.equal((await host.api('PUT', '/api/agents/plain', { inheritAgent: null })).status, 200)
-  assert.equal((await host.api('POST', '/api/session-list/archive', { sessionIds: ['eval-july/run'], archived: true })).status, 200)
+  assert.equal((await host.api('POST', '/api/session-list/archive', { sessionIds: ['eval-july/again'], archived: true })).status, 200)
   await page.click('[data-confirm-dialog-confirm]')
   await gone('[data-confirm-dialog]')
   assert.equal(await agent('cloud-walkthrough'), undefined)
@@ -389,5 +435,53 @@ test('a temporary Agent is deleted from Settings without its ID; an ordinary one
   await visible('[data-agent-delete-name]')
   assert.equal(await page.$eval('[data-confirm-dialog-confirm]', button => button.disabled), true)
   await page.click('[data-confirm-dialog-cancel]')
+  assert.deepEqual(errors, [])
+})
+
+test('the embedded sidebar opens the page of a Custom Agent and of one created halfway', async () => {
+  const nonce = '0123456789abcdef0123456789abcdef'
+  await page.goto(`${host.origin}/api/setup/status`)
+  // Stands in for the Code extension: relays an Agent page from the sidebar to the Agents editor.
+  await page.evaluate(nonce => {
+    document.body.replaceChildren()
+    const frame = kind => {
+      const element = document.createElement('iframe')
+      element.name = kind
+      element.src = `/?foxwarmEmbed=${kind}&foxwarmEmbedNonce=${nonce}`
+      element.style.cssText = 'width:48vw;height:95vh;border:0'
+      document.body.append(element)
+      return element
+    }
+    const [sidebar, agents] = [frame('sidebar'), frame('agents')]
+    window.addEventListener('message', event => {
+      if (event.source !== sidebar.contentWindow || event.data.type !== 'open-agents') return
+      const { agent, tab } = event.data
+      agents.contentWindow.postMessage({ channel: 'foxwarm-webui-host', version: 1, nonce, type: 'show-agent', agent, tab }, location.origin)
+    })
+  }, nonce)
+  const frame = async name => (await page.waitForSelector(`iframe[name="${name}"]`)).contentFrame()
+  const [sidebar, agents] = [await frame('sidebar'), await frame('agents')]
+  await agents.waitForSelector('[data-management-nav="agents"]')
+  const create = async id => {
+    await (await sidebar.waitForSelector('button[aria-haspopup="dialog"][aria-label="New session"]', { visible: true })).click()
+    await (await sidebar.waitForSelector('button[aria-label="New agent"]', { visible: true })).click()
+    await sidebar.type('[data-agent-id]', id)
+  }
+  await create('embedded-custom')
+  await chooseSelectOption(sidebar, PRESET, 'custom')
+  await sidebar.click(`${dialog} button[type="submit"]`)
+  await agents.waitForSelector('[data-architecture-agent-inspector-id="embedded-custom"] [data-agent-tab-panel="rules"]', { visible: true })
+
+  await page.setRequestInterception(true)
+  const intercept = request => request.method() === 'POST' && request.url().endsWith('/api/agents')
+    ? void request.respond({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'disk full', sessionId: null, agentCreated: true }) })
+    : void request.continue()
+  page.on('request', intercept)
+  await create('planner')
+  await sidebar.click(`${dialog} button[type="submit"]`)
+  await (await sidebar.waitForSelector('[data-agent-view-created]', { visible: true })).click()
+  await agents.waitForSelector('[data-architecture-agent-inspector-id="planner"] [data-agent-tab-panel="overview"]', { visible: true })
+  page.off('request', intercept)
+  await page.setRequestInterception(false)
   assert.deepEqual(errors, [])
 })

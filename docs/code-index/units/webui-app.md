@@ -65,7 +65,7 @@ Bootstraps the browser application, routes workbench tabs, owns global list/UI p
 
 - sidebar owns the same bounded list/cache/global stream contract and sends fixed open actions;
 - chat mounts exactly one Chat and logical session subscription;
-- Agents opens `StandaloneManagement` on Overview, including bounded queries and list subscriptions in the system sections;
+- Agents opens `StandaloneManagement` on Overview, or on the Agent page a nonce-bound `show-agent` message names, including bounded queries and list subscriptions in the system sections;
 - Setup opens the settings subset on Appearance.
 
 Embedded Chat sends `open-setup` with an allowlisted optional Models-focus field. The Code host activates the stable Setup custom editor and sends a separate nonce-bound one-shot `focus-models` message after the Setup leaf reports ready; Embedded Setup converts it to the same transient `SetupView` focus request used by normal App, which clears it after consumption.

@@ -16,6 +16,13 @@ The same status response includes `capabilities.historySearch: {available, state
 
 For [channel forms](./webui-setup-view.md#d-setup-channel-forms), status includes `capabilities.weworkCallback` (file-mode only) and `sharedChannelAccess` (adapter names with startup grants that can apply to other instances). `POST /api/setup/config` accepts `{ yaml }` or `{ channelId, baseYaml, changes }` for an [instance edit](./model-configuration.md#channel-edits). Both use the same full installation and return installed text and the managed reload receipt.
 
+## Conditional Agent changes
+
+Two optional fields let a client act only on what it showed; both refusals are a 409 with a `code` and change nothing.
+
+- `DELETE /api/agents/{id}` with `finishedTemporaryOnly: true` deletes only a temporary Agent that is `archived` or has no Session (`AGENT_NOT_FINISHED`). The check runs inside the removal claim, after accepted creations finish and while new ones are refused, so no Session can appear between the decision and the deletion. It can't be combined with `retainedOnly`.
+- `PUT /api/agents/{id}` with `expectedRules` replaces `rules` only while the stored layer, in its stored form, equals it; an absent layer equals `[]` and key order doesn't matter (`AGENT_RULES_CHANGED`). `AgentCatalog.SetRulesAsync` compares and writes under one gate. Rules are applied before the request's other fields.
+
 ## Contract and side effects
 
 Setup/Agent changes are authenticated and explicit. Setup save success means the validated file was installed. Shared access identities and registered inbound MCP apply live; external-channel installation returns actual managed reload and partial results. Unsupported adapters remain unavailable rather than being reported as successfully applied. Model/settings updates are staged through manager/save-lane boundaries where they affect a Session. Agent memory selection can affect later prompts but does not rewrite active history. Unsupported remote/managed/child fields return explicit validation errors rather than being stored as accepted consumers.
