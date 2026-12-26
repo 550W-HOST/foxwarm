@@ -48,6 +48,46 @@ public sealed partial class TenantLimitAdmissionTests
         Assert.Equal(expected, (await f.Manager.RequiredAsync(expected)).Id);
     }
 
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(true, "task-one")]
+    public async Task FreshChildCommitsItsIdentityAndCompletionGuidanceBeforeAdmission(bool cold, string? taskId)
+    {
+        await using var f = await Fixture.Create(cold ? Limits with { HotOwnerBytes = OneOwner } : Limits);
+        var parent = await f.Manager.CreateNamedAsync("main", "parent", null, null);
+        SessionOwner child;
+        if (cold)
+        {
+            using (f.Manager.TryUseOwner(parent))
+            using (HotOwnerBudget.WithoutWaiting())
+            {
+                var error = await Assert.ThrowsAsync<CommittedSessionCreationException>(() =>
+                    f.Manager.CreateChildAsync(parent, "child", null, null, "do the work", null, taskId: taskId));
+                Assert.Equal("parent_child", error.SessionId);
+                Assert.IsType<TenantLimitException>(error.InnerException);
+                Assert.False(error.InitialDeliveryCommitted);
+                Assert.Contains(taskId is null ? "initial message was not delivered" : "task was not assigned", error.Message);
+            }
+            Assert.False(Resident(f.Manager, "parent_child"));
+            f.Manager.IdleReleaseDelay = TimeSpan.Zero;
+            f.Manager.ReleaseIdleOwners();
+            child = await f.Manager.RequiredAsync("parent_child");
+        }
+        else
+            child = (await f.Manager.CreateChildAsync(parent, "child", null, null, null, null)).Child;
+
+        var snapshot = child.Entry.Snapshot();
+        Assert.Empty(snapshot.Queue);
+        var row = Assert.Single(snapshot.History).ToJson();
+        Assert.Equal("user", (string?)row["role"]);
+        Assert.Equal(1, (long)row["__meta"]!["seq"]!);
+        var system = (string)Assert.Single(row["parts"]!.AsArray())!["system"]!;
+        var placement = child.Entry.WithState(SessionBoundary.Placement);
+        Assert.StartsWith("<foxwarm-system kind=\"session-boundary\" event=\"new-child\" parentSessionId=\"parent\" currentSessionId=\"parent_child\"" + placement + " time=\"", system);
+        Assert.EndsWith("\" seq=\"1\" />\nYou are a child session (new, empty context). " + SessionBoundary.Completion(parent.Id, taskId), system);
+    }
+
     [Fact]
     public async Task ColdUserChildAlreadyHasItsOpeningBeforeFirstLoad()
     {

@@ -351,7 +351,9 @@ internal sealed partial class SessionManager
                     acpBinding: acpBinding,
                     beforeCreation: beforeCreation,
                     initialCwd: initialCwd,
-                    userChild: userChild
+                    commitOpening: userChild && parentSessionId is not null
+                        ? child => AppendUserChildOpeningAsync(child, parentSessionId)
+                        : null
                 );
             }
             finally
@@ -521,55 +523,22 @@ internal sealed partial class SessionManager
                         parent.Agent,
                         CurrentNode(parent)
                     ),
-                    runtime: runtime
+                    runtime: runtime,
+                    commitOpening: owner => AppendChildOpeningAsync(owner, parentId, taskId, runtime)
                 );
-                try
-                {
-                    var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    var system =
-                        SessionBoundary.Identity(
-                            parentId,
-                            child.Id,
-                            inherited: false,
-                            child.Entry.WithState(SessionBoundary.Placement),
-                            Clock.Zone
-                        )
-                        + "\nYou are a child session (new, empty context). "
-                        + SessionBoundary.Completion(
-                            parentId,
-                            taskId,
-                            ExternalRuntimeState.IsExternalSelection(runtime)
-                        );
-                    await child.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
-                    {
-                        var message = new JsonObject
-                        {
-                            ["role"] = "user",
-                            ["parts"] = new JsonArray(new JsonObject { ["system"] = system }),
-                            ["__meta"] = new JsonObject { ["timestamp"] = time },
-                        };
-                        return LocalSessionTurnHost.PrepareCanonicalAppend(
-                            state,
-                            [message],
-                            [],
-                            updateLastMessageTime: false,
-                            finalizing: false,
-                            () => time
-                        );
-                    });
-                    child.Entry.InvokeCommitted(child.Entry.Snapshot());
-                }
-                catch (Exception error)
-                {
-                    throw new CommittedSessionCreationException(
-                        child.Id,
-                        $"Child Session '{child.Id}' was committed but its boundary message failed: {error.Message}",
-                        error
-                    );
-                }
             }
             if (listener is not null)
                 await parent.Entry.SaveLane.BindScriptAsync(listener, child.Id);
+        }
+        catch (CommittedSessionCreationException error) when (!fork && (instructed || taskId is not null))
+        {
+            var missed = taskId is null ? "The initial message was not delivered." : "The task was not assigned.";
+            throw new CommittedSessionCreationException(
+                error.SessionId,
+                $"{error.Message} {missed}",
+                error.InnerException ?? error,
+                initialDeliveryCommitted: false
+            );
         }
         finally
         {
@@ -599,6 +568,38 @@ internal sealed partial class SessionManager
             );
         }
         return new(child, true, false) { ModelPlan = modelPlan };
+    }
+
+    private async Task AppendChildOpeningAsync(
+        SessionOwner child,
+        string parentId,
+        string? taskId,
+        string runtime
+    )
+    {
+        var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var system =
+            SessionBoundary.Identity(
+                parentId,
+                child.Id,
+                inherited: false,
+                child.Entry.WithState(SessionBoundary.Placement),
+                Clock.Zone
+            )
+            + "\nYou are a child session (new, empty context). "
+            + SessionBoundary.Completion(parentId, taskId, ExternalRuntimeState.IsExternalSelection(runtime));
+        var message = SystemRow(system);
+        message["__meta"] = new JsonObject { ["timestamp"] = time };
+        await child.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+            LocalSessionTurnHost.PrepareCanonicalAppend(
+                state,
+                [message],
+                [],
+                updateLastMessageTime: false,
+                finalizing: false,
+                () => time
+            )
+        );
     }
 
     // Continues the child's copied turn: the creating call's result is already in its history.
@@ -856,7 +857,7 @@ internal sealed partial class SessionManager
         Action? beforeCreation = null,
         // A directory the creator chose; it replaces the Agent's default from the start.
         string? initialCwd = null,
-        bool userChild = false
+        Func<SessionOwner, Task>? commitOpening = null
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
@@ -979,8 +980,8 @@ internal sealed partial class SessionManager
                 var branch = store.Archive.EnsureBranch();
                 try
                 {
-                    if (userChild && parentId is not null)
-                        await AppendUserChildOpeningAsync(hosted, parentId);
+                    if (commitOpening is not null)
+                        await commitOpening(hosted);
                     else
                         await entry.SaveLane.SaveStrictAsync();
                 }
