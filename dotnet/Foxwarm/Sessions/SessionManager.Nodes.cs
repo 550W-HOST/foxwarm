@@ -85,6 +85,7 @@ internal sealed partial class SessionManager
                     nodes.Add(new JsonObject
                     {
                         ["id"] = project.Binding.NodeId, ["type"] = AcpBinding.Provider,
+                        ["additionalDirectories"] = project.Directories.DeepClone(),
                         ["provider"] = AcpBinding.Provider, ["online"] = true, ["executable"] = true,
                     });
         return nodes;

@@ -95,6 +95,8 @@ internal sealed partial class SessionManager
                 current == "master" ? agents.AgentDirectory(owner.Agent) : project?.Binding.Cwd ?? NodeProviders.DefaultCwd(current);
             if (defaultCwd is not null)
                 status["defaultCwd"] = defaultCwd;
+            if (project?.Directories.Count > 0)
+                status["additionalDirectories"] = project.Directories.DeepClone();
             return status;
         }
         if (action == "select")

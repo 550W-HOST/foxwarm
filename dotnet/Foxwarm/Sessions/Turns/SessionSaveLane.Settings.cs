@@ -5,10 +5,11 @@ namespace Foxwarm.Sessions;
 
 public sealed partial class SessionSaveLane
 {
-    internal Task CommitSettingsAsync(JsonObject patch, HostModels models) =>
+    internal Task CommitSettingsAsync(JsonObject patch, HostModels models, Action? beforeAdmission = null) =>
         EnqueueOperationAsync(async () =>
         {
             using var admission = entry.AdmitMutation();
+            beforeAdmission?.Invoke();
             var prepared = entry.WithState(state =>
             {
                 var snapshot = state.Snapshot();

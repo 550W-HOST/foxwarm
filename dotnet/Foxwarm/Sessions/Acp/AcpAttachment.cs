@@ -15,6 +15,9 @@ internal sealed partial class AcpAttachment : IDisposable
     private readonly bool live;
     private readonly bool notices;
     private readonly bool compaction;
+    private readonly bool form;
+    internal JsonArray Directories { get; }
+    internal string? DirectorySet { get; }
     private readonly CancellationTokenSource revoked;
     private readonly Channel<ForegroundEvent> feed = Channel.CreateBounded<ForegroundEvent>(2048);
     private readonly object promptGate = new();
@@ -22,6 +25,7 @@ internal sealed partial class AcpAttachment : IDisposable
     private readonly HashSet<string> questions = new();
     private readonly JsonObject capabilities;
     private ForegroundTicket? ticket;
+    private CancellationTokenSource? compactStop;
     private JsonNode? request;
     private bool ready;
     private bool presenting;
@@ -38,13 +42,19 @@ internal sealed partial class AcpAttachment : IDisposable
     internal CancellationToken Token => revoked.Token;
 
     internal AcpAttachment(AcpEditorConnection connection, SessionManager.OwnerUse lease, AcpBinding binding,
-        string key, JsonObject capabilities, bool live, bool notices, bool compaction = false)
+        string key, JsonObject capabilities, bool live, bool notices, bool compaction = false,
+        bool form = false, JsonArray? directories = null)
     {
         this.connection = connection;
         this.lease = lease;
         this.live = live;
         this.notices = notices;
         this.compaction = compaction;
+        this.form = form;
+        Directories = directories ?? [];
+        if (Directories.Count > 0)
+            DirectorySet = new JsonArray(Directories.Select(Text).Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal).Select(path => (JsonNode?)path).ToArray()).ToJsonText();
         this.capabilities = capabilities;
         revoked = CancellationTokenSource.CreateLinkedTokenSource(connection.Token);
         exact = Owner.Id;
@@ -127,6 +137,11 @@ internal sealed partial class AcpAttachment : IDisposable
         if (Volatile.Read(ref overflow) != 0 || !Current())
             throw new InvalidDataException();
         var result = new JsonObject();
+        if (connection.Grant.ModelSelection)
+        {
+            lastOptions = Options();
+            result["configOptions"] = lastOptions;
+        }
         if (!load)
             result["sessionId"] = Binding.PublicId;
         lock (promptGate)
@@ -137,14 +152,14 @@ internal sealed partial class AcpAttachment : IDisposable
 
     internal bool HasPendingRequest
     {
-        get { lock (promptGate) return ticket is not null; }
+        get { lock (promptGate) return ticket is not null || compactStop is not null; }
     }
 
     internal bool BeginReload()
     {
         lock (promptGate)
         {
-            if (!ready || ticket is not null)
+            if (!ready || ticket is not null || compactStop is not null)
                 return false;
             ready = false;
             return true;
@@ -171,9 +186,23 @@ internal sealed partial class AcpAttachment : IDisposable
                 _ = connection.SendAsync(Error(id, -32004, Reload));
                 return;
             }
-            if (!ready || ticket is not null)
+            if (!ready || ticket is not null || compactStop is not null)
             {
                 _ = RespondAsync(Error(id, -32003, Busy));
+                return;
+            }
+            const string command = "/compact";
+            if (compaction && parts.Length > 0 && Text(parts[0]["text"])?.Trim() is { } text
+                && text.StartsWith(command, StringComparison.Ordinal)
+                && (text == command || char.IsWhiteSpace(text[command.Length])))
+            {
+                if (text != command || parts.Length != 1)
+                {
+                    _ = RespondAsync(Error(id, -32602, "/compact takes no arguments."));
+                    return;
+                }
+                compactStop = new CancellationTokenSource();
+                _ = CompactAsync(id, compactStop);
                 return;
             }
             ticket = Owner.Registry.Ingress.SubmitForeground(exact, parts, RequireProjection, Token);
@@ -181,11 +210,77 @@ internal sealed partial class AcpAttachment : IDisposable
         }
     }
 
+    private async Task CompactAsync(JsonNode id, CancellationTokenSource stop)
+    {
+        Task<CompactOutcome>? background = null;
+        JsonObject End(string reason = "end_turn") => Reply(id, new JsonObject { ["stopReason"] = reason });
+        JsonObject response;
+        try
+        {
+            RequireProjection();
+            if (Owner.Entry.WithState(state => state.History.Count == 0))
+            {
+                await MessageAsync(false, "There is nothing to compact.");
+                response = End();
+            }
+            else
+            {
+                var admission = await Owner.Compactor.StartManualAsync(stopStandalone: stop.Token);
+                if (admission.Completion is not { } completion)
+                    response = stop.IsCancellationRequested ? End("cancelled") : Error(id, -32003, Busy);
+                else if (admission.Background && !completion.IsCompleted)
+                {
+                    background = completion;
+                    response = End();
+                }
+                else
+                {
+                    var outcome = await completion;
+                    if (outcome is CompactOutcome.Empty or CompactOutcome.Failed)
+                        await MessageAsync(false, CompactResult(outcome));
+                    response = End(outcome == CompactOutcome.Cancelled ? "cancelled" : "end_turn");
+                }
+            }
+        }
+        catch (Exception)
+        {
+            response = Error(id, -32004, "Could not start compaction. Check WebUI.");
+        }
+        finally
+        {
+            lock (promptGate)
+                compactStop = null;
+            stop.Dispose();
+        }
+        try
+        {
+            await RespondAsync(response);
+            if (background is not null && (notices || live))
+            {
+                var outcome = await background.WaitAsync(Token);
+                if (outcome != CompactOutcome.Committed)
+                    await EventAsync(CompactResult(outcome));
+            }
+        }
+        catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
+    }
+
+    private static string CompactResult(CompactOutcome outcome) => outcome switch
+    {
+        CompactOutcome.Empty => "There is nothing to compact.",
+        CompactOutcome.Cancelled => "Compaction was cancelled.",
+        _ => "Compaction failed. Check WebUI for details.",
+    };
+
     internal void Cancel()
     {
         ForegroundTicket? target;
         lock (promptGate)
+        {
             target = ticket;
+            if (compactStop is not null)
+                _ = compactStop.CancelAsync();
+        }
         target?.Cancel();
     }
 
@@ -200,7 +295,16 @@ internal sealed partial class AcpAttachment : IDisposable
                 failures = null;
             }
             if (ValidProjection())
+            {
+                if (compaction)
+                    await UpdateAsync(new JsonObject
+                    {
+                        ["sessionUpdate"] = "available_commands_update",
+                        ["availableCommands"] = new JsonArray(new JsonObject { ["name"] = "compact", ["description"] = "Compact this Session’s context" }),
+                    });
+                await RefreshOptionsAsync();
                 await InteractionsAsync();
+            }
             long? sequence = null;
             await foreach (var item in feed.Reader.ReadAllAsync(Token))
             {
@@ -217,6 +321,7 @@ internal sealed partial class AcpAttachment : IDisposable
                 {
                     historyVersion = version;
                     await CompactedAsync(item.CompletionSeq, version);
+                    await UsageAsync();
                 }
                 ForegroundTicket? active;
                 lock (promptGate)
@@ -242,11 +347,14 @@ internal sealed partial class AcpAttachment : IDisposable
                             await AppendAsync(message, active);
                         break;
                     case SessionEventKind.StateChanged:
+                        await RefreshOptionsAsync();
                         await InteractionsAsync();
                         break;
                     case SessionEventKind.Deleted:
                         throw new InvalidDataException();
                 }
+                if (item.End is not null)
+                    await UsageAsync();
                 if (item.End is { } end && active is not null && end.InputId == active.InputId)
                 {
                     await InteractionsAsync();
@@ -283,7 +391,7 @@ internal sealed partial class AcpAttachment : IDisposable
             request = null;
             ticket = null;
         }
-        foreach (var rpc in permissions.Values)
+        foreach (var rpc in permissions.Values.Concat(forms.Values))
             if (connection.Forget(rpc))
                 await connection.SendAsync(new JsonObject
                 {

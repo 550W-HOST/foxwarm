@@ -12,7 +12,7 @@ internal sealed partial class AcpAttachment
 
     private void CancelInteractions()
     {
-        foreach (var rpc in permissions.Values)
+        foreach (var rpc in permissions.Values.Concat(forms.Values))
             connection.Forget(rpc);
     }
 
@@ -41,12 +41,19 @@ internal sealed partial class AcpAttachment
                 });
             }
         }
-        if (!live && !presenting)
+        foreach (var (question, rpc) in forms)
+            if (!open.Any(item => Text(item["id"]) == question) && forms.TryRemove(question, out _) && connection.Forget(rpc))
+                await SendAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0", ["method"] = "$/cancel_request", ["params"] = new JsonObject { ["requestId"] = rpc },
+                });
+        if (!live && !presenting && !form)
             return;
         foreach (var question in open)
             if (questions.Add(Required(question, "id")))
-                await MessageAsync(false, SessionQuestions.SecretNames(question).Length == 0
-                    ? SessionQuestions.ChannelText(question) : "A question requires a secret. Answer it in WebUI.");
+                await AskAsync(question);
+        if (!live && !presenting)
+            return;
         foreach (var record in pending)
         {
             var id = Required(record, "id");

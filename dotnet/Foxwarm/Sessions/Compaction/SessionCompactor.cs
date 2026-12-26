@@ -4,11 +4,14 @@ using Foxwarm.Models;
 
 namespace Foxwarm.Sessions;
 
+internal enum CompactOutcome { Committed, Empty, Cancelled, Failed }
+
 internal sealed record CompactAdmission(
     bool AlreadyPending,
     bool Started,
     bool Background,
-    bool BackgroundUnavailable
+    bool BackgroundUnavailable,
+    Task<CompactOutcome>? Completion = null
 );
 
 internal sealed partial class SessionCompactor
@@ -49,7 +52,9 @@ internal sealed partial class SessionCompactor
         internal readonly TaskCompletionSource PipelineDone = new(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
-        internal readonly TaskCompletionSource Completion = new(
+        internal CancellationTokenRegistration StopRegistration;
+        internal bool Empty;
+        internal readonly TaskCompletionSource<CompactOutcome> Completion = new(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         internal readonly string OperationId = Guid.NewGuid().ToString("N");
@@ -172,7 +177,7 @@ internal sealed partial class SessionCompactor
                 }
                 run.Cancellation.Dispose();
                 run.PipelineDone.TrySetResult();
-                run.Completion.TrySetResult();
+                run.Completion.TrySetResult(CompactOutcome.Failed);
                 lifetimes.TryRemove(run, out _);
                 throw;
             }
@@ -244,10 +249,23 @@ internal sealed partial class SessionCompactor
                 {
                     Report(error);
                 }
+            run.StopRegistration.Dispose();
             run.Cancellation.Dispose();
-            run.Completion.TrySetResult();
+            run.Completion.TrySetResult(run.Committed ? CompactOutcome.Committed
+                : run.Cancellation.IsCancellationRequested ? CompactOutcome.Cancelled
+                : run.Empty ? CompactOutcome.Empty : CompactOutcome.Failed);
             lifetimes.TryRemove(run, out _);
         }
+    }
+
+    private static void RequestStop(CompactRun run)
+    {
+        try
+        {
+            run.Cancellation.Cancel();
+            run.Warming?.Cancel();
+        }
+        catch (ObjectDisposedException) { }
     }
 
     public async Task<(bool Cancelled, bool TooLate)> StopAsync(Action? requested = null)
@@ -258,12 +276,7 @@ internal sealed partial class SessionCompactor
             run = active;
         if (run is null)
             return (false, false);
-        try
-        {
-            run.Cancellation.Cancel();
-            run.Warming?.Cancel();
-        }
-        catch (ObjectDisposedException) { }
+        RequestStop(run);
         if (!run.Committed)
             requested?.Invoke();
         await run.PipelineDone.Task;
@@ -283,14 +296,16 @@ internal sealed partial class SessionCompactor
     public Task<CompactAdmission> StartManualAsync(
         string? guidance = null,
         double? keepPercent = null,
-        SessionEntry? sourceTurn = null
-    ) => StartAsync(guidance, keepPercent, idle: false, sourceTurn);
+        SessionEntry? sourceTurn = null,
+        CancellationToken stopStandalone = default
+    ) => StartAsync(guidance, keepPercent, idle: false, sourceTurn, stopStandalone);
 
     private async Task<CompactAdmission> StartAsync(
         string? guidance,
         double? keepPercent,
         bool idle,
-        SessionEntry? sourceTurn = null
+        SessionEntry? sourceTurn = null,
+        CancellationToken stopStandalone = default
     )
     {
         ExternalRuntimeState.RequireFoxwarm(hosted, "Foxwarm context compaction");
@@ -345,7 +360,7 @@ internal sealed partial class SessionCompactor
         if (background)
         {
             _ = ProduceBackgroundAsync(run, guidance);
-            return new(false, true, true, false);
+            return new(false, true, true, false, run.Completion.Task);
         }
         var entry = hosted.Entry;
         if (!entry.TryClaimProcessor())
@@ -355,6 +370,8 @@ internal sealed partial class SessionCompactor
             return new(false, false, false, true);
         }
         run.OwnsProcessor = true;
+        // A foreground caller owns only this run, including any wait for a tenant slot.
+        run.StopRegistration = stopStandalone.Register(() => RequestStop(run));
         var claimed = false;
         var handedOff = false;
         try
@@ -396,7 +413,7 @@ internal sealed partial class SessionCompactor
             run.PhaseLease = hosted.BeginCompactPhase();
             _ = RunStandaloneAsync(run, guidance);
             handedOff = true;
-            return new(false, true, false, false);
+            return new(false, true, false, false, run.Completion.Task);
         }
         finally
         {
@@ -689,7 +706,10 @@ internal sealed partial class SessionCompactor
                         && !CompactCandidateBuilder.Visible(row)
                     )
         )
+        {
+            run.Empty = true;
             return;
+        }
         run.Plan =
             !candidates.HasWork && candidates.Preserved.Count == 0
                 ? new CompactPlan([], new HashSet<long>(), new HashSet<long>())

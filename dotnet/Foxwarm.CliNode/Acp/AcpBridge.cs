@@ -20,6 +20,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
     private bool started;
     private bool notices;
     private bool compaction;
+    private bool form;
     private ClientWebSocket? socket;
 
     internal static async Task<int> RunAsync(string[] args, CancellationToken token)
@@ -138,6 +139,7 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
                 throw new InvalidDataException();
             initialized = true;
             notices = args["clientCapabilities"]?["session"]?["notices"] is JsonObject;
+            form = args["clientCapabilities"]?["elicitation"]?["form"] is JsonObject;
             compaction = args["clientCapabilities"]?["session"]?["compaction"] is JsonObject;
             await replies.Writer.WriteAsync(Reply(id, new JsonObject
             {
@@ -146,12 +148,12 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
                 ["agentCapabilities"] = new JsonObject
                 {
                     ["loadSession"] = true,
-                    ["sessionCapabilities"] = new JsonObject { ["list"] = new JsonObject() },
+                    ["sessionCapabilities"] = new JsonObject { ["list"] = new JsonObject(), ["additionalDirectories"] = new JsonObject() },
                 },
             }), token);
             return;
         }
-        if (!initialized || method is not ("session/list" or "session/load" or "session/new" or "session/prompt" or "session/cancel" or null))
+        if (!initialized || method is not ("session/list" or "session/load" or "session/new" or "session/prompt" or "session/set_config_option" or "session/cancel" or null))
         {
             if (id is not null)
                 await replies.Writer.WriteAsync(Error(id, initialized ? -32601 : -32600, initialized ? "Method not found." : "Initialize first."), token);
@@ -181,16 +183,48 @@ internal sealed class AcpBridge(AcpProfile profile, string agent, bool live)
             if (!Path.IsPathFullyQualified(root) || !Directory.Exists(root))
                 throw new InvalidDataException();
             var servers = AcpProject.Validate(args["mcpServers"]);
+            var directories = new JsonArray();
+            if (args.ContainsKey("additionalDirectories"))
+            {
+                if (args["additionalDirectories"] is not JsonArray { Count: <= 128 } roots)
+                {
+                    await replies.Writer.WriteAsync(Error(id, -32602, "Provide a list of up to 128 additional directories."), token);
+                    return;
+                }
+                var seen = new HashSet<string>(StringComparer.Ordinal) { root };
+                for (var i = 0; i < roots.Count; i++)
+                {
+                    var path = Text(roots[i]);
+                    var problem = path switch
+                    {
+                        null or "" => "expected a non-empty path",
+                        { Length: > 4096 } => "path exceeds 4096 characters",
+                        _ when !Path.IsPathFullyQualified(path) => "use an absolute path",
+                        _ when File.Exists(path) => "this is a file",
+                        _ when !Directory.Exists(path) => "directory does not exist or is inaccessible",
+                        _ => null,
+                    };
+                    if (problem is not null)
+                    {
+                        var label = path is { Length: > 4096 } ? path[..128] + "…" : path;
+                        await replies.Writer.WriteAsync(Error(id, -32602, $"Additional directory {i + 1} ({label}): {problem}."), token);
+                        return;
+                    }
+                    if (seen.Add(path!))
+                        directories.Add((JsonNode)path!);
+                }
+            }
             // Only the editor may name local commands or supply their arguments/environment.
             // Rebuild the setup frame from an allowlist, including no opaque client metadata.
             frame["rpc"] = new JsonObject
             {
                 ["jsonrpc"] = "2.0", ["id"] = id!.DeepClone(), ["method"] = method,
-                ["params"] = new JsonObject { ["cwd"] = root, ["sessionId"] = Text(args["sessionId"]) },
+                ["params"] = new JsonObject { ["cwd"] = root, ["sessionId"] = Text(args["sessionId"]), ["additionalDirectories"] = directories },
             };
             var key = Guid.NewGuid().ToString("N");
             frame["project"] = key;
             frame["compaction"] = compaction;
+            frame["form"] = form;
             projects[key] = new Project(this, key, root, servers);
         }
         else if (method == "session/list" && Text(args["cwd"]) is { } cwd && !Path.IsPathFullyQualified(cwd))

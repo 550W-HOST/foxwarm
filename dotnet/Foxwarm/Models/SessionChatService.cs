@@ -12,7 +12,8 @@ internal sealed partial class SessionChatService(
     AgentMemory memory,
     Action<string, ResponsesStreamProgress> progress,
     Func<ConcreteHostModel, JsonArray>? definitions = null,
-    TaskService? tasks = null
+    TaskService? tasks = null,
+    Func<string, string?>? editorDirectories = null
 ) : ISessionChatService
 {
     public Task<ChatResult> ChatAsync(
@@ -215,7 +216,8 @@ internal sealed partial class SessionChatService(
                         selectedRawModel is not null && !captured.Catalog.Contains(selectedRawModel)
                             ? selectedRawModel
                             : null,
-                        cwd
+                        cwd,
+                        editorDirectories?.Invoke(node)
                     );
                     var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
                         current,

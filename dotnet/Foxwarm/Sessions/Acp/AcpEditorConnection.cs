@@ -28,6 +28,7 @@ internal sealed partial class AcpEditorConnection(
     private int invalidating;
 
     internal string Identity => identity;
+    internal AcpSurface Grant => grant;
     internal SessionManager Sessions => sessions;
     internal CancellationToken Token => token;
 
@@ -204,10 +205,13 @@ internal sealed partial class AcpEditorConnection(
                 case "session/load" or "session/new":
                     _ = SetupAsync(id, agent, args, method == "session/load", frame);
                     return;
-                case "session/prompt":
+                case "session/set_config_option" or "session/prompt":
                     if (!attached.TryGetValue(publicId, out var project) || project.Agent != agent || !project.Current())
                         throw new KeyNotFoundException();
-                    project.Prompt(id, args);
+                    if (method == "session/set_config_option")
+                        _ = project.SetOptionAsync(id, args);
+                    else
+                        project.Prompt(id, args);
                     return;
                 default:
                     Answer(Error(id, -32601, "Method not found."));
@@ -237,6 +241,8 @@ internal sealed partial class AcpEditorConnection(
                 continue;
             var sessionId = Required(row, "id");
             var item = new JsonObject { ["sessionId"] = binding.PublicId, ["cwd"] = binding.Cwd };
+            if (sessions.AcpProjects.TryGetValue(binding.NodeId, out var project) && project.Current() && project.Directories.Count > 0)
+                item["additionalDirectories"] = project.Directories.DeepClone();
             if (Text(row["displayName"]) is { } title)
                 item["title"] = sessions.RedactActivity(title, sessionId);
             if (SessionWait.Number(row["meta"]?["lastMessageTime"]) is > 0 and var stamp)
@@ -274,7 +280,8 @@ internal sealed partial class AcpEditorConnection(
             entered = true;
             Check();
             var cwd = Required(args, "cwd");
-            if (cwd.Length > 4096)
+            var directories = args["additionalDirectories"] as JsonArray ?? [];
+            if (cwd.Length > 4096 || directories.Count > 128 || directories.Any(x => Text(x) is not { Length: > 0 and <= 4096 }))
                 throw new InvalidDataException();
             AcpBinding binding;
             if (load)
@@ -312,7 +319,8 @@ internal sealed partial class AcpEditorConnection(
                 lease = sessions.TryUseOwner(created) ?? throw new KeyNotFoundException();
             }
             project = new(this, lease, binding, key, capabilities, frame["live"]?.GetValue<bool>() == true,
-                frame["notices"]?.GetValue<bool>() == true, frame["compaction"]?.GetValue<bool>() == true);
+                frame["notices"]?.GetValue<bool>() == true, frame["compaction"]?.GetValue<bool>() == true,
+                frame["form"]?.GetValue<bool>() == true, directories);
             lease = null;
             if (!sessions.AcpProjects.TryAdd(binding.NodeId, project) || !attached.TryAdd(binding.PublicId, project))
             {

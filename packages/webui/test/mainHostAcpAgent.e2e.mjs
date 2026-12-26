@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline'
 import WebSocket, { WebSocketServer } from 'ws'
 import testEnvironment from '../../../scripts/test/test-process-env.cjs'
 import { functionCall } from './ctlModelCalls.mjs'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { createHostFixture, requiredCompactOperations, until } from './mainHostFixture.mjs'
 
 // Exercise the real stdio CLI with a v1 client offering no optional features. A private
 // transport peer below holds individual receipts across disconnects and a Main crash.
@@ -24,8 +24,12 @@ const model = createServer(async (req, res) => {
   const body = JSON.parse(raw)
   requests.push(body)
   const step = turns.shift()
-  const output = typeof step === 'function' ? step(body) : step
+  const output = typeof step === 'function' ? await step(body) : step
   if (output === null) return // cancelled by the editor
+  if (output === 'reject') {
+    res.writeHead(400, { 'content-type': 'application/json' })
+    return res.end(JSON.stringify({ error: { message: 'Planner unavailable', type: 'invalid_request_error' } }))
+  }
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   res.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: output ?? message('finished'), usage: { input_tokens: output?.usage ?? 30, output_tokens: 12 } } }) + '\n\n')
 })
@@ -61,7 +65,7 @@ const init = async (clientCapabilities = {}) => {
   bridge = cli()
   assert.equal((await rpc('initialize', { protocolVersion: 2 })).result.protocolVersion, 1)
   const caps = (await rpc('initialize', { protocolVersion: 1, clientCapabilities })).result.agentCapabilities
-  assert.deepEqual(caps, { loadSession: true, sessionCapabilities: { list: {} } })
+  assert.deepEqual(caps, { loadSession: true, sessionCapabilities: { list: {}, additionalDirectories: {} } })
 }
 const args = (sessionId, text) => ({ sessionId, prompt: [{ type: 'text', text }] })
 const prompt = (id, text) => rpc('session/prompt', args(id, text))
@@ -92,7 +96,7 @@ async function checkPairing() {
     await until(() => output.includes(pending.code), 'CLI confirmation code')
     assert.match(pending.code, /^\d{6}$/)
     assert.equal(Boolean(pending.rotate), rotate)
-    const approve = { action: 'approve', id: pending.id, agents: ['main'], usage: true }
+    const approve = { action: 'approve', id: pending.id, agents: ['main'], usage: true, modelSelection: true }
     assert.equal((await manage(approve)).status, 200)
     assert.equal((await manage(approve)).status, 409)
     assert.equal((await exited)[0], 0)
@@ -169,8 +173,8 @@ async function checkPairing() {
   // and use the still-authorized original without another pairing.
   rotation.ws.terminate()
   assert.equal((await uncertain).status, 409)
-  await init()
-  const project = (await rpc('session/new', { cwd, mcpServers: [] })).result.sessionId
+  await init({ elicitation: { form: {} }, session: { compaction: {} } })
+  const project = await checkOptions()
   await assert.rejects(stat(file + '.pending'), { code: 'ENOENT' })
   assert.deepEqual(await profile(), original)
   // Conversely, lose the final response after Main received the receipt. The next
@@ -202,6 +206,119 @@ async function checkPairing() {
   const freshClosed = once(bridge, 'exit')
   assert.equal((await manage({ action: 'revoke', id: fresh.id, grantId: fresh.grantId })).status, 200)
   await freshClosed
+  cards()
+}
+
+async function checkOptions() {
+  const setup = { cwd, mcpServers: [] }
+  const dirs = [f.root, f.work]
+  const invalid = (await rpc('session/new', { ...setup, additionalDirectories: ['relative'] })).error
+  assert.equal(invalid.code, -32602)
+  assert.match(invalid.message, /relative.*absolute/)
+  const missing = join(cwd, 'absent')
+  assert.match((await rpc('session/new', { ...setup, additionalDirectories: [missing] })).error.message, /absent.*does not exist/)
+  const { sessionId, configOptions } = (await rpc('session/new', { ...setup, additionalDirectories: [cwd, ...dirs, f.root] })).result
+  const path = await route(sessionId)
+  const update = async name => (await take(x => x.params?.sessionId === sessionId && x.params.update?.sessionUpdate === name, name)).params.update
+  const roots = async () => (await rpc('session/list', { cwd })).result.sessions[0].additionalDirectories
+  assert.deepEqual(await roots(), dirs)
+  assert.equal((await prompt(sessionId, '/compact now')).error.message, '/compact takes no arguments.')
+  assert.equal((await prompt(sessionId, '  /compact\n')).result.stopReason, 'end_turn')
+  assert(messages.some(x => /nothing to compact/i.test(x.params?.update?.content?.text)))
+  const inspectRoots = async (expected, cleared = 0) => {
+    assert.equal((await prompt(sessionId, 'inspect project roots')).result.stopReason, 'end_turn')
+    const history = JSON.stringify(requests.at(-1).input)
+    assert.equal(history.match(/Additional project directories in the editor:/g)?.length ?? 0, expected)
+    assert.equal(history.match(/no longer has additional project directories/g)?.length ?? 0, cleared)
+    return history
+  }
+  assert((await inspectRoots(1)).includes(f.work))
+  assert((await rpc('session/load', { ...setup, sessionId, additionalDirectories: [...dirs].reverse() })).result)
+  await inspectRoots(1)
+  assert((await rpc('session/load', { ...setup, sessionId, additionalDirectories: [f.work] })).result)
+  assert.deepEqual(await roots(), [f.work])
+  await inspectRoots(2)
+  assert((await rpc('session/load', { ...setup, sessionId })).result)
+  assert.equal(await roots(), undefined)
+  await inspectRoots(2, 1)
+  await inspectRoots(2, 1)
+  assert.deepEqual(configOptions.map(x => x.category), ['model', 'thought_level'])
+  assert.equal((await update('usage_update')).size, 20000)
+  assert.equal((await update('available_commands_update')).availableCommands[0].name, 'compact')
+  const change = (configId, value) => rpc('session/set_config_option', { sessionId, configId, value })
+  assert.equal((await change('model', 'unknown')).error.code, -32602)
+  assert.equal((await change('model', 'local/other')).result.configOptions[0].currentValue, 'local/other')
+  assert.equal((await change('effort', 'low')).result.configOptions[1].currentValue, 'low')
+  assert.equal((await history(path)).session.effort, 'low')
+  cards()
+  assert.equal((await f.api('POST', path + '/model', { model: 'local/wire', effort: 'high' })).status, 200)
+  await take(x => x.params?.update?.sessionUpdate === 'config_option_update' && x.params.update.configOptions[1].currentValue === 'high', 'WebUI model change')
+  assert.equal((await f.api('POST', path + '/name', { name: 'My project' })).status, 200)
+  assert.equal((await update('session_info_update')).title, 'My project')
+  // An independently resumed turn may still hold the processor just after idle is published.
+  const nextPrompt = text => until(async () => {
+    const reply = await prompt(sessionId, text)
+    return reply.error?.code === -32003 ? null : reply
+  }, text)
+  const question = () => call('form-question', 'ask_user', { context: 'Details', questions: [
+    { question: 'Colour?', options: [{ label: 'Blue' }, { label: 'Grey' }] },
+    { question: 'Sizes?', multiSelect: true, options: [{ label: 'S' }, { label: 'M' }] },
+    { question: 'Note?' },
+  ] })
+  const ask = async () => {
+    turns.push(question())
+    assert.equal((await nextPrompt('ask')).result.stopReason, 'end_turn')
+    return take(x => x.method === 'elicitation/create', 'question form')
+  }
+  const form = await ask()
+  assert.equal(form.params.sessionId, sessionId)
+  assert.deepEqual(form.params.requestedSchema.properties.q1.items.enum, ['S', 'M'])
+  assert.match(form.params.message, /Details/)
+  turns.push(message('received form'))
+  send({ id: form.id, result: { action: 'accept', content: { q0: 'Blue', q1: ['S', 'M'], q2: 'typed reply' } } })
+  await completed(path, 'received form')
+  assert.match(JSON.stringify(requests.at(-1)), /typed reply/)
+  const late = await ask()
+  const id = (await f.api('GET', path + '/questions')).body.waitingQuestionIds[0]
+  turns.push(message('mobile answer'))
+  assert.equal((await f.api('POST', `${path}/questions/${id}/answer`, { skip: true })).status, 202)
+  await take(x => x.method === '$/cancel_request' && x.params.requestId === late.id, 'retired question')
+  send({ id: late.id, result: { action: 'accept', content: { q2: 'stale reply' } } })
+  assert(!JSON.stringify(await completed(path, 'mobile answer')).includes('stale reply'))
+  for (let i = 0; i < 6; ++i) await nextPrompt(`more history ${i} ${'context '.repeat(250)}`)
+  cards()
+  const baseline = requests.length
+  turns.push(null)
+  const running = ++next
+  send({ method: 'session/prompt', id: running, params: args(sessionId, '/compact') })
+  await until(() => requests.length > baseline, 'blocking compact request')
+  assert(!messages.some(frame => frame.id === running))
+  assert.equal((await prompt(sessionId, 'busy')).error.code, -32003)
+  send({ method: 'session/cancel', params: { sessionId } })
+  assert.equal((await take(x => x.id === running, 'cancelled compact')).result.stopReason, 'cancelled')
+  turns.push('reject')
+  assert.equal((await prompt(sessionId, '/compact')).result.stopReason, 'end_turn')
+  assert(cards().some(x => /compaction failed/i.test(x.content?.text)))
+  turns.push(body => {
+    const plan = body.input.filter(row => row.role === 'user').flatMap(row => row.content || []).map(part => part.text || '').join('\n')
+    assert.match(plan, /COMPACTION STARTED:/)
+    const replaceAsBlocks = requiredCompactOperations(plan, 'Prior work.')
+    assert(replaceAsBlocks.length, plan.slice(-600))
+    return call('manual-plan', 'submit_compact_plan', { replaceAsBlocks })
+  })
+  assert.equal((await prompt(sessionId, '/compact')).result.stopReason, 'end_turn')
+  assert.equal((await update('compaction_update')).status, 'completed')
+  cards()
+  turns.push(call('secret-question', 'ask_user', { questions: [{ question: 'Token?', secret: { name: 'example-key' } }] }))
+  assert.equal((await f.api('POST', path + '/message', { text: 'ask outside the editor' })).status, 202)
+  const secret = await until(async () => (await f.api('GET', path + '/questions')).body.waitingQuestionIds[0], 'out of turn secret')
+  assert.equal((await f.api('POST', path + '/name', { name: 'Barrier' })).status, 200)
+  await update('session_info_update')
+  assert(!messages.some(x => x.method === 'elicitation/create' || x.params?.update?.sessionUpdate === 'agent_message_chunk'))
+  turns.push(message('secret skipped'))
+  await f.api('POST', `${path}/questions/${secret}/answer`, { skip: true })
+  await completed(path, 'secret skipped')
+  return sessionId
 }
 
 async function peer() {
@@ -232,7 +349,7 @@ async function peer() {
 try {
   model.listen(0, '127.0.0.1'); await once(model, 'listening')
   await mkdir(cwd)
-  await writeFile(f.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'], contextLimit: 20000, asyncCompact: false } } }))
+  await writeFile(f.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire', { id: 'other', asyncCompact: true }], contextLimit: 20000, asyncCompact: false } } }))
   grant('first-device')
   config.access.identities.viewer = { token: 'synthetic-viewer', surfaces: { webui: { sessions: ['main'] } } }
   await writeFile(join(f.data, 'state/config.yaml'), JSON.stringify(config))
@@ -253,6 +370,7 @@ try {
     assert.equal(response.status, 403)
   }
   await checkPairing()
+  requests.length = 0
   // Observe exactly what the CLI forwards from a setup. Even successful MCP launches
   // must keep argv, environment and vendor metadata on the editor side of the socket.
   proxy = new WebSocketServer({ host: '127.0.0.1', port: 0 })
@@ -292,6 +410,8 @@ try {
   const setup = { cwd, mcpServers: [local], _meta: { trace: 'only-in-editor-meta' } }
   const { sessionId } = (await rpc('session/new', setup)).result
   const path = await route(sessionId)
+  assert.equal((await rpc('session/set_config_option', { sessionId, configId: 'model', value: 'local/other' })).error.code, -32602)
+  assert(!cards().some(x => x.sessionUpdate === 'usage_update'))
   assert.equal((await rpc('session/list', { cwd })).result.sessions[0].sessionId, sessionId)
   assert.equal((await rpc('session/load', { sessionId, cwd: f.root })).error.code, -32002)
   const outside = join(f.root, 'outside.txt')
@@ -399,6 +519,16 @@ try {
   assert.equal((await select(workspace)).status, 400)
   await init({ session: { compaction: {}, notices: {} } })
   assert.deepEqual((await rpc('session/load', { ...setup, sessionId })).result, {})
+  const background = (await rpc('session/new', { cwd })).result.sessionId
+  const backgroundRoute = await route(background)
+  assert.equal((await f.api('POST', backgroundRoute + '/model', { model: 'local/other' })).status, 200)
+  for (let i = 0; i < 5; ++i) await prompt(background, `background ${i} ${'plan '.repeat(300)}`)
+  let release
+  const hold = new Promise(resolve => { release = resolve })
+  turns.push(() => hold)
+  assert.equal((await prompt(background, '/compact')).result.stopReason, 'end_turn')
+  release('reject')
+  await take(x => x.params?.sessionId === background && /compaction failed/i.test(x.params?.update?.title), 'background compaction failure notice')
   const observed = (await rpc('session/new', { cwd })).result.sessionId
   const observedRoute = await route(observed)
   turns.push(message('deleted reply'))
@@ -434,7 +564,7 @@ try {
   await take(frame => frame.params?.sessionId === observed && frame.params.update?.sessionUpdate === 'notice', 'clear notice')
   assert.match((await prompt(observed, 'requires new projection')).error.message, /reload/i)
   assert.deepEqual((await rpc('session/load', { cwd, sessionId: observed })).result, {})
-  assert.deepEqual(cards(), [])
+  assert.deepEqual(cards().filter(x => x.sessionUpdate !== 'available_commands_update'), [])
 
   // A large old tool result is pruned automatically, with no new Archive marker.
   await writeFile(join(cwd, 'large.txt'), 'a'.repeat(22000))

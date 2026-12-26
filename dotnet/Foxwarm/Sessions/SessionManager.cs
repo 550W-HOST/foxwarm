@@ -1121,7 +1121,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 );
             },
             Definitions,
-            Tasks
+            Tasks,
+            node => AcpProjects.TryGetValue(node, out var project) && project.Includes(hosted)
+                ? project.DirectorySet : null
         );
         var registry = new SessionRegistry(
             store,
