@@ -202,6 +202,16 @@ export async function searchMessages(query: string, options: { sessionId?: strin
   return payload.results || []
 }
 
+let latestJump = 0
+/**
+ * Starts a jump the user asked for. The returned check turns false once a later one starts, so a
+ * jump that had to look something up first doesn't override what the user did meanwhile.
+ */
+export function beginJump(): () => boolean {
+  const jump = ++latestJump
+  return () => jump === latestJump
+}
+
 /** Session records by ID or alias, in request order; null for one that doesn't exist. */
 export async function readSessionsById(ids: readonly string[], signal: AbortSignal): Promise<Array<Session | null>> {
   if (!ids.length) return []

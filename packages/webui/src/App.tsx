@@ -17,7 +17,7 @@ import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
-import { checkReference, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
+import { beginJump, checkReference, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -578,6 +578,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     ? sessions.find(session => session.id === focusedActiveTab.sessionId || session.aliases?.includes(focusedActiveTab.sessionId))?.id || focusedActiveTab.sessionId
     : null
   useEffect(() => { if (focusedChatSessionId) recordRecentSession(focusedChatSessionId) }, [focusedChatSessionId])
+  // Where the user is, read again when a jump's lookup answers (openSessionAtMessage).
+  const place = JSON.stringify([focusedActiveTabId, focusedActiveTab?.type === 'agents' ? focusedActiveTab.section : null, isMobile ? [showSessionList, homeTab, phoneSection] : null])
+  const placeRef = useRef<() => string>(() => '')
+  placeRef.current = () => place + window.location.hash
+  const focusedChatRef = useRef(focusedChatSessionId)
+  focusedChatRef.current = focusedChatSessionId
   // Workbench layout shortcuts (D-webui-workbench-shortcuts), only with the desktop layout, whose
   // tabs are visible. Focused content that takes the key, such as xterm sending a control key to
   // the shell, has handled it already; the Code workbench is its own document. While a modal
@@ -1114,7 +1120,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     navigateToTab(tab.id)
   }
 
-  const openChatTab = async (sessionId: string) => {
+  // A Session the user opens supersedes a jump still looking its target up.
+  const openChatTab = (sessionId: string) => {
+    beginJump()
+    return showChatTab(sessionId)
+  }
+
+  const showChatTab = async (sessionId: string) => {
     if (pendingChatRef.current?.sessionId === sessionId) return
     cancelPendingChatNavigation()
     // A visible preview can already reveal a search hit, just like a kept Chat.
@@ -1205,6 +1217,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const openTasksTabRef = useRef(openTasksTab)
   openTasksTabRef.current = openTasksTab
   const openTask = useCallback((taskId: string) => {
+    beginJump()
     setTaskFocus(current => ({ taskId, nonce: (current?.nonce || 0) + 1 }))
     openTasksTabRef.current()
   }, [])
@@ -1264,24 +1277,30 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // Opens a Session at a message. Where its timeline can't show it, or the Session is gone (a
   // deleted fork's Archive stays readable), the Search tab shows the reference: `reference`
   // when given (a CTX-BLOCK's `B#N`), else the message. A null `seq` looks the block up first.
+  // A lookup that finishes after another jump, or after the user went elsewhere, does nothing.
   const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string) => {
+    const latest = beginJump()
+    const origin = placeRef.current()
+    const stayed = () => latest() && placeRef.current() === origin
     const inHistory = () => openSearchTab(`sessionId=${sessionId} ${reference || `msg#${seq}`}`, { submit: true, reuse: true })
     if (seq === null) {
       const block = parseSearchReference(reference || '')
       if (!block) return
       void checkReference(block, sessionId, new AbortController().signal).then(check => {
+        if (!stayed()) return
         if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference)
         else inHistory()
       })
       return
     }
     const open = (id: string) => {
-      requestMessageReveal(id, seq, inHistory)
-      void openChatTab(id)
+      // The Chat reports a message it can't show after the Session has opened.
+      requestMessageReveal(id, seq, () => { if (latest() && (placeRef.current() === origin || focusedChatRef.current === id)) inHistory() })
+      void showChatTab(id)
     }
     void readSessionsById([sessionId], new AbortController().signal).then(
-      ([session]) => { if (session) open(session.id); else inHistory() },
-      () => open(sessionId),
+      ([session]) => { if (!stayed()) return; if (session) open(session.id); else inHistory() },
+      () => { if (stayed()) open(sessionId) },
     )
   }
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId)
@@ -1950,6 +1969,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           searchShortcutActive={tab.id === focusedActiveTabId && (!isMobile || !showSessionList)}
           canonicalSessionId={sessionRecord?.id || tab.sessionId}
           sessionDisplayName={sessionRecord?.displayName}
+          sessionAliases={sessionRecord?.aliases?.join('\n')}
           onBack={onBack}
           onNewSession={async () => { try { await handleCreateSession(sessionRecord?.agent || 'main') } catch (error) { window.alert(t('workbench.createSessionFailed', { reason: error instanceof Error ? error.message : String(error) })) } }}
           onOpenTerminal={isMobile && nodeTargets.some(node => node.id === sessionTargetNode(sessionRecord?.currentNode) && getNodeTargetAvailability(node, 'vscode-pty').available) ? () => openTerminalTab({ nodeId: sessionTargetNode(sessionRecord?.currentNode) ?? undefined, path: sessionRecord?.cwd || '/', sourcePaneId }) : undefined}

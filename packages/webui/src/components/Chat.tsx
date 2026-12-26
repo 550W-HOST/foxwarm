@@ -22,7 +22,7 @@ import type { ModelDefaults, ModelOption } from './ModelPicker'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
 import { findRenderedMatchRanges, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SearchField, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
-import { formatReference, useMessageRevealRequests } from '../globalSearch'
+import { beginJump, formatReference, useMessageRevealRequests } from '../globalSearch'
 import { useSessionFind } from './useSessionFind'
 import { formatCount } from '../i18n/format'
 import ContextScrollbar from './ContextScrollbar'
@@ -284,6 +284,8 @@ interface ChatProps {
   searchShortcutActive?: boolean
   canonicalSessionId?: string
   sessionDisplayName?: string
+  /** This Session's earlier IDs, one per line, as the App's Session list knows them. */
+  sessionAliases?: string
   webUiIdentityMode?: boolean
   /**
    * `simple`: the simple-mode page, which supplies its own header and the content above the
@@ -339,7 +341,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, sessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, sessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -2286,6 +2288,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   openQuoteRef.current = reference => {
     const target = parseQuoteReference(reference)
     if (!target) return
+    beginJump()
     setQuoteSourceGone(false)
     const settle = (shown: boolean) => {
       if (shown) return
@@ -2306,7 +2309,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const linksOffered = workbench && !webUiIdentityMode && !isMember()
   const openReferencedMessage = briefActions?.onOpenMessage
   const openReferencedTask = briefActions?.onOpenTask
-  const ownIds = JSON.stringify([sessionId, viewportSessionId, ...sessionRecord?.aliases ?? []])
+  // History's Session record carries no aliases.
+  const ownIds = JSON.stringify([sessionId, viewportSessionId, sessionRecord?.id, ...sessionAliases.split('\n')].filter(Boolean))
   const referenceLinks = useMemo<ReferenceLinks | null>(() => {
     if (!linksOffered) return null
     const own = new Set<string>(JSON.parse(ownIds))

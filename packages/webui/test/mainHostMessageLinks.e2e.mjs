@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { appendFile } from 'node:fs/promises'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { responsesHistory } from './ctlModelCalls.mjs'
-import { chatOpen, revealed, route, searchShows, seedSessions, shot, standIn } from './globalSearchHelpers.mjs'
+import { chatOpen, delay, revealed, route, searchShows, seedSessions, shot, standIn } from './globalSearchHelpers.mjs'
 import { screenshotDir } from './screenshots.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -38,7 +38,7 @@ test('references in a reply open the message, Session, block or Task they name',
   identities:
     reviewer: {token: synthetic-reviewer, surfaces: {webui: {role: member, agents: [main]}}}
 `).catch(() => {})
-    const { long, fork } = await seedSessions(fixture)
+    const { long, fork, pdf } = await seedSessions(fixture)
     await fixture.save(`default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:${server.address().port}\n    apiKey: synthetic-links\n    models: [wire]\n`)
     const history = async id => (await api('GET', route(id) + '/history')).body
     const send = async (id, text, done) => {
@@ -118,6 +118,30 @@ msg#2
     await page.click(link(references.task))
     await page.waitForFunction(() => document.querySelector('.tasks-detail-title')?.textContent.includes('Confirm the release date'))
 
+    // A jump still looking its target up is dropped once the user goes elsewhere.
+    const onTasks = () => page.evaluate(() => ({ task: document.querySelector('.tasks-detail-title')?.checkVisibility({ visibilityProperty: true }), hash: location.hash }))
+    for (const [slow, reference] of [['/api/history/window', references.block], ['/api/session-list/by-id', references.other]]) {
+      await openRelease()
+      await delay(page, { [slow]: 1800 })
+      await page.click(link(reference))
+      await page.click(link(references.task))
+      await page.waitForFunction(() => document.querySelector('.tasks-detail-title')?.textContent.includes('Confirm the release date'))
+      const stayed = await onTasks()
+      await sleep(3500)
+      assert.deepEqual(await onTasks(), stayed, reference)
+      await delay(page, {})
+    }
+    // Switching Sessions drops it too.
+    await openRelease()
+    await delay(page, { '/api/history/window': 1800 })
+    await page.click(link(references.block))
+    await page.evaluate(() => window.foxwarmTest.switchToSession('release'))
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), pdf)
+    await chatOpen(page, pdf)
+    await sleep(3500)
+    await chatOpen(page, pdf)
+    await delay(page, {})
+
     // A popup Chat has no App behind it: only this Session's own references link.
     await page.goto(`${fixture.origin}/?foxwarmPopup=chat&foxwarmPopupVersion=1&sessionId=release`)
     await waitForWebUiReady(page)
@@ -126,19 +150,35 @@ msg#2
     await page.click(`a[data-reference="${references.own}"]`)
     await revealed(page, 'release', 'FIRST-QUESTION')
 
+    // After a move, references with the earlier ID are still this Session's own. A block that
+    // isn't loaded goes to Search under the current ID, as a quote would.
+    state.reply = 'Moved: sessionId=release msg#1 and sessionId=release B#9.'
+    await send('release', 'Cite the sources again', 'Moved:')
+    assert.equal((await api('POST', route('release') + '/message', { text: '/session move release shipped' })).status, 200)
+    await until(async () => (await api('POST', '/api/session-list/by-id', { ids: ['release'] })).body.results?.[0]?.session?.id === 'shipped', 'the Session moved', 20_000)
+    await page.goto(fixture.origin + '/#tab/chat:shipped')
+    await waitForWebUiReady(page)
+    const moved = reference => `.foxwarm-chat-root[data-chat-session-id="shipped"] a[data-reference="${reference}"]`
+    await page.waitForSelector(moved('sessionId=release msg#1'), { visible: true })
+    await page.evaluate(standIn)
+    await page.click(moved('sessionId=release msg#1'))
+    await revealed(page, 'shipped', 'FIRST-QUESTION')
+    await page.click(moved('sessionId=release B#9'))
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-history-query-input]')].some(input => input.value === 'sessionId=shipped B#9'))
+
     // Members and Simple mode read the same text without links.
     const context = await page.browser().createBrowserContext()
     await context.setCookie({ name: 'foxwarm_token', value: 'synthetic-reviewer', url: fixture.origin, path: '/' })
     const member = await context.newPage()
     await member.setViewport({ width: 1200, height: 800 })
-    await member.goto(fixture.origin + '/#tab/chat:release')
+    await member.goto(fixture.origin + '/#tab/chat:shipped')
     await waitForWebUiReady(member)
     await member.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.textContent.includes('发布日期见'))
     assert.equal(await member.$('a[data-reference]'), null)
     await context.close()
 
     assert.equal((await api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
-    await page.evaluate(() => localStorage.setItem('foxwarm_simple_topic_v1', 'release'))
+    await page.evaluate(() => localStorage.setItem('foxwarm_simple_topic_v1', 'shipped'))
     await page.goto(fixture.origin)
     await waitForWebUiReady(page)
     await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.textContent.includes('发布日期见'))

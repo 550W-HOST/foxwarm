@@ -28,6 +28,10 @@ Only the model's reply text is linked: not user messages, tool arguments or resu
 | Another Session's `B#N` | The same, after looking up the block's first original message |
 | Task ID | App `openTask` |
 
+"This Session" is the Chat's Session ID, its record's ID and the earlier IDs in the App's Session list. Popup and embedded Chats have no list, so there an earlier ID is taken for another Session and stays plain.
+
+A jump that has to look something up first (the Session, a block, then the message itself) is dropped, including its Search fallback, when the user meanwhile opens another reference, Task, Session, tab or page. `beginJump` in `globalSearch.ts` numbers jumps; App also compares where the user is. Global search shares this through `openSessionAtMessage`.
+
 A surface links only what it can open. The workbench Chat links everything. Popup and embedded Chats have no App openers, so they link only their own Session's references. Simple mode, read-only child views, members and guests keep plain text: `ReferenceLinksContext` is null there, and a timeline outside Chat (the Search tab) has no provider.
 
 Briefs keep their own availability ([Session brief](./session-brief.md)) and open every message reference through App.
