@@ -563,7 +563,9 @@ internal sealed partial record OperationPlan(
                         return false;
                     if (context.SessionExists?.Invoke(SessionGoal.Trim(source)) is not bool exists)
                         return null;
-                    return when == "source-exists" ? exists : !exists;
+                    if (when == "source-exists")
+                        return exists;
+                    return exists ? false : Holds("default-true:createMainSession");
                 default:
                     gaps.Add("unknown condition " + when);
                     return null;

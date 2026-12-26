@@ -40,6 +40,25 @@ public sealed partial class AgentRulesTreeTests
 
     private static void Denied(JsonNode? result) => Assert.NotNull(result?["error"]);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task No_main_uses_the_source_agent_without_creating_a_missing_session(bool copy)
+    {
+        await using var f = await Fixture();
+        await f.Manager.CreateAgentAsync("origin", createMainSession: false, initialMemory: "source");
+        var args = Obj("""{"agentName":"dest","createMainSession":false,"sourceSessionId":"origin/missing"}""");
+        args["inheritMemory"] = copy;
+        var delegated = await ChildAgent(f, "delegated");
+        Denied(await f.ToolAsync("create_agent", args, delegated));
+        Successful(await f.ToolAsync("create_agent", args));
+        Assert.Null(await f.Manager.GetExistingAsync("origin/missing"));
+        var memory = Path.Combine(f.Manager.AgentDirectory("dest"), "memory", "MEMORY.md");
+        Assert.Equal(copy, File.Exists(memory));
+        if (copy)
+            Assert.Contains("source", await File.ReadAllTextAsync(memory));
+    }
+
     private static async Task<SessionOwner> ChildAgent(
         ExternalChannelFixture f,
         string name,

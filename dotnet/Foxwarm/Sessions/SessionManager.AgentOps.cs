@@ -62,18 +62,29 @@ internal sealed partial class SessionManager
         inherit = string.IsNullOrWhiteSpace(inherit) ? null : inherit.Trim();
         using var operation = TrackCreation();
         var mainId = SessionIdentity.Build(agentName, "main");
+        var sourceAgent = sourceSession?.Agent;
         if (sourceSession is null && sourceSessionId is not null)
         {
             // Source resolves (and may create) its source only after the target-main preflight.
             // Do not hold the target creation key while entering another lifetime's creation owner.
             if (createMainSession && await IdReservedAsync(mainId))
                 throw new InvalidDataException("Agent main Session ID is already reserved.");
-            sourceSession = await ResolveAgentCreationSourceAsync(sourceSessionId, creator);
+            sourceSession = createMainSession
+                ? await ResolveAgentCreationSourceAsync(sourceSessionId, creator)
+                : await GetExistingAsync(sourceSessionId);
+            sourceAgent = SessionCreationDefaults.SourceAgent(sourceSessionId, sourceSession?.Agent);
+            if (sourceSession is null)
+            {
+                if (sourceAgent is null || !agents.Exists(sourceAgent))
+                    throw new InvalidDataException("Source Session must name an existing Agent.");
+                if (creator is not null)
+                    agents.RequireSessionTarget(creator.Agent, sourceAgent);
+            }
         }
         if (creator is not null)
             agents.RequireCreationSource(
                 creator.Agent,
-                sourceSession?.Agent ?? "main",
+                sourceAgent ?? "main",
                 conversion: false,
                 copyMemory: inheritMemory
             );
@@ -114,7 +125,7 @@ internal sealed partial class SessionManager
             {
                 if (inheritMemory)
                     await agents.CopyIdentityMemoryAsync(
-                        SessionCreationDefaults.MemorySourceAgent(sourceSession?.Agent),
+                        SessionCreationDefaults.MemorySourceAgent(sourceAgent),
                         agentName
                     );
                 if (!createMainSession)
