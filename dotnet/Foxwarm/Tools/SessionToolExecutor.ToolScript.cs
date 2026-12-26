@@ -194,7 +194,8 @@ internal sealed partial class SessionToolExecutor
                         "call_tool",
                         wrapper,
                         sessions.CurrentNode(hosted),
-                        currentToken
+                        currentToken,
+                        unattended ? null : hosted
                     );
                     var concrete = new JsonObject
                     {
