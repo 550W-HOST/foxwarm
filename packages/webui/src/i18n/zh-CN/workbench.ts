@@ -109,6 +109,8 @@ const zh: Translation<typeof en> = {
   'workbench.empty.newSession': '新建会话',
   'workbench.loadingManagement': '正在加载管理中心…',
   'workbench.dismissNotice': '关闭',
+  'workbench.code.loadFailed': 'Code 加载失败。请关闭 Code 标签页后重试。',
+  'workbench.code.reloaded': 'Code 在确认请求前重新加载了。',
   'workbench.code.noResponse': 'Code 没有响应打开请求。',
   'workbench.code.openFailed': 'Code 无法打开。',
   'workbench.code.couldNotOpen': '无法打开 Code。',

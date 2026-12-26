@@ -108,6 +108,8 @@ export default {
   'workbench.empty.newSession': 'New session',
   'workbench.loadingManagement': 'Loading Management Center…',
   'workbench.dismissNotice': 'Dismiss',
+  'workbench.code.loadFailed': 'Code failed to load. Close the Code tab and try again.',
+  'workbench.code.reloaded': 'Code reloaded before confirming the request.',
   'workbench.code.noResponse': 'Code did not respond to the open request.',
   'workbench.code.openFailed': 'Code open request failed.',
   // Alerts: the reason follows on its own paragraph.

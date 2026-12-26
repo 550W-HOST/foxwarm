@@ -92,5 +92,37 @@ test('per-Node bridge queues initial requests and only accepts its own exact-ori
   assert.equal(await pending[1], 'remote opened')
   await cancelled
   frames[1].dispose()
+  const timers = new Map()
+  window.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn }
+  window.clearTimeout = id => timers.delete(id)
+  const cold = createCodeFrame('/cold')
+  const posted = []
+  const source = { postMessage: message => posted.push(message) }
+  cold.iframeRef.current = { contentWindow: source }
+  const announce = () => cold.receive({ origin: window.location.origin, source, data: ready }, () => {})
+  const file = { kind: 'openFile', nodeId: 'master', path: '/project/file' }
+  const first = cold.request(file)
+  assert.equal(timers.size, 0, 'slow module loading consumes no acknowledgement time')
+  cold.onLoad()
+  announce()
+  announce()
+  assert.deepEqual(posted.map(message => message.request), [file])
+  assert.deepEqual([...timers.values()], [30_000])
+  cold.onLoad()
+  await assert.rejects(first, /reloaded/)
+  const second = cold.request(file)
+  cold.onLoad()
+  announce()
+  assert.equal(posted.length, 2, 'only the queued request survives reload')
+  assert.notEqual(posted[0].requestId, posted[1].requestId)
+  for (const expire of [...timers.keys()]) expire()
+  await assert.rejects(second, /did not respond/)
+  timers.clear()
+  cold.onLoad()
+  const third = cold.request(file)
+  for (const expire of [...timers.keys()]) expire()
+  await assert.rejects(third, /failed to load/)
+  await assert.rejects(cold.request(file), /failed to load/)
+  cold.dispose()
   delete globalThis.window
 })

@@ -7,25 +7,37 @@ import { t } from '../i18n'
 
 type PendingRequest = {
   request: CodeOpenRequest
-  sent: boolean
   resolve: (value: unknown) => void
   reject: (reason: Error) => void
-  timer: number
+  timer?: number
 }
 
 export function createCodeFrame(src: string) {
   const iframeRef = createRef<HTMLIFrameElement>()
   const pending = new Map<string, PendingRequest>()
-  let ready = false
+  let phase: 'loading' | 'ready' | 'failed' = 'loading'
+  let startupTimer: number | undefined
+  const failLoad = () => {
+    window.clearTimeout(startupTimer)
+    phase = 'failed'
+    for (const entry of pending.values()) {
+      window.clearTimeout(entry.timer)
+      entry.reject(new Error(t('workbench.code.loadFailed')))
+    }
+    pending.clear()
+  }
   let sequence = 0
   let stopListening = () => {}
   const flush = () => {
     const target = iframeRef.current?.contentWindow
-    if (!ready || !target) return
+    if (phase !== 'ready' || !target) return
     for (const [requestId, entry] of pending) {
-      if (entry.sent) continue
-      entry.sent = true
+      if (entry.timer !== undefined) continue
       target.postMessage({ channel: CODE_BRIDGE_CHANNEL, version: CODE_BRIDGE_VERSION, type: 'request', requestId, request: entry.request }, window.location.origin)
+      entry.timer = window.setTimeout(() => {
+        pending.delete(requestId)
+        entry.reject(new Error(t('workbench.code.noResponse')))
+      }, 30_000)
     }
   }
   return {
@@ -35,11 +47,8 @@ export function createCodeFrame(src: string) {
     request(request: CodeOpenRequest): Promise<unknown> {
       const requestId = `code-${++sequence}`
       return new Promise((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-          pending.delete(requestId)
-          reject(new Error(t('workbench.code.noResponse')))
-        }, 30_000)
-        pending.set(requestId, { request, sent: false, resolve, reject, timer })
+        if (phase === 'failed') return reject(new Error(t('workbench.code.loadFailed')))
+        pending.set(requestId, { request, resolve, reject })
         flush()
       })
     },
@@ -52,26 +61,37 @@ export function createCodeFrame(src: string) {
         && typeof message.request.path === 'string' && message.request.path.startsWith('/')) {
         open(message.request)
       } else if (message.type === 'ready') {
-        ready = true
+        window.clearTimeout(startupTimer)
+        phase = 'ready'
         flush()
       } else if (message.type === 'response' && typeof message.requestId === 'string') {
         const entry = pending.get(message.requestId)
-        if (!entry) return
+        if (entry?.timer === undefined) return
         pending.delete(message.requestId)
         window.clearTimeout(entry.timer)
         if (message.ok === true) entry.resolve(message.result)
         else entry.reject(new Error(typeof message.error === 'string' ? message.error : t('workbench.code.openFailed')))
       }
     },
+    onError: failLoad,
     onLoad() {
-      ready = false
-      for (const entry of pending.values()) entry.sent = false
+      phase = 'loading'
+      // The module blocks load. Once loaded, the document announces ready on its next turn.
+      window.clearTimeout(startupTimer)
+      startupTimer = window.setTimeout(failLoad, 30_000)
+      for (const [id, entry] of pending) {
+        if (entry.timer === undefined) continue
+        window.clearTimeout(entry.timer)
+        pending.delete(id)
+        entry.reject(new Error(t('workbench.code.reloaded')))
+      }
       // Each document of the frame has its own window.
       stopListening()
       stopListening = listenForCloseWindow(iframeRef.current?.contentWindow)
     },
     dispose() {
-      ready = false
+      window.clearTimeout(startupTimer)
+      phase = 'loading'
       stopListening()
       for (const entry of pending.values()) {
         window.clearTimeout(entry.timer)
@@ -113,7 +133,8 @@ export default function VscodeWebFrameHost({ frame, nodeId, title }: { frame: Co
       allow="clipboard-read; clipboard-write"
       className="relative h-full w-full border-0 bg-fw-canvas"
       style={{ zIndex: 35, colorScheme: effectiveMode, pointerEvents: active ? 'none' : undefined }}
-      onLoad={() => frame.onLoad()}
+      onLoad={frame.onLoad}
+      onError={frame.onError}
       data-foxwarm-vscode-web-frame="true"
       data-code-node={nodeId}
     />
