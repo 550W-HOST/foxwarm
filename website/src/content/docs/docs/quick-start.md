@@ -37,6 +37,8 @@ The installers download a prebuilt release; nothing is compiled. Windows and App
 
 When the installer finishes, it starts Foxwarm and prints a sign-in link such as `http://localhost:3001/#token=...`. Treat that link like a password.
 
+With Docker, `docker run` doesn't print a sign-in link. Once the container is running, read the token with `sudo cat foxwarm-data/state/token` and open `http://localhost:3001/#token=<token>`.
+
 ## 2. Add a model
 
 Open the sign-in link. A new installation first shows **Connect a model**:

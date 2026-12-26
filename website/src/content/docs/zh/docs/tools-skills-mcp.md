@@ -24,11 +24,11 @@ description: 使用内置工具，加载可复用的技能，接入外部 MCP �
 
 也可以直接让 Agent 加载相关的技能。在 WebUI（完整模式）中，**管理 › Agent** › 某个 Agent › **技能**列出这个 Agent 能用的所有技能。
 
-内置的 `about-foxwarm` 技能介绍整个系统；`mcp-management` 讲出站和入站连接以及实例之间的显式回复；`access-control` 讲入口身份、限定范围的 WebUI 访问和具体的工具策略；`agent-management` 讲 Agent 的生命周期、记忆、继承和节点隔离绑定；`node-setup` 讲节点配对。加载技能不会授予工具权限，也不会改变操作系统权限。
+内置的 `about-foxwarm` 技能介绍整个系统；`mcp-management` 讲出站和入站连接以及实例之间的显式回复；`access-control` 讲入口身份、限定范围的 WebUI 访问和具体的工具策略；`agent-management` 讲 Agent 的生命周期、记忆、继承、规则和默认节点；`node-setup` 讲节点配对。加载技能不会授予工具权限，也不会改变操作系统权限。
 
 ### 发布网站
 
-让 Agent 发布它做好的网站，内置的 `website-deploy` 技能会把网站发布到你自己的 Cloudflare 账号，并返回网址。网站所在的节点需要 Node.js 22.19 或更新版本。首次发布前 Agent 会先征求你的同意，并通过[密钥](/zh/docs/secrets/)提问向你索取 Cloudflare API 令牌，令牌不会出现在对话里。发布后的网站是公开的。
+让 Agent 发布它做好的网站，内置的 `website-deploy` 技能会把网站发布到你自己的 Cloudflare 账号，并返回网址。网站所在的节点需要 Node.js 22.19 或更新版本。首次发布前 Agent 会先征求你的同意。如果实例支持连接 Cloudflare 账号，按对话里的卡片连接即可。否则 Agent 会使用已保存的 Cloudflare API 令牌，还没有时通过[密钥](/zh/docs/secrets/)提问向你索取，令牌不会出现在对话里。发布后的网站是公开的。
 
 ## 技能从哪里来
 

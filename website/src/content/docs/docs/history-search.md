@@ -68,7 +68,7 @@ Ask the agent to recall the subject or decision you need, mentioning a Session o
 /history search --limit 5 why we chose this deployment layout
 ```
 
-Add `--session <session-id>` or `--agent <agent-name>` to narrow the search within your permitted scope.
+Put `--session-id <session-id>` or `--agent-name <agent-name>` before the query to choose which Session or Agent to search, within your permitted scope.
 
 Results lead back to archived source messages or summaries. They do not replace the active conversation or rewrite Agent memory.
 

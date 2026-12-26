@@ -55,4 +55,4 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash -s -- --data-dir "$PWD/
 
 Set up models and credentials there, as for any [new installation](/docs/model-setup/). The first start may also add the built-in `main` Agent.
 
-A running installation can't import a `.fwagent` file; converting into a new installation is the way to bring an exported Agent back.
+A Foxwarm you host yourself can't import a `.fwagent` file while running; convert it into a new installation to bring an exported Agent back. In a hosted space, if **Management › Agent transfers** shows **Import an Agent**, you can upload the file there and review its contents before confirming the import.

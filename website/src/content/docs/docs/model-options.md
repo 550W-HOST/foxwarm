@@ -96,7 +96,7 @@ effort:
   default: medium
 ```
 
-Put this on a provider, or on an individual model object to override it for that model. A model's `allowed` list replaces the provider's; fields it leaves out are inherited. Without any `effort` setting, all six levels are allowed and the default is `high`, so restrict the list if your endpoint rejects some of them.
+Put this on a provider, or on an individual model object to override it for that model. A model's `allowed` list replaces the provider's; fields it leaves out are inherited. Without any `effort` setting, Foxwarm uses its built-in levels and default for models it knows. For other models all six levels are allowed and the default is `high`, so restrict the list if your endpoint rejects some of them.
 
 The effort picker next to the message box shows the allowed levels for the Session's model. If a routed model does not accept the selected level, Foxwarm uses that model's default.
 
@@ -120,11 +120,11 @@ These go on a model object (`- id: ...`) or, for all of a provider's models, on 
 | `maxRequestImages` | Maximum number of input images per request after deduplication. |
 | `imageInput` | Set `false` for a text-only model. Images stay in the Session, but requests to this model carry a short note that the image was not sent. Switching back to an image-capable model sends them again. Default `true`. |
 | `audioInput` | Set `true` for a model that accepts audio input (OpenAI Responses providers only). Audio clips (wav, mp3, m4a, webm, ogg; up to 20 minutes each and 20 minutes per request) are then sent as audio; other models get a short note that the audio was not sent. Default `false`. |
-| `compactPrewarm` | Send one extra billed request to warm the prompt cache and reduce next-request latency. `off` (default) disables it. `busy` warms a background plan only if a turn is still running when planning finishes. `always` also warms after idle compaction, including tool-result pruning. |
+| `compactPrewarm` | Send one extra billed request to warm the prompt cache and reduce next-request latency. `off` (default) disables it. `busy` warms a background plan only if a turn is still running when planning finishes. `always` also warms after idle compaction, including tool-result pruning. While a [fast thread](/docs/delegation/#a-fast-thread-for-quick-steps) is running, `off` here works as `busy`; to turn prewarming off completely, choose **Off** for the Session under **Advanced › Compaction prewarm** in its options menu. |
 
 Set `compactPrewarm` only on a concrete provider or a model object, not under `defaults` or on a virtual route; a virtual model uses the concrete model that will answer the next turn.
 
-To change a setting for every model, use the root `defaults` block. Don't confuse it with `default`, which selects the default model. For example, to set default input and output limits and the image format:
+To set the same context window, output limit, image and audio input, retries, text redaction, idle compaction or WebSocket options for every model, use the root `defaults` block. It doesn't accept other fields: `pricing`, `effort`, `compactPrewarm` and the like go in the places described above, and are an error under `defaults`. Don't confuse it with `default`, which selects the default model. For example, to set default input and output limits and the image format:
 
 ```yaml
 default: gateway/fast-model
@@ -202,7 +202,7 @@ Other image options are `action`, `model`, `size`, `quality` and `outputCompress
 
 If your Session model lacks native web search, the built-in `web-search` skill can ask another model to search and return an answer with source links. Add an alias such as `web-search: gateway/fast-model` under `providers` in `models.yaml`, pointing to a model that supports web search and has `webSearch: true`.
 
-Search results and citations appear in the timeline. Generated images stay in the Session after reloading; keep the same model to keep editing an image, since another model does not receive the original generation result. Hosted tools are not used during compaction. Model-level settings override the provider's, and `false` turns a tool off.
+Search results and citations appear in the timeline. Generated images stay in the Session after reloading; keep the same model to keep editing an image, since another model does not receive the original generation result. Requests that compact a conversation also include the hosted tools you turned on, so the provider may run and bill them then. Model-level settings override the provider's, and `false` turns a tool off.
 
 ## Compatibility settings
 

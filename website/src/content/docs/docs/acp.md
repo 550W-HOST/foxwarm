@@ -115,7 +115,7 @@ In Zed:
 
 ### Where tools run
 
-The temporary Node is named `acp-workspace/…` and offers `read`, `write`, `edit` and `exec`. The project folder is the starting directory and the base for relative paths; a command's own `cd` or working directory applies to that command only. The Agent reads files from disk, so save your changes before asking about them. Files you mention in a prompt arrive as references that the Agent reads from disk.
+The temporary Node is named `acp-workspace/…` and offers `read`, `write`, `edit`, `exec` and `get_default_cwd`, which returns the default working directory. The project folder is the starting directory and the base for relative paths; a command's own `cd` or working directory applies to that command only. The Agent reads files from disk, so save your changes before asking about them. Files you mention in a prompt arrive as references that the Agent reads from disk.
 
 The Agent can still switch to or target other Nodes, such as a build server. Child Sessions start on their parent's current Node, so they can work in the project too. If you or the Agent switch the Session to another Node, you can switch back while the editor is connected, and reopening the Session in the editor selects the project again.
 
@@ -184,6 +184,6 @@ The real boundary is the Agent's [tool rules](/docs/access-control/). A few choi
 - No forms: questions arrive as text. No model selection in the editor; change the Session's model in the WebUI. No usage display.
 - Child Sessions appear as tool activity in the parent conversation, not as separate conversations.
 - Prompts carry text and file references; images are not sent.
-- The temporary Node offers only `read`, `write`, `edit` and `exec`. Terminals, the browser, Node previews, file copies and `secretEnv` are unavailable there.
+- The temporary Node offers only `read`, `write`, `edit`, `exec` and `get_default_cwd`. Terminals, the browser, Node previews, file copies and `secretEnv` are unavailable there.
 - One project folder per conversation: the one the editor passes as the working directory.
 - Identities are configured by hand. A pairing flow is planned.

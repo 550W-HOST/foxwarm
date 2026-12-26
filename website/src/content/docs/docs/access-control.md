@@ -56,7 +56,7 @@ rules:
       approvers: [alex]
 ```
 
-A matching call waits until someone approves or rejects it in the WebUI. The request appears above the message box with the tool, its arguments and targets, and the rule's reason. You can add a note for the agent either way. The call runs only after approval; a rejected or expired request returns an error to the agent, and Stop cancels a waiting call.
+A matching call waits until someone approves or rejects it. The request appears above the message box in the WebUI with the tool, its arguments and targets, and the rule's reason. You can add a note for the agent either way. The call runs only after approval; a rejected or expired request returns an error to the agent, and Stop cancels a waiting call.
 
 - You can always decide as administrator. A [scoped identity](#scoped-webui-access) can decide only when it can see the Session and every rule that asked names it in `approvers`. Anyone who can open the Session can see the request and its arguments; `approvers` only limits who decides.
 - Without `timeoutSeconds`, a call waits until someone decides or the turn is stopped. Scheduled scripts and webhook handlers give up after an hour unless the rule sets a deadline.
@@ -64,7 +64,7 @@ A matching call waits until someone approves or rejects it in the WebUI. The req
 - Each approval covers one call. Repeating the call asks again.
 - Rules in every layer still apply: a deny anywhere wins, and the call waits only when no layer denies it. `defaultAction: ask` and Agent rule lists can ask too.
 - External MCP clients cannot wait, so for them a rule that asks counts as a deny.
-- Other Channels receive a notice that a call is waiting; decisions are made in the WebUI.
+- Other Channels receive a notice that a call is waiting; decisions are made in the WebUI. QQ Bot is the exception: when the notice has **Approve** and **Reject** buttons, users allowed on that Channel can decide right in the chat. They decide as an administrator would, regardless of `approvers`, so list only people you trust in `allowedUsers`; with `allowAllUsers: true`, anyone who can reach the bot can decide.
 
 ### Confirm every command
 
@@ -175,7 +175,29 @@ A member can do whatever the shared Agents can do. Sharing an Agent that can run
 
 ## External MCP clients
 
-Programs and other Foxwarm instances can call in through the inbound MCP endpoint with their own identity (`surfaces.mcp: {}`). They get no tools until instance rules allow them by `externalId`. See [Connect an external MCP client](/docs/mcp-inbound/).
+Programs and other Foxwarm instances can call in through the inbound MCP endpoint with their own identity (`surfaces.mcp: {}`). They can use only the tools that instance rules allow; a call that matches no rule is denied.
+
+**An `allow` rule that doesn't name its caller also applies to external clients.** For example, you may have a rule with only `tool` and `node` that lets your own Agents read files on `build-box`. Once an external client is connected, it can read files on `build-box` through the same rule.
+
+Before you enable external access, check every `allow` in the instance rules:
+
+- If it is meant for internal Agents only, add `agent` and name them.
+- If it is meant for an external client, add `externalId` and name the identity.
+
+You can also put an identity's rules first and end them with a deny, so that no later rule applies to it:
+
+```yaml
+rules:
+  - externalId: editor
+    tool: { source: node, name: read }
+    node: worker-one
+    action: allow
+  - externalId: editor      # editor can do only the above
+    action: deny
+  # your other rules follow
+```
+
+See [Connect an external MCP client](/docs/mcp-inbound/) for identity setup and more rule examples.
 
 ## Webhooks
 

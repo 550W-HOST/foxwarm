@@ -66,11 +66,21 @@ It's free during the Beta, with a free allowance every week. Only a model servic
 
 ### Who can see my conversations?
 
-Every member of a space can see and manage everything in it, including conversations and settings. Only invite people you trust.
+That depends on their role:
+
+- **Administrators** can see and manage everything in the space, including all conversations, settings and members.
+- **Members** can work in the Agents you choose and see all conversations of those Agents. You can also share individual sessions with them.
+- **Guests** can only read and take part in the sessions you share with them.
+
+Members and guests can ask the assistant to do things for them, so before sharing, also consider which tools that Agent can use and what it can read.
 
 ### How do I invite someone?
 
-In Management, open Members, enter their GitHub username or Google email and press Invite. They join the next time they sign in with that account. Invitations expire after 7 days.
+1. In Management, open Members, press Invite a member and enter their GitHub username or Google email.
+2. Choose a Role. It starts as Guest, which needs at least one shared session. For a Member, add the Agents they can work in or create a personal assistant for them. An Administrator gets full access.
+3. Press Invite.
+
+They join the next time they sign in with that account. Invitations expire after 7 days.
 
 ### How do I sign out?
 

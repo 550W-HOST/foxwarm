@@ -32,9 +32,9 @@ Model settings live in **Management › Models**. In Simple mode, open the **Fox
 - **Default model and aliases** sets the default model, the **Advisor** model and short alias names.
 - **Save models** applies the changes to the next request.
 
-**Test connection** checks that Foxwarm can reach the provider with its key, by listing the provider's models. It does not check every model ID you entered; a mistyped ID shows up when you send a message with that model.
+**Test connection** checks that Foxwarm can reach the provider with its key, by listing the provider's models, and names any model IDs you configured that aren't in the list. Some services don't offer a list. For those, Foxwarm sends a short test request to the provider's first model, which may cost a little; the other models aren't tested, and a mistyped ID shows up when you send a message with it.
 
-Switch to the **YAML** tab to see or edit the file directly; on the first-run page, choose **Edit YAML instead**. The YAML view is also where failover, several endpoints of one provider and other model options live. When a saved file uses settings like these, the model page opens it in YAML so nothing is lost.
+Switch to the **YAML** tab to see or edit the file directly; on the first-run page, choose **Edit YAML instead**. The YAML view is also where failover, several endpoints of one provider and other model options live. The model page opens in YAML by itself only when it can't parse the saved file.
 
 The same configuration in YAML looks like this:
 
@@ -52,7 +52,7 @@ providers:
 Use `openai-responses` for an endpoint implementing the Responses API, or `anthropic` for an Anthropic-compatible endpoint. A local OpenAI-compatible gateway can leave `apiKey` empty when the gateway does not require one. Saving validates the YAML and resolves the model entries; only **List models**, **Test connection** or your first message contacts the provider.
 
 :::caution
-Keep real API keys in your own `foxwarm-data/state/models.yaml`. Do not commit that file or paste credentials into public issues, docs, or screenshots.
+Keep real API keys only in your own data directory. Do not commit `models.yaml` or paste credentials into public issues, docs, or screenshots.
 :::
 
 ## Files used by model and app settings
