@@ -93,7 +93,6 @@ internal sealed partial class SessionChatService
     )
     {
         var ordinary = EffectiveRequestSelection.Read(snapshot.Meta["lastEffectiveRequest"]);
-        var baseline = ordinary?.ModelId == catalog.Resolve(key).Key ? ordinary.Effort : effort;
         var envelope = snapshot.AuthorityEnvelope;
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken cancellation)
         {
@@ -118,7 +117,7 @@ internal sealed partial class SessionChatService
         }
         return requests.RequestAsync(
             snapshot.Id,
-            requests.Capture(catalog, key, baseline),
+            requests.Capture(catalog, key, effort),
             SessionWait.Text(envelope["promptCacheKey"]) ?? snapshot.Id,
             hosted.LogicalTurnId,
             RequestHistory.FromSnapshot(snapshot.History),
@@ -132,8 +131,11 @@ internal sealed partial class SessionChatService
             definitions,
             journalPurpose: "fast-thread",
             journalIteration: iteration,
-            // Without an explicit effort, each concrete model takes its own lowest one.
-            fastThreadEffort: leaf => effort ?? LowestEffort(leaf)
+            // Compare concrete leaves on each attempt, including failover.
+            fastThreadEffort: leaf => (
+                effort ?? LowestEffort(leaf),
+                ordinary?.ModelId == leaf.Key ? ordinary.Effort : null
+            )
         );
     }
 }

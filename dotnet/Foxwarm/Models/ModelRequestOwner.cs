@@ -209,7 +209,7 @@ internal sealed class ModelRequestOwner(
         Func<bool>? steeringSettingsUnchanged = null,
         Func<ChatResult, bool>? steeringNeedsSafePoint = null,
         RetryBackoffWake? retryWake = null,
-        Func<ConcreteHostModel, string>? fastThreadEffort = null
+        Func<ConcreteHostModel, (string Effort, string? Baseline)>? fastThreadEffort = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -331,10 +331,12 @@ internal sealed class ModelRequestOwner(
                         ? threads.Begin(leaf, sessionId, cacheKey)
                         : null;
                 leaf.RequireSecrets();
-                var fastEffort = fastThreadEffort?.Invoke(leaf);
+                var fast = fastThreadEffort?.Invoke(leaf);
+                var fastEffort = fast?.Effort;
+                var baseline = fast?.Baseline ?? rawEffort;
                 var effort =
-                    rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
-                        ? rawEffort
+                    baseline is not null && leaf.AllowedEfforts.Contains(baseline)
+                        ? baseline
                         : fastEffort ?? leaf.DefaultEffort!;
                 if (scope == ModelRequestScope.Canonical && adoptSelection is not null)
                 {

@@ -366,6 +366,57 @@ public sealed class FastThreadTests
         Assert.Equal(expected, run.Quick[0]["reasoning"]!["effort"]!.ToString());
     }
 
+    [Theory]
+    [InlineData("local/wire", " --model route")]
+    [InlineData("route", "")]
+    public async Task Routed_fast_and_ordinary_requests_share_the_same_leaf_prefix(string ordinary, string option)
+    {
+        await using var run = await Run.Create(async (r, fast, step, stream) =>
+        {
+            if (!fast && step == 1)
+                await Answer(stream, Fast("start", "start --task check" + option));
+            else if (fast)
+            {
+                await r.Until(() => r.Slow.Count == 2);
+                await Answer(stream, Fast("done", "stop"));
+            }
+            else
+            {
+                await r.Until(() => r.HasCall("done"));
+                await Answer(stream, Final());
+            }
+        }, uri => HostModels.Parse(new JsonObject
+        {
+            ["default"] = ordinary,
+            ["providers"] = new JsonObject
+            {
+                ["local"] = new JsonObject
+                {
+                    ["providerType"] = "openai-responses",
+                    ["baseUrl"] = uri.ToString(),
+                    ["apiKey"] = "test-key",
+                    ["models"] = new JsonArray("wire", "spare"),
+                    ["perMessageEffort"] = true,
+                    ["effort"] = JsonNode.Parse("""{"allowed":["low","high"],"default":"high"}"""),
+                },
+                ["route"] = new JsonObject
+                {
+                    ["providerType"] = "failover",
+                    ["targets"] = new JsonArray("local/wire", "local/spare"),
+                },
+            },
+        }, new JsonObject()));
+        await run.Process();
+        var quick = Assert.Single(run.Quick).DeepClone().AsObject();
+        var input = quick["input"]!.AsArray();
+        Assert.Equal("developer", input[^1]!["role"]!.ToString());
+        Assert.Equal("low", input[^2]!["reasoning"]!["effort"]!.ToString());
+        input.RemoveAt(input.Count - 1);
+        input.RemoveAt(input.Count - 1);
+        Assert.Equal("high", run.Slow[1]["reasoning"]!["effort"]!.ToString());
+        Assert.Equal(run.Slow[1].ToJsonString(), quick.ToJsonString());
+    }
+
     [Fact]
     public async Task Each_route_target_uses_its_own_lowest_effort_and_an_explicit_one_is_checked()
     {
