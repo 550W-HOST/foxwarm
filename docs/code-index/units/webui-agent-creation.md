@@ -1,7 +1,7 @@
 # Unit: webui-agent-creation
 
 Files: packages/webui/src/agentPermissions.ts, packages/webui/src/temporaryAgents.ts, packages/webui/src/components/AgentPermissionPicker.tsx, packages/webui/src/components/AgentSettingsSummaries.tsx, packages/webui/src/components/TemporaryAgents.tsx, packages/webui/src/components/useAgentSkills.ts, packages/webui/test/agentPermissions.test.mjs, packages/webui/test/mainHostAgentCreation.e2e.mjs
-Secondary files: packages/webui/src/agentCreation.ts, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/components/AgentSettingsFields.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemView.tsx, skills/agent-management/references/memory-templates/restricted-worker.rules.json, skills/agent-management/references/memory-templates/channel-assistant.rules.json
+Secondary files: packages/webui/src/agentCreation.ts, packages/webui/src/createAgent.ts, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/components/AgentSettingsFields.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemView.tsx, skills/agent-management/references/memory-templates/restricted-worker.rules.json, skills/agent-management/references/memory-templates/channel-assistant.rules.json
 
 ## Purpose
 
@@ -10,7 +10,7 @@ What New agent can choose beyond names and placement (memory source, skill copie
 ## Key Exports
 
 - `agentPermissions.ts` — `PERMISSION_TEMPLATES` (imported from the agent-management skill at build time), `describeAgentRules` (what a stored layer amounts to), `chosenRules` (the layer a choice stands for), `uncopiedAncestors`, `rulesNamingAgent`, `hasOwnLayer`, `isAllowlistLayer`, `expandedAgentRules`, `joinNames`.
-- `createAgent(request)`, `buildAgentCreationBody`, `AgentPartlyCreatedError` (`agentCreation.ts`) — the one creation request, used by the App, the embedded sidebar and Management.
+- `createAgent(request)`, `AgentPartlyCreatedError` (`createAgent.ts`) — the one creation request, used by the App, the embedded sidebar and Management. `agentCreation.ts` keeps the logic without requests, including `buildAgentCreationBody`, and loads without a browser.
 - `AgentPermissionPicker` — the choice, its explanation and its warnings. `AgentPermissionsSummary` and `AgentSkillsSummary` — the inspector's counterparts.
 - `cleanableAgents`, `cleanUpAgents`, `deleteAgent`, `isFinishedTemporary` (`temporaryAgents.ts`); `FinishedTemporaryAgents`, `TemporaryAgentCleanup` (`TemporaryAgents.tsx`).
 - `useAgentSkills(agentId)` — the skill listing with refresh on return, shared with the Skills tab.

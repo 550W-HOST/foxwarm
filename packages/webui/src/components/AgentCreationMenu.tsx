@@ -5,7 +5,8 @@ import { OverlayOwnerVisible } from './menuPositioning'
 import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
 import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
-import { agentDisplayName, AgentPartlyCreatedError, agentStartLocation, childStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentCreationRequest, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
+import { AgentPartlyCreatedError } from '../createAgent'
+import { agentDisplayName, agentStartLocation, childStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentCreationRequest, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { agentCreationRequest, DEFAULT_CREATION_CHOICES, EMPTY_AGENT_SETTINGS, nodeDisplayName, unfinishedCreationChoice, type AgentCreationChoices, type AgentSettingsDraft } from './AgentSettingsFields'
 import { WarningNote } from './AgentPermissionPicker'
@@ -326,7 +327,8 @@ export default function AgentCreationMenu({
         <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-fw-overlay/40 p-4" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closeDialog()
         }}>
-          <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface p-5 shadow-fw-float">
+          {/* The scroll padding keeps a field that gets focus clear of the button bar, also when the bar shows an error. */}
+          <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="scroll-pb-32 max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface p-5 shadow-fw-float">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 id="creation-dialog-title" className="text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
               <button type="button" onClick={closeDialog} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly && !partlyCreated ? t('agentCreation.backToSession') : t('agentCreation.close')}>

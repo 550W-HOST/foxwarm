@@ -1,4 +1,4 @@
-// Permission presets and copies (agentPermissions.ts), what New agent submits (agentCreation.ts)
+// Permission presets and copies (agentPermissions.ts), what New agent submits (agentCreation.ts, createAgent.ts)
 // and the cleanup order of temporary Agents (temporaryAgents.ts).
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -11,7 +11,7 @@ globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } 
 const source = path => fileURLToPath(new URL(`../src/${path}`, import.meta.url))
 const bundle = await build({
   stdin: {
-    contents: `export * from ${JSON.stringify(source('agentPermissions.ts'))}; export * from ${JSON.stringify(source('agentCreation.ts'))}; export * from ${JSON.stringify(source('temporaryAgents.ts'))}`,
+    contents: `export * from ${JSON.stringify(source('agentPermissions.ts'))}; export * from ${JSON.stringify(source('agentCreation.ts'))}; export * from ${JSON.stringify(source('createAgent.ts'))}; export * from ${JSON.stringify(source('temporaryAgents.ts'))}`,
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
   bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',

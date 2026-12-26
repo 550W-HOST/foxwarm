@@ -1,5 +1,4 @@
 import type { AgentRuleLayer } from './agentPermissions'
-import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 
 /** Persisted model loop of a Session. An `acp` Session also reports its `runtimeName`: `claude-code` or a configured ACP runtime. */
@@ -142,22 +141,6 @@ export function buildAgentCreationBody({ agentId, settings, copyMemoryFrom, copy
   if (copySkills?.length) body.copySkills = copySkills
   if (rules && (!Array.isArray(rules) || rules.length)) body.rules = rules
   return body
-}
-
-/** The Agent exists, but a later step of its creation failed. Creating it again can't succeed. */
-export class AgentPartlyCreatedError extends Error {
-  constructor(readonly agentId: string, message: string) { super(message) }
-}
-
-/** Creates an Agent and returns its main Session's ID. */
-export async function createAgent(request: AgentCreationRequest): Promise<string> {
-  const response = await fetch(`${API_BASE_PATH}/agents`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(request)),
-  })
-  const payload = await response.json().catch(() => ({}))
-  if (payload.agentCreated === true) throw new AgentPartlyCreatedError(request.agentId, payload.error || t('agentCreation.error.createAgent'))
-  if (!response.ok || typeof payload.sessionId !== 'string') throw new Error(payload.error || t('agentCreation.error.createAgent'))
-  return payload.sessionId
 }
 
 /**

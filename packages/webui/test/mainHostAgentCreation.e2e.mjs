@@ -53,6 +53,16 @@ async function shoot(name, selector) {
   await page.screenshot({ path: join(screenshots, name), captureBeyondViewport: false, clip: { x, y, width: Math.min(box.width, viewport.width - x), height: Math.min(box.height, viewport.height - y) } })
 }
 
+/**
+ * Clicks a control in a pane with a sticky button bar. Focus scrolls it clear of the bar; a click
+ * alone doesn't scroll when the control is inside the pane but behind the bar.
+ */
+async function press(selector) {
+  await visible(selector)
+  await page.focus(selector)
+  await page.click(selector)
+}
+
 async function openAgents() {
   await page.click('[data-sidebar-nav="management"]')
   await chooseManagementSection(page, 'agents')
@@ -153,11 +163,37 @@ test('each preset creates exactly its template and explains it', async () => {
     assert.equal(await page.$eval('[data-agent-session-defaults]', element => element.open), true)
     assert.equal(await page.$('[data-rule-list]'), null)
     await shoot(`new-agent-${preset}-en-light.png`)
-    await page.click('[data-permission-rules] summary')
+    await press('[data-permission-rules] summary')
     await visible('[data-permission-rules] [data-rule-list]')
     assert.equal(await page.$$eval('[data-permission-rules] [data-rule-id]', rows => rows.length), rules.length)
     await submit(id)
     assert.deepEqual((await agent(id)).rules, rules)
+  }
+})
+
+test('the button bar never covers what has keyboard focus', async () => {
+  try {
+    // The rules line sits at a fixed offset, so these heights move the bar across it.
+    for (const height of [700, 780, 820, 850, 880, 910, 940]) {
+      await page.setViewport({ width: 1440, height })
+      await openNewAgent('keyboard')
+      await chooseSelectOption(page, PRESET, 'restrictedWorker')
+      await visible('[data-permission-node-warning]')
+      await page.$eval(dialog, form => { form.scrollTop = 0 })
+      await page.focus(PRESET)
+      await page.keyboard.press('Tab')
+      await page.waitForFunction(() => {
+        const summary = document.querySelector('[data-permission-rules] summary')
+        const box = summary.getBoundingClientRect()
+        return document.activeElement === summary && summary.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2))
+      }, { timeout: 5000 })
+      await page.keyboard.press('Enter')
+      await visible('[data-permission-rules] [data-rule-list]')
+      await page.click(`${dialog} button[aria-label]`)
+      await gone(dialog)
+    }
+  } finally {
+    await page.setViewport({ width: 1440, height: 900 })
   }
 })
 
@@ -196,9 +232,9 @@ test('Custom creates the Agent and opens its Rules', async () => {
 
 test('memory can be copied once or shared, and chosen skills are copied', async () => {
   await openNewAgent('planner')
-  await page.click('[data-agent-memory-choice="copy"]')
+  await press('[data-agent-memory-choice="copy"]')
   await chooseSelectOption(page, '[data-agent-memory-copy]', 'coordinator')
-  await page.click('[data-agent-copy-skills]')
+  await press('[data-agent-copy-skills]')
   await chooseSelectOption(page, '[data-agent-skill-source]', 'coordinator')
   await toggleMultiSelectOption(page, '#agent-skill-copies', 'coordinator/changelog')
   await toggleMultiSelectOption(page, '#agent-skill-copies', 'coordinator/release-checklist')
@@ -206,7 +242,7 @@ test('memory can be copied once or shared, and chosen skills are copied', async 
   // Escape closed only the list. A same-named skill of another Agent can't be added too.
   await visible(dialog)
   await chooseSelectOption(page, '[data-agent-skill-source]', 'reviewer')
-  await page.click('#agent-skill-copies')
+  await press('#agent-skill-copies')
   await visible('[data-multi-select-option="reviewer/changelog"][aria-disabled="true"]')
   await closeMultiSelect(page, '#agent-skill-copies')
   await shoot('new-agent-memory-skills-en-light.png')
@@ -217,7 +253,7 @@ test('memory can be copied once or shared, and chosen skills are copied', async 
   assert.match(await readFile(join(agentsDir, 'planner/skills/changelog/SKILL.md'), 'utf8'), /Writes the changelog/)
 
   await openNewAgent('reader')
-  await page.click('[data-agent-memory-choice="share"]')
+  await press('[data-agent-memory-choice="share"]')
   await chooseSelectOption(page, '[data-agent-settings-inherit]', 'coordinator')
   await submit('reader')
   assert.equal((await agent('reader')).inherit, 'coordinator')
@@ -268,7 +304,7 @@ test('Settings summarises permissions and skills and replaces the whole layer', 
   assert.ok(summary.startsWith(texts.text('agentCreation.permissions.summary.allowlist', { count: 2 })), summary)
   assert.match(summary, /coordinator/)
   await shoot('inspector-settings-en-light.png')
-  await page.click('[data-agent-change-permissions]')
+  await press('[data-agent-change-permissions]')
   await visible('[data-change-permissions]')
   assert.deepEqual((await readSelectOptions(page, `[data-change-permissions] ${PRESET}`)).map(option => option.value), ['none', 'restrictedWorker', 'channelAssistant', 'agent'])
   assert.equal(await page.$eval('[data-form-dialog-submit]', button => button.disabled), true)
@@ -286,10 +322,10 @@ test('Settings summarises permissions and skills and replaces the whole layer', 
   await gone('[data-change-permissions]')
   assert.deepEqual((await agent('reviewer')).rules, chatRules)
   await until(async () => (await text('[data-agent-permission-summary]')).startsWith(texts.text('agentCreation.permissions.summary.template', { preset: texts.text('agentCreation.permissions.channelAssistant') })), 'summary names the preset')
-  await page.click('[data-agent-view-rules]')
+  await press('[data-agent-view-rules]')
   await visible('[data-agent-tab-panel="rules"]')
   await inspect('reviewer', 'settings')
-  await page.click('[data-agent-view-skills]')
+  await press('[data-agent-view-skills]')
   await visible('[data-agent-tab-panel="skills"] [data-skill-name="changelog"]')
 })
 
@@ -356,7 +392,7 @@ async function tour(suffix, locale, mode, phone) {
   await fits('inspector'); await shoot(`inspector-settings-${suffix}.png`)
   if (phone) {
     // Nothing is chosen yet, so the platform's list must not claim its first option.
-    await page.click('[data-agent-change-permissions]'); await visible('[data-change-permissions]')
+    await press('[data-agent-change-permissions]'); await visible('[data-change-permissions]')
     assert.equal(await page.$eval(`[data-change-permissions] ${PRESET}`, select => select.value), '')
     await page.select(`[data-change-permissions] ${PRESET}`, 'none')
     await page.waitForFunction(() => !document.querySelector('[data-form-dialog-submit]').disabled)
@@ -424,14 +460,14 @@ test('cleanup says what goes, reports what remains and finishes on a second try'
 
 test('a temporary Agent is deleted from Settings without its ID; an ordinary one still needs it', async () => {
   await inspect('docs-draft', 'settings')
-  await page.click('[data-agent-delete]')
+  await press('[data-agent-delete]')
   await visible('[data-temporary-cleanup]')
   await page.click('[data-confirm-dialog-confirm]')
   await gone('[data-confirm-dialog]')
   assert.equal(await agent('docs-draft'), undefined)
   await gone('[data-architecture-agent-id="docs-draft"]')
   await inspect('plain', 'settings')
-  await page.click('[data-agent-delete]')
+  await press('[data-agent-delete]')
   await visible('[data-agent-delete-name]')
   assert.equal(await page.$eval('[data-confirm-dialog-confirm]', button => button.disabled), true)
   await page.click('[data-confirm-dialog-cancel]')
