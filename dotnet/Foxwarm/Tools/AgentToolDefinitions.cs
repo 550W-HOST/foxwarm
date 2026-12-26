@@ -258,6 +258,9 @@ internal static class AgentToolDefinitions
                         ["convertSession"] = Boolean(
                             "Convert an existing session into this agent's main session. Requires createMainSession=true."
                         ),
+                        ["rulesFrom"] = String(
+                            "Existing Agent whose own local rules are copied as the new Agent's initial rules, instead of rules. The copy is independent: later changes to either Agent's rules don't affect the other. Rules of that Agent's creators, and global rules that name it, are not copied; the result lists them."
+                        ),
                         ["rules"] = LocalRules(
                             "Initial local authorization rules for the new Agent, evaluated in order: a rule list, or {script, data?} whose ToolScript returns the list. Calls that match no rule pass this layer, so end with {\"action\":\"deny\"} to allow only the listed capabilities. Omit for an empty layer; ancestor rules still apply."
                         ),

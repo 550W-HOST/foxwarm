@@ -102,15 +102,15 @@ internal sealed partial class SessionManager
                     return (Output("Agent unfrozen."), false);
                 }
                 case "move_session":
-                    return (
-                        await MoveIdentityAsync(
-                            source,
-                            args,
-                            semanticCaller.Value ?? default,
-                            modelCall: true
-                        ),
-                        false
-                    );
+                {
+                    var warnings = new List<string>();
+                    if (SessionCatalog.Flag(args["createAgent"]))
+                        AddGlobalRuleWarning(warnings, source.Agent);
+                    var moved = await MoveIdentityAsync(source, args, semanticCaller.Value ?? default, modelCall: true);
+                    if (warnings.Count > 0)
+                        moved["warnings"] = new JsonArray(warnings.Select(text => (JsonNode?)text).ToArray());
+                    return (moved, false);
+                }
                 case "delete_session":
                 {
                     Keys(args, ["sessionId"], ["sessionId"]);
@@ -146,6 +146,7 @@ internal sealed partial class SessionManager
                             "inheritMemory",
                             "sourceSessionId",
                             "convertSession",
+                            "rulesFrom",
                             "rules",
                             "defaultNode",
                             "defaultCwd",
@@ -166,6 +167,24 @@ internal sealed partial class SessionManager
                             "rules must be an array or a { script, data? } object."
                         );
                     var localRules = args["rules"];
+                    var warnings = new List<string>();
+                    if (args.ContainsKey("rulesFrom"))
+                    {
+                        if (localRules is not null)
+                            throw new InvalidDataException("Supply either rules or rulesFrom.");
+                        var origin = RequiredString(args, "rulesFrom").Trim();
+                        AgentCatalog.ValidateName(origin);
+                        var snapshot = agents.MetadataSnapshot();
+                        var ancestors = agents.CreatorChainIn(origin, snapshot)
+                            .Where(id => id != origin && AgentRulePolicy.HasLocalLayer(snapshot[id]?["rules"]))
+                            .ToArray();
+                        if (ancestors.Length > 0)
+                            warnings.Add($"Local layers of {origin}'s creators were not copied: {string.Join(", ", ancestors)}.");
+                        localRules = snapshot[origin]?["rules"]?.DeepClone();
+                        if (origin != source.Agent)
+                            AddGlobalRuleWarning(warnings, origin);
+                    }
+                    AddGlobalRuleWarning(warnings, source.Agent);
                     _ = await AgentRulePolicy.ParseAsync(localRules ?? new JsonArray());
                     var defaultNode = OptionalString(args, "defaultNode");
                     if (defaultNode is not null)
@@ -257,14 +276,10 @@ internal sealed partial class SessionManager
                         using var use = await UseRequiredAsync(mainId);
                         await RefreshSnapshotAsync(use.Owner);
                     }
-                    return (
-                        Output(
-                            mainId is null
-                                ? $"Created Agent {nameValue} without a main Session."
-                                : $"Created Agent {nameValue} with main Session {mainId}."
-                        ),
-                        false
-                    );
+                    var receipt = mainId is null
+                        ? $"Created Agent {nameValue} without a main Session."
+                        : $"Created Agent {nameValue} with main Session {mainId}.";
+                    return (Output(string.Join("\n", new[] { receipt }.Concat(warnings))), false);
                 }
                 case "set_session_brief":
                     return (await SessionBriefAsync(source, args, semanticCaller.Value ?? default), false);
@@ -618,6 +633,13 @@ internal sealed partial class SessionManager
                 false
             );
         }
+    }
+
+    private void AddGlobalRuleWarning(List<string> warnings, string agent)
+    {
+        var ids = GlobalRulesNaming(authorization.Load(), agent).ToArray();
+        if (ids.Length > 0)
+            warnings.Add($"Global rules naming {agent} ({string.Join(", ", ids)}) do not follow it to the new Agent. Put subtree restrictions in the creator's local rules.");
     }
 
     private static JsonObject Output(string value, string? waitTarget = null)

@@ -507,6 +507,7 @@ internal static partial class OperationDeclarations
             [
                 Call(
                     Op("agent.create", "targetAgent=arg:agentName"),
+                    OpIf("inherited:rulesFrom", "agent.view", "targetAgent=inherited:rulesFrom"),
                     OpIf("inherited:inherit", "agent.view", "targetAgent=inherited:inherit"),
                     OpIf(
                         "agent-main-created",

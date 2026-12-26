@@ -64,7 +64,7 @@ Default injection, `ctl` help and `ctl tool search` use the same conservative pe
 
 The agent-management `restricted-worker` and `channel-assistant` templates ship complete local layers. The channel assistant's only `master` allowance is a path-scoped `read` of `${agent.dir}/.temp/channel-files`, ahead of its master deny, because inbound channel files of Agents without legacy isolation are saved there.
 
-Existing global caller `agent: A` selectors continue matching the actual initiator only; they do not begin matching creator descendants. Migration must deliberately move subtree restrictions into A's local layer rather than rewriting global first-match order automatically. The legacy isolation migration generates a local layer; it does not rewrite global rules that name the Agent. Older Main versions that ignore Agent layers are unsafe readers of an installation using them; deployment or downgrade requires an explicit compatible-version/state decision.
+Global `agent: A` matches only the initiator. [Agent creation](./session-manager-operations.md) warns about named rules. Put subtree restrictions in A's local layer. Legacy isolation migration generates a local layer and preserves global rules and first-match order. Older Main versions that ignore Agent layers are unsafe readers of an installation using them; deployment or downgrade requires an explicit compatible-version/state decision.
 
 ## D-operator-ceiling
 

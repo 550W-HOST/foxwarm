@@ -46,7 +46,8 @@ internal sealed partial class SessionManager
         string? guestTemplate = null,
         string? displayName = null,
         string? description = null,
-        Guid? assistantScope = null
+        Guid? assistantScope = null,
+        string? copyMemoryFrom = null
     )
     {
         await EnsureIdentityStartupAsync();
@@ -62,6 +63,12 @@ internal sealed partial class SessionManager
         inherit = string.IsNullOrWhiteSpace(inherit) ? null : inherit.Trim();
         using var operation = TrackCreation();
         var mainId = SessionIdentity.Build(agentName, "main");
+        if (copyMemoryFrom is not null)
+        {
+            AgentCatalog.ValidateName(copyMemoryFrom);
+            if (!agents.Exists(copyMemoryFrom))
+                throw new InvalidDataException($"Memory source Agent '{copyMemoryFrom}' does not exist.");
+        }
         var sourceAgent = sourceSession?.Agent;
         if (sourceSession is null && sourceSessionId is not null)
         {
@@ -123,9 +130,9 @@ internal sealed partial class SessionManager
             }
             try
             {
-                if (inheritMemory)
+                if (inheritMemory || copyMemoryFrom is not null)
                     await agents.CopyIdentityMemoryAsync(
-                        SessionCreationDefaults.MemorySourceAgent(sourceAgent),
+                        copyMemoryFrom ?? SessionCreationDefaults.MemorySourceAgent(sourceAgent),
                         agentName
                     );
                 if (!createMainSession)

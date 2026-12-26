@@ -268,11 +268,14 @@ internal sealed partial class SessionManager
     {
         foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
         {
-            var selector = rule["match"]?["agent"];
-            var names = selector is JsonArray list
+            static IEnumerable<string?> Names(JsonNode? selector) => selector is JsonArray list
                 ? list.Select(SessionWait.Text)
-                : new[] { SessionWait.Text(selector) };
-            if (names.Contains(agent, StringComparer.Ordinal))
+                : [SessionWait.Text(selector)];
+            var match = rule["match"];
+            if (Names(match?["agent"]).Contains(agent, StringComparer.Ordinal)
+                || Names(match?["session"]).Concat(Names(match?["sessionPattern"]))
+                    .Any(id => id is not null && (id.StartsWith(agent + "/", StringComparison.Ordinal)
+                        || agent == "main" && !id.Contains('/') && !id.Contains('*'))))
                 yield return SessionWait.Text(rule["id"]) ?? "";
         }
     }

@@ -15,6 +15,7 @@ public sealed partial class AgentRulesTreeTests
     {
         var f = await ExternalChannelFixture.CreateAsync();
         var definitions = WorkspaceTools.Definitions();
+        definitions.Add(ToolAuthorizationToolDefinition.ExplainDefinition());
         foreach (
             var item in AgentToolDefinitions
                 .Definitions()
@@ -57,6 +58,15 @@ public sealed partial class AgentRulesTreeTests
         Assert.Equal(copy, File.Exists(memory));
         if (copy)
             Assert.Contains("source", await File.ReadAllTextAsync(memory));
+    }
+
+    [Fact]
+    public async Task Main_creation_still_starts_a_missing_source_session()
+    {
+        await using var f = await Fixture();
+        await f.Manager.CreateAgentAsync("origin", createMainSession: false);
+        Successful(await f.ToolAsync("create_agent", Obj("""{"agentName":"dest","sourceSessionId":"origin/missing"}""")));
+        Assert.NotNull(await f.Manager.GetExistingAsync("origin/missing"));
     }
 
     private static async Task<SessionOwner> ChildAgent(

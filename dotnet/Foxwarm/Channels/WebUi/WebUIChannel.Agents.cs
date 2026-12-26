@@ -135,6 +135,7 @@ internal sealed partial class WebUIChannel
                                 is not (
                                     "agentId"
                                     or "inheritAgent"
+                                    or "copyMemoryFrom"
                                     or "rules"
                                     or "defaultNode"
                                     or "defaultCwd"
@@ -190,8 +191,12 @@ internal sealed partial class WebUIChannel
                         throw new InvalidDataException(
                             "rules must be an array or a { script, data? } object."
                         );
+                    var copyMemoryFrom = body["copyMemoryFrom"]?.GetValue<string>().Trim();
+                    if (copyMemoryFrom is not null && !string.IsNullOrEmpty(inherit))
+                        throw new InvalidDataException("Supply either copyMemoryFrom or inheritAgent.");
                     var created = await sessions.CreateAgentAsync(
                         name.Trim(),
+                        copyMemoryFrom: copyMemoryFrom,
                         inherit: string.IsNullOrEmpty(inherit) ? null : inherit,
                         rules: body["rules"],
                         defaultNode: body["defaultNode"]?.GetValue<string>(),

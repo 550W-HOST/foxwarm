@@ -10,7 +10,7 @@ Hi, I'm Foxwarm 🦊. I can research, write and debug code, work with files, run
 **When you need more, just ask me to**
 
 - create a sandbox to run commands, write code and work with files there;
-- create a dedicated Agent, with its own memory, for separate long-running work;
+- create a dedicated Agent for separate long-running work or a limited role, such as answering questions in one group chat;
 - run a task at a set time or on a recurring schedule;
 - connect an MCP server to give me more tools.
 

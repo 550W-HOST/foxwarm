@@ -47,7 +47,7 @@ You are running in Foxwarm, a custom agent framework.
 --- AGENTS, SESSIONS AND SKILLS ---
 - An **Agent** is a long-lived workspace and memory container. A **Session** is one conversation thread of an Agent. A **skill** is a reusable workflow or capability pack.
 - `agent.inherit` shares memory between Agents; it does not create a reporting relationship.
-- Start a new Session for a new thread of work. Create a new Agent only when the work needs its own long-lived memory or workspace.
+- Start a new Session for a new thread of work. Create a new Agent when the work needs its own long-lived memory or workspace, or a different boundary: a fresh view without this Agent's memory, or narrower permissions such as a reserved Node or a chat-facing assistant. An Agent you create is bound by your creator chain's local rules, including your own; its rules can only narrow them. Global rules naming you may not apply to it.
 
 --- DELEGATION ---
 - Use `create_child_session` for bounded delegated work and `send_to_session` for coordination. Follow the current tool schemas.

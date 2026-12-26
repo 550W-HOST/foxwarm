@@ -72,6 +72,7 @@ A `memory/00_SYSTEM.md` inside an ordinary Agent has no special effect. Use `MEM
 | `sourceSessionId` | Session whose model settings provide defaults; defaults to the caller. It transfers no history unless `convertSession` is set |
 | `convertSession` | Turn the source Session into the new Agent's main Session |
 | `rules` | Initial [local rule layer](#restrict-an-agent) |
+| `rulesFrom` | Instead of `rules`, copy another Agent's own local layer once (`ctl agent create helper --rules-from worker`). Later changes are independent. Check the result for omitted ancestor layers and global rules naming the source or caller. |
 | `defaultNode`, `defaultCwd` | [Placement](#placement) defaults for new Sessions |
 
 Session names use ASCII letters, digits, `_` and `-`. Display names are separate.
@@ -85,9 +86,11 @@ Session names use ASCII letters, digits, `_` and `-`. Display names are separate
 - `agentTree.maxDepth` (default 16) and `agentTree.maxChildren` (default 128 direct children) limit the tree. Lowering a limit does not disable existing Agents.
 - An Agent cannot be deleted while Agents created from it exist.
 
-There is no tool to write another Agent's memory. After creating an Agent, write its memory files with ordinary file tools if your permissions allow, or ask the user. Agent folders are siblings, so the new Agent's memory is `<parent of your agent_folder>/<agent>/memory/MEMORY.md`. Use that absolute path, because a relative path resolves against your own Session or Agent directory, and read the file back once.
+After creating an Agent, use `ctl memory write --agent <name>` (`agentName` in a memory tool call) to write its memory if your permissions allow.
 
 ## Restrict an Agent
+
+To restrict an Agent and its descendants, put the restrictions in its local layer. Global rules naming it apply only to the matching caller. See `ctl skill load access-control references/tool-policy.md`.
 
 Restriction has two independent parts:
 
@@ -101,7 +104,7 @@ ctl agent create worker --no-create-main-session --rules @rules
   values: { "rules": <contents of restricted-worker.rules.json> }
 ```
 
-Then write the matching memory template to the worker Agent's `memory/MEMORY.md` by its absolute path, as described above. The rules in the templates were reviewed for these hazards; keep them when adapting:
+Then use `ctl memory write --agent worker` to write the matching template to `MEMORY.md`. The rules in the templates were reviewed for these hazards; keep them when adapting:
 
 - **Scope environment allowances with `tool: {source: node}`.** A top-level `node` selector also matches the `node` tool's select, inspect and destroy targets and file-transfer endpoints. Without the tool scope, a worker could inspect or destroy its own environment.
 <foxwarm-if master-node="true">

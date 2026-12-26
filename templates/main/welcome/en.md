@@ -9,7 +9,7 @@ Hi, I'm Foxwarm 🦊. I work on the computer where Foxwarm is installed: I can e
 
 **When you need more, just ask me to**
 
-- create a dedicated Agent, with its own memory, for separate long-running work;
+- create a dedicated Agent for separate long-running work or a limited role, such as answering questions in one group chat;
 - run a task at a set time or on a recurring schedule;
 - connect another computer as a Node so I can work there too;
 - connect an MCP server to give me more tools.
