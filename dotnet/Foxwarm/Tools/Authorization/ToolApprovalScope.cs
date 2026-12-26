@@ -200,6 +200,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
             ["operations"] = Facts(request.Operations, OperationFact),
             ["connection"] = request.Connection?.DeepClone(),
             ["replacedRules"] = request.ReplacedRules?.DeepClone(),
+            ["copiedRules"] = request.CopiedRules?.DeepClone(),
         };
 
     // An operation with every fact operation rules read: its resources and attributes (the

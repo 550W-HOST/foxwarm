@@ -553,6 +553,12 @@ internal sealed partial class SessionManager
             SecretsUnknown = secretsUnknown,
             RemoteCwd = remoteCwd,
         };
+        if (assessment.Denied is null && resolved is { Source: "builtin", Name: "create_agent" }
+            && AgentCatalog.InheritName(SessionWait.Text(resolved.Args["rulesFrom"])) is { } origin)
+        {
+            var copy = new JsonObject { ["rules"] = agents.MetadataSnapshot()[origin]?["rules"]?.DeepClone() ?? new JsonArray() };
+            assessment = assessment with { Request = request with { CopiedRules = copy } };
+        }
         if (assessment.Denied is null && resolved is { Source: "builtin", Name: "set_agent_rules" })
             return await AssessRuleReplacementAsync(owner, assessment, replacement, token);
         if (assessment.Denied is null && resolved is { Source: "node", Name: "exec" }

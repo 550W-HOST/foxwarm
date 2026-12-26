@@ -16,6 +16,8 @@ public sealed partial class AgentRulesTreeTests
         var f = await ExternalChannelFixture.CreateAsync();
         var definitions = WorkspaceTools.Definitions();
         definitions.Add(ToolAuthorizationToolDefinition.ExplainDefinition());
+        definitions.Add(MainLocalToolDefinitions.Definitions().OfType<JsonObject>()
+            .Single(definition => (string?)definition["name"] == "list_agents").DeepClone());
         foreach (
             var item in AgentToolDefinitions
                 .Definitions()

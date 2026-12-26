@@ -49,7 +49,8 @@ internal sealed record ToolAuthorizationRequest(
     // from the request itself when a layer has operation rules.
     IReadOnlyList<AuthorizationOperation>? Operations = null,
     JsonObject? Connection = null,
-    JsonObject? ReplacedRules = null
+    JsonObject? ReplacedRules = null,
+    JsonObject? CopiedRules = null
 )
 {
     // Where rule directories are on the Nodes of this request's remote paths, once resolved.

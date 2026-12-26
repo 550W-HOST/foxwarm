@@ -85,6 +85,8 @@ internal sealed partial class SessionManager
     {
         var resolved = required.Resolved;
         var shown = ApprovalArgs(resolved);
+        if (required.CallFacts?.CopiedRules is { } copy)
+            shown["copiedRules"] = copy["rules"]!.DeepClone();
         var options = required.Approval;
         var timeout =
             options.TimeoutSeconds

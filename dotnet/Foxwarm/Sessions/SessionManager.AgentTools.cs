@@ -54,11 +54,13 @@ internal sealed partial class SessionManager
         {
             if (args is null)
                 throw new InvalidDataException("Tool arguments must be an object.");
+            JsonObject? copiedRules = null;
             await AuthorizeToolAsync(
                 source,
                 new(name, "builtin", name, args),
                 null,
-                semanticCaller.Value ?? CancellationToken.None
+                semanticCaller.Value ?? CancellationToken.None,
+                observe: assessment => copiedRules = assessment.Request.CopiedRules
             );
             if (
                 name is "send_to_session" or "create_child_session"
@@ -175,12 +177,15 @@ internal sealed partial class SessionManager
                         var origin = RequiredString(args, "rulesFrom").Trim();
                         AgentCatalog.ValidateName(origin);
                         var snapshot = agents.MetadataSnapshot();
+                        var creators = agents.CreatorChainIn(source.Agent, snapshot);
                         var ancestors = agents.CreatorChainIn(origin, snapshot)
-                            .Where(id => id != origin && AgentRulePolicy.HasLocalLayer(snapshot[id]?["rules"]))
+                            .Where(id => id != origin && !creators.Contains(id)
+                                && AgentRulePolicy.HasLocalLayer(snapshot[id]?["rules"]))
                             .ToArray();
                         if (ancestors.Length > 0)
                             warnings.Add($"Local layers of {origin}'s creators were not copied: {string.Join(", ", ancestors)}.");
-                        localRules = snapshot[origin]?["rules"]?.DeepClone();
+                        localRules = copiedRules?["rules"]
+                            ?? throw new InvalidDataException("Missing authorized rule source.");
                         if (origin != source.Agent)
                             AddGlobalRuleWarning(warnings, origin);
                     }

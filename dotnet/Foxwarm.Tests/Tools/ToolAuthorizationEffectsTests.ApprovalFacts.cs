@@ -35,6 +35,7 @@ public sealed partial class ToolAuthorizationEffectsTests
             OwnedSecrets: ["key"],
             Connection: new JsonObject { ["version"] = "approved" },
             ReplacedRules: new JsonObject { ["count"] = 1, ["digest"] = "prior" },
+            CopiedRules: new JsonObject { ["rules"] = new JsonArray() },
             Operations:
             [
                 new AuthorizationOperation(
