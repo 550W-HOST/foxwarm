@@ -37,6 +37,8 @@ docker run -d --name foxwarm --init -p 3001:3001 \
 
 安装完成后，脚本会启动 Foxwarm，并输出一个登录链接，形如 `http://localhost:3001/#token=...`。请像对待密码一样保管它。
 
+用 Docker 时，`docker run` 不会输出登录链接。启动后运行 `sudo cat foxwarm-data/state/token` 查看令牌，再打开 `http://localhost:3001/#token=<令牌>`。
+
 ## 2. 添加模型
 
 打开登录链接。新安装的实例会先显示**连接模型**页面：

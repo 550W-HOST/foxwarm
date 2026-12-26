@@ -68,7 +68,7 @@ vector:
 /history search --limit 5 为什么选了这种部署结构
 ```
 
-加上 `--session <session-id>` 或 `--agent <agent-name>`，可以在你有权限的范围内缩小搜索范围。
+把 `--session-id <session-id>` 或 `--agent-name <agent-name>` 写在查询内容前面，可以在你有权限的范围内指定搜索哪个会话或哪个 Agent。
 
 搜索结果会指回归档里的原始消息或摘要。它们不会替换当前对话，也不会改写 Agent 记忆。
 

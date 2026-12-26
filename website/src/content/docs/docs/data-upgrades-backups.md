@@ -19,7 +19,9 @@ The data directory is the parent of `state/` and `agents/`, not the `state/` dir
 
 ### Selecting a directory
 
-The installer chooses the explicit data-directory argument first, then `FOXWARM_DATA_DIR`, then an existing `data_dir` pointer. A fresh installation without a selection uses the sibling `foxwarm-data` directory. Rerunning the installer without an override keeps the saved selection.
+For a first installation, the installer chooses the explicit data-directory argument first, then `FOXWARM_DATA_DIR`, then an existing `data_dir` pointer, and otherwise the sibling `foxwarm-data` directory.
+
+Rerunning the installer on an existing installation keeps the saved directory. If the argument or `FOXWARM_DATA_DIR` names a different one, the installer stops with an error and doesn't update. To change the directory, move the data and edit `data_dir` as described below.
 
 Normal startup uses `FOXWARM_DATA_DIR`, then the installation's `data_dir`, then the installation directory itself. Relative saved paths resolve from the installation directory; relative paths passed to the installer resolve from the directory where you invoked it. An ordinary startup environment override does not rewrite the saved pointer.
 
@@ -50,7 +52,7 @@ Make a consistent backup before updating an important instance, then run from th
 .\foxwarm\foxwarmctl.cmd update      # Windows
 ```
 
-`update` downloads the release for the same package type and verifies its checksum. The new release first checks the existing data while the old one keeps running; a blocking problem leaves the installed release unchanged. Foxwarm is then stopped (ended after 60 seconds if it has not exited), the new release is selected, Foxwarm starts again if it was running and the previous release is removed. Add a version, such as `update 0.9.1`, to install a specific release, or `--package FILE` (`-Package FILE` on Windows) to use a downloaded package. Rerunning the installer on an existing installation performs the same update and keeps its data directory.
+`update` downloads the release for the same package type and verifies its checksum. The new release first checks the existing data while the old one keeps running; a blocking problem leaves the installed release unchanged. Foxwarm is then stopped (ended after 60 seconds if it has not exited), the new release is selected, Foxwarm starts again if it was running and the previous release is removed. Add a version, such as `update 0.13.0`, to install a specific release that publishes the same package type, or `--package FILE` (`-Package FILE` on Windows) to use a downloaded package. Rerunning the installer on an existing installation also updates it and keeps its data directory, but starts Foxwarm at the end even if it was stopped; add `--no-start` (`-NoStart` on Windows) to keep it stopped.
 
 The self-contained Linux package was replaced by the native package in 0.9.4. An installation of it switches to the native package and keeps its data when it updates to 0.9.4 with `update 0.9.4`; a plain `update` fails once a later release is the newest. To go directly to a later release, rerun the installer once instead (with the same `--dir`, if you used one). See [moving from the self-contained Linux package](/docs/installing/#moving-from-the-self-contained-linux-package). The self-contained macOS and Windows packages were replaced by the native packages in 0.9.6 the same way: `update` to 0.9.6 switches such an installation to native, and after 0.9.6 rerunning the installer does. Rerunning the installer with `--native` or `--framework-dependent` (`-Native` or `-FrameworkDependent` on Windows), or with a downloaded package of the other type, switches any installation between those two packages.
 

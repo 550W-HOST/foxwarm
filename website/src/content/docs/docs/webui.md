@@ -51,7 +51,7 @@ In the Conversation view, a reply started by a [timer](/docs/timers/) has a line
 
 Inline code in a reply that names a file, such as `src/cart.js:18`, becomes a link when Foxwarm can find the file. Select it to view the file at that line, open it in Code, download it or copy its path.
 
-The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, switches to full width and opens the Session panel.
+The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, and switches to full width. On a desktop in Full mode it also opens the Session panel.
 
 ## Quote a message
 
@@ -65,7 +65,7 @@ A brief is a page the agent keeps beside a longer piece of work: what is in prog
 Keep a brief for this release: open decisions, a checklist and what comes next.
 ```
 
-The brief appears at the top of the Session panel, which opens from the right end of the status bar. It updates as the agent edits it, and marks what changed since you last looked. Choose **Open in pane** to read it in a tab of its own. To change it, tell the agent. The page is an ordinary Markdown file in the Agent's folder; `/session brief` shows which file is in use, and `/session brief --clear` removes the brief from the Session and keeps the file.
+On a desktop in Full mode, the brief appears at the top of the Session panel, which opens from the right end of the status bar. On a phone, open the Session options menu (⋮) and choose **Brief**. It updates as the agent edits it, and marks what changed since you last looked. Choose **Open in pane** in the Session panel to read it in a tab of its own. To change it, tell the agent. The page is an ordinary Markdown file in the Agent's folder; `/session brief` shows which file is in use, and `/session brief --clear` removes the brief from the Session and keeps the file.
 
 ## Live calls
 
@@ -115,9 +115,9 @@ In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draw
 
 **Logs** switches between the **Server** log and the log of **This browser**, which you can download as a text file when reporting a WebUI problem. Members and simple mode find **Download browser log** in their menu.
 
-**Models** edits `state/models.yaml`; see [Set up your first model](/docs/model-setup/#change-models-later). **Channels** adds and checks chat connections; see [Channels](/docs/channels/). **Config file** edits the application configuration directly. Saving it refreshes Channels and access identities right away; startup settings such as the HTTP port, Node providers, semantic search and inbound MCP need a restart. See the [FAQ](/docs/faq/#i-saved-the-config-file-do-i-need-to-restart).
+**Models** edits `state/models.yaml`; see [Set up your first model](/docs/model-setup/#change-models-later). **Channels** adds and checks chat connections; see [Channels](/docs/channels/). **Config file** edits the application configuration directly. Saving it refreshes Channels and access identities right away; startup settings such as the HTTP port, Node providers and semantic search need a restart. See the [FAQ](/docs/faq/#i-saved-the-config-file-do-i-need-to-restart).
 
-To see what an Agent remembers, open **Agents**, select the Agent and choose **Prompt**. It lists the framework prompt, instance additions and the Agent's memory files; selecting a file opens it in Code. See [Agent memory](/docs/agents-sessions-memory/#agent-memory).
+To see what an Agent remembers, open **Agents**, select the Agent and choose **Prompt**. It lists the framework prompt, instance additions and the Agent's memory files; select a file to view it, then **Open in Code** to edit it. See [Agent memory](/docs/agents-sessions-memory/#agent-memory).
 
 In **Appearance**, one theme covers light and dark. To choose one for each, check **Use different themes for light and dark**. Themes are saved in each browser; a new browser starts with the Foxwarm theme.
 

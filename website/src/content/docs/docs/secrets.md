@@ -26,7 +26,7 @@ providers:
       - fast-model
 ```
 
-References work in model and provider `apiKey` and `extraHeaders`, channel credential fields, MCP server `token`, `headers`, `env`, `args` and `url`, and the text-redaction `apiKey` described below. A reference anywhere else is a configuration error.
+References work in fields that take credentials. Common ones are model and provider `apiKey` and `extraHeaders`, channel credential fields, MCP server `token`, `headers`, `env`, `args`, `url` and `oauth.clientSecret`, `live.apiKey` and the `credential` of `live.iceServers` for [live calls](/docs/webui/#live-calls), and the text-redaction `apiKey` described below. A reference in a field that isn't for credentials is a configuration error.
 
 If a referenced name has no value yet, only the model, channel or MCP server that uses it stops working; everything else carries on. The Secrets page lists which settings refer to each name. Channels that use a secret restart when it changes.
 

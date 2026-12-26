@@ -29,7 +29,7 @@ Foxwarm 是一个常驻运行的服务器。对话会持久保存，可以持续
 
 ### 在哪里登录？
 
-在你自己的实例上，使用启动时输出的链接，形如 `http://127.0.0.1:3001/#token=...`。如果找不到了，在程序目录里运行 `foxwarmctl link`，见[打开 WebUI](/zh/docs/installing/#打开-webui)。
+在你自己的实例上，使用启动时输出的链接，形如 `http://127.0.0.1:3001/#token=...`。如果找不到了，在程序目录里运行 `./foxwarmctl link`（Windows 上是 `.\foxwarmctl.cmd link`），见[打开 WebUI](/zh/docs/installing/#打开-webui)。
 
 WebUI 令牌、节点配对令牌和外部 MCP 身份令牌是不同的凭据，连接哪个接口就用哪个。
 
@@ -107,13 +107,13 @@ QQ 机器人在群里默认需要 @ 才会回复，设置 `requireMention: false
 
 ### 保存了配置文件，需要重启吗？
 
-在**管理 › 配置文件**里保存后，渠道、访问身份和 `sessionAutoTitle` 的修改会立即生效。HTTP 端口、节点 Provider、语义检索、入站 MCP 监听等启动设置需要重启。在**管理 › 模型**里修改模型永远不需要重启。
+在**管理 › 配置文件**里保存后，渠道、访问身份和 `sessionAutoTitle` 的修改会立即生效。HTTP 端口、节点 Provider、语义检索等启动设置需要重启。在**管理 › 模型**里修改模型永远不需要重启。
 
 使用 Docker 时，修改端口还需要同步修改端口映射（使用 Compose 时还有健康检查），见 [Docker](/zh/docs/installing/#docker)。
 
 ### 怎么升级？
 
-先备份数据目录，然后在程序目录里运行 `foxwarmctl update`，或者拉取新的容器镜像。见[更新预编译安装](/zh/docs/data-upgrades-backups/#更新预编译安装)。
+先备份数据目录，然后在程序目录里运行 `./foxwarmctl update`（Windows 上是 `.\foxwarmctl.cmd update`），或者拉取新的容器镜像。见[更新预编译安装](/zh/docs/data-upgrades-backups/#更新预编译安装)。
 
 ### 需要备份什么？
 

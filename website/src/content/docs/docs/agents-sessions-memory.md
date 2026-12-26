@@ -13,9 +13,9 @@ Each Agent has a memory directory:
 agents/<agent>/memory/
 ```
 
-Every Markdown file there is added to the prompt of the Agent's Sessions. Use it for things that should hold across conversations: preferences, conventions, project facts, confirmed decisions. Common file names are `MEMORY.md`, `SOUL.md` (personality and working style) and `USER.md` (about you), but any `.md` file works.
+Every Markdown file directly in this directory is added to the prompt of the Agent's Sessions. Use it for things that should hold across conversations: preferences, conventions, project facts, confirmed decisions. Common file names are `MEMORY.md`, `SOUL.md` (personality and working style) and `USER.md` (about you), but other `.md` names work too. Only `00_SYSTEM.md` and `ONBOOT.md` are reserved and not added to the prompt.
 
-To see them in the WebUI, switch to Full mode, open **Management › Agents**, select the Agent and choose **Prompt**. It lists everything the Agent's Sessions receive in order: the Foxwarm framework prompt, your instance additions (`agents/00_SYSTEM.local.md`), memory inherited from other Agents and the Agent's own memory files. Selecting a file opens it in Code, which on a server installation needs an [optional download](/docs/installing/#optional-components).
+To see them in the WebUI, switch to Full mode, open **Management › Agents**, select the Agent and choose **Prompt**. It lists everything the Agent's Sessions receive in order: the Foxwarm framework prompt, your instance additions (`agents/00_SYSTEM.local.md`), memory inherited from other Agents and the Agent's own memory files. Select a memory file to view it. Editing a file or opening the folder uses Code, which on a server installation needs an [optional download](/docs/installing/#optional-components).
 
 You can edit these files yourself or ask the agent to; it has dedicated memory tools. To find out what it remembers about something, or to change or remove an entry, you can also simply ask it. Keep routine progress in the conversation rather than in memory. Long conversations are [compacted and remain recallable](/docs/history-search/), so memory does not need to be a log.
 
@@ -61,7 +61,7 @@ Common commands:
 | --- | --- |
 | `/session list` | List Sessions |
 | `/session new` | Start a new Session in the current Agent |
-| `/session fork [suffix]` | Start a new Session with the current visible context. Its ID is the current ID plus `_<suffix>` (default `fork`), so the suffix uses only ASCII letters, digits, `_` and `-`. To give the fork a display name, open it and use `/session rename` |
+| `/session fork [suffix]` | Start a new Session with the current visible context. Its ID is the current ID plus `_<suffix>`; a fork of a main Session uses the suffix as its name instead, so `review/main` gives `review/<suffix>`. Without a suffix it is `fork`, numbered if that is taken. The suffix uses only ASCII letters, digits, `_` and `-`. To give the fork a display name, open it and use `/session rename` |
 | `/session rename <name>` | Change the display name |
 | `/session move --new-session-id <new-id>` | Rename the Session ID; add `--new-agent-name <agent>` to move it to another Agent |
 | `/session set-parent <parent-id>` / `/session clear-parent` | Change where a Session sits in the tree |

@@ -29,7 +29,7 @@ Yes, on Apple Silicon Macs with macOS 15 or later: install the server with the s
 
 ### Where do I sign in?
 
-At your own installation, using the link printed when it starts, such as `http://127.0.0.1:3001/#token=...`. If you lost it, run `foxwarmctl link` in the program directory; see [Open the WebUI](/docs/installing/#open-the-webui).
+At your own installation, using the link printed when it starts, such as `http://127.0.0.1:3001/#token=...`. If you lost it, run `./foxwarmctl link` (`.\foxwarmctl.cmd link` on Windows) in the program directory; see [Open the WebUI](/docs/installing/#open-the-webui).
 
 The WebUI token, Node pairing tokens and external MCP identity tokens are different credentials. Use the one for the interface you are connecting to.
 
@@ -107,13 +107,13 @@ QQ Bot groups need an @mention by default; set `requireMention: false` to handle
 
 ### I saved the config file. Do I need to restart?
 
-Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers, semantic search and the inbound MCP listener, need a restart. Model changes in **Management › Models** never need one.
+Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers and semantic search, need a restart. Model changes in **Management › Models** never need one.
 
 With Docker, changing the port also means updating the port mapping (and, with Compose, the healthcheck). See [Docker](/docs/installing/#docker).
 
 ### How do I update?
 
-Back up the data directory, then run `foxwarmctl update` in the program directory, or pull the new container image. See [Update a release installation](/docs/data-upgrades-backups/#update-a-release-installation).
+Back up the data directory, then run `./foxwarmctl update` (`.\foxwarmctl.cmd update` on Windows) in the program directory, or pull the new container image. See [Update a release installation](/docs/data-upgrades-backups/#update-a-release-installation).
 
 ### What should I back up?
 

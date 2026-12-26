@@ -32,7 +32,7 @@ description: 把其他电脑、容器和浏览器接入为节点，选择工具�
 ### 客户端的选择
 
 - Windows 和 Apple Silicon Mac 上的 Foxwarm Node 应用像普通应用一样安装，在**添加节点**中一键连接，见 [Windows 版 Foxwarm Node](/zh/docs/installing/#node-app-windows) 和 [macOS 版](/zh/docs/installing/#node-app-macos)。
-- 标准的 CLI 客户端可以直接在 Linux、macOS 或 Windows 上运行。Linux x64 会下载独立的原生客户端，不需要 Node.js 或其他运行时；其他平台使用 Node.js 客户端。
+- 标准的 CLI 客户端可以直接在 Linux、macOS 或 Windows 上运行。Linux x64、Windows x64 和 Apple Silicon Mac 会下载独立的原生客户端，不需要 Node.js 或其他运行时；其他平台使用 Node.js 客户端。
 - 交互式客户端会在本地提供一个审批工具调用的界面。
 - Docker 方式在 Linux x64 容器里使用原生客户端，在其他支持的容器架构里使用 Node.js 客户端。凭据和 Agent 文件通过数据挂载保留。
 - Browser Node 扩展提供它支持的浏览器操作。
