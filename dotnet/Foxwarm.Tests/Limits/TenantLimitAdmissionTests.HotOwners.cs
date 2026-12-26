@@ -49,6 +49,31 @@ public sealed partial class TenantLimitAdmissionTests
     }
 
     [Fact]
+    public async Task ColdUserChildAlreadyHasItsOpeningBeforeFirstLoad()
+    {
+        await using var f = await Fixture.Create(Limits with { HotOwnerBytes = OneOwner });
+        var parent = await f.Manager.CreateNamedAsync("main", "parent", null, null);
+        using (HotOwnerBudget.WithoutWaiting())
+        {
+            var error = await Assert.ThrowsAsync<CommittedSessionCreationException>(() =>
+                f.Manager.CreateUserChildAsync("main", "child", parent.Id, initialCwd: "/project"));
+            Assert.Equal("child", error.SessionId);
+            Assert.IsType<TenantLimitException>(error.InnerException);
+        }
+        Assert.False(Resident(f.Manager, "child"));
+        f.Manager.IdleReleaseDelay = TimeSpan.Zero;
+        f.Manager.ReleaseIdleOwners();
+        var child = await f.Manager.RequiredAsync("child");
+        var rows = child.Entry.Snapshot().History;
+        Assert.Equal(2, rows.Count);
+        var boundary = (string)rows[0].ToJson()["parts"]![0]!["system"]!;
+        Assert.Contains("event=\"user-child-created\"", boundary);
+        Assert.Contains("parentSessionId=\"parent\"", boundary);
+        Assert.Contains("cwd=\"/project\"", boundary);
+        Assert.Equal(SessionBoundary.UserChildNotice(parent.Id), (string?)rows[1].ToJson()["parts"]![0]!["system"]);
+    }
+
+    [Fact]
     public async Task ACommandReplyPinsTheResidentEmitterWithoutHydratingAColdOwner()
     {
         await using var f = await Fixture.Create(null);

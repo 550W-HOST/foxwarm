@@ -317,7 +317,8 @@ internal sealed partial class SessionManager
         string runtime = "foxwarm",
         AcpBinding? acpBinding = null,
         Action? beforeCreation = null,
-        string? initialCwd = null
+        string? initialCwd = null,
+        bool userChild = false
     )
     {
         using var operation = TrackCreation();
@@ -349,7 +350,8 @@ internal sealed partial class SessionManager
                     runtime: runtime,
                     acpBinding: acpBinding,
                     beforeCreation: beforeCreation,
-                    initialCwd: initialCwd
+                    initialCwd: initialCwd,
+                    userChild: userChild
                 );
             }
             finally
@@ -853,7 +855,8 @@ internal sealed partial class SessionManager
         AcpBinding? acpBinding = null,
         Action? beforeCreation = null,
         // A directory the creator chose; it replaces the Agent's default from the start.
-        string? initialCwd = null
+        string? initialCwd = null,
+        bool userChild = false
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
@@ -976,7 +979,10 @@ internal sealed partial class SessionManager
                 var branch = store.Archive.EnsureBranch();
                 try
                 {
-                    await entry.SaveLane.SaveStrictAsync();
+                    if (userChild && parentId is not null)
+                        await AppendUserChildOpeningAsync(hosted, parentId);
+                    else
+                        await entry.SaveLane.SaveStrictAsync();
                 }
                 catch (AuthorityCommittedException error)
                 {
