@@ -97,7 +97,7 @@ test('per-Node bridge queues initial requests and only accepts its own exact-ori
   window.clearTimeout = id => timers.delete(id)
   const cold = createCodeFrame('/cold')
   const posted = []
-  const source = { postMessage: message => posted.push(message) }
+  const source = Object.assign(new EventTarget(), { postMessage: message => posted.push(message) })
   cold.iframeRef.current = { contentWindow: source }
   const announce = () => cold.receive({ origin: window.location.origin, source, data: ready }, () => {})
   const file = { kind: 'openFile', nodeId: 'master', path: '/project/file' }
@@ -108,10 +108,13 @@ test('per-Node bridge queues initial requests and only accepts its own exact-ori
   announce()
   assert.deepEqual(posted.map(message => message.request), [file])
   assert.deepEqual([...timers.values()], [30_000])
-  cold.onLoad()
+  source.dispatchEvent(new Event('pagehide'))
   await assert.rejects(first, /reloaded/)
   const second = cold.request(file)
+  assert.equal(posted.length, 1, 'during reload the new document has no listener yet')
+  assert.equal(timers.size, 0)
   cold.onLoad()
+  assert.equal(posted.length, 1, 'load still waits for the bridge')
   announce()
   assert.equal(posted.length, 2, 'only the queued request survives reload')
   assert.notEqual(posted[0].requestId, posted[1].requestId)

@@ -26,6 +26,16 @@ export function createCodeFrame(src: string) {
     }
     pending.clear()
   }
+  const beginLoad = () => {
+    phase = 'loading'
+    window.clearTimeout(startupTimer)
+    for (const [id, entry] of pending) {
+      if (entry.timer === undefined) continue
+      window.clearTimeout(entry.timer)
+      pending.delete(id)
+      entry.reject(new Error(t('workbench.code.reloaded')))
+    }
+  }
   let sequence = 0
   let stopListening = () => {}
   const flush = () => {
@@ -75,19 +85,18 @@ export function createCodeFrame(src: string) {
     },
     onError: failLoad,
     onLoad() {
-      phase = 'loading'
+      beginLoad()
       // The module blocks load. Once loaded, the document announces ready on its next turn.
-      window.clearTimeout(startupTimer)
       startupTimer = window.setTimeout(failLoad, 30_000)
-      for (const [id, entry] of pending) {
-        if (entry.timer === undefined) continue
-        window.clearTimeout(entry.timer)
-        pending.delete(id)
-        entry.reject(new Error(t('workbench.code.reloaded')))
-      }
-      // Each document of the frame has its own window.
       stopListening()
-      stopListening = listenForCloseWindow(iframeRef.current?.contentWindow)
+      const target = iframeRef.current?.contentWindow
+      const stopShortcuts = listenForCloseWindow(target)
+      // The WindowProxy survives navigation. Stop posting as soon as its document leaves.
+      try { target?.addEventListener('pagehide', beginLoad) } catch { /* Browser error document. */ }
+      stopListening = () => {
+        stopShortcuts()
+        try { target?.removeEventListener('pagehide', beginLoad) } catch { /* Navigated away. */ }
+      }
     },
     dispose() {
       window.clearTimeout(startupTimer)
