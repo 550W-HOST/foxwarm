@@ -216,7 +216,7 @@ internal sealed partial class SessionManager
             if (calls.Length > 0)
             {
                 var responses = new JsonArray();
-                foreach (var planned in ToolCallControls.Plan(calls))
+                foreach (var planned in ToolCallControls.Plan(calls, ToolCallConfirmation))
                 {
                     var id = SessionWait.Text(planned.Call["id"]);
                     if (id is null)

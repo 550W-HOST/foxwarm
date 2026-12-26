@@ -326,7 +326,7 @@ public sealed partial class LocalSessionTurnHost
                     if (tools is SessionToolExecutor batchTools)
                         batchTools.BeginBatch(batchAssistant, result);
                     var toolParts = await ExecuteToolBatchAsync(
-                            ToolCallControls.Plan(calls),
+                            ToolCallControls.Plan(calls, ConfirmModelCalls),
                             registered.Token
                         )
                         .ConfigureAwait(false);
@@ -542,6 +542,8 @@ public sealed partial class LocalSessionTurnHost
         entry.InvokeCommitted(entry.Snapshot());
         return rows;
     }
+
+    private bool ConfirmModelCalls => tools is SessionToolExecutor { Manager.ToolCallConfirmation: true };
 
     private static IReadOnlyList<JsonObject> ExtractFunctionCalls(JsonObject assistant)
     {

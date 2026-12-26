@@ -20,6 +20,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Artifacts.ArtifactPreparer ArtifactPreparation { get; } = new();
     private readonly ResponsesClientOptions clientOptions;
     private readonly HostModels models;
+    internal bool ToolCallConfirmation { get; }
     internal readonly ISessionCatalogStore Catalog;
     private readonly AgentCatalog agents;
     private readonly AgentMemory memory;
@@ -460,7 +461,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                         : []
             );
         }
-        clientOptions = options with { Tools = tools.ModelDefinitions() };
+        ToolCallConfirmation = models.ConfigurationOwner?.AppConfiguration["toolCallConfirmation"]?.GetValue<bool>() == true;
+        clientOptions = options with { Tools = tools.ModelDefinitions(ToolCallConfirmation) };
         this.models = models;
         timers = new(Storage.Documents, DeliverTimerAsync, Clock);
         timers.ReportedModel = model => this.models.Canonical(model);

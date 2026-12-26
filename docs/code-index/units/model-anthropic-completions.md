@@ -28,6 +28,8 @@ Streaming gets three minutes to first model activity, then the configured conten
 
 Refusal and unsupported server/MCP-tool blocks are nonretryable/noncountable response failures. Native hosted web search and its continuation are described below. Output/context limits retain usable text and complete tools; malformed or nonobject tool inputs carry `argsParseError` and cannot execute. The normal turn host appends an `llm-stop` display-only notice after committing the assistant; that notice is excluded from later provider history. The request journal records the same truncation result without becoming Session authority. HTTP, malformed SSE and incomplete message boundaries remain attempt-scoped failures without a successful partial assistant append.
 
+Local tool-use deltas reach the canonical parser as their concatenated JSON string; calls carrying `__confirm` retain that text for [model confirmation](./tools-registry.md#model-confirmation). Native server tools keep structured replay input.
+
 Canonical conversion retains empty signed thinking and `redacted_thinking` data; same-concrete replay preserves opaque evidence. Request-only concrete mismatch preparation removes signatures/redacted metadata without changing canonical history or Archive. Input usage includes finite cache-creation input tokens; cached-read usage remains separate. Thinking tokens are a component of total output, not an additional output total.
 
 Chat Completions puts [budget omission labels](../threads/image-blob-lifecycle.md#d-image-request-budget) in their tool message; retained images still follow the tool messages in call-ID order. Messages and its thread continuations keep their original image and signature handling.

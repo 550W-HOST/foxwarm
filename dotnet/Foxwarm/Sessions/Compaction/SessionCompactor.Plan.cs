@@ -193,7 +193,7 @@ internal sealed partial class SessionCompactor
                     try
                     {
                         Progress(round, "repairing");
-                        var controlled = ToolCallControls.Plan([calls[0]!])[0];
+                        var controlled = ToolCallControls.Plan([calls[0]!], sessions?.ToolCallConfirmation == true)[0];
                         if (controlled.Preset is not null)
                         {
                             var canceled = controlled.Preset["canceled"]?.GetValue<bool>() == true;
@@ -249,7 +249,7 @@ internal sealed partial class SessionCompactor
                     continue;
                 }
                 var submitted = calls[0]!;
-                var controlledPlan = ToolCallControls.Plan([submitted])[0];
+                var controlledPlan = ToolCallControls.Plan([submitted], sessions?.ToolCallConfirmation == true)[0];
                 if (controlledPlan.Preset is not null)
                 {
                     Progress(round, "rejected");
@@ -257,7 +257,7 @@ internal sealed partial class SessionCompactor
                     AppendToolFeedback(detached, submitted, controlledPlan.Preset.ToJsonText());
                     continue;
                 }
-                JsonObject repairInput = submitted;
+                JsonObject repairInput = controlledPlan.Call;
                 var submittedPendingFile = false;
                 try
                 {

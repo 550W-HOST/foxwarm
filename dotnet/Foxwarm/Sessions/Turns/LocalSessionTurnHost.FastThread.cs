@@ -171,7 +171,12 @@ public sealed partial class LocalSessionTurnHost
         executor.BeginBatch(assistant, result);
         try
         {
-            var parts = await ExecuteToolBatchAsync(ToolCallControls.Plan(calls), token);
+            // The configured automatic observation has no model proposal.
+            var parts = await ExecuteToolBatchAsync(
+                ToolCallControls.Plan(calls, result is not null && ConfirmModelCalls),
+                token,
+                modelCalls: result is not null
+            );
             StampInitiator(parts);
             var rows = await FinishParallelAsync("fast", assistant,
                 new JsonObject { ["role"] = "tool", ["parts"] = parts }, result);

@@ -1045,7 +1045,7 @@ internal sealed partial class SessionManager
             .ToArray();
     }
 
-    private static JsonArray ModelDefinitions(RegisteredTool[] visible, ConcreteHostModel model)
+    private JsonArray ModelDefinitions(RegisteredTool[] visible, ConcreteHostModel model)
     {
         var separateImages = ImageGenerationRequests.UsesSeparateRequest(model);
         return new JsonArray(
@@ -1053,7 +1053,7 @@ internal sealed partial class SessionManager
                 .Where(entry =>
                     separateImages || SessionWait.Text(entry.Definition["name"]) != "generate_image"
                 )
-                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition))
+                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition, ToolCallConfirmation))
                 .ToArray()
         );
     }

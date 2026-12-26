@@ -37,7 +37,8 @@ public sealed partial class LocalSessionTurnHost
 
     private async Task<JsonArray> ExecuteToolBatchAsync(
         IReadOnlyList<(JsonObject Call, JsonObject? Preset)> planned,
-        CancellationToken token
+        CancellationToken token,
+        bool modelCalls = true
     )
     {
         var results = new TurnToolExecution?[planned.Count];
@@ -168,7 +169,7 @@ public sealed partial class LocalSessionTurnHost
                 ["name"] = SessionWait.Text(call["name"]) ?? "",
                 ["response"] = ModelToolResponse(result.Response),
             };
-            if (tools is SessionToolExecutor executor && planned[index].Preset is null)
+            if (modelCalls && tools is SessionToolExecutor executor && planned[index].Preset is null)
                 executor.RememberCall(call, response["response"] as JsonObject);
             if (result.Timing is not null)
                 response["executionTiming"] = result.Timing.DeepClone();

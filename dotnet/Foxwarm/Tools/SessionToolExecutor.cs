@@ -900,7 +900,12 @@ internal sealed partial class SessionToolExecutor(
             proposal = matches[0]!;
         }
         if (proposal["args"] is JsonObject args)
-            hosted.PreviousCalls.Remember(id, name, sessions.RedactActivity(args, hosted.Id), response);
+        {
+            var safe = sessions.RedactActivity(args, hosted.Id);
+            if (sessions.ToolCallConfirmation)
+                safe.Remove("__confirm");
+            hosted.PreviousCalls.Remember(id, name, safe, response);
+        }
     }
 
     internal async Task EndBatchAsync()

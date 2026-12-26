@@ -87,6 +87,24 @@ public sealed class AnthropicStreamingTests
     }
 
     [Fact]
+    public async Task Confirmation_uses_the_concatenated_input_deltas()
+    {
+        var events = new[]
+        {
+            Start,
+            """{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"w","name":"write","input":{}}}""",
+            """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{ \"__con"}}""",
+            """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"firm\": true, \"content\": \"x\" }"}}""",
+            Close, Stop, End,
+        };
+        using var client = Client(new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(events.Select(Event)))));
+        var result = await new AnthropicMessagesService(client, Options()).ChatAsync("s", [], default);
+        var call = result.AssistantMessage!["parts"]![0]!["functionCall"]!.AsObject();
+        Assert.Equal("""{ "__confirm": true, "content": "x" }""", SessionWait.Text(call["rawArgsText"]));
+        Assert.NotNull(Foxwarm.Tools.ToolCallControls.Plan([call], true)[0].Preset);
+    }
+
+    [Fact]
     public async Task Nested_duplicate_tool_input_is_rejected_without_losing_the_next_call()
     {
         var events = new[]

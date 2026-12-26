@@ -1844,6 +1844,11 @@ var APP_CONFIG_SCHEMA = {
         }
       }
     },
+    toolCallConfirmation: {
+      type: "boolean",
+      default: false,
+      description: 'Require the model to end tool calls that can have side effects with "__confirm": true. Takes effect on restart.'
+    },
     sessionAutoTitle: {
       type: "boolean",
       default: false,

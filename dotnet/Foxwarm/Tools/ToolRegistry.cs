@@ -170,11 +170,11 @@ internal sealed class ToolRegistry(
         }
     }
 
-    internal JsonArray ModelDefinitions() =>
+    internal JsonArray ModelDefinitions(bool confirm = false) =>
         new(
             entries
                 .Values.Where(entry => entry.DefaultInject)
-                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition))
+                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition, confirm))
                 .ToArray()
         );
 

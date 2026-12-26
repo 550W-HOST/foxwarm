@@ -142,6 +142,10 @@ Notation:
 
 The granted branch of `run_skill` derives `skill.run_as` from the policy's execution Agent and grant ID. For granted records, `list_toolscript_runs` and `get_toolscript_run` expose diagnostics to the execution Session and a safe projection to the requester. Only the requester may use `continue_script` or `cancel_toolscript_run`. Continuation crosses the original `run_skill` gate before resuming as the execution Session. Ordinary run operations remain owner-scoped.
 
+## Confirmation
+
+`dotnet/Foxwarm/Tools/Authorization/OperationDeclarations.Confirmation.cs` selects the action branch for [optional model confirmation](./tools-registry.md#model-confirmation), resolving `ctl` commands and descriptors before classification. Read, view, search and list operations, subscription status and pending trust lists are exempt. Opaque Node, browser and MCP calls count as potentially effectful. Script starts and continuations can execute nested calls. Owner-local stops, cancellations, fast-thread changes and compact plans, artifact preparation/publication, proposal changes and skill copies count even when the primary operation is local or read-only. Waiting and inspecting local results need no confirmation. These classifications do not grant authority.
+
 ## Inbound adapter mapping
 
 From phase 3, inbound front ends map through the [adapter](./tool-operation-authorization.md#inbound-mcp-adapter); phase 1 maps none of them and only lists their enforcement sites (coverage item 2). Each external action keeps its current identity and raw arguments and gains these operations:

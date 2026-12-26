@@ -81,8 +81,18 @@ internal static partial class CtlParser
 
     // The canonical capability a ctl call stands for, when it names one. Display and batch
     // rules use this; dispatch resolves through the registry.
+    // History and foreground scheduling see the original proposal, including model controls.
+    private static JsonObject DisplayArguments(JsonObject args)
+    {
+        if (!args.ContainsKey("__confirm"))
+            return args;
+        var copy = (JsonObject)args.DeepClone();
+        copy.Remove("__confirm");
+        return copy;
+    }
+
     internal static CtlDescription? Describe(JsonObject args) =>
-        Parse(args) switch
+        Parse(DisplayArguments(args)) switch
         {
             CtlTarget { Source: "node" } target => DescribeCall(NodeToolCall(target)),
             CtlTarget target => new(target.Source, target.Name, target.Args, null, null),
@@ -110,7 +120,7 @@ internal static partial class CtlParser
     // no command) or the MCP or Node tool's name; `ctl` for help, discovery and calls that don't
     // parse. Display only: activity records, policy and tool IDs keep the concrete target.
     internal static string DisplayName(JsonObject args) =>
-        Parse(args) switch
+        Parse(DisplayArguments(args)) switch
         {
             CtlTarget target => target.Command.Path,
             CtlCall call => DescribeCall(call.Descriptor) is { } described
