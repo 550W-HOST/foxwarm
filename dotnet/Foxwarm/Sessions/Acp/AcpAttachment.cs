@@ -64,10 +64,12 @@ internal sealed partial class AcpAttachment : IDisposable
         ReadTools(capabilities);
     }
 
-    internal bool Current() => !Token.IsCancellationRequested && connection.Allows(Agent)
+    // The lease pins the exact owner. Recheck its live authority at delivery, including
+    // queued frames overtaken by a move or deletion, without reading the catalog per frame.
+    internal bool Current() => !Token.IsCancellationRequested && connection.AllowsAttached(Agent)
         && Sessions.AcpProjects.GetValueOrDefault(Binding.NodeId) == this
-        && Owner.Id == exact && Owner.Agent == Agent && ReferenceEquals(Sessions.Find(exact), Owner)
-        && AcpBinding.Read(Sessions.Catalog.Get(exact)) == Binding;
+        && Owner.Id == exact && Owner.Agent == Agent && ReferenceEquals(Sessions.FindCanonical(exact), Owner)
+        && Owner.Entry.WithState(state => AcpBinding.Read(state.AuthorityEnvelope) == Binding);
 
     internal bool Includes(string session) => Current()
         && (session == exact || Sessions.Catalog.PathIds(session).Contains(exact, StringComparer.Ordinal));

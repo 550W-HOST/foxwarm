@@ -8,19 +8,19 @@ internal sealed partial class AcpAttachment
 {
     private readonly ConcurrentDictionary<string, string> forms = new();
 
-    private async Task AskAsync(JsonObject record)
+    private async Task<bool> AskAsync(JsonObject record)
     {
-        ValueTask Explain(string text) => live || presenting ? MessageAsync(false, text) : EventAsync(text);
-        if (SessionQuestions.SecretNames(record).Length > 0)
+        var secret = SessionQuestions.SecretNames(record).Length > 0;
+        var message = secret ? "A question requires a secret. Answer it in WebUI." : SessionQuestions.ChannelText(record);
+        if (secret || !form || !JsonNode.DeepEquals(record, Sessions.RedactActivity(record, exact)))
         {
-            await Explain("A question requires a secret. Answer it in WebUI.");
-            return;
-        }
-        var message = SessionQuestions.ChannelText(record);
-        if (!form || !JsonNode.DeepEquals(record, Sessions.RedactActivity(record, exact)))
-        {
-            await Explain(message);
-            return;
+            if (live || presenting)
+                await MessageAsync(false, message);
+            else if (notices)
+                await EventAsync(message);
+            else
+                return false;
+            return true;
         }
         var id = Required(record, "id");
         var properties = new JsonObject();
@@ -48,7 +48,7 @@ internal sealed partial class AcpAttachment
         if (!ValidProjection())
         {
             connection.Forget(rpc);
-            return;
+            return false;
         }
         await SendAsync(new JsonObject
         {
@@ -59,6 +59,7 @@ internal sealed partial class AcpAttachment
                 ["requestedSchema"] = new JsonObject { ["type"] = "object", ["properties"] = properties },
             },
         });
+        return true;
     }
 
     private async Task AnswerAsync(string id, JsonObject[] items, JsonObject response)

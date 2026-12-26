@@ -50,8 +50,11 @@ internal sealed partial class AcpAttachment
         if (!live && !presenting && !form)
             return;
         foreach (var question in open)
-            if (questions.Add(Required(question, "id")))
-                await AskAsync(question);
+        {
+            var id = Required(question, "id");
+            if (!questions.Contains(id) && await AskAsync(question))
+                questions.Add(id);
+        }
         if (!live && !presenting)
             return;
         foreach (var record in pending)

@@ -55,6 +55,27 @@ internal sealed partial class PgSessionCatalog
         + string.Join(',', CursorArgs(after, columns).Select(args.Add))
         + ")";
 
+    public JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after)
+    {
+        if (!Storable(agent) || !Storable(grant) || !Storable(cwd) || !Storable(exact) || !Storable(after))
+            return [];
+        using (ReadGate())
+        {
+            const string binding = "metadata_json::json->'acpBinding'";
+            const string node = binding + "->>'nodeId'";
+            var args = new Arguments();
+            var sql = $"SELECT {Columns} FROM session_catalog WHERE agent={args.Add(agent)}"
+                + $" AND {binding}->>'grantId'={args.Add(grant)}"
+                + $" AND {node}>{args.Add(AcpBinding.Prefix + after)}";
+            if (cwd is not null)
+                sql += $" AND {binding}->>'cwd'={args.Add(cwd)}";
+            if (exact is not null)
+                sql += $" AND {node}={args.Add(AcpBinding.Prefix + exact)}";
+            sql += $" ORDER BY {node} LIMIT 51";
+            return Read(tx => Rows(tx, sql, args.ToArray())).ToArray();
+        }
+    }
+
     public string[] RestartIds()
     {
         using (ReadGate())

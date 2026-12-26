@@ -40,6 +40,7 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject[] GetMany(IEnumerable<string> requested);
     JsonObject[] List(int limit = int.MaxValue, int offset = 0);
     JsonObject[] BriefRows();
+    JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after);
     JsonObject[] QuestionRows(int limit);
     // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
     // busy, nothing queued), false for all others.

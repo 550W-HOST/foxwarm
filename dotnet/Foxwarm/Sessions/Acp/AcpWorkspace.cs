@@ -12,6 +12,8 @@ internal sealed partial class AcpEditorConnection
     internal sealed class WorkspaceCall(string project, Func<bool> allowed)
     {
         private int dispatched;
+        internal IDisposable? Slot;
+        internal void ReleaseSlot() => Interlocked.Exchange(ref Slot, null)?.Dispose();
         internal string Project => project;
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<JsonObject> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -60,18 +62,36 @@ internal sealed partial class AcpEditorConnection
     internal async Task<JsonObject> RequestAsync(WorkspaceCall call, JsonObject frame, CancellationToken generation,
         CancellationToken cancellation = default)
     {
+        // Like resident Node calls, background execs return their slot as soon as the
+        // foreground call returns. Their completion still owns the pending receipt.
+        if (sessions.Nodes.AdmitCall is { } admit)
+        {
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(generation, cancellation);
+            try { call.Slot = await admit(waiting.Token); }
+            catch (OperationCanceledException) when (generation.IsCancellationRequested)
+            {
+                if (!token.IsCancellationRequested && Text(frame["kind"]) == "prepare")
+                    throw new Limits.TenantLimitException("nodeExecs", "Timed out waiting for a free Node call slot. Try again when fewer calls are running.");
+                call.Lost();
+                return await call.Done.Task;
+            }
+        }
+        using var registration = generation.Register(call.Lost);
+        using var unsent = cancellation.Register(call.CancelUnsent);
         var id = Guid.NewGuid().ToString("N");
         frame["project"] = call.Project;
         frame["callId"] = id;
         pending[id] = call;
-        using var registration = generation.Register(call.Lost);
-        using var unsent = cancellation.Register(call.CancelUnsent);
         try
         {
             Post(frame, call.Dispatch);
             return await call.Done.Task;
         }
-        finally { pending.TryRemove(id, out _); }
+        finally
+        {
+            pending.TryRemove(id, out _);
+            call.ReleaseSlot();
+        }
     }
 
     private async Task<JsonObject> PrepareAsync(string key)
@@ -172,6 +192,7 @@ internal sealed partial class AcpAttachment
             claims.Settle(claim, true);
             return await result;
         }
+        call.ReleaseSlot();
         _ = DeliverCompletionAsync(claim, result);
         return new JsonObject
         {

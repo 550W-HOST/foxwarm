@@ -253,8 +253,7 @@ internal sealed class HttpServer
         if (sessions.Admission is { } admission)
             app.Use((context, next) => Foxwarm.Limits.RequestLimits.InvokeAsync(context, admission, next));
         app.UseResponseCompression();
-        accessConfiguration.AcpRuntimeAvailable = sessions.Catalog is SessionCatalog
-            && sessions.Capabilities.MasterNode && !sessions.NodeProviders.HasProvider(AcpBinding.Provider);
+        accessConfiguration.AcpRuntimeAvailable = !sessions.NodeProviders.HasProvider(AcpBinding.Provider);
         app.Lifetime.ApplicationStopping.Register(() => accessConfiguration.AcpRuntimeAvailable = false);
         var pairing = WebUiEnabled && sessions.Models.ConfigurationOwner is { } configuration
             ? new AcpPairing(sessions, configuration) : null;

@@ -1056,7 +1056,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal IArchiveSession ArchiveReader(string sessionId) =>
         Storage.Archive.ForSession(sessionId);
 
-    private SessionOwner? FindCanonical(string id) =>
+    internal SessionOwner? FindCanonical(string id) =>
         sessions.TryGetValue(id, out var owner) && !owner.Entry.Retired && !IsRetiring(id) ? owner : null;
 
     public SessionOwner? Find(string id)
