@@ -88,6 +88,12 @@ Session names use ASCII letters, digits, `_` and `-`. Display names are separate
 
 After creating an Agent, use `ctl memory write --agent <name>` (`agentName` in a memory tool call) to write its memory if your permissions allow.
 
+## Temporary Agents
+
+For a child that needs a separate memory or permission boundary, pass `newAgent` to `create_child_session` instead of `agentName` or `fork`. For example, `newAgent: {rulesFrom: "worker", copySkills: ["project-checks"]}` creates a temporary Agent named from the child suffix (or set `name`), with no main Session. A number is added if the Agent name is taken. If only the Agent was created, reuse it by `agentName` when retrying.
+
+You can also use `ctl agent create helper --temporary --no-create-main-session`. Repeat `--copy-skill <name>` to snapshot local or inherited skills. Shared and built-in skills are already available. When all its Sessions are idle and every Task they own has ended, the Sessions are archived. With no Tasks, archive them manually. A new Session makes the Agent active again. Only the user can remove it.
+
 ## Restrict an Agent
 
 To restrict an Agent and its descendants, put the restrictions in its local layer. Global rules naming it apply only to the matching caller. See `ctl skill load access-control references/tool-policy.md`.

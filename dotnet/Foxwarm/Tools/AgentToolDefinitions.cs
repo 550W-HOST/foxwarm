@@ -258,6 +258,13 @@ internal static class AgentToolDefinitions
                         ["convertSession"] = Boolean(
                             "Convert an existing session into this agent's main session. Requires createMainSession=true."
                         ),
+                        ["temporary"] = Boolean("Mark the Agent as temporary. Once its Sessions' Tasks have all ended and its Sessions are idle, its Sessions are archived; the user can then remove it."),
+                        ["copySkills"] = new JsonObject
+                        {
+                            ["type"] = "array",
+                            ["items"] = new JsonObject { ["type"] = "string" },
+                            ["description"] = "Skills to copy once into the new Agent: names you can load from your own Agent or the Agents you inherit from. Built-in and shared skills are available to it without copying.",
+                        },
                         ["rulesFrom"] = String(
                             "Existing Agent whose own local rules are copied as the new Agent's initial rules, instead of rules. The copy is independent: later changes to either Agent's rules don't affect the other. Rules of that Agent's creators, and global rules that name it, are not copied; the result lists them."
                         ),
@@ -390,6 +397,11 @@ internal static class AgentToolDefinitions
                         ["taskId"] = String(
                             "Existing Task to assign or transfer to the new Session. The child receives the full Task description and starts work. Completed or cancelled Tasks cannot be assigned."
                         ),
+                        ["newAgent"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["description"] = "Create the child in a new temporary Agent instead of an existing one. Accepts the settings of `ctl agent create` (name, rules or rulesFrom, inherit, inheritMemory, copySkills, defaultNode, defaultCwd, displayName, description). Your Agent is recorded as its creator, so your restrictions also apply to it. Its Sessions are archived when its Tasks have ended.",
+                        },
                         ["suffix"] = String(
                             "Name for the child. In the same Agent, a child of the main Session is named <agent>/<suffix>, and a child of another Session gets the suffix appended to its parent's ID. In a different Agent, the suffix is that Agent's Session name. A number is added when the ID already exists."
                         ),

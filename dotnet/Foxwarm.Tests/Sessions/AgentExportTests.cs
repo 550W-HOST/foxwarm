@@ -71,7 +71,7 @@ public sealed class AgentExportTests
                 );
 
             var created = await Ctl(
-                "agent create writer --display-name @name --description @description --no-create-main-session",
+                "agent create writer --display-name @name --description @description --no-create-main-session --temporary",
                 new() { ["name"] = " Writer ", ["description"] = "Drafts posts.\nKeeps notes." }
             );
             Assert.Null(created.FailureMessage());
@@ -109,6 +109,7 @@ public sealed class AgentExportTests
         }
         await Models(output, new Uri("http://127.0.0.1:9/"));
         await using var target = await Host(output);
+        Assert.True(target.Sessions.AgentCatalog.Temporary("writer"));
         Assert.Equal("Blog writer", target.Sessions.AgentDisplayName("writer"));
         Assert.Equal("Drafts posts.\nKeeps notes.", target.Sessions.AgentDescription("writer"));
     }

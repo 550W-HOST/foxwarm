@@ -55,12 +55,21 @@ internal sealed partial class SessionManager
             if (args is null)
                 throw new InvalidDataException("Tool arguments must be an object.");
             JsonObject? copiedRules = null;
+            var token = semanticCaller.Value ?? CancellationToken.None;
+            SkillSnapshot[]? copies = null;
+            if (name == "create_agent" && args.ContainsKey("copySkills"))
+            {
+                foreach (var skill in SkillNames(args))
+                    await AuthorizeToolAsync(source, LoadForCopy(skill), null, token);
+                copies = await ModelSkillCopiesAsync(source, args);
+            }
             await AuthorizeToolAsync(
                 source,
                 new(name, "builtin", name, args),
                 null,
-                semanticCaller.Value ?? CancellationToken.None,
-                observe: assessment => copiedRules = assessment.Request.CopiedRules
+                token,
+                observe: assessment => copiedRules = assessment.Request.CopiedRules,
+                paths: copies is null ? null : SkillCopyPaths(args, copies)
             );
             if (
                 name is "send_to_session" or "create_child_session"
@@ -148,6 +157,8 @@ internal sealed partial class SessionManager
                             "inheritMemory",
                             "sourceSessionId",
                             "convertSession",
+                            "copySkills",
+                            "temporary",
                             "rulesFrom",
                             "rules",
                             "defaultNode",
@@ -196,6 +207,7 @@ internal sealed partial class SessionManager
                         Foxwarm.Nodes.NodeProviderRegistry.ValidateId(defaultNode);
                     var defaultCwd = OptionalString(args, "defaultCwd");
                     AgentCatalog.ValidateDefaultCwd(defaultCwd);
+                    var temporary = OptionalBool(args, "temporary") ?? false;
                     var createMain = OptionalBool(args, "createMainSession") ?? true;
                     var convert = OptionalBool(args, "convertSession") ?? false;
                     if (convert && !createMain)
@@ -240,6 +252,8 @@ internal sealed partial class SessionManager
                             IdentityMovePurpose.AgentConversion,
                             semanticCaller.Value ?? default,
                             initialRules: localRules,
+                            copySkills: copies,
+                            temporary: temporary,
                             defaultNode: defaultNode,
                             defaultCwd: defaultCwd,
                             creator: source
@@ -267,6 +281,8 @@ internal sealed partial class SessionManager
                             inheritMemory: copyMemory,
                             creator: source,
                             rules: localRules,
+                            copySkills: copies,
+                            temporary: temporary,
                             defaultNode: defaultNode,
                             defaultCwd: defaultCwd,
                             displayName: displayName,

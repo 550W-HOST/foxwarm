@@ -1016,7 +1016,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);
         owner.Entry.TurnEnded = error => NotifyListenerStoppedAsync(owner, error is null ? "idle" : "failed", error?.Message);
-        owner.ProcessingEnded = () => RecheckListeningParentAsync(owner);
+        owner.ProcessingEnded = async () =>
+        {
+            await RecheckListeningParentAsync(owner);
+            if (agents.Temporary(owner.Agent))
+                await ArchiveIdleAgentAsync(owner.Agent);
+        };
         owner.Entry.TurnStopped = async () =>
         {
             await ChannelStoppedAsync(owner);

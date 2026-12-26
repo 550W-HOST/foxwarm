@@ -180,7 +180,8 @@ internal sealed partial class SessionManager
         Action<AuthorizationAssessment>? observe = null,
         IReadOnlyList<string>? secrets = null,
         IReadOnlyList<AuthorizationOperation>? operations = null,
-        ToolAuthorizationPolicy? replacement = null
+        ToolAuthorizationPolicy? replacement = null,
+        IReadOnlyList<AuthorizationPath>? paths = null
     )
     {
         var assessment = await AssessToolAsync(
@@ -192,7 +193,8 @@ internal sealed partial class SessionManager
             nodeEffects,
             secrets: secrets,
             operations: operations,
-            replacement: replacement
+            replacement: replacement,
+            paths: paths
         );
         observe?.Invoke(assessment);
         if (assessment.Denied is not null)
@@ -370,7 +372,9 @@ internal sealed partial class SessionManager
         // Given path facts (explain's reuse of facts a probe already established) replace the
         // computed ones.
         paths ??=
-            resolved is { Source: "builtin", Name: "export_agent" } ? ExportPaths(resolved.Args)
+            resolved is { Source: "builtin", Name: "create_agent" } && resolved.Args.ContainsKey("copySkills")
+                ? SkillCopyPaths(resolved.Args, await ModelSkillCopiesAsync(owner, resolved.Args))
+            : resolved is { Source: "builtin", Name: "export_agent" } ? ExportPaths(resolved.Args)
             : resolved.Source == "builtin" && resolved.Name == "copy_between_nodes"
                 ? CopyAuthorizationPaths(owner, resolved.Args, files)
             : remote ? RemoteAuthorizationPaths(resolved)

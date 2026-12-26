@@ -20,6 +20,8 @@ internal sealed partial class SessionManager
         internal readonly SessionOwner Owner = owner;
         internal string? Creator;
         internal JsonNode? InitialRules;
+        internal bool Temporary;
+        internal SkillSnapshot[]? CopySkills;
         internal string? DefaultNode;
         internal string? DefaultCwd;
         internal SessionIdentityMoveRecord Record = record;
@@ -162,6 +164,8 @@ internal sealed partial class SessionManager
         IdentityMovePurpose purpose,
         CancellationToken token = default,
         JsonNode? initialRules = null,
+        bool temporary = false,
+        SkillSnapshot[]? copySkills = null,
         string? defaultNode = null,
         string? defaultCwd = null,
         SessionOwner? creator = null
@@ -357,6 +361,8 @@ internal sealed partial class SessionManager
             {
                 Creator = creator?.Agent,
                 InitialRules = initialRules,
+                Temporary = temporary,
+                CopySkills = copySkills,
                 DefaultNode = defaultNode,
                 DefaultCwd = defaultCwd,
             };
@@ -488,6 +494,7 @@ internal sealed partial class SessionManager
                     record.OwnedAgent!,
                     createdBy: operation.Creator,
                     rules: operation.InitialRules,
+                    temporary: operation.Temporary,
                     defaultNode: operation.DefaultNode,
                     defaultCwd: operation.DefaultCwd,
                     preparationName: record.OwnedAgentPreparation,
@@ -499,6 +506,7 @@ internal sealed partial class SessionManager
                 );
                 if (copyMemory)
                     await agents.CopyIdentityMemoryAsync(record.OldAgent, record.OwnedAgent!);
+                await CopyAgentSkillsAsync(record.OwnedAgent!, operation.CopySkills);
                 await IdentityStageAsync(operation, "after-agent-copy");
             }
             await owner.Entry.SaveLane.MutateIdentityAsync(async () =>

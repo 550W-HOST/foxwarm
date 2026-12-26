@@ -257,7 +257,7 @@ internal static partial class OperationDeclarations
                     )
                 ),
             ],
-            [Primary()],
+            [Primary(), Nested("create_agent for a new temporary Agent") with { When = "arg:newAgent" }],
             "initial message",
             "fork",
             "final child ID bound after allocation"
@@ -534,6 +534,8 @@ internal static partial class OperationDeclarations
                         "with.placement==inherited",
                         "with.runtime==foxwarm"
                     ),
+                    OpEachIf("arg:copySkills", "path:skillSource", "env.read", Path) with { Tree = true },
+                    OpEachIf("arg:copySkills", "path:skillTarget", "env.write", Path) with { Tree = true },
                     OpIf("arg:inheritMemory", "env.read", "node=memory-node", "path=memory-source") with
                     {
                         Tree = true,
@@ -551,7 +553,7 @@ internal static partial class OperationDeclarations
                     )
                 ),
             ],
-            [Primary()]
+            [Primary(), Sub("skill-load", "builtin:skill", "load each selected skill", "arg:copySkills")]
         ),
         Simple(
             "builtin:set_agent_rules",

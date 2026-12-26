@@ -161,7 +161,8 @@ internal interface IAgentStore : IAgentFileStore
         string sourcePath,
         string targetAgent,
         string targetPath,
-        CancellationToken token
+        CancellationToken token,
+        IReadOnlySet<string>? selectedFiles = null
     );
 
     /// <summary>Every file and empty directory at or below a path, in ordinal path order.</summary>

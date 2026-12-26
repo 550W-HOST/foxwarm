@@ -1757,6 +1757,22 @@
           ]
         },
         {
+          "name": "temporary",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Mark the Agent as temporary. Once its Sessions' Tasks have all ended and its Sessions are idle, its Sessions are archived; the user can then remove it.",
+          "ingress": ["model"]
+        },
+        {
+          "name": "copySkill",
+          "arg": "copySkills",
+          "type": "array",
+          "items": "string",
+          "kind": "flag",
+          "help": "Skills to copy once into the new Agent: names you can load from your own Agent or the Agents you inherit from. Built-in and shared skills are available to it without copying.",
+          "ingress": ["model"]
+        },
+        {
           "name": "rulesFrom",
           "type": "string",
           "kind": "flag",

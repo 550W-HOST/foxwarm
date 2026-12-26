@@ -1111,6 +1111,8 @@ internal sealed partial class SessionToolExecutor(
             if (DispatchGate is { } dispatchGate && !dispatchGate.Admits(resolved))
                 return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
             FastRun?.RequireAllowed(resolved);
+            if (resolved is { Source: "builtin", Name: "create_child_session" } && resolved.Args.ContainsKey("newAgent"))
+                return await CreateChildWithAgentAsync(functionCall, resolved.Args, cancellationToken, span, scope);
             if (invocation.Value is { } targeted)
                 targeted.Target = TargetRecord(resolved);
             FoxwarmTraces.SetToolTarget(

@@ -136,6 +136,7 @@ internal sealed partial class WebUIChannel
                                     "agentId"
                                     or "inheritAgent"
                                     or "copyMemoryFrom"
+                                    or "copySkills"
                                     or "rules"
                                     or "defaultNode"
                                     or "defaultCwd"
@@ -194,8 +195,23 @@ internal sealed partial class WebUIChannel
                     var copyMemoryFrom = body["copyMemoryFrom"]?.GetValue<string>().Trim();
                     if (copyMemoryFrom is not null && !string.IsNullOrEmpty(inherit))
                         throw new InvalidDataException("Supply either copyMemoryFrom or inheritAgent.");
+                    SessionManager.SkillSnapshot[]? copies = null;
+                    if (body.ContainsKey("copySkills"))
+                    {
+                        if (body["copySkills"] is not JsonArray skills)
+                            throw new InvalidDataException("copySkills must be an array of {agent, name} objects.");
+                        copies = await sessions.PlanSkillCopiesAsync(skills.Select(item =>
+                        {
+                            if (item is not JsonObject { Count: 2 } entry
+                                || SessionWait.Text(entry["agent"]) is not string origin
+                                || SessionWait.Text(entry["name"]) is not string skill)
+                                throw new InvalidDataException("Each skill requires agent and name.");
+                            return (origin, skill);
+                        }));
+                    }
                     var created = await sessions.CreateAgentAsync(
                         name.Trim(),
+                        copySkills: copies,
                         copyMemoryFrom: copyMemoryFrom,
                         inherit: string.IsNullOrEmpty(inherit) ? null : inherit,
                         rules: body["rules"],

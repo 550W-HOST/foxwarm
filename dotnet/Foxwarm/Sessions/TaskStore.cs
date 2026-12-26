@@ -861,6 +861,23 @@ internal sealed class TaskStore : IDisposable
         return result;
     });
 
+    internal Task<bool> AllOwnedTasksEndedAsync(string[] sessions) => Gated(false, db =>
+    {
+        var found = false;
+        foreach (var chunk in sessions.SelectMany(References).Distinct(StringComparer.Ordinal).Chunk(100))
+        {
+            foreach (var row in db.SessionTasks(chunk))
+            {
+                if (Text(row["ownerSessionId"]) is not { } owner || !chunk.Contains(owner))
+                    continue;
+                if (Text(row["status"]) is not ("completed" or "cancelled"))
+                    return false;
+                found = true;
+            }
+        }
+        return found;
+    });
+
     internal Task<bool> HasDelegatedWorkAsync(string creator) => Gated(false, db =>
     {
         var ids = References(creator);

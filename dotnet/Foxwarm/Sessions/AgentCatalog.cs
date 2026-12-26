@@ -253,7 +253,8 @@ internal sealed partial class AgentCatalog
         bool unlimitedChildren = false,
         string? displayName = null,
         string? description = null,
-        Guid? assistantScope = null
+        Guid? assistantScope = null,
+        bool temporary = false
     )
     {
         ValidateName(name);
@@ -376,6 +377,8 @@ internal sealed partial class AgentCatalog
                 initialMetadata["defaultCwd"] = defaultCwd;
             if (inherit is not null)
                 initialMetadata["inherit"] = inherit;
+            if (temporary)
+                initialMetadata["temporary"] = true;
             if (assistantScope is not null)
                 initialMetadata["assistantScope"] = assistantScope.Value.ToString();
             if (displayName is not null)

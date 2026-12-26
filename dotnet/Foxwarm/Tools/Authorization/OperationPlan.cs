@@ -402,7 +402,7 @@ internal sealed partial record OperationPlan(
                 : SourceAgent();
 
         private string? ChildAgent() =>
-            facts?.Agent is string parentAgent
+            !args.ContainsKey("newAgent") && facts?.Agent is string parentAgent
                 ? SessionCreationDefaults.ChildAgent(SessionWait.Text(args["agentName"]), parentAgent)
                 : null;
 
@@ -1307,6 +1307,10 @@ internal sealed partial record OperationPlan(
                                 new JsonObject { ["sessionId"] = probe }
                             )
                         );
+                    break;
+                case (_, "skill-load"):
+                    foreach (var skill in (args["copySkills"] as JsonArray ?? []).Select(SessionWait.Text).OfType<string>())
+                        yield return Planned("skill-load:" + skill, SessionManager.LoadForCopy(skill));
                     break;
                 case (_, "skill-read"):
                     if (args.ContainsKey("content"))

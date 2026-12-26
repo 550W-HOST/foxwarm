@@ -21,7 +21,9 @@ internal sealed record AgentListEntry(
     string? DefaultNode,
     string? DefaultCwd,
     string? DisplayName,
-    string? Description
+    string? Description,
+    bool Temporary,
+    bool Archived
 );
 
 internal sealed record AgentMemoryManifest(string MemoryRoot, IReadOnlyList<AgentMemoryFile> Files);
@@ -119,6 +121,8 @@ internal sealed partial class SessionManager
             if (row.CreatedBy is not null)
                 agent["createdBy"] = row.CreatedBy;
             agent["ruleCount"] = row.RuleCount;
+            agent["temporary"] = row.Temporary;
+            agent["archived"] = row.Archived;
             if (row.DefaultNode is not null)
                 agent["defaultNode"] = row.DefaultNode;
             if (row.DefaultCwd is not null)
@@ -136,6 +140,7 @@ internal sealed partial class SessionManager
             .Select(name =>
             {
                 var owned = counts.GetValueOrDefault(name);
+                var temporary = agents.Temporary(name);
                 return new AgentListEntry(
                     name,
                     AgentInherit(name),
@@ -147,7 +152,9 @@ internal sealed partial class SessionManager
                     agents.DefaultNode(name),
                     agents.DefaultCwd(name),
                     agents.DisplayName(name),
-                    agents.Description(name)
+                    agents.Description(name),
+                    temporary,
+                    temporary && owned.Total > 0 && Catalog.ArchivedCount(name) == owned.Total
                 );
             })
             .ToArray();
@@ -262,6 +269,7 @@ internal sealed partial class SessionManager
             {
                 var manifest = AgentManifest(name);
                 var owned = counts.GetValueOrDefault(name);
+                var temporary = agents.Temporary(name);
                 var rawRules = agents.MetadataSnapshot()[name]?["rules"];
                 var (expandedRules, rulesError) = ExpandedLayer(name, rawRules);
                 var row = new JsonObject
@@ -283,6 +291,8 @@ internal sealed partial class SessionManager
                     ["inheritable"] = agents.Inheritable(name),
                     ["restricted"] = RestrictedLayer(name, rawRules),
                     ["isolationMigration"] = IsolationMigrationSummary(name),
+                    ["temporary"] = temporary,
+                    ["archived"] = temporary && owned.Total > 0 && Catalog.ArchivedCount(name) == owned.Total,
                     ["sessionCount"] = owned.Total,
                     ["lastActivity"] =
                         lastActivity.GetValueOrDefault(name) is > 0 and var last

@@ -47,7 +47,9 @@ internal sealed partial class SessionManager
         string? displayName = null,
         string? description = null,
         Guid? assistantScope = null,
-        string? copyMemoryFrom = null
+        string? copyMemoryFrom = null,
+        bool temporary = false,
+        SkillSnapshot[]? copySkills = null
     )
     {
         await EnsureIdentityStartupAsync();
@@ -117,7 +119,8 @@ internal sealed partial class SessionManager
                     unlimitedChildren: guestTemplate is not null,
                     displayName: displayName,
                     description: description,
-                    assistantScope: assistantScope
+                    assistantScope: assistantScope,
+                    temporary: temporary
                 );
             }
             catch (AuthorityCommittedException error)
@@ -135,6 +138,7 @@ internal sealed partial class SessionManager
                         copyMemoryFrom ?? SessionCreationDefaults.MemorySourceAgent(sourceAgent),
                         agentName
                     );
+                await CopyAgentSkillsAsync(agentName, copySkills);
                 if (!createMainSession)
                     return (agentName, null);
                 var source = sourceSession?.Entry.Snapshot().AuthorityEnvelope;
@@ -170,6 +174,27 @@ internal sealed partial class SessionManager
         {
             gate.Release();
         }
+    }
+
+    private async Task ArchiveIdleAgentAsync(string agent)
+    {
+        var rows = await Catalog.QueryAsync(() => Catalog.List()
+            .Where(row => SessionCatalog.Text(row["agent"]) == agent)
+            .Select(Metadata)
+            .ToArray());
+        if (rows.All(row => row.Archived))
+            return;
+        var ids = rows.Select(row => row.Id).ToArray();
+        if (!await Tasks.AllOwnedTasksEndedAsync(ids))
+            return;
+        foreach (var row in rows)
+        {
+            var owner = Find(row.Id);
+            var current = owner?.Metadata() ?? row;
+            if (owner?.Processing == true || current.Busy || current.QueueLength > 0)
+                return;
+        }
+        await ChangePresentationAsync(catalog => catalog.ArchiveManyAsync(ids, true));
     }
 
     internal async Task RestoreRetainedAgentAsync(string name)

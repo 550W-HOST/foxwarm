@@ -216,6 +216,12 @@ internal sealed partial class AgentCatalog
         }
     }
 
+    internal bool Temporary(string name)
+    {
+        lock (stateGate)
+            return SessionCatalog.Flag(metadata[name]?["temporary"]);
+    }
+
     internal string? DisplayName(string name)
     {
         lock (stateGate)

@@ -86,6 +86,8 @@ internal sealed class TaskService : IDisposable
 
     internal JsonObject Summaries(IReadOnlyList<string> ids) => store.Summaries(ids);
 
+    internal Task<bool> AllOwnedTasksEndedAsync(string[] sessions) => store.AllOwnedTasksEndedAsync(sessions);
+
     internal Task<Dictionary<string, JsonObject>> SessionTasksAsync(IReadOnlyList<string> sessionIds) =>
         store.SessionTasksAsync(sessionIds);
 
