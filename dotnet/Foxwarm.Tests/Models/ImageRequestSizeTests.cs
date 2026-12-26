@@ -54,6 +54,37 @@ public sealed class ImageRequestSizeTests
     }
 
     [Fact]
+    public async Task Only_planning_can_label_missing_originals_without_rewriting_history()
+    {
+        using var temp = new TempDirectory();
+        var store = new ImageBlobStore(temp.Path);
+        JsonObject[] rows = [await Picture(store, 1), await Generated(store), await Picture(store, 2)];
+        string PathOf(JsonObject row) => store.BlobFile(row["parts"]![0]!["inlineDataRef"]!["blobId"]!.ToString());
+        File.Delete(PathOf(rows[0]));
+        File.Delete(PathOf(rows[1]));
+        var saved = rows.Select(row => row.ToJsonString()).ToArray();
+        var plan = new CompactPlannerHistory(new CompactCandidates(rows, 3, [], [], 0, 0, []));
+        await using var peer = new ScriptedResponsesSequenceServer(1, (_, stream, _) =>
+            LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(Success)));
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.BaseUri), new(), images: store);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await owner.RequestAsync(
+            "s", owner.Capture(Catalog(peer.BaseUri, "openai-responses"), "p/m", null), "cache", "turn",
+            plan.ForRequest(), (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
+            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", plannerHistory: plan
+        );
+        var input = JsonNode.Parse((await peer.RequestAt(0)).Body)!["input"]!.ToJsonString();
+        Assert.Contains("omitted=missing", input);
+        Assert.DoesNotContain("image_generation_call", input);
+        Assert.Contains(";base64,", input);
+        Assert.Equal(saved, rows.Select(row => row.ToJsonString()));
+        await Assert.ThrowsAsync<ImageInputException>(() => store.HydrateAsync(rows, "responses"));
+        File.WriteAllBytes(PathOf(rows[2]), [1]);
+        await Assert.ThrowsAsync<ImageInputException>(() => store.HydrateAsync(rows, "responses", compactPlan: true));
+    }
+
+    [Fact]
     public async Task Native_edits_keep_the_verified_original_even_if_it_alone_exceeds_the_budget()
     {
         using var temp = new TempDirectory();

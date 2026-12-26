@@ -29,7 +29,8 @@ internal sealed partial class ImageBlobStore
         ModelHistoryCompatibility? compatibility = null,
         bool imageInput = true,
         bool audioInput = false,
-        ImageRequestBudget? imageBudget = null
+        ImageRequestBudget? imageBudget = null,
+        bool compactPlan = false
     )
     {
         var result = new List<JsonObject>();
@@ -111,7 +112,19 @@ internal sealed partial class ImageBlobStore
                 }
                 byte[] bytes;
                 if (reference is not null)
-                    bytes = await ReadAsync(reference, token);
+                {
+                    try
+                    {
+                        bytes = await ReadAsync(reference, token);
+                    }
+                    catch (ImageInputException error) when (compactPlan && error.MissingOriginal)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        ProviderImageParts.MarkMissing(part);
+                        parts.Add(part);
+                        continue;
+                    }
+                }
                 else
                 {
                     try

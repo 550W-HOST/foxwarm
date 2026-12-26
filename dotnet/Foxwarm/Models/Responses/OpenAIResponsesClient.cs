@@ -202,7 +202,7 @@ public static partial class ResponsesRequestSerializer
                 if (
                     role == "assistant"
                     && outputItem is not null
-                    && !ProviderImageParts.IsBudgetOmitted(part)
+                    && !ProviderImageParts.IsLabelOnly(part)
                     && (compatibility ?? ModelHistoryCompatibility.Exact).Matches(
                         sourceModelId,
                         concreteModelId

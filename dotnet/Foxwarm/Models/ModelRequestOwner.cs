@@ -864,7 +864,8 @@ internal sealed class ModelRequestOwner(
                             compatibility: options.HistoryCompatibility,
                             imageInput: leaf.ImageInput,
                             audioInput: leaf.AudioInput,
-                            imageBudget: imageBudget
+                            imageBudget: imageBudget,
+                            compactPlan: plannerHistory is not null
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)

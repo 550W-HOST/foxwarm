@@ -8,6 +8,7 @@ internal class ImageInputException(string message, Exception? inner = null)
     // A decoder rejected the supplied raster before any blob-store operation. Storage
     // integrity and native-library failures must remain distinguishable to ingress.
     internal bool InvalidRaster { get; init; }
+    internal bool MissingOriginal { get; init; }
 }
 
 // Optional, lazy Linux prerequisite. Raster images never load this decoder.

@@ -35,7 +35,7 @@ internal static class CompletionsRequestSerializer
                 foreach (var group in ProviderImageParts.ToolGroups(parts))
                 {
                     static bool SendWithImages(JsonObject part) =>
-                        ProviderImageParts.IsImage(part) && !ProviderImageParts.IsBudgetOmitted(part);
+                        ProviderImageParts.IsImage(part) && !ProviderImageParts.IsLabelOnly(part);
                     var all = ProviderImageParts.GroupBlocks(
                         group.Parts.Where(part => !SendWithImages(part)),
                         "completions"

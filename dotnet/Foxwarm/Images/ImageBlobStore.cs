@@ -211,7 +211,7 @@ internal sealed partial class ImageBlobStore(
         {
             throw new ImageInputException(
                 error is ImageInputException ? error.Message : "Original image blob is unavailable."
-            );
+            ) { MissingOriginal = error is FileNotFoundException or DirectoryNotFoundException };
         }
     }
 
