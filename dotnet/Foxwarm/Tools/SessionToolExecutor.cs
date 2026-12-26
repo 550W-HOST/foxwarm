@@ -26,6 +26,7 @@ internal sealed partial class SessionToolExecutor(
     private bool InTurnBatch => foregroundBatch is not null && ExternalRun is null;
     private ChatResult? traceBatch;
     private JsonArray? wireParts;
+    private IReadOnlyDictionary<string, string>? wireArgumentValues;
     internal bool BatchCompacted { get; private set; }
     private int policyUnavailable;
     private readonly List<TurnToolReceipt> turnReceipts = [];
@@ -880,6 +881,7 @@ internal sealed partial class SessionToolExecutor(
         foregroundBatch = CompactCandidateBuilder.Number(canonicalAssistant["__meta"]?["seq"]);
         traceBatch = hosted.Registry.Traces is null ? null : result;
         wireParts = result?.UsedTextRedaction == true ? result.WireAssistant?["parts"] as JsonArray ?? [] : null;
+        wireArgumentValues = result?.WireArgumentValues;
         BatchCompacted = false;
     }
 
@@ -902,9 +904,8 @@ internal sealed partial class SessionToolExecutor(
         if (proposal["args"] is JsonObject args)
         {
             var safe = sessions.RedactActivity(args, hosted.Id);
-            if (sessions.ToolCallConfirmation)
-                safe.Remove("__confirm");
-            hosted.PreviousCalls.Remember(id, name, safe, response);
+            safe.Remove("__confirm");
+            hosted.PreviousCalls.Remember(id, name, safe, response, wireArgumentValues);
         }
     }
 
@@ -914,6 +915,7 @@ internal sealed partial class SessionToolExecutor(
         foregroundBatch = null;
         traceBatch = null;
         wireParts = null;
+        wireArgumentValues = null;
         if (sequence is long seq)
             await hosted.Compactor.DiscardUnpairedInContextAsync(seq);
     }

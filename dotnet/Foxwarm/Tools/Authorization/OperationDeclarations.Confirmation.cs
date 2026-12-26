@@ -36,7 +36,7 @@ internal static partial class OperationDeclarations
     {
         // Owner-local effects and writes performed by sub-requests of an otherwise read-only op.
         "builtin:cancel_toolscript_run" or "builtin:cancel_transfer" or "builtin:exec_stop"
-            or "builtin:submit_compact_plan" or "builtin:fast_thread" => true,
+            or "builtin:submit_compact_plan" or "builtin:fast_thread" or "builtin:review_session" => true,
         "builtin:artifact" => branch.Action != "get",
         "builtin:skill" => branch.Action == "copy",
         "builtin:proposals" => branch.Action is "accept" or "reject" or "proposeSkill",

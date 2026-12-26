@@ -144,7 +144,7 @@ The granted branch of `run_skill` derives `skill.run_as` from the policy's execu
 
 ## Confirmation
 
-`dotnet/Foxwarm/Tools/Authorization/OperationDeclarations.Confirmation.cs` selects the action branch for [optional model confirmation](./tools-registry.md#model-confirmation), resolving `ctl` commands and descriptors before classification. Read, view, search and list operations, subscription status and pending trust lists are exempt. Opaque Node, browser and MCP calls count as potentially effectful. Script starts and continuations can execute nested calls. Owner-local stops, cancellations, fast-thread changes and compact plans, artifact preparation/publication, proposal changes and skill copies count even when the primary operation is local or read-only. Waiting and inspecting local results need no confirmation. These classifications do not grant authority.
+`dotnet/Foxwarm/Tools/Authorization/OperationDeclarations.Confirmation.cs` selects the action branch for [optional model confirmation](./tools-registry.md#model-confirmation), resolving `ctl` commands and descriptors before classification. Read, view, search and list operations, subscription status and pending trust lists are exempt. Opaque Node, browser and MCP calls count as potentially effectful. Script starts and continuations can execute nested calls. Background Session reviews, owner-local stops, cancellations, fast-thread changes and compact plans, artifact preparation/publication, proposal changes and skill copies count even when the primary operation is local or read-only. Waiting and inspecting local results need no confirmation. These classifications do not grant authority.
 
 ## Inbound adapter mapping
 

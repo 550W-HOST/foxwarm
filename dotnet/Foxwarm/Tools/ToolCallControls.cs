@@ -47,7 +47,7 @@ internal static class ToolCallControls
                 {
                     foreach (var key in Names)
                         args.Remove(key);
-                    if (confirm && args.Remove("__confirm"))
+                    if (args.Remove("__confirm"))
                         copy.Remove("rawArgsText"); // Repair files must contain only tool arguments.
                 }
                 JsonObject? preset = null;
@@ -66,7 +66,7 @@ internal static class ToolCallControls
                         preset = Cancelled();
                 }
                 if (confirm && preset is null && SessionWait.Text(call["name"]) is { } name
-                    && (!call.ContainsKey("argsParseError") || name == "submit_compact_plan")
+                    && !call.ContainsKey("argsParseError")
                     && OperationDeclarations.NeedsConfirmation(name, copy["args"] as JsonObject)
                     && !Confirmed(call, original))
                     preset = ToolFailure.Result(

@@ -38,6 +38,7 @@ public sealed class ToolCallConfirmationTests
     [InlineData("task", "{\"action\":\"list\"}", false)]
     [InlineData("task", "{\"action\":\"create\"}", true)]
     [InlineData("ctl", "{\"command\":\"session status\"}", false)]
+    [InlineData("ctl", "{\"command\":\"session review\"}", true)]
     [InlineData("ctl", "{\"command\":\"session rename word\"}", true)]
     [InlineData("ctl", "{\"command\":\"skill load example\"}", false)]
     [InlineData("ctl", "{\"command\":\"skill copy example dest\"}", true)]
@@ -48,6 +49,22 @@ public sealed class ToolCallConfirmationTests
         var call = Call(name, raw);
         Assert.Null(ToolCallControls.Plan([call])[0].Preset);
         Assert.Equal(required, ToolCallControls.Plan([call], true)[0].Preset?["error"] is not null);
+    }
+
+    [Fact]
+    public void Disabled_control_is_removed_and_malformed_compact_input_keeps_its_repair_path()
+    {
+        var call = Call("write", """{"content":"x","__confirm":true}""");
+        Assert.Null(ToolCallControls.Plan([call])[0].Call["args"]!["__confirm"]);
+        Assert.NotNull(call["args"]!["__confirm"]);
+        var malformed = new JsonObject
+        {
+            ["name"] = "submit_compact_plan", ["args"] = new JsonObject(),
+            ["argsParseError"] = "bad input", ["rawArgsText"] = "{",
+        };
+        var planned = ToolCallControls.Plan([malformed], true)[0];
+        Assert.Null(planned.Preset);
+        Assert.Equal("{", CompactPlanInput.Content(planned.Call));
     }
 
     [Fact]
@@ -79,7 +96,7 @@ public sealed class ToolCallConfirmationTests
             var parts = new JsonArray();
             if (!done)
             {
-                parts.Add(new JsonObject { ["functionCall"] = Call("write", """{"filePath":"blocked","content":"x"}""") });
+                parts.Add(new JsonObject { ["functionCall"] = Call("write", $$"""{"filePath":"blocked","content":"{{new string('x', 1500)}}"}""") });
                 parts.Add(new JsonObject { ["functionCall"] = Call("run_script", """{"code":"return call_tool('write', {'filePath':'nested','content':'ok'})","__confirm":true}""") });
                 done = true;
             }
@@ -125,6 +142,8 @@ public sealed class ToolCallConfirmationTests
         Assert.True(await host.TryClaimBusyAsync());
         await host.ChatAsync("write");
         Assert.False(File.Exists(Path.Combine(f.Work, "blocked")));
+        var rejected = f.Owner.History().First(row => row["role"]?.ToString() == "tool")["parts"]![0]!["functionResponse"]!["response"]!;
+        Assert.NotNull(rejected["retry"]);
         Assert.Equal("ok", File.ReadAllText(Path.Combine(f.Work, "nested")));
     }
 }

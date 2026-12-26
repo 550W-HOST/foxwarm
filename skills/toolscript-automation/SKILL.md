@@ -93,7 +93,7 @@ c['args']['oldText'] = c['args']['oldText'].replace('teh', 'the')
 return call_tool(c)
 ```
 
-Each lookup returns a fresh `{'name': ..., 'args': ...}`. You can also pass a recent tool call ID (the latest match wins). Check for partial effects before retrying. `call_tool` uses current permissions, Node and working directory. Private placeholders stay masked and `secretEnv` contains secret names only.
+Each lookup returns a fresh `{'name': ..., 'args': ...}`. You can also pass a recent tool call ID (the latest match wins). Check for partial effects before retrying. `call_tool` uses current permissions, Node and working directory. The script sees private placeholders. When you retry with the original tool, the host restores them before checking permissions and running the call. An expired reference or a secret marker that cannot be restored stops the retry. `secretEnv` contains secret names only.
 
 The live Session keeps up to 64 direct calls from completed batches (2 MiB total), including successes. Compaction does not clear them. Restarting or unloading the Session clears them; archived history cannot supply missing calls. Nested calls have no references. Timer, webhook and granted runs cannot use this function.
 

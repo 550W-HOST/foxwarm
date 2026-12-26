@@ -169,7 +169,8 @@ public sealed partial class LocalSessionTurnHost
                 ["name"] = SessionWait.Text(call["name"]) ?? "",
                 ["response"] = ModelToolResponse(result.Response),
             };
-            if (modelCalls && tools is SessionToolExecutor executor && planned[index].Preset is null)
+            if (modelCalls && tools is SessionToolExecutor executor
+                && SessionCatalog.Flag((result.Response as JsonObject)?["canceled"]) != true)
                 executor.RememberCall(call, response["response"] as JsonObject);
             if (result.Timing is not null)
                 response["executionTiming"] = result.Timing.DeepClone();

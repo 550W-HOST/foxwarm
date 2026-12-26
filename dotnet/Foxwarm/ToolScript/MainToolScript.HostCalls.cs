@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Foxwarm.Tools;
 
 namespace Foxwarm.ToolScript;
 
@@ -36,10 +37,10 @@ internal sealed partial class MainToolScript
             {
                 case "previous_call":
                     if (!context.CanReadPreviousCalls)
-                        throw new InvalidDataException("previous_call requires an attended Session script.");
+                        throw new InvalidDataException("previous_call isn't available in timer, webhook or granted skill scripts.");
                     if (kwargs.Count != 0 || positional.Count != 1 || Text(positional[0]) is not { } reference)
                         throw new InvalidDataException("previous_call requires one string reference.");
-                    return context.Owner.PreviousCalls.Get(reference, budget);
+                    return context.Owner.PreviousCalls.Get(reference, budget, record);
                 case "ctl":
                 case "call_tool":
                     var wrapper =
@@ -47,6 +48,7 @@ internal sealed partial class MainToolScript
                     var toolName = Text(wrapper["name"]) ?? Text(wrapper["toolId"]) ?? "call_tool";
                     last["summaryName"] = toolName;
                     var arguments = wrapper["args"] as JsonObject ?? new JsonObject();
+                    arguments.Remove("__confirm");
                     var summary =
                         Text(arguments["filePath"])
                         ?? Text(arguments["command"])
@@ -122,7 +124,25 @@ internal sealed partial class MainToolScript
                         context.ToolScriptRunId = Required(record, "runId");
                         context.SubCallOrdinal = ordinal;
                         context.RunSubCallOrdinal = runOrdinal;
-                        result = await context.CallTool(wrapper, budget, run.Token);
+                        // Restore only at the host boundary, after the script-visible summary
+                        // and before resolution and authorization. Mask echoes on the way back.
+                        var pairs = context.Owner.PreviousCalls.Restore(record, toolName, arguments, budget);
+                        string Mask(string text)
+                        {
+                            foreach (var (mask, original) in pairs.OrderByDescending(pair => pair.Value.Length))
+                                text = text.Replace(original, mask, StringComparison.Ordinal);
+                            return text;
+                        }
+                        try
+                        {
+                            result = await context.CallTool(wrapper, budget, run.Token);
+                        }
+                        catch (Exception error) when (pairs.Count > 0 && error is InvalidOperationException or InvalidDataException or ArgumentException)
+                        {
+                            throw new InvalidDataException(Mask(error.Message));
+                        }
+                        if (pairs.Count > 0)
+                            result = PreviousToolCalls.Transform(result, Mask);
                     }
                     finally
                     {
