@@ -183,6 +183,8 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
         var config = new FileConfigDocuments(root);
         foreach (var name in Enum.GetValues<ConfigDocumentName>())
         {
+            // Decisions apply only to this installation and its live identities.
+            if (name == ConfigDocumentName.ApprovalRules) continue;
             if (await source.ConfigDocuments(null).ReadAsync(name, ct) is not { } bytes) continue;
             if (name == ConfigDocumentName.Config) bytes = StandaloneAppConfig(bytes);
             await config.ReplaceAsync(name, bytes, ct);

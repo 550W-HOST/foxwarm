@@ -118,6 +118,7 @@ internal sealed partial class SessionToolExecutor(
                     ExecutionNode,
                     token,
                     resolved.Args.ContainsKey("connection") ? ApprovalWorkingDirectory(resolved) : null,
+                    useApprovalRules: DispatchGate is null && grantExecution is null,
                     observe: assessment =>
                     {
                         observed = assessment;
@@ -265,8 +266,9 @@ internal sealed partial class SessionToolExecutor(
     ) => ToolArgsPreview(name, sessions.RedactActivity(args, sessionId));
 
     // The deciding rule of each generic policy layer, named as approval records name them.
-    internal static JsonArray RuleRecord(AuthorizationAssessment assessment) =>
-        new(
+    internal static JsonArray RuleRecord(AuthorizationAssessment assessment)
+    {
+        var result = new JsonArray(
             assessment
                 .Layers.Select(layer =>
                     (JsonNode?)
@@ -280,6 +282,11 @@ internal sealed partial class SessionToolExecutor(
                 )
                 .ToArray()
         );
+
+        if (assessment.ApprovalRuleId is { } id)
+            result.Add(new JsonObject { ["layer"] = "approval", ["id"] = id, ["effect"] = "allow" });
+        return result;
+    }
 
     // Where an exec command runs, so an approver can judge relative commands. Master resolves
     // the directory as the launch will; another Node receives the declared or Session cwd, and

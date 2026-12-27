@@ -318,6 +318,25 @@ public sealed class PostgresConfigDocumentsContractTests : ConfigDocumentsContra
     }
 
     [Fact]
+    public async Task Approval_rules_follow_the_serving_lease_and_cannot_be_revoked_by_the_old_owner()
+    {
+        var (database, tenant) = await OpenAsync();
+        await using var cleanup = database;
+        var rules = new ApprovalRules(new PgConfigDocuments(tenant));
+        var offer = new ApprovalRuleOffer(new() { ["layer"] = "global", ["id"] = "ask" },
+            new() { ["node"] = "build", ["tool"] = "exec", ["command"] = "echo ok" }, "web", "web/main");
+        var rule = offer.Create(new() { ["scope"] = "agent", ["kind"] = "any", ["duration"] = "always" },
+            "ap-example", null, TimeZoneInfo.Utc);
+        await rules.UpdateAsync(rule);
+        var next = new TenantDb(database.OpenApp(), tenant.TenantId, await database.TakeLeaseAsync(tenant.TenantId, "next"));
+        var reopened = new ApprovalRules(new PgConfigDocuments(next));
+        Assert.Equal((string?)rule["id"], await reopened.MatchAsync(offer, default));
+        await Assert.ThrowsAsync<TenantFencedException>(() => rules.UpdateAsync(null, _ => true));
+        Assert.True(await reopened.UpdateAsync(null, _ => true));
+        Assert.Null(await new ApprovalRules(new PgConfigDocuments(next)).MatchAsync(offer, default));
+    }
+
+    [Fact]
     public async Task The_installer_refuses_deployment_and_unavailable_settings_naming_the_key()
     {
         await using var backend = await CreateAsync();

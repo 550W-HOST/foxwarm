@@ -338,7 +338,8 @@ internal sealed partial class SessionManager
         IReadOnlyList<string>? secrets = null,
         IReadOnlyList<AuthorizationPath>? paths = null,
         IReadOnlyList<AuthorizationOperation>? operations = null,
-        ToolAuthorizationPolicy? replacement = null
+        ToolAuthorizationPolicy? replacement = null,
+        bool approvalRules = false
     )
     {
         owner.Entry.RequireIdentityAuthority();
@@ -575,6 +576,23 @@ internal sealed partial class SessionManager
             await NodeProviders.AdmitExecAsync(resolved.ExecutionNode, token, environment: true);
             var facts = ConnectionTools.Approval(connections, resolved.Args, owner.Agent);
             assessment = assessment with { Request = request with { Connection = facts } };
+        }
+        if (assessment.Effect == ToolAuthorizationEffect.Ask)
+        {
+            // A tool-wide ask need not have inspected the remote file yet. Resolve the exact
+            // target before offering a path rule, and again on every retry and dispatch.
+            if (request is { Source: "node", Name: "write" or "edit", NodePaths: null,
+                Paths: [{ Arg: "filePath", Resolved: null } file] } && RemotePaths.IsRemote(file.Node))
+            {
+                var answer = await AuthorizationPaths.RemoteAsync(Nodes, file.Node, request.Agent,
+                    file.Node == placement.Node ? placement.Cwd : null, [(false, file.Raw)], [], token);
+                assessment = assessment with { Request = request with
+                {
+                    Paths = [file with { Resolved = answer.Paths[0] }], NodePaths = [answer.Facts],
+                } };
+            }
+            if (approvalRules && ApprovalRuleOffer.For(assessment) is { } offer)
+                assessment = assessment with { ApprovalRuleId = await authorization.ApprovalRules.MatchAsync(offer, token) };
         }
         return assessment;
     }

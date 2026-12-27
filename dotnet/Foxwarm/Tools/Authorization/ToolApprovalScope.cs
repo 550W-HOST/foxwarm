@@ -333,13 +333,15 @@ internal sealed class ToolApprovalWaiters
     internal sealed record Waiter(
         TaskCompletionSource<JsonObject> Decision,
         JsonObject Args,
-        Func<CancellationToken, Task<IReadOnlyList<string>>>? Approvers = null
+        Func<CancellationToken, Task<IReadOnlyList<string>>>? Approvers = null,
+        ApprovalRuleOffer? Offer = null
     );
 
     internal Waiter Register(
         string id,
         JsonObject args,
-        Func<CancellationToken, Task<IReadOnlyList<string>>>? approvers = null
+        Func<CancellationToken, Task<IReadOnlyList<string>>>? approvers = null,
+        ApprovalRuleOffer? offer = null
     )
     {
         var waiter = new Waiter(
@@ -347,12 +349,16 @@ internal sealed class ToolApprovalWaiters
                 TaskCreationOptions.RunContinuationsAsynchronously
             ),
             args,
-            approvers
+            approvers,
+            offer
         );
         if (!waiters.TryAdd(id, waiter))
             throw new InvalidOperationException("Duplicate approval waiter.");
         return waiter;
     }
+
+    internal ApprovalRuleOffer? Offer(string id) =>
+        waiters.TryGetValue(id, out var waiter) ? waiter.Offer : null;
 
     internal JsonObject? Args(string id) =>
         waiters.TryGetValue(id, out var waiter) ? waiter.Args : null;

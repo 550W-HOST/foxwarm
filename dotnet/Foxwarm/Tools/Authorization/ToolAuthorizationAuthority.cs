@@ -176,6 +176,7 @@ internal sealed class ToolAuthorizationAuthority
     )
     {
         this.documents = documents;
+        ApprovalRules = new(documents);
         this.clock = clock;
         this.retryDelay = retryDelay;
     }
@@ -189,6 +190,8 @@ internal sealed class ToolAuthorizationAuthority
 
     // The policy file Agent tools must not read; null when the policy isn't a file.
     internal string? PolicyPath => documents.PhysicalPath(ConfigDocumentName.ToolAuthorization);
+
+    internal ApprovalRules ApprovalRules { get; }
 
     internal string PolicyLocator => documents.Locator(ConfigDocumentName.ToolAuthorization);
 
