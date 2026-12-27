@@ -525,9 +525,10 @@ export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { i
  * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
  * Session's question state) expands it on that item.
  */
-export function QuestionDockView({ items, onRuleFailure, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
+export function QuestionDockView({ items, onRuleFailure, onRuleOpenChange, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
   items: DockItem[]
   onRuleFailure: () => void
+  onRuleOpenChange?: (open: boolean) => void
   /** Tabs listed until "Show all" (the Session panel); the selected one is always listed. */
   tabLimit?: number
   /** The body takes its natural height and the container scrolls (the Session panel), instead of its own capped scroller. */
@@ -549,9 +550,15 @@ export function QuestionDockView({ items, onRuleFailure, resetKey, isMobile = fa
   const waitingAny = items.some(item => item.waiting)
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (!editingKey || !onRuleOpenChange) return
+    onRuleOpenChange(true)
+    return () => onRuleOpenChange(false)
+  }, [editingKey, onRuleOpenChange])
   const [focusToken, setFocusToken] = useState(0)
   const [allTabs, setAllTabs] = useState(false)
-  useEffect(() => { setExpanded(null); setSelectedKey(null); setAllTabs(false) }, [resetKey])
+  useEffect(() => { setExpanded(null); setSelectedKey(null); setEditingKey(null); setAllTabs(false) }, [resetKey])
   // Expansion kept after an answer lasts until the dock is empty.
   const empty = items.length === 0
   useEffect(() => { if (empty) setExpanded(null) }, [empty])
@@ -560,11 +567,25 @@ export function QuestionDockView({ items, onRuleFailure, resetKey, isMobile = fa
   useEffect(() => {
     if (!request || !requestKey) return
     setExpanded(true)
+    setEditingKey(null)
     setSelectedKey(requestKey)
     setFocusToken(request.nonce)
   }, [request, requestKey])
   const current = items.find(item => dockItemKey(item) === selectedKey) || items[0]
   const currentKey = current ? dockItemKey(current) : null
+  const settled = editingKey !== null && editingKey !== currentKey
+  // Consecutive approvals can put their primary buttons under the very same pointer.
+  const previousApproval = useRef<string | null>(null)
+  const [approvalBlocked, setApprovalBlocked] = useState(false)
+  const approvalKey = settled ? editingKey : current?.kind === 'approval' ? currentKey : null
+  useLayoutEffect(() => {
+    const changed = !!approvalKey && !!previousApproval.current && previousApproval.current !== approvalKey
+    previousApproval.current = approvalKey
+    setApprovalBlocked(changed)
+    if (!changed) return
+    const timer = window.setTimeout(() => setApprovalBlocked(false), 600)
+    return () => window.clearTimeout(timer)
+  }, [approvalKey])
   const isExpanded = expanded ?? waitingAny
   // A user action that shows a question in the dock brings its card into view once the dock has
   // laid out (it shrinks the timeline). Automatic expansion and a card's own click don't.
@@ -591,6 +612,12 @@ export function QuestionDockView({ items, onRuleFailure, resetKey, isMobile = fa
     if (shownKeyRef.current === answered && isExpanded && current?.kind === 'question' && hasTimelineCard(current, ownSessionId, cards)) cards?.reveal(current.record)
   }, [items, current, isExpanded, cards, ownSessionId])
   useLayoutEffect(() => { shownKeyRef.current = isExpanded ? currentKey : null })
+  if (settled) return (
+    <div role="status" data-approval-settled className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-fw-border bg-fw-surface px-3 py-2 text-fw-control text-fw-text">
+      {t('approvals.alreadySettled')}
+      <button type="button" className="fw-button foxwarm-touch-target" onClick={() => { setEditingKey(null); setSelectedKey(null); setExpanded(true) }}>{current ? t('approvals.next') : t('common.close')}</button>
+    </div>
+  )
   if (!current || !currentKey) return null
   const Icon = approvals ? ShieldAlert : MessageCircleQuestion
   const itemFocus = currentKey === requestKey ? focusToken : 0
@@ -608,7 +635,7 @@ export function QuestionDockView({ items, onRuleFailure, resetKey, isMobile = fa
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
               {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (
-                <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => { setSelectedKey(dockItemKey(item)); requestReveal(dockItemKey(item)) }}
+                <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => { if (dockItemKey(item) !== currentKey) setEditingKey(null); setSelectedKey(dockItemKey(item)); requestReveal(dockItemKey(item)) }}
                   className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${dockItemKey(item) === currentKey ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
                   title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item, simple)}` : dockItemTitle(item, simple)}>
                   {item.waiting ? '● ' : ''}{index + 1}. {item.ownerLabel ? `${item.ownerLabel}: ` : ''}{item.kind === 'approval' && !simple ? approvalToolLabel(item.record.tool) : dockItemTitle(item, simple)}
@@ -628,7 +655,13 @@ export function QuestionDockView({ items, onRuleFailure, resetKey, isMobile = fa
             </div>
           )}
           {current.kind === 'approval' ? (
-            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={async body => { if (current.decide && !await current.decide(body)) onRuleFailure() }}
+            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus}
+              adding={editingKey === currentKey} approvalBlocked={approvalBlocked}
+              setAdding={open => { setSelectedKey(currentKey); setEditingKey(open ? currentKey : null) }}
+              onDecide={async body => {
+                if (current.decide && !await current.decide(body)) onRuleFailure()
+                setEditingKey(key => key === currentKey ? null : key)
+              }}
               batch={approvals > 1 ? { index: approvalItems.indexOf(current) + 1, total: approvals } : undefined} simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
           ) : (
             <>

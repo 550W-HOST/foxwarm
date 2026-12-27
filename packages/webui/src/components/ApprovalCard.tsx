@@ -83,10 +83,13 @@ function ApprovalArguments({ record, sessionId, part = 'all' }: { record: ToolAp
  * a plain line and the request's own summary (or the kind of action) and keeps every technical
  * detail behind one collapsed disclosure; the decision and its rules are the same.
  */
-export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken = 0, simple = false, lead, batch }: {
+export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setAdding, approvalBlocked, focusToken = 0, simple = false, lead, batch }: {
   record: ToolApprovalRecord
   sessionId: string
   onDecide: (body: ApprovalDecisionBody) => Promise<void>
+  adding: boolean
+  setAdding: (open: boolean) => void
+  approvalBlocked: boolean
   /** Changing a nonzero value moves keyboard focus into the form. */
   focusToken?: number
   simple?: boolean
@@ -97,7 +100,6 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
 }) {
   const { t } = useI18n()
   const [note, setNote] = useState('')
-  const [adding, setAdding] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -114,7 +116,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
     setError(null)
     try { await onDecide({ ...buildApprovalDecisionBody(decision, note), rule }) }
     catch (cause) {
-      setError(cause instanceof ApprovalDecisionError && cause.notPending ? t('approvals.alreadySettled') : cause instanceof Error ? cause.message : t('approvals.decisionFailed'))
+      setError(cause instanceof ApprovalDecisionError ? cause.notPending ? t('approvals.alreadySettled') : cause.message : t('approvals.decisionFailed'))
     } finally { setPending(false) }
   }
   const targets = approvalTargets(record)
@@ -205,15 +207,15 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
               className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
           </label>
           {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
-          {adding && record.ruleOffer ? <ApprovalRuleForm offer={record.ruleOffer} approvalId={record.id} sessionId={sessionId} pending={pending}
+          {record.ruleUnavailable === 'multipleAsks' && <p className="mt-2 text-fw-small text-fw-text-muted">{t('approvals.rules.multiple')}</p>}
+          {adding && record.ruleOffer ? <ApprovalRuleForm offer={record.ruleOffer} approvalId={record.id} sessionId={sessionId} pending={pending} approvalBlocked={approvalBlocked}
             back={() => setAdding(false)} submit={rule => void send('approve', rule)} /> : (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" data-approval-decision="reject" disabled={pending} onClick={() => void send('reject')}
                 className="fw-button foxwarm-touch-target">{batch ? t('approvals.rejectOne') : t('approvals.reject')}</button>
               <span className="flex-1" />
               {record.ruleOffer && <button type="button" data-rule-add disabled={pending} className="fw-button fw-button-ghost foxwarm-touch-target" onClick={() => setAdding(true)}>{t('approvals.rules.add')}</button>}
-              {record.ruleUnavailable === 'multipleAsks' && <span className="basis-48 text-fw-small text-fw-text-muted">{t('approvals.rules.multiple')}</span>}
-              <button type="button" data-approval-decision="approve" disabled={pending} onClick={() => void send('approve')} className="fw-button fw-button-primary foxwarm-touch-target">
+              <button type="button" data-approval-decision="approve" disabled={pending || approvalBlocked} onClick={() => void send('approve')} className="fw-button fw-button-primary foxwarm-touch-target">
                 {pending ? t('approvals.sending') : batch ? t('approvals.approveOne', batch) : t('approvals.approve')}
               </button>
             </div>

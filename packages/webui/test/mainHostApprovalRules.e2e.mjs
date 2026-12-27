@@ -22,10 +22,14 @@ test('an administrator can add and revoke an approval rule, and sees a failed sa
   const model = createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk
     const input = JSON.parse(raw).input
-    const id = JSON.stringify(input).includes('Check again.') ? 'again' : 'first'
+    const text = JSON.stringify(input)
+    const id = ['batch', 'child', 'parent', 'again'].find(label => text.includes(`Check ${label}.`)) ?? 'first'
     const done = input.some(row => row.type === 'function_call_output' && row.call_id === id)
     const output = done ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `Done: ${id}` }] }]
-      : [{ type: 'function_call', call_id: id, name: 'exec', arguments: JSON.stringify({ summary: locale === 'zh-CN' ? '检查网站构建所用的 Node.js 版本' : 'Check the Node.js version for the website build', command: 'node --version' }) }]
+      : (id === 'batch' ? ['node --version', 'npm --version', 'git --version'] : ['node --version']).map((command, i) => ({
+          type: 'function_call', call_id: i ? `${id}-${i}` : id, name: 'exec',
+          arguments: JSON.stringify({ summary: locale === 'zh-CN' ? '检查网站构建所用的工具版本' : 'Check the tool version for the website build', command }),
+        }))
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
   })
@@ -99,6 +103,62 @@ test('an administrator can add and revoke an approval rule, and sees a failed sa
     await page.waitForFunction(() => document.body.innerText.includes('Done: again'))
     assert.match(await page.$eval('[role="alert"]', item => item.innerText), /could not be saved|未能保存规则/)
     assert.equal(await page.$('[data-rule-save]'), null)
+    const create = async (name, parentSessionId) => (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: name, parentSessionId })).body.sessionId
+    const go = async id => {
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+      await page.waitForFunction(id => [...document.querySelectorAll('.foxwarm-chat-root')].some(e => e.dataset.chatSessionId === id && e.getClientRects().length), {}, id)
+    }
+    const batch = await create('batch')
+    await go(batch)
+    await go(sessionId)
+    await page.waitForSelector('[role="alert"] button', { visible: true })
+    await page.click('[role="alert"] button')
+    await rm(path, { recursive: true })
+    const api = (id, suffix, body) => host.api(body ? 'POST' : 'GET', `/api/sessions/${encodeURIComponent(id)}/${suffix}`, body)
+    await go(batch)
+    await api(batch, 'message', { text: 'Check batch.' })
+    await page.waitForFunction(() => document.querySelectorAll('[data-dock-item="approval"]').length === 3)
+    // A second click where the previous primary button stood must not approve the next call.
+    const approve = '[data-approval-decision="approve"]'
+    const first = await page.$eval('[data-approval-form]', el => el.dataset.approvalForm)
+    const box = await (await page.$(approve)).boundingBox()
+    const click = () => page.mouse.click(box.x + box.width - 15, box.y + box.height / 2)
+    await click()
+    await page.waitForFunction(id => document.querySelector('[data-approval-form]')?.dataset.approvalForm !== id && document.querySelector('[data-approval-form]'), {}, first)
+    assert(await page.$(`${approve}:disabled`))
+    await click()
+    await page.waitForSelector(`${approve}:enabled`)
+    assert.equal((await api(batch, 'questions')).body.approvals.filter(a => a.status === 'pending').length, 2)
+    // A decision on another client leaves an acknowledgement in place of the open form.
+    await page.click('[data-rule-add]')
+    await page.waitForSelector('[data-rule-save]')
+    const second = await page.$eval('[data-approval-form]', el => el.dataset.approvalForm)
+    await api(batch, `approvals/${second}`, { decision: 'approve' })
+    await page.waitForSelector('[data-approval-settled]')
+    assert.equal(await page.$(approve), null)
+    await capture('settled')
+    await page.click('[data-approval-settled] button')
+    await page.waitForSelector('[data-approval-decision="reject"]')
+    await page.click('[data-approval-decision="reject"]')
+
+    // A topic's own new request sorts ahead of its child's open rule form.
+    const parent = await create('topic')
+    const child = await create('build', parent)
+    await go(parent)
+    await host.api('POST', '/api/webui/settings', { mode: 'simple' })
+    await page.evaluate(id => localStorage.setItem('foxwarm_simple_topic_v1', id), parent)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector(`[data-simple-app] .foxwarm-chat-root[data-chat-session-id="${parent}"]`)
+    await api(child, 'message', { text: 'Check child.' })
+    await page.waitForSelector('[data-rule-add]', { visible: true })
+    await page.click('[data-rule-add]')
+    await page.waitForSelector('[data-rule-duration="always"]')
+    await page.click('[data-rule-duration="always"]')
+    await api(parent, 'message', { text: 'Check parent.' })
+    await page.waitForFunction(() => document.querySelectorAll('[data-dock-item="approval"]').length === 2)
+    assert.equal(await page.$eval('[data-dock-item][aria-selected=true]', el => el.dataset.dockItemSession), child)
+    assert(await page.$('[data-rule-duration="always"][aria-pressed=true]'))
+    await capture('pinned')
   } finally {
     try { if (page) await host.stop() } finally { await host.cleanup(); await new Promise(done => model.close(done)) }
   }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Info, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { tooltip } from '../tooltip'
@@ -8,17 +8,28 @@ import type { RuleMatch, RuleOffer, RuleSelection } from '../sessionApprovals'
 import SegmentedControl from './SegmentedControl'
 import { TimelineUsagePopover } from './TimelineUsagePopover'
 
-// Keep the outcome above the dock: the decided item (and sometimes the whole dock) goes away.
-export function useApprovalFeedback(sessionId?: string) {
+// The response can arrive after navigation unmounts the original dock.
+const failedSaves = new Set<string>()
+const listeners = new Set<() => void>()
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function useApprovalFeedback(sessionId?: string, surface = 'chat') {
   const { t } = useI18n()
-  const [failedFor, setFailedFor] = useState<string | null>(null)
-  useEffect(() => setFailedFor(null), [sessionId])
+  const key = `${surface}\n${sessionId}`
+  const failed = useSyncExternalStore(subscribe, () => failedSaves.has(key))
+  function update(show: boolean) {
+    if (show) failedSaves.add(key); else failedSaves.delete(key)
+    listeners.forEach(notify => notify())
+  }
   return {
-    failed: () => setFailedFor(sessionId ?? ''),
-    notice: failedFor === (sessionId ?? '') && (
+    failed: () => update(true),
+    notice: failed && (
       <div role="alert" className="mb-2 flex items-center gap-2 rounded-fw-md border border-fw-border bg-fw-surface px-3 py-2 text-fw-control text-fw-danger">
         <span className="flex-1">{t('approvals.rules.saveFailed')}</span>
-        <button type="button" className="fw-button fw-button-icon fw-button-ghost" data-tooltip aria-label={t('common.close')} onClick={() => setFailedFor(null)}><X size={16} /></button>
+        <button type="button" className="fw-button fw-button-icon fw-button-ghost" data-tooltip aria-label={t('common.close')} onClick={() => update(false)}><X size={16} /></button>
       </div>
     ),
   }
@@ -55,11 +66,12 @@ export function RuleCondition({ match, compact = false }: { match: RuleMatch; co
   </span>
 }
 
-export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending, back, submit }: {
+export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending, approvalBlocked, back, submit }: {
   offer: RuleOffer
   sessionId: string
   approvalId: string
   pending: boolean
+  approvalBlocked: boolean
   back: () => void
   submit: (rule: RuleSelection) => void
 }) {
@@ -68,10 +80,12 @@ export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending
   const root = useRef<HTMLFieldSetElement>(null)
   const [resolved, setResolved] = useState<RuleOffer | null>(null)
   const [failed, setFailed] = useState(false)
-  const [index, setIndex] = useState(0)
+  const [index, setIndex] = useState<number | null>(null)
   const [scope, setScope] = useState<RuleSelection['scope']>('session')
   const [duration, setDuration] = useState<RuleSelection['duration']>('hour')
   const choices = offer.resolvePaths ? resolved?.choices : offer.choices
+  const pathMissing = offer.resolvePaths && choices?.[0]?.kind === 'anyFile'
+  const selected = index ?? (pathMissing ? -1 : 0)
   useEffect(() => {
     if (!offer.resolvePaths) return
     const controller = new AbortController()
@@ -89,12 +103,13 @@ export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending
     {choices ? <>
       <div role="radiogroup" aria-labelledby={group} className="space-y-1">
         <p id={group} className="text-fw-small text-fw-text-muted">{t('approvals.rules.allow')}</p>
+        {pathMissing && <p role="status" className="text-fw-control text-fw-text-muted">{t('approvals.rules.pathMissing')}</p>}
         {choices.map((choice, i) => {
           const info = choice.kind === 'command' ? t('approvals.rules.commandInfo') : choice.kind === 'any' ? t('approvals.rules.anyInfo')
             : choice.kind === 'project' ? t('approvals.rules.projectInfo') : choice.kind === 'anyFile' ? t('approvals.rules.anyFileInfo') : null
-          return <div key={choice.kind} className={`flex items-center gap-1 rounded-fw-control border pr-1 ${i === index ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border hover:bg-fw-hover'}`}>
+          return <div key={choice.kind} className={`flex items-center gap-1 rounded-fw-control border pr-1 ${i === selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border hover:bg-fw-hover'}`}>
             <label className="foxwarm-touch-target flex min-w-0 flex-1 cursor-pointer items-start gap-2 px-2.5 py-2">
-              <input type="radio" name={group} value={choice.kind} checked={index === i} onChange={() => setIndex(i)} className="mt-0.5 shrink-0 accent-fw-accent" />
+              <input type="radio" name={group} value={choice.kind} checked={selected === i} onChange={() => setIndex(i)} className="mt-0.5 shrink-0 accent-fw-accent" />
               <RuleCondition match={choice} />
             </label>
             {info && <RuleInfo text={info} />}
@@ -119,7 +134,7 @@ export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending
     </> : <p role={failed ? 'alert' : 'status'}>{failed ? t('approvals.rules.loadFailed') : t('common.loading')}</p>}
     <div className="flex items-center justify-between gap-2">
       <button type="button" className="fw-button foxwarm-touch-target" onClick={back}>{t('common.back')}</button>
-      {choices && <button type="button" data-rule-save className="fw-button fw-button-primary foxwarm-touch-target" onClick={() => submit({ kind: choices[index].kind, scope, duration })}>{pending ? t('approvals.sending') : t('approvals.rules.save')}</button>}
+      {choices && <button type="button" data-rule-save disabled={approvalBlocked || selected < 0} className="fw-button fw-button-primary foxwarm-touch-target" onClick={() => submit({ kind: choices[selected].kind, scope, duration })}>{pending ? t('approvals.sending') : t('approvals.rules.save')}</button>}
     </div>
   </fieldset>
 }

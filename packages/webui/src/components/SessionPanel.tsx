@@ -387,7 +387,8 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
   const sessions = subtree?.sessions
   const nameOf = useCallback((id: string) => sessionName(sessions?.find(session => session.id === id), id), [sessions])
   // The subtree's other Sessions; this Session's own requests stay in its Chat's dock.
-  const feedback = useApprovalFeedback(sessionId)
+  const feedback = useApprovalFeedback(sessionId, 'panel')
+  const [ruleOpen, setRuleOpen] = useState(false)
   const items = useMemo<DockItem[]>(() => topicDockItems([], subtree, '', reload).map(item => {
     const group = subtree?.requests.find(entry => entry.sessionId === item.sessionId)
     return { ...item, ownerLabel: group?.displayName?.trim() || nameOf(item.sessionId) }
@@ -424,7 +425,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
     <aside data-session-panel={sessionId} aria-label={t('sessionPanel.label', { name: title })} tabIndex={-1} className="h-full min-h-0 w-full bg-fw-surface focus:outline-none">
       <div ref={bodyRef} className="h-full overflow-y-auto overscroll-contain py-1" data-session-panel-body onScroll={event => { remembered.scrollTop = event.currentTarget.scrollTop }}>
         {feedback.notice}
-        {(items.length > 0 || ownCount > 0) && (
+        {(items.length > 0 || ownCount > 0 || ruleOpen) && (
           <Section id="requests" title={t('sessionPanel.requests')} count={items.length + ownCount}>
             <div className="px-2 pb-1">
               {ownCount > 0 && ownFirst && (
@@ -435,7 +436,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
                     className="shrink-0 rounded-md px-2 py-0.5 font-medium text-fw-accent hover:bg-fw-hover">{t('sessionPanel.showInDock')}</button>
                 </div>
               )}
-              {items.length > 0 && <QuestionDockView onRuleFailure={feedback.failed} items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} tabLimit={SESSION_PANEL_SHOWN} uncapped />}
+              <QuestionDockView onRuleFailure={feedback.failed} onRuleOpenChange={setRuleOpen} items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} tabLimit={SESSION_PANEL_SHOWN} uncapped />
             </div>
           </Section>
         )}

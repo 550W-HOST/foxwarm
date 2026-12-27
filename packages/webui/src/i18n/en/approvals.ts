@@ -54,6 +54,8 @@ export default {
   'approvals.note': 'Note',
   'approvals.notePlaceholder': 'Optional note for the agent',
   'approvals.reject': 'Reject',
+  'approvals.next': 'View next request',
+  'approvals.rules.pathMissing': 'The Node did not return a path. Only “any file” is available this time.',
   'approvals.approve': 'Approve once',
   'approvals.rules.add': 'Add rule…',
   'approvals.rules.save': 'Approve and add rule',
