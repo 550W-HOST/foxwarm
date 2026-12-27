@@ -64,10 +64,20 @@ A matching call waits until someone approves or rejects it. The request appears 
 - You can always decide as administrator. A [scoped identity](#scoped-webui-access) can decide only when it can see the Session and every rule that asked names it in `approvers`. Anyone who can open the Session can see the request and its arguments; `approvers` only limits who decides.
 - Without `timeoutSeconds`, a call waits until someone decides or the turn is stopped. Scheduled scripts and webhook handlers give up after an hour unless the rule sets a deadline.
 - A request still waiting when Foxwarm restarts is dropped. The call does not run later.
-- Each approval covers one call. Repeating the call asks again.
+- **Approve once** covers only this call. Foxwarm asks again the next time.
 - Rules in every layer still apply: a deny anywhere wins, and the call waits only when no layer denies it. `defaultAction: ask` and Agent rule lists can ask too.
 - External MCP clients cannot wait, so for them a rule that asks counts as a deny.
 - Other Channels receive a notice that a call is waiting; decisions are made in the WebUI. QQ Bot is the exception: when the notice has **Approve** and **Reject** buttons, users allowed on that Channel can decide right in the chat. They decide as an administrator would, regardless of `approvers`, so list only people you trust in `allowedUsers`; with `allowAllUsers: true`, anyone who can reach the bot can decide.
+
+### Skip repeated approvals
+
+Suppose an Agent needs to run `npm run build` several times. On the approval card in the WebUI, choose **Add rule…**, check the command and Node, keep **This session** and **1 hour**, then choose **Approve and add rule**. For the next hour, the same Session can run that exact command on that Node without this approval. The command can run in different directories. An Agent that can edit the build script can change what the command does.
+
+Only WebUI administrators can add rules. You can extend the rule to this Agent or, for requests from the global policy, all Agents. You can also choose **End of day** or **Always**. The rule applies even when a timer, a Channel message or another Session wakes the original Session. Children and forks have their own identities and do not inherit a Session rule.
+
+For writes, you can allow the same tool to write one file, a directory and its subdirectories, or any file. Nodes that cannot check paths offer only the last option. For a Cloudflare connection you can allow the same command or any command declaring the same project name. The name only matches the rule. A command can still change or delete other Workers in the authorized accounts. Pausing, disconnecting or reauthorizing the connection ends the rule.
+
+Denials and other approval requirements still apply. When several rules require approval for the same call, you can only approve it once. To see the source and expiration of a rule or revoke it, open **Management › Tool authorization › Approval rules**. After revoking it, you can choose a new duration at the next approval.
 
 ### Confirm every command
 
