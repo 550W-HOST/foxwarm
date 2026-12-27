@@ -66,8 +66,9 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
         }
         else
         {
-            if (request.Args.ContainsKey("apply_patch")
-                || request.Paths is not [{ Arg: "filePath", Tree: false } path])
+            if (request.Name == "edit" && request.Args.ContainsKey("apply_patch"))
+                return new(anchor, match, agent, session);
+            if (request.Paths is not [{ Arg: "filePath", Tree: false } path])
                 return null;
             if (path.Resolved is not { Length: > 0 } file)
                 return new(anchor, match, agent, session);

@@ -45,6 +45,31 @@ public sealed partial class ToolApprovalGateTests
     }
 
     [Fact]
+    public async Task Patch_offers_only_any_file_and_shares_that_rule_with_ordinary_edits()
+    {
+        await using var f = await ScriptFixture.Create();
+        await Policy(f.Manager, AskWrite.Replace("name: write", "name: edit"));
+        JsonObject Patch(string file) => new()
+        {
+            ["apply_patch"] = $"*** Begin Patch\n*** Add File: {file}\n+hello\n*** End Patch",
+        };
+        var first = Start(f, "first", "edit", Patch("first.txt"));
+        var ask = Assert.Single(await PendingAsync(f.Owner));
+        var offer = f.Owner.ApprovalWaiters.Offer((string)ask["id"]!)!;
+        Assert.Equal("anyFile", (string?)Assert.Single(offer.Preview(TimeZoneInfo.Utc)["choices"]!.AsArray())!["kind"]);
+        await Remember(f, Choice("anyFile"));
+        Assert.Null((await first).Response!["error"]);
+        var next = Start(f, "more", "edit", Patch("second.txt"));
+        Assert.Null((await next.WaitAsync(TimeSpan.FromSeconds(10))).Response!["error"]);
+        var ordinary = Start(f, "ordinary", "edit", new()
+        {
+            ["filePath"] = "second.txt", ["oldText"] = "hello", ["newText"] = "updated",
+        });
+        Assert.Null((await ordinary.WaitAsync(TimeSpan.FromSeconds(10))).Response!["error"]);
+        Assert.Equal("updated", (await File.ReadAllTextAsync(Path.Combine(f.Work, "second.txt"))).Trim());
+    }
+
+    [Fact]
     public async Task An_unnamed_ask_keeps_its_rule_when_an_earlier_rule_is_inserted_and_removed()
     {
         await using var f = await ScriptFixture.Create();
