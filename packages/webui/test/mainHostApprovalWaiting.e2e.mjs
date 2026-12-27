@@ -9,6 +9,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { shot } from './screenshots.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const locale = process.env.FOXWARM_SCREENSHOT_LOCALE || 'en'
 const host = await createHostFixture('approval-waiting', {
@@ -84,6 +85,8 @@ test('the waterfall draws the wait apart, live and after the decision', async ()
   assert.ok(await approvalRow(), 'the recorded wait keeps its bar')
   await shot(page, { journey: 'J03', step: 'approval', caption: 'Waterfall after the decision', name: `13-waterfall-decided-${locale}` })
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  // Switching to mobile emulation reloads the app. Rows can mount behind the boot splash.
+  await waitForWebUiReady(page)
   await chooseManagementSection(page, 'timeline')
   await (await page.waitForSelector(`[data-waterfall-key="session|${sessionId}"][aria-expanded="false"] button`)).click()
   await page.waitForSelector('[data-waterfall-row="call"]')
