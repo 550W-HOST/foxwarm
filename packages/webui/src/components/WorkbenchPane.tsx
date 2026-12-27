@@ -32,7 +32,7 @@ export interface WorkbenchPaneProps {
   focused: boolean
   emphasizeFocus?: boolean
   dragEnabled?: boolean
-  showPaneControls?: boolean
+  /** The mobile shell has no tab strip. */
   hideTabStrip?: boolean
   /** The workbench has more than one pane. */
   multiPane: boolean
@@ -93,19 +93,29 @@ export type WorkbenchPaneToolbarProps = {
   getMergeTargets: () => WorkbenchPaneMergeTarget[]
   onMergePane: (targetPaneId: string) => void
   onCloseAllTabs: () => void
+  onSplitRight: () => void
+  onSplitDown: () => void
 }
 
 /**
- * The pane's own actions, apart from the tabs' Close: merging its tabs into a neighboring pane,
- * which only rearranges them, and closing all of its tabs, which closes each one.
+ * The pane's own actions, apart from the tabs' Close: splitting off the shown tab and merging its
+ * tabs into a neighboring pane, which only rearrange tabs, and closing all of its tabs.
  */
-function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, onCloseAllTabs }: Omit<WorkbenchPaneToolbarProps, 'paneId' | 'collapsed' | 'verticalRail' | 'onSetCollapsed'>) {
+function PaneActionsMenu({ tabCount, getMergeTargets, onMergePane, onCloseAllTabs, onSplitRight, onSplitDown }: Omit<WorkbenchPaneToolbarProps, 'paneId' | 'collapsed' | 'verticalRail' | 'multiPane' | 'onSetCollapsed'>) {
   const { t } = useI18n()
   const [menu, setMenu] = useState<{ anchor: HTMLElement; keyboard: boolean; targets: WorkbenchPaneMergeTarget[] } | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const entries = useMemo<ContextMenuEntry[]>(() => {
     if (!menu) return []
-    const result: ContextMenuEntry[] = menu.targets.map((target) => {
+    // Splitting moves the shown tab into the new pane, so this one must keep another.
+    const splittable = tabCount > 1
+    const result: ContextMenuEntry[] = [
+      { key: 'split-right', label: t('workbench.pane.splitRight'), icon: <Columns2 className="h-4 w-4" />, disabled: !splittable, onSelect: onSplitRight },
+      { key: 'split-down', label: t('workbench.pane.splitDown'), icon: <Rows2 className="h-4 w-4" />, disabled: !splittable, onSelect: onSplitDown },
+      ...(splittable ? [] : [{ key: 'split-note', type: 'note' as const, label: t('workbench.pane.splitNeedsTab') }]),
+    ]
+    if (menu.targets.length) result.push({ key: 'separator-merge', type: 'separator' })
+    result.push(...menu.targets.map((target) => {
       const item = MERGE_ITEMS[target.edge]
       const action = t(item.label)
       // Several panes along one edge are told apart by their place on screen, which holds even when
@@ -128,9 +138,9 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
         icon: <item.Icon className="h-4 w-4" />,
         onSelect: () => onMergePane(target.paneId),
       }
-    })
+    }))
     if (tabCount > 1) {
-      if (result.length) result.push({ key: 'separator-close', type: 'separator' })
+      result.push({ key: 'separator-close', type: 'separator' })
       result.push({
         key: 'close-tabs',
         label: t('workbench.pane.closeTabs', { count: tabCount }),
@@ -139,11 +149,8 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
       })
     }
     return result
-  }, [menu, onCloseAllTabs, onMergePane, t, tabCount])
+  }, [menu, onCloseAllTabs, onMergePane, onSplitDown, onSplitRight, t, tabCount])
 
-  // A lone pane has no pane controls; its tab menu still closes several tabs. Every pane of a split
-  // has a neighbor, so the menu is never empty there.
-  if (!multiPane) return null
   const open = (anchor: HTMLElement, keyboard: boolean) => setMenu({ anchor, keyboard, targets: getMergeTargets() })
   const title = t('workbench.pane.actions')
   // The menu renders in a portal but its events still pass through the pane in React; they must not
@@ -202,7 +209,7 @@ export function WorkbenchPaneToolbar({ paneId, collapsed, verticalRail, multiPan
             : <Minus className="h-4 w-4" />}
         </ToolbarButton>
       )}
-      <PaneActionsMenu multiPane={multiPane} {...menu} />
+      <PaneActionsMenu {...menu} />
     </>
   )
 }
@@ -247,7 +254,6 @@ export default function WorkbenchPane({
   focused,
   emphasizeFocus = true,
   dragEnabled = true,
-  showPaneControls = true,
   hideTabStrip = false,
   multiPane,
   contentSlot,
@@ -281,6 +287,8 @@ export default function WorkbenchPane({
       getMergeTargets={getMergeTargets}
       onMergePane={onMergePane}
       onCloseAllTabs={onCloseAllTabs}
+      onSplitRight={onSplitRight}
+      onSplitDown={onSplitDown}
     />
   )
 
@@ -337,21 +345,7 @@ export default function WorkbenchPane({
               focused={focused}
               dragEnabled={dragEnabled}
               paneDragEnabled={multiPane && dragEnabled}
-              toolbar={(
-                <>
-                  {showPaneControls && tabs.length !== 1 && (
-                    <>
-                      <ToolbarButton title={t('workbench.pane.splitRight')} disabled={!activeTabId} onClick={onSplitRight}>
-                        <Columns2 className="h-4 w-4" />
-                      </ToolbarButton>
-                      <ToolbarButton title={t('workbench.pane.splitDown')} disabled={!activeTabId} onClick={onSplitDown}>
-                        <Rows2 className="h-4 w-4" />
-                      </ToolbarButton>
-                    </>
-                  )}
-                  {paneControls}
-                </>
-              )}
+              toolbar={paneControls}
               onSelectTab={onSelectTab}
               onCloseTab={onCloseTab}
               onKeepTab={onKeepTab}

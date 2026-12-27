@@ -30,7 +30,6 @@ The system sections of [Management](./webui-management.md) explain how Foxwarm i
 
 - [Management](./webui-management.md#entry-and-visibility) owns navigation, actions, old links, saved layouts and leaves. Individual sections keep their own summaries and controls. Session links into Timers, Activity or the inspector carry the existing filters and selection. The Management host owns the Activity request, because `SystemView` unmounts while no system section is shown; each request object applies once. The responsive phone header and index belong to the [mobile shell](../threads/webui-mobile-shell.md#d-mobile-shell-presentation).
 - Timeline renders [the session sequence view](./webui-session-sequence.md) or the [waterfall](./webui-session-waterfall.md), lazily loaded because it shares Chat rendering pieces; it does not use the bounded catalog window.
-- The sole-tab title/actions row uses the shared [empty-header pane movement](./webui-workbench.md#d-workbench-pane-drag) boundary.
 - Cached/Input/Output rows and percentages use the shared [TokenUsageDetails](./webui-token-usage-details.md) renderer.
 
 ### List and detail layout
@@ -175,4 +174,4 @@ Real directory Nodes with their own warnings (Provider unavailable, Upgrade requ
 
 ## Workbench header integration
 
-The normal sole-tab header close/icon controls use [Single-tab headers](./webui-workbench.md#single-tab-headers). Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
+In a workbench pane the [tab strip](./webui-workbench.md#d-workbench-tab-strip) holds the title, icon and Close. Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.

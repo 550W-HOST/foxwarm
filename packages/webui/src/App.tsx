@@ -883,7 +883,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         return
       }
       if (tab.type !== 'search') return
-      const nextTitle = tab.searchTitle?.trim() || tab.searchSubmittedQuery?.trim() || 'Search'
+      const nextTitle = tab.searchTitle?.trim() || tab.searchSubmittedQuery?.trim() || t('historySearch.title')
       if (tab.title !== nextTitle) {
         updateTab(tab.id, (current) => current.type === 'search' ? { ...current, title: nextTitle } : current)
       }
@@ -1916,7 +1916,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
 
     if (route.tabId === SEARCH_TAB_ID || route.tabId.startsWith(SEARCH_TAB_PREFIX) || route.tabId.startsWith(HISTORY_TAB_PREFIX)) {
-      upsertTab({ id: route.tabId, type: 'search', title: 'Search' }, { activate: true })
+      upsertTab({ id: route.tabId, type: 'search', title: t('historySearch.title') }, { activate: true })
       return
     }
 
@@ -2053,7 +2053,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       onTitleChange={(title) => updateTab(tab.id, current => current.type === 'search' ? {
         ...current,
         searchTitle: title,
-        title: title || 'Search',
+        title: title || t('historySearch.title'),
       } : current)}
     />
 
@@ -2145,8 +2145,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       focused: focusedPaneId === paneId,
       emphasizeFocus: paneIds.length > 1,
       dragEnabled: !isMobile,
-      showPaneControls: !isMobile,
-      hideTabStrip: isMobile || paneTabs.length === 1 && paneTabs[0].type !== 'vscode' && !windowFramed,
+      hideTabStrip: isMobile,
       multiPane: paneIds.length > 1,
       onFocusPane: handleFocus,
       onSetCollapsed: (targetPaneId, collapsed) => {
@@ -2172,7 +2171,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       getMergeTargets,
       onMergePane: handleMergePane,
       contentSlot: activeTab
-        ? <WorkbenchContentSlot paneId={paneId} soleTab={paneTabs.length === 1 && activeTab.type !== 'vscode'} tabType={activeTab.type} />
+        ? <WorkbenchContentSlot paneId={paneId} tabType={activeTab.type} />
         : (
           <div className="flex h-full items-center justify-center bg-fw-surface-sunken text-center text-sm text-fw-text-muted dark:bg-fw-canvas-edge">
             <div className="max-w-sm space-y-3 px-6">

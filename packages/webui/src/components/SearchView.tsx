@@ -1,7 +1,7 @@
 import { isMember } from '../memberAccess'
 import MobilePageHeader from './MobilePageHeader'
 import type { TimelineView } from '../chatPreferences'
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader, WorkbenchTabHeaderProvider, type WorkbenchTabHeaderValue } from './WorkbenchTabHeader'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ChevronDown, ClipboardList, CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch, X } from 'lucide-react'
 import { matchPages, pagesLead } from '../pageCatalog'
@@ -74,7 +74,7 @@ function Section({ id, label, aside, children }: { id: string; label: string; as
  * runs the message search. The tab shows full result cards with Open at message and scope chips
  * for an Agent or one Session; the mobile page shows compact hits and the recent lists.
  */
-export default function SearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, agents, onBack, onOpenSession, onOpenMessage, onOpenTask, initialDraft, onDraftChange, onSearchStarted, onTitleChange, submitNonce, header }: {
+export default function SearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, agents, onBack, onOpenSession, onOpenMessage, onOpenTask, initialDraft, onDraftChange, onSearchStarted, onTitleChange, submitNonce }: {
   visible?: boolean
   mobileHome?: boolean
   tabId?: string
@@ -95,11 +95,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   onTitleChange?: (title: string) => void
   /** Each new value submits `initialDraft` (a search handed over by global search). */
   submitNonce?: number
-  header?: WorkbenchTabHeaderValue | null
 }) {
   useI18n()
-  const inheritedHeader = useWorkbenchTabHeader()
-  const tabHeader = header === undefined ? inheritedHeader : header
+  const belowTabStrip = useBelowTabStrip()
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const queryInputRef = useRef<HTMLInputElement>(null)
   const agentChipRef = useRef<HTMLButtonElement>(null)
@@ -592,14 +590,10 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const view = (
     <div className="foxwarm-content-gutter h-full min-h-0 overflow-y-auto bg-fw-canvas py-5 text-fw-text" data-history-search-view data-history-tab-id={tabId}>
       <div className="foxwarm-content-column space-y-5">
-        {!mobileHome && <WorkbenchHeaderDragArea className="flex items-center gap-3">
-          {tabHeader ? <>
-            <WorkbenchTabClose className="rounded p-1 text-fw-text-muted hover:bg-fw-hover" iconClassName="h-5 w-5" />
-            <WorkbenchTabIcon className="inline-flex items-center text-fw-text-muted"><Search className="h-5 w-5" /></WorkbenchTabIcon>
-          </> : onBack && <button type="button" onClick={onBack} className="rounded px-2 py-1 hover:bg-fw-hover">{t('common.back')}</button>}
+        {!mobileHome && !belowTabStrip && <div className="flex items-center gap-3">
+          {onBack && <button type="button" onClick={onBack} className="rounded px-2 py-1 hover:bg-fw-hover">{t('common.back')}</button>}
           <h2 className="text-lg font-semibold text-fw-text-strong">{t('historySearch.title')}</h2>
-          <WorkbenchPaneControls />
-        </WorkbenchHeaderDragArea>}
+        </div>}
         {!mobileHome && <form id={`search-form-${instanceId}`} onSubmit={submit} className="space-y-3">
           {box}
           <div className="flex flex-wrap items-center gap-2">
@@ -656,5 +650,5 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     </MobilePageHeader>
     {view}
   </div> : view
-  return header === undefined ? mobileView : <WorkbenchTabHeaderProvider value={header}>{mobileView}</WorkbenchTabHeaderProvider>
+  return mobileView
 }

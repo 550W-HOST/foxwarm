@@ -64,7 +64,7 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await inView(page, '[data-history-result]')
     assert.match(await viewText(page), /2 results/)
     assert.match(await viewText(page), /Long conversation/)
-    assert.match(await page.$eval('.foxwarm-workbench-tab[data-tab-active]', tab => tab.dataset.tabId + ' ' + tab.textContent.replace(/\u200e/g, '')), /^search:\S+ invoice$/)
+    assert.match(await page.$eval('.foxwarm-workbench-tab[data-tab-active]', tab => tab.dataset.tabId + ' ' + tab.textContent), /^search:\S+ invoice$/)
     await shot(page, 'search-tab-light-en')
 
     // Open at message opens the Session at the hit.
@@ -147,7 +147,7 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await inView(page, '[data-history-result]')
     assert.match(await viewText(page), /BLOCK-SUMMARY/)
     // The tab names the reference and its Session, as the Go to row does.
-    await page.waitForFunction(() => document.querySelector('.foxwarm-workbench-tab[data-tab-active]')?.textContent.replace(/\u200e/g, '') === 'B#1 · Long conversation')
+    await page.waitForFunction(() => document.querySelector('.foxwarm-workbench-tab[data-tab-active]')?.textContent === 'B#1 · Long conversation')
     await shot(page, 'search-tab-block-light-en')
     await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-open-at-message]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
     await revealed(page, long, 'ORIGINAL-120:')

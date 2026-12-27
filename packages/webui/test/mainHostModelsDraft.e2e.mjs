@@ -21,7 +21,7 @@ const dirty = '[data-models-unsaved]'
 const detached = '[data-management-center="detached"]'
 const center = '[data-management-center="center"]'
 const save = `${bar} [data-save-bar-save]`
-const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[aria-label="Close tab"]`
+const close = id => `[data-tab-id="${id}"] button[aria-label="Close tab"]`
 
 // Models rechecks its draft a moment after it is shown again and disables Add while that runs, so a
 // click aimed at Add just before is lost. Wait for the check before acting there.
@@ -33,9 +33,9 @@ async function shownModels(page, open) {
 
 async function assertBelowHeaders(page) {
   const { top, bottoms } = await page.evaluate(() => {
-    const shown = [...document.querySelectorAll('[data-tab-id], [data-content-header-title]')].filter(node => node.getClientRects().length)
+    const shown = [...document.querySelectorAll('[data-tab-id], [data-content-header]')].filter(node => node.getClientRects().length)
     return { top: document.querySelector('[data-models-draft-notice]').getBoundingClientRect().top,
-      bottoms: shown.map(node => (node.closest('.border-b') ?? node).getBoundingClientRect().bottom) }
+      bottoms: shown.map(node => node.getBoundingClientRect().bottom) }
   })
   assert.ok(bottoms.length && bottoms.every(bottom => bottom <= top), `notice at ${top} covers a header ending at ${Math.max(...bottoms)}`)
 }

@@ -60,8 +60,7 @@ export const WorkbenchTabVisual = forwardRef<HTMLDivElement, {
       {...rest}
     >
       <TabIcon tab={tab} />
-      {/* RTL direction moves the ellipsis to the start; the LRM marks keep IDs such as `1103_9t0ea` in their written order. */}
-      <span className={`min-w-0 flex-1 truncate text-left [direction:rtl] ${isPreview ? 'italic' : ''}`}>{`\u200E${tab.title}\u200E`}</span>
+      <span className={`min-w-0 flex-1 truncate text-left ${isPreview ? 'italic' : ''}`}>{tab.title}</span>
       {onClose ? (
         <button
           onPointerDown={(event) => event.stopPropagation()}
@@ -127,6 +126,7 @@ function TabStripRow({
   onCloseTab,
   onKeepTab,
   onOpenContextMenu,
+  onOpenMenuAt,
 }: {
   paneId: string
   dragEnabled: boolean
@@ -137,6 +137,7 @@ function TabStripRow({
   onCloseTab: (tabId: string) => void
   onKeepTab: (tabId: string) => void
   onOpenContextMenu: (tabId: string, event: React.MouseEvent<HTMLDivElement>) => void
+  onOpenMenuAt: (tabId: string, element: HTMLElement) => void
 }) {
   const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -265,6 +266,7 @@ function TabStripRow({
               onSelectTab={onSelectTab}
               onKeepTab={onKeepTab}
               onOpenContextMenu={onOpenContextMenu}
+              onOpenMenuAt={onOpenMenuAt}
               onCloseTab={onCloseTab}
               onMiddleCloseTab={(tabId) => {
                 const pressedTabId = middlePressedTab.current
@@ -300,6 +302,7 @@ function SortableTab({
   onSelectTab,
   onKeepTab,
   onOpenContextMenu,
+  onOpenMenuAt,
   onCloseTab,
   onMiddleCloseTab,
 }: {
@@ -311,6 +314,7 @@ function SortableTab({
   onSelectTab: (tabId: string) => void
   onKeepTab: (tabId: string) => void
   onOpenContextMenu: (tabId: string, event: React.MouseEvent<HTMLDivElement>) => void
+  onOpenMenuAt: (tabId: string, element: HTMLElement) => void
   onCloseTab: (tabId: string) => void
   onMiddleCloseTab: (tabId: string) => void
 }) {
@@ -361,6 +365,9 @@ function SortableTab({
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           onSelectTab(tab.id)
+        } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          event.preventDefault()
+          onOpenMenuAt(tab.id, event.currentTarget)
         }
       }}
       title={isPreview ? `${tab.title} (preview)` : tab.title}
@@ -387,7 +394,7 @@ export default function WorkbenchTabs({
   onCloseOtherTabs,
   onCloseAllTabs,
 }: WorkbenchTabsProps) {
-  const { openContextMenu, menu } = useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs })
+  const { openContextMenu, openMenuAtElement, menu } = useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs })
 
   return (
     <WorkbenchPaneDragArea paneId={paneId} enabled={paneDragEnabled} frameRow className="foxwarm-workbench-tab-strip overflow-hidden border-b border-fw-border bg-fw-neutral-surface px-3 pt-2 dark:border-fw-border dark:bg-fw-canvas">
@@ -403,6 +410,7 @@ export default function WorkbenchTabs({
             onCloseTab={onCloseTab}
             onKeepTab={onKeepTab}
             onOpenContextMenu={openContextMenu}
+            onOpenMenuAt={openMenuAtElement}
           />
         </div>
         {toolbar && (

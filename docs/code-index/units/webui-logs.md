@@ -77,4 +77,4 @@ History begins at the file tail and stays bounded by bytes. Live output follows 
 
 ## Workbench header integration
 
-The normal sole-tab header controls and empty-header pane movement use [Single-tab headers](./webui-workbench.md#single-tab-headers). Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
+In a workbench pane the [tab strip](./webui-workbench.md#d-workbench-tab-strip) holds the title, icon and Close. Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.

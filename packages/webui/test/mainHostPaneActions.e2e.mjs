@@ -67,8 +67,14 @@ try {
   }
   const layout = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)).state, STATE_KEY)
   const route = () => page.evaluate(() => decodeURIComponent(location.hash))
-  const actions = paneId => `:is([data-pane-id="${paneId}"], [data-workbench-content-pane="${paneId}"]) [data-workbench-pane-actions]`
-  const menuItems = () => page.$$eval('[role="menu"] > *', nodes => nodes.map(node => node.getAttribute('role') === 'separator' ? '---' : `${node.dataset.contextMenuKey}|${node.textContent.trim()}`))
+  const actions = paneId => `[data-pane-id="${paneId}"] [data-workbench-pane-actions]`
+  // The split items open every pane menu; a pane with one tab can't split and says why.
+  const splits = (tabCount, copy = en) => [
+    `split-right|${copy.text('workbench.pane.splitRight')}`,
+    `split-down|${copy.text('workbench.pane.splitDown')}`,
+    ...(tabCount > 1 ? [] : [`split-note|${copy.text('workbench.pane.splitNeedsTab')}`]),
+  ]
+  const menuItems = () => page.$$eval('[role="menu"] > *', nodes => nodes.map(node => node.getAttribute('role') === 'separator' ? '---' : `${node.dataset.contextMenuKey ?? 'split-note'}|${node.textContent.trim()}`))
   const openPaneMenu = async paneId => {
     await page.waitForSelector(actions(paneId), { visible: true })
     await page.click(actions(paneId))
@@ -94,6 +100,7 @@ try {
   await seed(nested(), { focus: 'left', route: T.research })
   const reviewTitle = await title(T.review), serverTitle = await title(T.server)
   assert.deepEqual(await openPaneMenu('left'), [
+    ...splits(2), '---',
     `merge:right-top|${en.text('workbench.pane.mergeAtNamed', { action: en.text('workbench.pane.mergeRight'), position: en.text('workbench.pane.position.top'), title: reviewTitle })}`,
     `merge:right-bottom|${en.text('workbench.pane.mergeAtNamed', { action: en.text('workbench.pane.mergeRight'), position: en.text('workbench.pane.position.bottom'), title: serverTitle })}`,
     '---',
@@ -102,13 +109,14 @@ try {
   assert.equal(await page.$eval(actions('left'), button => button.getAttribute('aria-expanded')), 'true')
   await shot('nested-pane-menu-en')
   await closeMenu()
-  // A sole-tab pane keeps its tab × in the header and shows only the merges in its menu.
   assert.deepEqual(await openPaneMenu('right-top'), [
+    ...splits(1), '---',
     `merge:left|${en.text('workbench.pane.mergeLeft')}`,
     `merge:right-bottom|${en.text('workbench.pane.mergeDown')}`,
   ])
   await closeMenu()
   assert.deepEqual(await openPaneMenu('right-bottom'), [
+    ...splits(1), '---',
     `merge:left|${en.text('workbench.pane.mergeLeft')}`,
     `merge:right-top|${en.text('workbench.pane.mergeUp')}`,
   ])
@@ -119,9 +127,9 @@ try {
   // Keyboard: Enter opens the menu on its first item; Escape returns to the button.
   await page.focus(actions('left'))
   await page.keyboard.press('Enter')
-  await page.waitForFunction(() => document.activeElement?.dataset.contextMenuKey === 'merge:right-top')
+  await page.waitForFunction(() => document.activeElement?.dataset.contextMenuKey === 'split-right')
   await page.keyboard.press('ArrowDown')
-  await page.waitForFunction(() => document.activeElement?.dataset.contextMenuKey === 'merge:right-bottom')
+  await page.waitForFunction(() => document.activeElement?.dataset.contextMenuKey === 'split-down')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.activeElement?.hasAttribute('data-workbench-pane-actions'))
 
@@ -159,6 +167,7 @@ try {
   await seed(split('root', 'row', [pane('chat', [T.notes]), pane('terminals', [T.server, T.client], { activeTabId: T.client })]), { focus: 'terminals', route: T.client })
   await page.waitForSelector(`[data-workbench-content-tab="${T.client}"] .xterm-screen`)
   assert.deepEqual(await openPaneMenu('terminals'), [
+    ...splits(2), '---',
     `merge:chat|${en.text('workbench.pane.mergeLeft')}`,
     '---',
     `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
@@ -175,8 +184,10 @@ try {
   assert.equal(await marked(T.client), true, 'the shown Terminal kept its emulator')
   assert.equal(terminalStreams.length, clientStreams, 'merging opened no terminal connection')
   assert.deepEqual(terminalDeletes, [])
-  // A lone pane has no pane controls, also with several tabs; its tab menu closes them.
-  assert.equal(await page.$$eval('[data-workbench-pane-actions], [data-workbench-pane-collapse]', nodes => nodes.length), 0, 'a lone pane has no pane menu or Collapse')
+  // A lone pane has nothing to collapse into or merge with; its menu splits and closes.
+  assert.equal(await page.$$eval('[data-workbench-pane-collapse]', nodes => nodes.length), 0, 'a lone pane has no Collapse')
+  assert.deepEqual(await openPaneMenu(state.root.id), [...splits(3), '---', `close-tabs|${en.text('workbench.pane.closeTabs', { count: 3 })}`])
+  await closeMenu()
   await page.click(`[data-tab-id="${T.server}"]`, { button: 'right' })
   await page.waitForSelector('[role="menu"]', { visible: true })
   assert(JSON.stringify(await menuItems()).includes(`close-all|${en.text('workbench.menu.closeAll')}`))
@@ -201,14 +212,17 @@ try {
   assert.deepEqual(terminalDeletes, [], 'closing Terminal tabs detaches without ending the PTY')
   assert.equal(await terminalAlive(server), true); assert.equal(await terminalAlive(client), true)
   assert.equal((await fixture.api('GET', '/api/sessions/' + encodeURIComponent(research) + '/history')).status, 200, 'the closed Chat\'s Session remains')
-  // One pane with one tab: no pane menu, and the tab menu has no redundant bulk items.
-  assert.equal(await page.$$eval('[data-workbench-pane-actions]', nodes => nodes.length), 0)
-  await page.click(`[data-workbench-tab-handle="${T.notes}"]`)
+  // One pane with one tab: the pane menu can't split yet, and the tab menu has no redundant bulk items.
+  assert.deepEqual(await openPaneMenu(state.root.id), splits(1))
+  assert.deepEqual(await page.$$eval('[role="menu"] [data-context-menu-key]', nodes => nodes.map(node => node.disabled || node.getAttribute('aria-disabled') === 'true')), [true, true])
+  await closeMenu()
+  await page.click(`[data-tab-id="${T.notes}"]`, { button: 'right' })
   await page.waitForSelector('[role="menu"]', { visible: true })
   assert.deepEqual((await menuItems()).filter(item => /^close/.test(item)), [`close|${(await catalog('common')).text('common.close')}`])
-  // Its tooltip stays away while the menu is open, also when the pointer comes back, and returns after it.
-  const handle = `[data-workbench-tab-handle="${T.notes}"]`
-  const tooltipShown = async () => { await page.mouse.move(700, 500); await page.hover(handle); return page.$$eval('[data-tooltip-bubble]', nodes => nodes.length) }
+  await closeMenu()
+  // The menu button's tooltip stays away while its menu is open, and returns after it.
+  const tooltipShown = async () => { await page.mouse.move(700, 500); await page.hover(actions(state.root.id)); return page.$$eval('[data-tooltip-bubble]', nodes => nodes.length) }
+  await openPaneMenu(state.root.id)
   assert.equal(await tooltipShown(), 0)
   await closeMenu()
   assert.equal(await tooltipShown(), 1)
@@ -217,6 +231,7 @@ try {
   await seed(split('root', 'row', [pane('main', [T.notes]), pane('rail', [T.research, T.review], { activeTabId: T.review, collapsed: true })], [70, 30]), { focus: 'main', route: T.notes })
   assert.equal(await page.$$eval('[data-pane-id="rail"] [data-workbench-pane-collapse="rail"]', nodes => nodes.length), 1)
   assert.deepEqual(await openPaneMenu('rail'), [
+    ...splits(2), '---',
     `merge:main|${en.text('workbench.pane.mergeLeft')}`,
     '---',
     `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
@@ -241,6 +256,7 @@ try {
   await seed(grid(), { focus: 'b', route: T.research })
   const below = async (position, tabId) => en.text('workbench.pane.mergeAtNamed', { action: en.text('workbench.pane.mergeDown'), position: en.text(`workbench.pane.position.${position}`), title: await title(tabId) })
   const bMenu = [
+    ...splits(2), '---',
     `merge:a|${en.text('workbench.pane.mergeLeft')}`,
     `merge:c|${await below('left', T.review)}`,
     `merge:d|${await below('right', T.server)}`,
@@ -259,13 +275,12 @@ try {
   await page.waitForSelector('[data-pane-id="c"][data-workbench-collapsed-pane]')
   await until(async () => await cWidth() < 60, 'collapsed C rail')
   assert.deepEqual(await openPaneMenu('b'), [
+    ...splits(2), '---',
     `merge:a|${en.text('workbench.pane.mergeLeft')}`,
     `merge:d|${en.text('workbench.pane.mergeDown')}`,
     '---',
     `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
   ], 'the collapsed C no longer reaches under B')
-  // D's single tab puts its toolbar inside the lazy-loaded Terminal header.
-  await page.waitForSelector(actions('d'), { visible: true })
   // Another pane's ⋯ closes this menu as it opens its own.
   await page.click(actions('d'))
   await page.waitForFunction(() => document.querySelectorAll('[role="menu"]').length === 1 && !!document.querySelector('[role="menu"] [data-context-menu-key="merge:b"]'))
@@ -293,8 +308,8 @@ try {
   assert.equal(JSON.stringify((await layout()).root), before, 'no merge into a pane that no longer touches B')
 
   // ── Chinese copy.
-  // Three panes along one edge, two of them Terminals with the same title whose headers show
-  // status, Node and PID rather than the title: their place on screen tells them apart.
+  // Three panes along one edge, two of them Terminals with the same title: their place on screen
+  // tells them apart.
   await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
   await seed(split('root', 'row', [
     pane('left', [T.notes, T.research], { activeTabId: T.research }),
@@ -303,6 +318,7 @@ try {
   assert.equal(await title(T.server), await title(T.serverAgain))
   const zhRight = position => ({ action: zh.text('workbench.pane.mergeRight'), position: zh.text(`workbench.pane.position.${position}`) })
   assert.deepEqual(await openPaneMenu('left'), [
+    ...splits(2, zh), '---',
     `merge:right-top|${zh.text('workbench.pane.mergeAtNamed', { ...zhRight('top'), title: await title(T.review) })}`,
     `merge:right-middle|${zh.text('workbench.pane.mergeAtNamed', { ...zhRight('middle'), title: await title(T.server) })}`,
     `merge:right-bottom|${zh.text('workbench.pane.mergeAtNamed', { ...zhRight('bottom'), title: await title(T.serverAgain) })}`,
@@ -313,6 +329,7 @@ try {
   await closeMenu()
   // A single neighbor on an edge keeps the plain direction.
   assert.deepEqual(await openPaneMenu('right-top'), [
+    ...splits(1, zh), '---',
     `merge:left|${zh.text('workbench.pane.mergeLeft')}`,
     `merge:right-middle|${zh.text('workbench.pane.mergeDown')}`,
   ])
@@ -362,6 +379,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.foxwarmFrame), 'overlay')
   await page.waitForSelector(`[data-pane-id="right-top"] [data-tab-id="${T.review}"]`)
   assert.deepEqual(await openPaneMenu('right-top'), [
+    ...splits(1), '---',
     `merge:left|${en.text('workbench.pane.mergeLeft')}`,
     `merge:right-bottom|${en.text('workbench.pane.mergeDown')}`,
   ])

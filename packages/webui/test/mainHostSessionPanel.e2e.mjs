@@ -291,7 +291,7 @@ test('the Session panel sits in its Chat tab and shows its requests and child se
     const boxes = () => page.evaluate(id => {
       const root = document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(id)}"]`)
       const box = selector => { const { left, right, top, bottom, width } = (selector ? root.querySelector(selector) : root).getBoundingClientRect(); return { left, right, top, bottom, width: Math.round(width) } }
-      return { root: box(), header: box('[data-content-header-title]'), toggle: box('[data-session-panel-toggle]'), conversation: box('[data-chat-conversation]'), composer: box('.foxwarm-chat-composer'), panel: box('[data-session-panel-frame]') }
+      return { root: box(), header: box('[data-content-header]'), toggle: box('[data-session-panel-toggle]'), conversation: box('[data-chat-conversation]'), composer: box('.foxwarm-chat-composer'), panel: box('[data-session-panel-frame]') }
     }, coord)
     const layout = await boxes()
     assert.ok(layout.toggle.right > layout.panel.left && layout.toggle.bottom <= layout.panel.top, JSON.stringify(layout))

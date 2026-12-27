@@ -2742,19 +2742,20 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 .foxwarm-desktop-workbench-shell .foxwarm-workbench-separator:hover .foxwarm-workbench-resize-grip,
 .foxwarm-desktop-workbench-shell .foxwarm-workbench-separator:focus-visible .foxwarm-workbench-resize-grip { opacity: 1; }
 
-/* Inset editor tabs: inactive surfaces sit on the strip; the current tab joins
- * the content surface, while reserved close slots prevent hover width jumps. */
+/* Inset editor tabs: inactive surfaces sit on the strip; the current tab, wider so its
+ * title stays readable, joins the content surface, while reserved close slots prevent hover width jumps. */
 .foxwarm-workbench-tab-strip {
   padding: 4px 4px 0;
   border-bottom: 0;
   background: var(--foxwarm-color-tab-bar-surface);
 }
-.foxwarm-workbench-tab-strip > div { gap: 6px; align-items: center; }
+/* As tall as a tab, so an empty pane's strip has the same height. */
+.foxwarm-workbench-tab-strip > div { gap: 6px; align-items: center; min-height: 36px; }
 .foxwarm-workbench-tab-drop-row { padding-bottom: 0; }
 .foxwarm-workbench-tab-row { gap: 2px; scrollbar-width: none; }
 .foxwarm-workbench-tab {
   min-width: 100px;
-  max-width: 220px;
+  max-width: 160px;
   height: 36px;
   padding: 0 10px;
   margin-bottom: 0;
@@ -2767,10 +2768,13 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 }
 .foxwarm-workbench-tab:hover { color: var(--foxwarm-color-text); background: var(--foxwarm-color-hover); }
 .foxwarm-workbench-tab[data-tab-active="true"] {
+  max-width: min(400px, 100%);
   background: var(--foxwarm-color-workbench-header-surface);
   color: var(--foxwarm-color-text-strong);
   box-shadow: none;
 }
+/* Beside other tabs the current one leaves part of the row to them, so a narrow pane still shows there are more. */
+.foxwarm-workbench-tab[data-tab-active="true"]:not(:only-child) { max-width: min(400px, calc(100% - 48px)); }
 .foxwarm-workbench-tab > svg { width: 14px; height: 14px; }
 .foxwarm-workbench-tab-close { opacity: 0; }
 .foxwarm-workbench-tab[data-tab-active="true"] .foxwarm-workbench-tab-close,
@@ -3524,7 +3528,7 @@ html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-workbench-tab
 /* Tabs: inactive tabs are text with separators; the active tab joins its card. */
 html[data-foxwarm-frame] :is(.foxwarm-desktop-workbench-shell, [data-workbench-tab-overlay]) .foxwarm-workbench-tab {
   height: calc(var(--foxwarm-frame-strip-height) - 6px);
-  min-width: 96px; max-width: 200px;
+  min-width: 96px; max-width: 160px;
   margin: 0; padding: 0 8px 0 12px;
   border: 0; border-radius: 8px 8px 0 0;
   font-size: 12.5px;
@@ -3544,10 +3548,12 @@ html[data-foxwarm-frame] :is(.foxwarm-desktop-workbench-shell, [data-workbench-t
 }
 html[data-foxwarm-frame] :is(.foxwarm-desktop-workbench-shell, [data-workbench-tab-overlay]) .foxwarm-workbench-tab[data-tab-active="true"] {
   z-index: 1;
+  max-width: min(400px, 100%);
   background: var(--foxwarm-color-workbench-header-surface);
   color: var(--foxwarm-color-text-strong);
   box-shadow: inset 1px 0 var(--foxwarm-color-border), inset -1px 0 var(--foxwarm-color-border), inset 0 1px var(--foxwarm-color-border);
 }
+html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-workbench-tab[data-tab-active="true"]:not(:only-child) { max-width: min(400px, calc(100% - 48px)); }
 html[data-foxwarm-frame] :is(.foxwarm-desktop-workbench-shell, [data-workbench-tab-overlay]) .foxwarm-workbench-tab[data-tab-active="true"] > svg { color: var(--foxwarm-color-accent); }
 
 /* A banded row (a narrow pane under the caption buttons): the title row above the pane

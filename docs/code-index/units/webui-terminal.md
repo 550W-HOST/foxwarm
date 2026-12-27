@@ -114,6 +114,6 @@ When a member enters from a work Session, `TerminalView` keeps that Session and 
 
 Connection startup checks disposal before creating a missing PTY, so hiding or closing a pane during lookup cannot create a replacement after unmount. Desktop panel placement and distinct Collapse/Close semantics are governed by [D-workbench-terminal-panel](./webui-workbench.md#d-workbench-terminal-panel).
 
-The normal sole-tab header controls and empty-header pane movement use [Single-tab headers](./webui-workbench.md#single-tab-headers). Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
+In a workbench pane the [tab strip](./webui-workbench.md#d-workbench-tab-strip) holds the title, icon and Close. Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
 
 `terminalInput.test.mjs` exercises delayed backlog parsing with xterm, live query replies, abandoned attempts and overflow.

@@ -373,7 +373,7 @@ test('Find opens from the Session options menu with focus in Search, and Ctrl+F 
     await page.evaluate(selector => {
       document.activeElement.blur()
       getSelection().selectAllChildren(document.querySelector(selector))
-    }, `${chat} [data-content-header-title]`)
+    }, '[data-tab-id="chat:header-parent"] > span')
     await ctrlF()
     await searching(page)
     assert.equal(await page.$eval(input, element => element.value), 'Release coordinator')

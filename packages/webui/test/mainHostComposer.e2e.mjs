@@ -81,7 +81,7 @@ try {
       const scope = document.querySelector(root)
       const box = (place === 'editor' ? scope.querySelector('.cm-content')
         : place === 'edge' ? scope.querySelector('.foxwarm-chat-composer-inner')
-        : place === 'header' ? scope.querySelector('[data-content-header-title]')
+        : place === 'header' ? scope.querySelector('[data-content-header]')
         : scope.querySelector('.foxwarm-chat-message-region')).getBoundingClientRect()
       const [x, y] = place === 'edge' ? [box.left + 2, box.top + 2] : [box.left + box.width / 2, box.top + box.height / 2]
       const target = document.elementFromPoint(x, y)
@@ -106,7 +106,7 @@ try {
     return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(!!target.closest('.foxwarm-chat-root').querySelector('[data-composer-drop-hint]')))))
   }, types)
   const dropped = await attachments(left)
-  assert.equal(await dragOver('[data-content-header-title]', ['dragover']), true)
+  assert.equal(await dragOver('[data-content-header]', ['dragover']), true)
   await page.waitForFunction(() => !document.querySelector('[data-composer-drop-hint]'))
   await page.click(`${chat(left)} [data-session-panel-toggle]`)
   await page.waitForSelector(`${chat(left)} [data-session-panel-body]`)

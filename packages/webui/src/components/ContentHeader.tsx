@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader } from './WorkbenchTabHeader'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 
 interface ContentHeaderProps {
   icon: ReactNode
@@ -16,7 +16,7 @@ interface ContentHeaderProps {
 
 export default function ContentHeader({ icon, title, subtitle, actions, onBack, sticky = false, compact = false, below }: ContentHeaderProps) {
   const { t } = useI18n()
-  const tabHeader = useWorkbenchTabHeader()
+  const belowTabStrip = useBelowTabStrip()
   if (compact) return (
     <div data-mobile-chat-header className="mobile-chat-floating-header mobile-top-fade pointer-events-none absolute inset-x-0 top-0 z-40">
       <div className="grid min-w-0 grid-cols-[84px_minmax(0,1fr)_84px] items-center gap-1 px-3 py-2">
@@ -30,26 +30,34 @@ export default function ContentHeader({ icon, title, subtitle, actions, onBack, 
       {below && <div className="pointer-events-auto px-3 pb-3">{below}</div>}
     </div>
   )
+  // The tab above names the content, so the row holds only its details and actions.
+  if (belowTabStrip) return (
+    <div data-content-header data-tooltip-side="bottom" className={`${sticky ? 'sticky top-0 z-40 ' : ''}border-b border-fw-border bg-fw-workbench-header-surface`}>
+      <div className="flex h-10 items-center gap-3 pl-3.5 pr-2">
+        <div className="min-w-0 flex-1 truncate text-sm text-fw-text-muted">{subtitle}</div>
+        {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+      </div>
+      {below && <div className="px-3 pb-3">{below}</div>}
+    </div>
+  )
   return (
-    <div data-tooltip-side="bottom" className={`${sticky ? 'sticky top-0 z-40 ' : ''}border-b border-fw-border bg-fw-workbench-header-surface dark:border-fw-border dark:bg-fw-workbench-header-surface`}>
-      <WorkbenchHeaderDragArea className={`flex items-center justify-between ${compact ? 'h-14 gap-2 px-2' : 'h-16 gap-3 px-3'}`}>
-        <div className={`flex min-w-0 flex-1 items-center ${compact ? 'gap-1' : 'gap-3'}`}>
-          {tabHeader ? <WorkbenchTabClose className="rounded-lg p-2 text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover" /> : onBack && (
+    <div data-content-header data-tooltip-side="bottom" className={`${sticky ? 'sticky top-0 z-40 ' : ''}border-b border-fw-border bg-fw-workbench-header-surface`}>
+      <div className="flex h-16 items-center justify-between gap-3 px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          {onBack && (
             <button
               onClick={onBack}
-              className={`${compact ? 'inline-flex h-11 w-11 shrink-0 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover`}
+              className="p-2 rounded-lg text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover"
               aria-label={t('chat.header.back')} data-tooltip
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-
-          {!compact && <WorkbenchTabIcon className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-fw-neutral-surface text-fw-text dark:bg-fw-surface-raised/70 dark:text-fw-text-strong">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-fw-neutral-surface text-fw-text dark:bg-fw-surface-raised/70 dark:text-fw-text-strong">
             {icon}
-          </WorkbenchTabIcon>}
-
+          </div>
           <div className="min-w-0">
-            <div data-content-header-title className={`truncate font-semibold text-fw-text-strong ${compact ? 'text-base' : 'text-lg'}`}>{title}</div>
+            <div data-content-header-title className="truncate text-lg font-semibold text-fw-text-strong">{title}</div>
             {subtitle && (
               <div className="truncate text-sm text-fw-text-muted">
                 {subtitle}
@@ -57,14 +65,8 @@ export default function ContentHeader({ icon, title, subtitle, actions, onBack, 
             )}
           </div>
         </div>
-
-        {(actions || tabHeader) && (
-          <div className="flex shrink-0 items-center gap-2">
-            {actions}
-            <WorkbenchPaneControls />
-          </div>
-        )}
-      </WorkbenchHeaderDragArea>
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      </div>
 
       {below && (
         <div className="px-3 pb-3">

@@ -337,7 +337,7 @@ try {
   await page.waitForSelector('[data-session-waterfall]')
   await page.click('[data-management-open-beside]')
   await page.waitForSelector('[data-management-center="detached"]')
-  await page.click('[data-workbench-tab-close="system:agents"], [data-tab-id="system:agents"] button[aria-label="关闭标签页"]')
+  await page.click('[data-tab-id="system:agents"] button[aria-label="关闭标签页"]')
   await page.click('[data-waterfall-span]')
   await overview()
   assert.equal(await page.$('[data-session-waterfall]'), null)

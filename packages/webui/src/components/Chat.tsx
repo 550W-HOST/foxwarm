@@ -34,6 +34,7 @@ import { useConversationTurns } from '../useConversationTurns'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
 import ContentHeader from './ContentHeader'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 import ArchivedSessionBar from './ArchivedSessionBar'
 import TimelineViewSwitch from './TimelineViewSwitch'
 import RunningCommands from './RunningCommands'
@@ -579,6 +580,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
   }, [])
 
+  const belowTabStrip = useBelowTabStrip()
   const chatRootRef = useRef<HTMLDivElement>(null)
   const conversationRef = useRef<HTMLDivElement>(null)
   const pendingUserLeaveBottomRef = useRef(false)
@@ -2865,7 +2867,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"><SquarePen size={20} /></button>}
             {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view,
                 and below the sm band the Session options panel does instead. */}
-            {!mobileUi && <div className="foxwarm-chat-sm-up"><TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} /></div>}
+            {!mobileUi && <div className="foxwarm-chat-sm-up"><TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} size={belowTabStrip ? 'compact' : 'default'} /></div>}
             {!mobileUi && onOpenTerminal && (
               <button
                 onClick={onOpenTerminal}
@@ -2909,7 +2911,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               {...tooltip({ name: t(panelMode ? 'sessionPanel.hide' : 'sessionPanel.show'), keys: workbenchShortcutLabel('toggle-session-panel') })}
               data-tooltip-detail={!panelMode && briefUnread ? t('sessionPanel.brief.unread') : undefined}
               aria-label={t(panelMode ? 'sessionPanel.hide' : briefUnread ? 'sessionPanel.showBrief' : 'sessionPanel.show')}
-              className={`relative rounded-lg p-2 transition-colors duration-fw ${panelMode ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}>
+              className={`relative rounded-lg ${belowTabStrip ? 'p-1.5' : 'p-2'} transition-colors duration-fw ${panelMode ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}>
               <PanelRight size={20} aria-hidden="true" />
               {!panelMode && briefUnread && <span data-session-panel-brief-dot aria-hidden="true" className="pointer-events-none absolute right-1.5 top-1.5 h-2 w-2 rounded-full border border-fw-surface bg-fw-accent" />}
             </button>}

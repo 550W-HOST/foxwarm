@@ -394,7 +394,7 @@ try {
   await page.evaluate(() => document.activeElement?.blur())
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page); await page.waitForFunction(() => window.foxwarmTest?.switchToSession); await page.evaluate(id => { window.location.hash = '#tab/' + encodeURIComponent(id) }, persistedTabId); await page.waitForSelector('.xterm-screen, .xterm-rows', { timeout: 30000 })
   const appAfterReload = await owned.api('GET', `/api/terminals/${encodeURIComponent(appTerminal.id)}`); assert.equal(appAfterReload.body.terminal.pid, appTerminal.pid); assert.equal(appAfterReload.body.terminal.cwd, dirname(owned.work))
-  const terminalClose = '[data-workbench-tab-close="' + persistedTabId + '"], [data-tab-id="' + persistedTabId + '"] button[aria-label="Close tab"]'
+  const terminalClose = '[data-tab-id="' + persistedTabId + '"] button[aria-label="Close tab"]'
   await page.waitForSelector(terminalClose, { visible: true })
   await page.locator(terminalClose).click()
   await page.waitForFunction(id => { const saved = JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4') || '{}'); return !(saved.state || saved).tabsById?.[id] }, {}, persistedTabId)

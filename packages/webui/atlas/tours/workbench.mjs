@@ -15,7 +15,7 @@ export default async function workbench(t) {
     await shot(page, { journey: 'J16', step: 'tabs', caption: 'Kept Sessions open as tabs; a single click previews in the reusable tab' })
   })
   await step('pane-menu', async () => {
-    const tab = await page.$('[data-workbench-tab-handle]') || await page.$('[data-tab-id^="chat:"]')
+    const tab = await page.$('[data-tab-id^="chat:"]')
     if (!tab) throw new Error('no tab to open the menu of')
     await tab.click({ button: 'right' })
     await settle(page, 700)
