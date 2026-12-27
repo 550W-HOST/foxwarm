@@ -33,7 +33,7 @@ npx -y wrangler@4.177.0 --version
 
 ## 2. Credential
 
-When `exec` offers `connection`, run `ctl connection list`. For the chosen account, use `exec(command="...", connection={"id":"<connection ID>","project":"<Worker name>"})` on each step marked **token**. Each command needs administrator approval. If rejected, stop.
+When `exec` offers `connection`, run `ctl connection list`. For the chosen account, use `exec(command="...", connection={"id":"<connection ID>","project":"<Worker name>"})` on each step marked **token**. Each command needs administrator approval unless a rule already allows it. If rejected, stop.
 
 **Without a usable connection** (an empty list, or `connection_unavailable` with a `reason`), the user sees a card in this conversation that says what is wrong and connects Cloudflare. Ask them to use the card, or an administrator of the space if they can't manage connections, and end the turn. Don't write a link or ask for a token instead. When they tell you to continue, run `ctl connection list` again. Before delegating a publish, run it yourself, so the card appears where the user is.
 

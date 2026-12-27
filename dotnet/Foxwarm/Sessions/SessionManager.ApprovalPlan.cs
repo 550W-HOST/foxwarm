@@ -75,6 +75,7 @@ internal sealed partial class SessionManager
         string currentNode,
         CancellationToken token,
         string? connectionCwd,
+        bool useApprovalRules,
         Action<AuthorizationAssessment>? observe = null
     )
     {
@@ -85,7 +86,7 @@ internal sealed partial class SessionManager
         // The call's own request first, as before staging: its argument and path errors, an
         // unavailable policy and its deny come before anything staging adds, so a denied call
         // never asks for its inputs.
-        var primary = await AssessToolAsync(owner, resolved, files, token);
+        var primary = await AssessToolAsync(owner, resolved, files, token, approvalRules: useApprovalRules && scope?.Grant is null);
         if (primary.Request.Connection is { } connection)
             connection["cwd"] = connectionCwd;
         if (primary.Denied is not null)
@@ -166,6 +167,8 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException(
                 "Tool source is no longer the current Session owner."
             );
+        if (scope is not null && primary.ApprovalRuleId is not null)
+            scope.Connection = primary.Request.Connection;
         scope?.Admit(primary.Request, primary.RemoteCwd);
     }
 

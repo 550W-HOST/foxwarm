@@ -25,7 +25,7 @@ internal static class ConnectionTools
     internal static JsonObject Parameter() => new()
     {
         ["type"] = "object",
-        ["description"] = "Publish a Cloudflare Worker with a connection from `ctl connection list`. An administrator must approve each command. Sets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. Omit secretEnv.",
+        ["description"] = "Publish a Cloudflare Worker with a connection from `ctl connection list`. Each command needs administrator approval unless a rule already allows it. Sets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. Omit secretEnv.",
         ["properties"] = new JsonObject
         {
             ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Connection ID." },
