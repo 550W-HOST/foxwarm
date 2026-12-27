@@ -5,7 +5,7 @@ using Foxwarm.Telemetry;
 
 namespace Foxwarm.Models;
 
-internal sealed class ModelRequestOwner(
+internal sealed partial class ModelRequestOwner(
     HttpClient http,
     ResponsesClientOptions defaults,
     ModelRouting routing,
@@ -143,28 +143,9 @@ internal sealed class ModelRequestOwner(
         CancellationToken cancellationToken
     )
     {
-        var captured = spec.Selection;
-        var history = spec.History;
-        var journalIteration = spec.Iteration;
-        var maxAttempts = spec.MaxAttempts;
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
-        var catalog = captured.Catalog;
-        var route = captured.Route;
-        var request = captured.Routing;
-        var rawEffort = captured.RawEffort;
-        long? requestStarted = null;
-        string? journalRequestId = null;
-        var journalAttempt = 0;
-        Task manifestCompletion = Task.CompletedTask;
-        var interaction = diagnostics?.Begin(journalIteration);
-        bool? redactionRequired = null;
-        // Targets this request's local policies refused: never retried, not counted against
-        // their route health, passed over like ineligible ones.
-        var refused = new HashSet<string>(StringComparer.Ordinal);
-        // The latest refusal, which ends the request if no admissible target is left.
-        ModelRetryEvent? lastRefusal = null;
-        // The ChatGPT token OpenAI rejected; the request is resent once with a new one.
-        Foxwarm.ChatGpt.ChatGptAccess? rejectedAccess = null;
+        ArgumentOutOfRangeException.ThrowIfLessThan(spec.MaxAttempts, 1);
+        var run = new RequestRun(spec, hooks, diagnostics, journal);
+        var cursor = run.Cursor;
         // The attempt in progress was reported to Overview (counted, and a flight when watched);
         // its end is reported once. Attempts that never reached the prepared stage aren't.
         var overviewOpen = false;
@@ -185,115 +166,15 @@ internal sealed class ModelRequestOwner(
         }
         try
         {
-            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            for (var attempt = 1; attempt <= run.Limit; attempt++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var explicitSelectionChanged = false;
-                if (
-                    attempt > 1
-                    && spec.Scope == ModelRequestScope.Canonical
-                    && hooks.Turn?.RecaptureSelection?.Invoke() is { } next
-                )
-                {
-                    captured = next;
-                    catalog = next.Catalog;
-                    route = next.Route;
-                    request = next.Routing;
-                    rawEffort = next.RawEffort;
-                    explicitSelectionChanged = true;
-                    interaction = diagnostics?.Begin(journalIteration);
-                    requestStarted = null;
-                    // The replaced request is over: its start data goes.
-                    EndJournalRequest(journal, journalRequestId);
-                    journalRequestId = null;
-                    journalAttempt = 0;
-                }
-                if (explicitSelectionChanged)
-                {
-                    redactionRequired = null;
-                    refused.Clear();
-                    lastRefusal = null;
-                }
-                // Route health is shared by every Session. When a failover route's primary
-                // target redacts, every request on it admits only redacting targets from its
-                // first attempt, so a cooling primary never starts a request on a plain one.
-                if (
-                    redactionRequired is null
-                    && request is { Strategy: "failover" }
-                    && Redacts(catalog, request.Targets[0])
-                )
-                    redactionRequired = true;
-                var redactingCatalog = catalog;
-                Func<string, bool>? redacting =
-                    redactionRequired == true ? target => Redacts(redactingCatalog, target) : null;
-                Func<string, bool>? eligible =
-                    refused.Count == 0
-                        ? redacting
-                        : target => !refused.Contains(target) && redacting?.Invoke(target) != false;
-                var selection = request is null
-                    ? null
-                    : routing.Select(request, spec.CacheKey, eligible);
-                var leaf =
-                    selection is null ? route
-                    : catalog.Contains(selection.TargetKey) ? catalog.Resolve(selection.TargetKey)
-                    : throw new ModelPreparationException(
-                        "Virtual target is missing from the captured catalog."
-                    );
-                if (leaf.IsVirtual)
-                    throw new ModelPreparationException("Virtual targets must be concrete models.");
-                // A request that started on a redacting model never fails over to one that
-                // would receive its originals.
-                redactionRequired ??=
-                    leaf.Configuration["textRedaction"] is JsonObject started
-                    && TextRedactionOptions.FromResolved(started) is not null;
-                // Selection falls back to an ineligible target when nothing else is left (route
-                // health can also change between the refusal and this selection): a refused
-                // target is never tried again, the request ends with its refusal.
-                if (refused.Contains(leaf.Key) && lastRefusal is { } ended)
-                    throw new ModelRequestException(
-                        ended.Platform is not null
-                            ? ended.Reason
-                            : $"API request failed after {ended.Attempt} attempts: {ended.Reason}",
-                        ended with { NextAttempt = null, DelayMs = null, Final = true },
-                        spec.Scope
-                    );
-                if (redactionRequired == true && !Redacts(catalog, leaf.Key))
-                    throw new ModelPreparationException(
-                        string.Format(RedactionFailoverRefused, leaf.Key)
-                    );
-                var thread =
-                    spec.Scope == ModelRequestScope.Canonical && spec.Purpose == "normal-turn"
-                        ? threads.Begin(leaf, spec.SessionId, spec.CacheKey)
-                        : null;
-                leaf.RequireSecrets();
-                var fast = spec.FastThreadEffort?.Invoke(leaf);
-                var fastEffort = fast?.Effort;
-                var baseline = fast?.Baseline ?? rawEffort;
-                var effort =
-                    baseline is not null && leaf.AllowedEfforts.Contains(baseline)
-                        ? baseline
-                        : fastEffort ?? leaf.DefaultEffort!;
-                if (spec.Scope == ModelRequestScope.Canonical && hooks.Turn?.AdoptSelection is not null)
-                {
-                    var updated = await hooks.Turn.AdoptSelection(
-                        leaf,
-                        effort,
-                        attempt > 1 && !explicitSelectionChanged && request is not null,
-                        cancellationToken
-                    );
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (updated is not null)
-                    {
-                        history = updated;
-                        interaction = diagnostics?.Begin(journalIteration);
-                        // An adoption notice refreshes journal input, but the same
-                        // response still includes elapsed retries and failover.
-                        // The replaced request is over: its start data goes.
-                        EndJournalRequest(journal, journalRequestId);
-                        journalRequestId = null;
-                        journalAttempt = 0;
-                    }
-                }
+                var target = await SelectAndAdoptAsync(run, attempt, cancellationToken);
+                var (leaf, selection, eligible, thread, effort, fastEffort) = target;
+                var captured = run.Captured;
+                var catalog = captured.Catalog;
+                var route = captured.Route;
+                var request = captured.Routing;
                 // Local canonical/snapshot/cache/plan preparation is deliberately outside provider retry handling.
                 var instructions = await spec.Prompt(leaf, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -314,11 +195,8 @@ internal sealed class ModelRequestOwner(
                     == true
                 )
                 {
-                    history = spec.PlannerHistory.OmitTail();
                     // This attempt may have selected a smaller failover leaf.
-                    EndJournalRequest(journal, journalRequestId);
-                    journalRequestId = null;
-                    journalAttempt = 0;
+                    run.ShortenPlan(spec.PlannerHistory);
                 }
                 if (secrets is not null)
                 {
@@ -327,11 +205,11 @@ internal sealed class ModelRequestOwner(
                         secrets,
                         instructions,
                         requestDefaults.Tools,
-                        history,
+                        run.History,
                         spec.SessionId.Length == 0 ? null : spec.SessionId
                     );
                     instructions = masked.Instructions;
-                    history = masked.History;
+                    run.History = masked.History;
                     if (!ReferenceEquals(masked.Tools, requestDefaults.Tools))
                         requestDefaults = requestDefaults with { Tools = masked.Tools };
                 }
@@ -342,9 +220,9 @@ internal sealed class ModelRequestOwner(
                     try
                     {
                         var account = catalog.ChatGpt ?? throw Foxwarm.ChatGpt.ChatGptAccount.SignInAgain();
-                        planAccess = rejectedAccess is null
+                        planAccess = run.RejectedAccess is null
                             ? await account.AccessAsync(cancellationToken).ConfigureAwait(false)
-                            : await account.ReplaceAsync(rejectedAccess, cancellationToken).ConfigureAwait(false);
+                            : await account.ReplaceAsync(run.RejectedAccess, cancellationToken).ConfigureAwait(false);
                         leaf = leaf with { Token = planAccess.Token };
                     }
                     catch (Exception error)
@@ -364,7 +242,7 @@ internal sealed class ModelRequestOwner(
                 if (MessageEffort.Applies(options))
                 {
                     var records = spec.FullActiveHistory is null
-                        ? history.Messages.Select(EffortChangeRecord.Read)
+                        ? run.History.Messages.Select(EffortChangeRecord.Read)
                         : spec.FullActiveHistory.Select(EffortChangeRecord.Read);
                     options = options with
                     {
@@ -374,7 +252,7 @@ internal sealed class ModelRequestOwner(
                 // Attribution of the finished response, like its model; never request input.
                 var responseEffort = fastEffort ?? MessageEffort.Response(
                     options,
-                    history.Messages,
+                    run.History.Messages,
                     leaf.ProviderType == "anthropic"
                 );
                 var redactionStats = options.TextRedaction is null
@@ -401,14 +279,14 @@ internal sealed class ModelRequestOwner(
                     Images = images,
                     TextRedactorSource = secrets is null ? null : secrets.TextRedactor,
                     TextRedactionStats = redactionStats,
-                    Diagnostics = interaction?.StartAttempt(
+                    Diagnostics = run.Interaction?.StartAttempt(
                         leaf,
                         options,
                         attempt,
                         request is null ? null : route.Key
                     ),
                 };
-                if (journal is not null && journalRequestId is null)
+                if (journal is not null && cursor.Id is null)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     // Accepted manifests must remain available to a later prepared start/abort,
@@ -416,19 +294,16 @@ internal sealed class ModelRequestOwner(
                     var admission = await journal.EnqueueRequestAsync(
                         spec.SessionId.Length == 0 ? null : spec.SessionId,
                         spec.Purpose,
-                        journalIteration,
+                        cursor.Iteration,
                         instructions,
                         requestDefaults.Tools ?? new JsonArray(),
-                        RequestHistoryRepair.SelectAndRepair(history),
+                        RequestHistoryRepair.SelectAndRepair(run.History),
                         captured.RouteKey,
                         spec.CacheKey
                     );
-                    journalRequestId = admission.RequestId;
-                    manifestCompletion = admission.Completion;
-                    journalAttempt = 0;
+                    cursor.Admit(admission);
                 }
-                var currentJournalRequestId = journalRequestId;
-                var currentJournalAttempt = journal is null ? 0 : ++journalAttempt;
+                cursor.NextAttempt();
                 // Rows name the model and API that this attempt actually calls, which is the
                 // leaf except for an Images API request.
                 var (attributedModel, attributedType) = ImageGenerationRequests.Attribution(
@@ -453,7 +328,7 @@ internal sealed class ModelRequestOwner(
                 {
                     if (
                         journal is null
-                        || currentJournalRequestId is null
+                        || cursor.Id is null
                         || Redaction(failureKind) is not { } record
                     )
                         return;
@@ -461,8 +336,8 @@ internal sealed class ModelRequestOwner(
                     {
                         await journal
                             .AppendRedactionAsync(
-                                currentJournalRequestId,
-                                currentJournalAttempt,
+                                cursor.Id,
+                                cursor.Attempt,
                                 record
                             )
                             .ConfigureAwait(false);
@@ -472,8 +347,8 @@ internal sealed class ModelRequestOwner(
                         hooks.Warning?.Invoke(journalError);
                     }
                 }
-                if (journal is not null && currentJournalRequestId is not null)
-                    hooks.JournalRequestStarted?.Invoke(currentJournalRequestId);
+                if (journal is not null && cursor.Id is not null)
+                    hooks.JournalRequestStarted?.Invoke(cursor.Id);
                 var attemptPrepared = false;
                 Activity? attemptSpan = null;
                 Activity? StartAttemptSpan(JsonNode payload, int number) =>
@@ -485,20 +360,20 @@ internal sealed class ModelRequestOwner(
                         spec.Purpose,
                         number,
                         payload,
-                        currentJournalRequestId,
-                        currentJournalRequestId is null ? null : currentJournalAttempt
+                        cursor.Id,
+                        cursor.Id is null ? null : cursor.Attempt
                     );
                 async Task RecordFailedAttemptAsync(string outcome, JsonObject error)
                 {
                     if (!attemptPrepared)
                         return;
-                    if (journal is not null && currentJournalRequestId is not null)
+                    if (journal is not null && cursor.Id is not null)
                         try
                         {
                             await journal
                                 .AppendAttemptResultAsync(
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
+                                    cursor.Id,
+                                    cursor.Attempt,
                                     outcome,
                                     null,
                                     error
@@ -519,9 +394,9 @@ internal sealed class ModelRequestOwner(
                             ? async (message, deliver) =>
                             {
                                 var meta = message["__meta"]!.AsObject();
-                                if (currentJournalRequestId is not null)
-                                    meta["llmRequestId"] = currentJournalRequestId;
-                                meta["llmAttempt"] = currentJournalAttempt;
+                                if (cursor.Id is not null)
+                                    meta["llmRequestId"] = cursor.Id;
+                                meta["llmAttempt"] = cursor.Attempt;
                                 meta["modelId"] = leaf.Key;
                                 if (responseEffort is null)
                                     meta.Remove("effort");
@@ -559,17 +434,17 @@ internal sealed class ModelRequestOwner(
                                 attempt
                             );
                         }
-                        if (journal is not null && currentJournalRequestId is not null)
+                        if (journal is not null && cursor.Id is not null)
                             await JournalAttemptStartAsync(
                                     journal,
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
+                                    cursor.Id,
+                                    cursor.Attempt,
                                     attributedModel,
                                     request is null ? null : route.Key,
                                     attributedType,
                                     payload,
                                     instructions,
-                                    manifestCompletion
+                                    cursor.Pending
                                 )
                                 .ConfigureAwait(false);
                         attemptPrepared = true;
@@ -586,7 +461,7 @@ internal sealed class ModelRequestOwner(
                     };
                     var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     var duration = Stopwatch
-                        .GetElapsedTime(requestStarted ?? Stopwatch.GetTimestamp())
+                        .GetElapsedTime(run.StartedAt ?? Stopwatch.GetTimestamp())
                         .TotalMilliseconds;
                     if (result.AssistantMessage is JsonObject message)
                     {
@@ -603,10 +478,10 @@ internal sealed class ModelRequestOwner(
                             meta.Remove("effort");
                         else
                             meta["effort"] = responseEffort;
-                        if (currentJournalRequestId is not null)
+                        if (cursor.Id is not null)
                         {
-                            meta["llmRequestId"] = currentJournalRequestId;
-                            meta["llmAttempt"] = currentJournalAttempt;
+                            meta["llmRequestId"] = cursor.Id;
+                            meta["llmAttempt"] = cursor.Attempt;
                         }
                         if (result.Usage is not null)
                             meta["usage"] = result.Usage.DeepClone();
@@ -621,19 +496,19 @@ internal sealed class ModelRequestOwner(
                         if (meta.Parent is null)
                             message["__meta"] = meta;
                     }
-                    if (journal is not null && currentJournalRequestId is not null)
+                    if (journal is not null && cursor.Id is not null)
                     {
                         result = result with
                         {
-                            JournalRequestId = currentJournalRequestId,
-                            JournalAttempt = currentJournalAttempt,
+                            JournalRequestId = cursor.Id,
+                            JournalAttempt = cursor.Attempt,
                         };
                         try
                         {
                             await journal
                                 .AppendChatResultAsync(
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
+                                    cursor.Id,
+                                    cursor.Attempt,
                                     JournalResult(result),
                                     result.ConfirmedSteeringParent
                                         ? CancellationToken.None
@@ -663,7 +538,7 @@ internal sealed class ModelRequestOwner(
                     && leaf.ProviderType == "openai-ws"
                     && leaf.WsSettings.Steering
                     && journal is not null
-                    && currentJournalRequestId is not null
+                    && cursor.Id is not null
                     && (
                         options.ExtraFields is null
                         || !options.ExtraFields.Any(pair =>
@@ -704,11 +579,11 @@ internal sealed class ModelRequestOwner(
                                     leaf.Key,
                                     options.HistoryCompatibility
                                 ),
-                            () => currentJournalRequestId!,
+                            () => cursor.Id!,
                             async (parent, batch, semanticContext, childRedaction) =>
                             {
-                                var parentId = currentJournalRequestId!;
-                                var parentAttempt = currentJournalAttempt;
+                                var parentId = cursor.Id!;
+                                var parentAttempt = cursor.Attempt;
                                 parent = await SettleAsync(parent);
                                 redactionStats = childRedaction;
                                 // Never append a second result to the finished parent if the local transition fails.
@@ -720,22 +595,20 @@ internal sealed class ModelRequestOwner(
                                     if (parent.AssistantMessage is not null)
                                         added.Add(parent.AssistantMessage);
                                     added.AddRange(batch.Messages);
-                                    history = history.WithContext(
+                                    run.History = run.History.WithContext(
                                         Mask(RequestHistory.FromMutable(added)).Messages
                                     );
                                     var child = await journal.EnqueueRequestAsync(
                                         spec.SessionId,
                                         spec.Purpose,
-                                        ++journalIteration,
+                                        ++cursor.Iteration,
                                         instructions,
                                         requestDefaults.Tools ?? new JsonArray(),
-                                        RequestHistoryRepair.SelectAndRepair(history),
+                                        RequestHistoryRepair.SelectAndRepair(run.History),
                                         captured.RouteKey,
                                         spec.CacheKey
                                     );
-                                    EndJournalRequest(journal, parentId);
-                                    currentJournalRequestId = journalRequestId = child.RequestId;
-                                    currentJournalAttempt = journalAttempt = 1;
+                                    cursor.AdoptSuccessor(child.RequestId);
                                     await child.Completion;
                                     var observed = await journal.EnqueueAttemptStartAsync(
                                         child.RequestId,
@@ -751,7 +624,7 @@ internal sealed class ModelRequestOwner(
                                     await observed.Completion;
                                     attemptPrepared = true;
                                     attemptSpan = StartAttemptSpan(semanticContext, 1);
-                                    requestStarted = Stopwatch.GetTimestamp();
+                                    run.StartedAt = Stopwatch.GetTimestamp();
                                     hooks.JournalRequestStarted?.Invoke(child.RequestId);
                                 }
                                 catch (Exception error)
@@ -769,7 +642,7 @@ internal sealed class ModelRequestOwner(
                     };
                 }
                 var prepared = ConcreteRequestHistory.PrepareRequest(
-                    history.Messages,
+                    run.History.Messages,
                     leaf.Key,
                     options.HistoryCompatibility,
                     websocket: leaf.ProviderType == "openai-ws"
@@ -870,7 +743,7 @@ internal sealed class ModelRequestOwner(
                     if (leaf.IsPlatform)
                         await (catalog.PlatformBudget ?? throw new ModelPreparationException("Platform model budget is unavailable."))
                             .AdmitAsync(cancellationToken).ConfigureAwait(false);
-                    requestStarted ??= Stopwatch.GetTimestamp();
+                    run.StartedAt ??= Stopwatch.GetTimestamp();
                     try
                     {
                         result = await service.ChatAsync(spec.SessionId, prepared, cancellationToken);
@@ -1004,7 +877,7 @@ internal sealed class ModelRequestOwner(
                             instructions,
                             requestDefaults.Instructions,
                             requestDefaults.Tools,
-                            history,
+                            run.History,
                             ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
                         if (options.WireSize is { } wire)
@@ -1045,23 +918,20 @@ internal sealed class ModelRequestOwner(
                 {
                     // Preserve the route and redaction requirement. The rejected input is already
                     // journaled. Dropping the tail alone could bring older images back into view.
-                    history = spec.PlannerHistory.OmitTail(omitImages: bodyLimit);
-                    EndJournalRequest(journal, journalRequestId);
-                    journalRequestId = null;
-                    journalAttempt = 0;
-                    if (attempt == maxAttempts)
-                        maxAttempts++;
+                    run.ShortenPlan(spec.PlannerHistory, omitImages: bodyLimit);
+                    if (attempt == run.Limit)
+                        run.Limit++;
                     OverviewEnded("error", failure.Status, failure.Kind, retry: true);
                     continue;
                 }
                 if (planAccess is not null && failure.Cause == "authentication")
                 {
-                    var first = rejectedAccess is null;
-                    rejectedAccess ??= planAccess;
+                    var first = run.RejectedAccess is null;
+                    run.RejectedAccess ??= planAccess;
                     if (first && !planOutput)
                     {
-                        if (attempt == maxAttempts)
-                            maxAttempts++;
+                        if (attempt == run.Limit)
+                            run.Limit++;
                         OverviewEnded("error", failure.Status, failure.Kind, retry: true);
                         continue;
                     }
@@ -1105,25 +975,25 @@ internal sealed class ModelRequestOwner(
                 // another eligible target without waiting.
                 if (failure.PolicyRefusal)
                 {
-                    refused.Add(leaf.Key);
+                    run.Refused.Add(leaf.Key);
                     if (failure.Platform is not null && request is not null)
-                        refused.UnionWith(request.Targets.Where(target => catalog.Resolve(target).IsPlatform));
+                        run.Refused.UnionWith(request.Targets.Where(target => catalog.Resolve(target).IsPlatform));
                     // The redaction requirement as this leaf settled it, not as it stood
                     // before selection: an alternative must satisfy both conditions.
-                    var requireRedaction = redactionRequired == true;
+                    var requireRedaction = run.RedactionRequired == true;
                     var refusalCatalog = catalog;
                     bool Admissible(string target) =>
-                        !refused.Contains(target) && (!requireRedaction || Redacts(refusalCatalog, target));
+                        !run.Refused.Contains(target) && (!requireRedaction || Redacts(refusalCatalog, target));
                     failsOver =
                         request is not null
                         && routing.Select(request, spec.CacheKey, Admissible) is { } alternative
                         && Admissible(alternative.TargetKey);
                 }
                 var final =
-                    failure.PolicyRefusal ? !failsOver || attempt == maxAttempts
+                    failure.PolicyRefusal ? !failsOver || attempt == run.Limit
                     : !failure.Retryable
                     || terminalTarget
-                    || attempt == maxAttempts
+                    || attempt == run.Limit
                     || cause is not null && !failsOver;
                 OverviewEnded(
                     "error",
@@ -1150,7 +1020,7 @@ internal sealed class ModelRequestOwner(
                 using var backoff = final ? null : hooks.RetryWake?.Arm(cancellationToken);
                 var value = new ModelRetryEvent(
                     attempt,
-                    maxAttempts,
+                    run.Limit,
                     failure.Kind,
                     reason,
                     leaf.Key,
@@ -1168,7 +1038,7 @@ internal sealed class ModelRequestOwner(
                     Host: requestCause == "connection-failed" && !leaf.IsPlatform ? leaf.BaseUri.Authority : null
                 );
                 if (failure.PolicyRefusal)
-                    lastRefusal = value;
+                    run.LastRefusal = value;
                 var delivered = false;
                 if (hooks.Retry is not null)
                 {
@@ -1216,15 +1086,7 @@ internal sealed class ModelRequestOwner(
                     var updated = await hooks.Turn.PrepareRetry(cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (updated is not null)
-                    {
-                        history = updated;
-                        interaction = diagnostics?.Begin(journalIteration);
-                        requestStarted = null;
-                        // The replaced request is over: its start data goes.
-                        EndJournalRequest(journal, journalRequestId);
-                        journalRequestId = null;
-                        journalAttempt = 0;
-                    }
+                        run.RefreshAfterRetry(updated);
                 }
             }
             throw new InvalidOperationException("Unreachable attempt limit.");
@@ -1234,12 +1096,12 @@ internal sealed class ModelRequestOwner(
             OverviewEnded(
                 preparationOrRequestError is OperationCanceledException ? "abort" : "error"
             );
-            if (interaction is not null)
-                await interaction.MoveToErrorAsync().ConfigureAwait(false);
+            if (run.Interaction is not null)
+                await run.Interaction.MoveToErrorAsync().ConfigureAwait(false);
             // Local preparation can fail before the accepted manifest settles. Resolve it before returning.
             try
             {
-                await manifestCompletion.ConfigureAwait(false);
+                await cursor.Pending.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
                 when (preparationOrRequestError is OperationCanceledException
@@ -1261,14 +1123,8 @@ internal sealed class ModelRequestOwner(
         finally
         {
             // Success, final failure and abort all end the request here.
-            EndJournalRequest(journal, journalRequestId);
+            cursor.End();
         }
-    }
-
-    private static void EndJournalRequest(ILlmJournalStore? journal, string? requestId)
-    {
-        if (journal is not null && requestId is not null)
-            journal.EndRequest(requestId);
     }
 
     private static bool DeclaresWebSearch(ConcreteHostModel leaf, JsonNode payload) =>
