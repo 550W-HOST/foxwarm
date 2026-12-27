@@ -34,7 +34,7 @@ internal sealed partial class WebUIChannel
             {
                 if (sessions.FindCanonical(id)?.ApprovalWaiters.Offer((string)record["id"]!) is { } offer)
                     record["ruleOffer"] = offer.Preview(sessions.Clock.Zone);
-                else if (record["facts"]?["connection"] is not null && record["rules"] is JsonArray { Count: > 0 })
+                else if (record["rules"] is JsonArray rules && rules.Count + (record["facts"]?["connection"] is null ? 0 : 1) > 1)
                     record["ruleUnavailable"] = "multipleAsks";
             }
         }
@@ -67,7 +67,7 @@ internal sealed partial class WebUIChannel
             var owner = await FindRouteAsync(request, id);
             if (owner?.ApprovalWaiters.Offer(approvalId) is not { } offer)
                 return Results.NotFound();
-            var resolved = offer.Paths is null ? offer : await offer.Paths.Value;
+            var resolved = await offer.PreviewPathsAsync();
             return Results.Ok(resolved.Preview(sessions.Clock.Zone));
         });
 

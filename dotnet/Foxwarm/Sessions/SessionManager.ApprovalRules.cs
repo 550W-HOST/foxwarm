@@ -38,7 +38,7 @@ internal sealed partial class SessionManager
 
     internal async Task<JsonObject> ApprovalRuleListAsync(CancellationToken token)
     {
-        var rules = await authorization.ApprovalRules.ReadAsync(token);
+        var rules = await authorization.ApprovalRules.ReadAsync(token, forManagement: true);
         var global = await authorization.LoadAsync(token);
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var rows = new JsonArray();

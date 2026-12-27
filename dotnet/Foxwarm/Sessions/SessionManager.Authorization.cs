@@ -583,7 +583,7 @@ internal sealed partial class SessionManager
             if (await rules.MatchAsync(offer, token) is { } id)
                 return assessment with { ApprovalRuleId = id };
             if (request is { NodePaths: null, Paths: [{ Arg: "filePath", Resolved: null } file] }
-                && RemotePaths.IsRemote(file.Node) && Nodes.ResolvesPaths(file.Node))
+                && RemotePaths.IsRemote(file.Node))
             {
                 var cwd = file.Node == placement.Node ? placement.Cwd : null;
                 async Task<AuthorizationAssessment> Resolve(CancellationToken ct)

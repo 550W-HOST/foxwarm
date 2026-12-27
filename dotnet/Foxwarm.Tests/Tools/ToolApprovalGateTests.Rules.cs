@@ -116,6 +116,7 @@ public sealed partial class ToolApprovalGateTests
         await Policy(f.Manager, AskWrite);
         var path = f.Manager.ConfigDocuments.PhysicalPath(ConfigDocumentName.ApprovalRules)!;
         await File.WriteAllTextAsync(path, raw);
+        await Assert.ThrowsAnyAsync<Exception>(() => f.Manager.ApprovalRuleListAsync(default));
         var call = Start(f, "first", "write", Write("site"));
         var pending = Assert.Single(await PendingAsync(f.Owner));
         var result = await f.Manager.DecideToolApprovalAsync(f.Owner, (string)pending["id"]!, true, null,

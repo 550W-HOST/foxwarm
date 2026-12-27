@@ -113,9 +113,9 @@ public sealed class RemotePathPolicyTests
             return f;
         }
 
-        internal async Task<NodeCoreClient> Connect(string id)
+        internal async Task<NodeCoreClient> Connect(string id, JsonObject? credential = null)
         {
-            var credential = Manager.Nodes.Registry.Create(id);
+            credential ??= Manager.Nodes.Registry.Create(id);
             var client = new NodeCoreClient(
                 app.Urls.Single(),
                 Path.Combine(Root, "node"),
@@ -125,6 +125,12 @@ public sealed class RemotePathPolicyTests
             clients.Add(client);
             await client.State(NodeConnectionState.Registered);
             return client;
+        }
+
+        internal async Task Disconnect(NodeCoreClient client)
+        {
+            clients.Remove(client);
+            await client.DisposeAsync();
         }
 
         // A client that cannot check directories, or one that advertises the service but never answers.
@@ -180,7 +186,7 @@ public sealed class RemotePathPolicyTests
             return await executor.ExecuteAsync(new JsonObject { ["name"] = name, ["args"] = args }, default);
         }
 
-        internal async Task<JsonNode?> Decide(Task<JsonNode?> call, bool approve, Action beforeDecision)
+        internal async Task<string> PendingId(Task<JsonNode?> call)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             string? id;
@@ -190,6 +196,12 @@ public sealed class RemotePathPolicyTests
                 Assert.False(call.IsCompleted, "Call finished without asking for approval.");
                 await Task.Delay(25, timeout.Token);
             }
+            return id;
+        }
+
+        internal async Task<JsonNode?> Decide(Task<JsonNode?> call, bool approve, Action beforeDecision)
+        {
+            var id = await PendingId(call);
             beforeDecision();
             await Manager.DecideToolApprovalAsync(Owner, id, approve, null, new JsonObject { ["kind"] = "administrator" });
             return await call.WaitAsync(TimeSpan.FromSeconds(30));
@@ -661,6 +673,29 @@ public sealed class RemotePathPolicyTests
             var frame = Assert.Single(f.Sent, item => item.Frame["tool"]?.GetValue<string>() == tool).Frame;
             Assert.Equal(file, Assert.Single(frame["expectedPaths"]!.AsArray())!["resolved"]!.GetValue<string>());
         }
+    }
+
+    [Fact]
+    public async Task Reopening_a_write_offer_retries_an_unavailable_Node_and_binds_the_first_success()
+    {
+        await using var f = await Fixture.Create();
+        await f.Policy("version: 1\nrules: [{op: env.write, action: ask}]");
+        var credential = f.Manager.Nodes.Registry.Create("box");
+        var client = await f.Connect("box", credential);
+        await f.Manager.SelectNodeAsync(f.Owner, "box");
+        var path = Path.Combine(f.Docs, "page");
+        var call = f.Write(path);
+        var id = await f.PendingId(call);
+        var offer = f.Owner.ApprovalWaiters.Offer(id)!;
+        await f.Disconnect(client);
+        for (var i = 0; i < 200 && f.Manager.Nodes.ResolvesPaths("box"); i++) await Task.Delay(25);
+        Assert.Null((await offer.PreviewPathsAsync()).Match["file"]);
+        await f.Connect("box", credential);
+        Assert.Equal(path, (string?)(await offer.PreviewPathsAsync()).Match["file"]);
+        f.Sent.Clear();
+        Assert.Same(offer.Current, await offer.PreviewPathsAsync());
+        Assert.Empty(f.Sent);
+        Success(await f.Decide(call, true, () => { }));
     }
 
     [Fact]

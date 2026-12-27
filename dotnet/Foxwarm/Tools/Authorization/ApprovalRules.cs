@@ -12,7 +12,21 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
     internal const string ConnectionLayer = "connection";
     internal bool Global => (string?)Anchor["layer"] == "global";
 
-    internal Lazy<Task<ApprovalRuleOffer>>? Paths { get; init; }
+    internal Func<Task<ApprovalRuleOffer>>? ResolvePaths { get; init; }
+    private ApprovalRuleOffer? resolved;
+    internal ApprovalRuleOffer Current => Volatile.Read(ref resolved) ?? this;
+
+    // Bind the first usable preview to the decision. An unavailable Node can be retried.
+    internal async Task<ApprovalRuleOffer> PreviewPathsAsync()
+    {
+        if (ResolvePaths is not null && ReferenceEquals(Current, this))
+        {
+            var preview = await ResolvePaths();
+            if (preview.Match["file"] is not null)
+                Interlocked.CompareExchange(ref resolved, preview, null);
+        }
+        return Current;
+    }
 
     internal static JsonObject Trigger(string? layer, ToolAuthorizationPolicy policy, JsonObject? rule)
     {
@@ -117,7 +131,7 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
         ["session"] = Session,
         ["choices"] = new JsonArray(Choices().Select(kind => (JsonNode?)Condition(kind)).ToArray()),
         ["allowAll"] = Global,
-        ["resolvePaths"] = Paths is not null,
+        ["resolvePaths"] = ResolvePaths is not null,
         ["dayEnd"] = DayEnd(DateTimeOffset.UtcNow, zone),
     };
 
@@ -200,12 +214,12 @@ internal sealed class ApprovalRules(IConfigDocumentStore documents)
         return snapshot = rules.Select(item => item!.AsObject()).ToArray();
     }
 
-    internal async Task<JsonObject[]> ReadAsync(CancellationToken token)
+    internal async Task<JsonObject[]> ReadAsync(CancellationToken token, bool forManagement = false)
     {
         if (snapshot is { } current) return current;
         await writer.WaitAsync(token);
         try { return await LoadAsync(token); }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error) when (!forManagement && error is not OperationCanceledException)
         {
             MainLog.Diagnostic($"Cannot read approval rules: {error.GetType().Name}. Continuing without rules.", failure: true);
             return [];
