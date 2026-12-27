@@ -54,9 +54,9 @@ public sealed partial class ProviderFileConsumerTests
         };
         TurnToolExecution exec;
         f.Manager.NodeProviders.ForgetInventories();
-        using (f.Tools.CaptureDirectExecSegment())
+        using (f.Tools.UseBatchPlacement(f.Tools.CapturePlacement()))
         {
-            var prepared = await f.Tools.PrepareDirectExecAsync(call, default);
+            var prepared = await f.Tools.PrepareBatchCallAsync(call, default);
             Assert.True(prepared!.PreparationTime >= TimeSpan.FromMilliseconds(SlowRequestMs));
             exec = await f.Tools.ExecuteAttributedAsync(call, default, 0, 1, approved: prepared);
         }

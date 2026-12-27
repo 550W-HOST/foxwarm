@@ -35,6 +35,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
     internal static ToolApprovalScope? Current => current.Value;
 
     internal SessionOwner Owner => owner;
+    internal ParallelScriptPlacement? ScriptPlacement { get; init; }
 
     // The grants of this invocation, in the order they were given.
     internal IReadOnlyList<ToolApprovalGrant> Grants

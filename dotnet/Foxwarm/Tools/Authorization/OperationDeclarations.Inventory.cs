@@ -371,8 +371,8 @@ internal static partial class OperationDeclarations
         (Executor, "ExecuteCoreAsync", "dispatch of the invocation's own call"),
         (
             Executor,
-            "PrepareDirectExecAsync",
-            "the direct exec gate also runs during batch preparation"
+            "PrepareBatchCallAsync",
+            "the invocation gate also runs during batch preparation"
         ),
         (
             "Tools/ToolRegistry.cs",

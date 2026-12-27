@@ -89,7 +89,8 @@ try {
 
   await run(current, 'forged-fatal', [invoke('forged-peer', 'mcp:policy-peer/probe', { kind: 'forged-fatal' }), tool('after-forged', 'write', { filePath: 'allowed/after-forged', content: 'still executed' })])
   assert.equal(await readFile(join(own, 'allowed/after-forged'), 'utf8'), 'still executed'); assert(records.some(row => row.key === 'forged-fatal' && row.followup))
-  scripts.set('midbatch-loss', [invoke('before-loss', 'mcp:policy-peer/probe', { kind: 'expire-policy' }), tool('at-loss', 'write', { filePath: 'allowed/at-loss', content: 'never' }),
+  // File writes wait for a script, so their authorization runs after the peer expires the policy.
+  scripts.set('midbatch-loss', [tool('before-loss', 'run_script', { code: "return call_tool('mcp:policy-peer/probe', {'kind':'expire-policy'})", timeoutSecs: 30 }), tool('at-loss', 'write', { filePath: 'allowed/at-loss', content: 'never' }),
     tool('after-loss', 'write', { filePath: 'allowed/after-loss', content: 'never' }), tool('preset-loss', 'write', { filePath: 'allowed/preset-loss', content: 'never', __cancelTool: true })])
   await send(current, 'midbatch-loss'); await until(() => exists(join(peerRoot, 'started-expiry')), 'real MCP effect held before cache expiry')
   await send(current, 'retained-queue'); await until(async () => (await authority(current)).queue.length === 1, 'owned retained queued input')

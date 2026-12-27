@@ -6,7 +6,7 @@ namespace Foxwarm.Sessions;
 internal sealed partial class SessionManager
 {
     internal (string Node, string? Cwd) ExecutionPlacement(SessionOwner owner) =>
-        owner.Entry.WithState(state =>
+        ParallelScriptPlacement.For(owner)?.Current ?? owner.Entry.WithState(state =>
             (
                 ResolveExecutionNode(state.AuthorityEnvelope),
                 SessionWait.Text(state.AuthorityEnvelope["cwd"])
@@ -171,10 +171,13 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException("Session owner changed before Node selection.");
         if (keepCwdWhenUnchanged && CurrentNode(owner) == id)
             clearCwd = false;
-        var committed = await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own,
-            condition: project is null ? null : Online);
-        if (committed.Current != id)
-            throw new InvalidOperationException("Node disconnected before selection: " + id);
+        if (ParallelScriptPlacement.For(owner) is not { } script || !await script.SelectAsync(id))
+        {
+            var committed = await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own,
+                condition: project is null ? null : Online);
+            if (committed.Current != id)
+                throw new InvalidOperationException("Node disconnected before selection: " + id);
+        }
         return new JsonObject
         {
             ["nodeId"] = id,
@@ -192,7 +195,8 @@ internal sealed partial class SessionManager
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Session owner changed before Node selection.");
         token.ThrowIfCancellationRequested();
-        await owner.Entry.SaveLane.CommitNodeAsync(null, clearCwd: true);
+        if (ParallelScriptPlacement.For(owner) is not { } script || !await script.SelectAsync(null))
+            await owner.Entry.SaveLane.CommitNodeAsync(null, clearCwd: true);
         var result = new JsonObject
         {
             ["nodeId"] = Capabilities.MasterNode ? "master" : null,

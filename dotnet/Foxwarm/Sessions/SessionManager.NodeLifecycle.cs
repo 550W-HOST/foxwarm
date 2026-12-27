@@ -88,7 +88,7 @@ internal sealed partial class SessionManager
                 ["connected"] = project is not null || NodeProviders.Connected(current),
             };
             // An unset Session cwd means commands start in the Node's default directory.
-            var cwd = owner.Entry.WithState(state => SessionWait.Text(state.AuthorityEnvelope["cwd"]));
+            var cwd = ExecutionPlacement(owner).Cwd;
             if (!string.IsNullOrWhiteSpace(cwd))
                 status["cwd"] = cwd;
             var defaultCwd =

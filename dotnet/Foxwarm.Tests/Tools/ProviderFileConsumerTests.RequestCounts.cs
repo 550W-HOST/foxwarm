@@ -209,8 +209,8 @@ public sealed partial class ProviderFileConsumerTests
             f,
             async () =>
             {
-                using var segment = f.Tools.CaptureDirectExecSegment();
-                var prepared = await f.Tools.PrepareDirectExecAsync(call, default);
+                using var segment = f.Tools.UseBatchPlacement(f.Tools.CapturePlacement());
+                var prepared = await f.Tools.PrepareBatchCallAsync(call, default);
                 Assert.Null(prepared?.Response);
                 return (
                     await f.Tools.ExecuteAttributedAsync(call, default, 0, 1, approved: prepared)

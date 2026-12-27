@@ -19,7 +19,7 @@ internal static partial class OperationDeclarations
         return NeedsConfirmation(Find("builtin", name) ?? Find("node", name), args);
     }
 
-    private static bool NeedsConfirmation(OperationDeclaration? declaration, JsonObject? args)
+    internal static bool NeedsConfirmation(OperationDeclaration? declaration, JsonObject? args)
     {
         if (declaration is null || declaration.FrontEnd is not null
             || declaration.Obligations.Any(o => o.Kind == ObligationKind.Nested))
