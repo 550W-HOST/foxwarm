@@ -32,13 +32,18 @@ public sealed class VectorStorageTests
         Assert.False(Directory.Exists(root));
     }
 
-    [Fact]
-    public async Task Child_connects_even_when_the_temp_path_exceeds_the_Unix_socket_limit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Child_uses_the_temp_directory_unless_the_Unix_socket_path_is_too_long(bool tooLong)
     {
         if (OperatingSystem.IsWindows())
             return;
         await using var f = await VectorFixture.CreateAsync();
-        var temp = Directory.CreateDirectory(Path.Combine(f.Temp.Path, new string('t', 120)));
+        var temp = Directory.CreateDirectory(
+            tooLong ? Path.Combine(f.Temp.Path, new string('t', 120)) : "/tmp/" + Guid.NewGuid().ToString("N"),
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+        );
         var original = Environment.GetEnvironmentVariable("TMPDIR");
         try
         {
@@ -46,10 +51,13 @@ public sealed class VectorStorageTests
             await using var service = new VectorService(f.Data, f.Configuration(child: true));
             await service.StartAsync();
             Assert.NotNull(service.ChildPid);
+            if (!tooLong)
+                Assert.NotEmpty(temp.EnumerateFiles("foxwarm-*"));
         }
         finally
         {
             Environment.SetEnvironmentVariable("TMPDIR", original);
+            temp.Delete(recursive: true);
         }
     }
 

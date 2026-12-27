@@ -156,16 +156,33 @@ internal sealed class VectorService : IAsyncDisposable
         return start;
     }
 
+    private static NamedPipeServerStream CreatePipe(string name) =>
+        new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
     private async Task StartChildAsync()
     {
-        var name = Guid.NewGuid().ToString("N");
-        if (OperatingSystem.IsWindows())
+        var id = Guid.NewGuid().ToString("N");
+        // Resolve once for both ends: the runtime can cache different temp roots in each process.
+        var name = OperatingSystem.IsWindows()
+            ? id
+            : Path.GetFullPath(Path.Combine(Path.GetTempPath(), "foxwarm-" + id));
+        NamedPipeServerStream transport;
+        try
         {
-            await ConnectChildAsync(name);
+            transport = CreatePipe(name);
+        }
+        catch (ArgumentOutOfRangeException error) when (!OperatingSystem.IsWindows() && error.ParamName == "path")
+        {
+            // Let the runtime enforce the platform's socket path limit.
+            await StartWithShortPathAsync(id);
             return;
         }
+        await ConnectChildAsync(name, transport);
+    }
 
-        // A relative pipe name expands under TMPDIR, which can exceed sun_path by itself.
+    private async Task StartWithShortPathAsync(string name)
+    {
         var directory = Directory.CreateDirectory(
             "/tmp/foxwarm-" + name,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
@@ -173,7 +190,7 @@ internal sealed class VectorService : IAsyncDisposable
         var socket = Path.Combine(directory.FullName, "vector");
         try
         {
-            await ConnectChildAsync(socket);
+            await ConnectChildAsync(socket, CreatePipe(socket));
         }
         finally
         {
@@ -183,15 +200,8 @@ internal sealed class VectorService : IAsyncDisposable
         }
     }
 
-    private async Task ConnectChildAsync(string name)
+    private async Task ConnectChildAsync(string name, NamedPipeServerStream transport)
     {
-        var transport = new NamedPipeServerStream(
-            name,
-            PipeDirection.InOut,
-            1,
-            PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly
-        );
         Process process;
         lock (lifecycle)
         {
