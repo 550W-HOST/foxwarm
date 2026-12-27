@@ -69,7 +69,7 @@ export default function NodeActionsModal({ node, onClose, onNodesChanged }: {
     className="m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-5 text-fw-text shadow-xl backdrop:bg-black/50">
     <div className="mb-4 flex items-start justify-between gap-3">
       <div className="min-w-0"><h2 id="node-actions-title" className="text-lg font-semibold text-fw-text-strong">{t('nodeSetup.actions.delete')}</h2><p className="break-all font-mono text-sm text-fw-text-muted">{node.id}</p></div>
-      <button type="button" aria-label={t('nodeSetup.actions.close')} onClick={onClose} className="rounded p-1 hover:bg-fw-hover"><X size={20} /></button>
+      <button type="button" aria-label={t('nodeSetup.actions.close')} data-tooltip onClick={onClose} className="rounded p-1 hover:bg-fw-hover"><X size={20} /></button>
     </div>
     {error ? <p role="alert" className="mb-3 text-sm text-fw-danger">{error}</p> : null}
     {busy ? <p role="status" className="mb-3 text-sm text-fw-text-muted">{t('nodeSetup.loading')}</p> : null}

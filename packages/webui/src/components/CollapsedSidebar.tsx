@@ -9,6 +9,7 @@ import { getSessionRuntimeStateName, isSessionRuntimeActive, getSessionRuntimeSu
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { sessionDisplayTitle } from '../sessionTitle'
+import { tooltip } from '../tooltip'
 
 interface CollapsedSidebarProps {
   sessions: Session[]
@@ -67,7 +68,7 @@ export default function CollapsedSidebar({
     .filter((s) => (s.pinned || !s.parentSessionId) && !s.archived)
 
   return (
-    <div className="foxwarm-sidebar-panel foxwarm-sidebar-rail h-full w-12 flex flex-col items-center bg-fw-sidebar-surface border-r border-fw-border" data-frame-row="column">
+    <div data-tooltip-side="right" className="foxwarm-sidebar-panel foxwarm-sidebar-rail h-full w-12 flex flex-col items-center bg-fw-sidebar-surface border-r border-fw-border" data-frame-row="column">
       {/* Header and navigation, as in the expanded sidebar. Under a window frame the toggle is in the title row. */}
       <div className="foxwarm-sidebar-rail-top flex w-full shrink-0 justify-center pt-3" data-frame-drag>
         <button
@@ -75,7 +76,7 @@ export default function CollapsedSidebar({
           onClick={onToggleCollapsed}
           data-frame-no-drag
           className="foxwarm-sidebar-rail-toggle flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition"
-          title={t('sidebar.expandShortcut', { shortcut: workbenchShortcutLabel('toggle-sidebar') })}
+          {...tooltip({ keys: workbenchShortcutLabel('toggle-sidebar') })}
           aria-label={t('sidebar.expand')}
         >
           <PanelLeftOpen className="h-4 w-4" />
@@ -89,7 +90,7 @@ export default function CollapsedSidebar({
           {onSelectProposals && <RailButton label={openProposalCount > 0 ? t('sidebar.nav.proposalsOpen', { count: openProposalCount }) : t('sidebar.nav.proposals')} active={activeView === 'proposals'} onClick={onSelectProposals}>
             <span className="relative inline-flex"><Lightbulb className="h-4 w-4" aria-hidden="true" />{openProposalCount > 0 && <span data-proposal-count-dot className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />}</span>
           </RailButton>}
-          <RailButton label={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })} active={false} onClick={onOpenSearch} data-global-search-rail={true}><Search className="h-4 w-4" /></RailButton>
+          <RailButton label={t('globalSearch.field')} keys={workbenchShortcutLabel('open-search')} active={false} onClick={onOpenSearch} data-global-search-rail={true}><Search className="h-4 w-4" /></RailButton>
           {!isMember() && nodesMenu && <NodesRailButton options={nodesMenu} />}
         </div>
 
@@ -99,14 +100,14 @@ export default function CollapsedSidebar({
             type="button"
             onClick={onCreateSession}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition"
-            title={t('sidebar.newSession')}
+            data-tooltip
             aria-label={t('sidebar.newSession')}
           >
             <Plus className="h-4 w-4" />
           </button>}
           {rootSessions.length === 0 && loadState.status === 'loading' && <SessionListLoading compact />}
           {rootSessions.length === 0 && loadState.status === 'error' && (
-            <button type="button" onClick={onRetryLoad} data-session-list-retry title={t('sessionList.loadFailedRetry')} aria-label={t('sessionList.loadFailedRetry')}
+            <button type="button" onClick={onRetryLoad} data-session-list-retry data-tooltip aria-label={t('sessionList.loadFailedRetry')}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-danger hover:bg-fw-hover transition">
               <RotateCw className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -126,7 +127,7 @@ export default function CollapsedSidebar({
                 key={session.id}
                 type="button"
                 onClick={() => onSelectSession(session.id)}
-                title={`${sessionDisplayTitle(session)}${outcome}${isNewResult ? ` — ${t('sessionRow.newResult')}` : ''}`}
+                data-tooltip={`${sessionDisplayTitle(session)}${outcome}${isNewResult ? ` — ${t('sessionRow.newResult')}` : ''}`}
                 aria-label={`${sessionDisplayTitle(session)}${outcome}${isNewResult ? `, ${t('sessionRow.newResult')}` : ''}`}
                 className={`collapsed-session-tile relative flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold transition shrink-0 ${
                   isActive
@@ -158,7 +159,7 @@ function NodesRailButton({ options }: { options: NodesMenuOptions }) {
   const count = options.terminalList?.terminals?.length || 0
   return (
     <>
-      <button ref={nodes.triggerRef} type="button" onClick={nodes.toggle} title={t('sidebar.nav.nodes')} aria-label={t('sidebar.nav.nodes')} aria-haspopup="dialog" aria-expanded={nodes.open}
+      <button ref={nodes.triggerRef} type="button" onClick={nodes.toggle} data-tooltip aria-label={t('sidebar.nav.nodes')} aria-haspopup="dialog" aria-expanded={nodes.open}
         data-sidebar-nav="nodes" data-active={options.active || undefined}
         className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition ${options.active || nodes.open ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong'}`}>
         <Server className="h-4 w-4" aria-hidden="true" />
@@ -172,9 +173,9 @@ function NodesRailButton({ options }: { options: NodesMenuOptions }) {
   )
 }
 
-function RailButton({ label, active, onClick, children, ...data }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode; [data: `data-${string}`]: boolean | undefined }) {
+function RailButton({ label, keys, active, onClick, children, ...data }: { label: string; keys?: string; active: boolean; onClick: () => void; children: React.ReactNode; [data: `data-${string}`]: boolean | undefined }) {
   return (
-    <button type="button" onClick={onClick} title={label} aria-label={label} aria-current={active ? 'page' : undefined} {...data}
+    <button type="button" onClick={onClick} aria-label={label} {...tooltip({ keys })} aria-current={active ? 'page' : undefined} {...data}
       className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${active ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong'}`}>
       {children}
     </button>

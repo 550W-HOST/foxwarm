@@ -427,7 +427,7 @@ export default function SessionSequenceView({ currentSession, onSelectSession, v
             <SegmentedControl label={t('sequence.shown')} size="compact" attribute="data-sequence-shown" value={connectedOnly ? 'connected' : 'all'} onChange={value => setConnectedOnly(value === 'connected')}
               options={[{ value: 'all', label: t('sequence.all') }, { value: 'connected', label: t('sequence.connected', { session: pinnedLabel || '' }), title: t('sequence.connectedTitle', { session: pinnedLabel || '' }) }]} />
           ) : null}
-          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={reload} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button type="button" aria-label={t('sequence.reload')} data-tooltip onClick={reload} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
       {error ? <div className="rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{error}</div> : null}

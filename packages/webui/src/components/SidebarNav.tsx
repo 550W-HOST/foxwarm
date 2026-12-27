@@ -6,7 +6,6 @@ export interface SidebarNavEntry {
   key: string
   icon: ComponentType<{ className?: string }>
   label: string
-  title: string
   active?: boolean
   onClick: () => void
   /** Shown after the icon (and label), such as a count. */
@@ -76,8 +75,8 @@ export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
           data-sidebar-nav={entry.key}
           data-active={entry.active || undefined}
           onClick={entry.onClick}
-          title={entry.title}
           aria-label={labels ? undefined : entry.label}
+          data-tooltip={!labels || undefined}
           aria-current={entry.active && !entry.popup ? 'page' : undefined}
           aria-haspopup={entry.popup ? 'dialog' : undefined}
           aria-expanded={entry.popup ? entry.popup.open : undefined}

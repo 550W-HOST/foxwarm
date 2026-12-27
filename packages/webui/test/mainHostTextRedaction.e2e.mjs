@@ -145,7 +145,7 @@ try {
   const userRows = await page.$$('.foxwarm-user-message-bubble')
   assert.ok(userRows.length >= 2)
   await userRows[1].hover()
-  const buttons = await page.$$('.foxwarm-user-action-buttons button[title="Sent version"]')
+  const buttons = await page.$$('.foxwarm-user-action-buttons button[aria-label="Sent version"]')
   assert.ok(buttons.length >= 2)
   await buttons[1].click()
   await page.waitForSelector('[data-sent-version-dialog][data-sent-version-state="available"]')
@@ -163,7 +163,7 @@ try {
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[data-sent-version-dialog]'))
   // The reply was sent back unchanged in the next request.
-  const modelButtons = await page.$$('.foxwarm-assistant-action-buttons button[title="Sent version"]')
+  const modelButtons = await page.$$('.foxwarm-assistant-action-buttons button[aria-label="Sent version"]')
   assert.ok(modelButtons.length >= 1)
 
   // System › Usage: the redaction section, grouped like the rest of the page.
@@ -191,7 +191,7 @@ try {
     await page.evaluate(sessionId => window.foxwarmTest.switchToSession(sessionId), id)
     await page.waitForSelector('.foxwarm-user-message-bubble')
     await until(async () => {
-      await page.evaluate(() => document.querySelector('.foxwarm-user-action-buttons button[title="Sent version"]')?.click())
+      await page.evaluate(() => document.querySelector('.foxwarm-user-action-buttons button[aria-label="Sent version"]')?.click())
       return page.waitForSelector('[data-sent-version-dialog]', { timeout: 2000 }).then(() => true, () => false)
     }, 'sent version dialog ' + label)
   }

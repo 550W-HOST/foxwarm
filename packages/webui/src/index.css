@@ -194,6 +194,27 @@ html[data-foxwarm-component-treatment="console"] {
     color: var(--foxwarm-color-text-strong);
   }
   .fw-menu-list { padding-block: var(--foxwarm-menu-padding-block); }
+  /* The one tooltip bubble (tooltip.ts), in the top layer; resets the browser's popover box. */
+  .fw-tooltip {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: max-content;
+    max-width: min(18rem, calc(100vw - 8px));
+    padding: 4px 8px;
+    overflow: visible;
+    border-radius: var(--foxwarm-control-radius-px);
+    font-size: var(--foxwarm-small-font-size-px);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    pointer-events: none;
+    user-select: none;
+  }
+  .fw-tooltip-name { display: flex; align-items: center; gap: 8px; }
+  .fw-tooltip-keys { display: inline-flex; flex: none; gap: 2px; }
+  .fw-tooltip-keys kbd { @apply inline-flex h-4 min-w-4 items-center justify-center rounded-fw-sm border border-fw-border bg-fw-surface-sunken px-1 font-fw-ui text-fw-caption text-fw-text-muted; }
+  .fw-tooltip-detail { color: var(--foxwarm-color-text-muted); }
   .fw-menu-item {
     display: flex;
     min-width: 0;

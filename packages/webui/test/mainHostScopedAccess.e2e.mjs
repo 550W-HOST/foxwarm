@@ -372,7 +372,7 @@ try {
   })
   await page.$eval('.foxwarm-image-item', element => element.click())
   await page.waitForSelector('[data-image-preview][open]')
-  await page.$eval('[data-image-preview] [title="Download"]', element => element.click())
+  await page.$eval('[data-image-preview] [data-preview-control="download"]', element => element.click())
   await until(() => exists(join(downloads, 'Image 1')), 'original scoped native cookie-less download').catch(async error => { throw new Error(error.message + ': ' + JSON.stringify({ nativeEvidence, files: await readdir(downloads), alerts: await page.evaluate(() => [...document.querySelectorAll('[role=alert]')].map(node => node.textContent)) })) })
   assert.deepEqual(await readFile(join(downloads, 'Image 1')), png); assert(signedInApp && scopedNative)
   await cdp.send('Fetch.disable')

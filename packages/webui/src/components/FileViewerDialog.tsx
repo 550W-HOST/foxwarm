@@ -13,6 +13,7 @@ import { useI18n } from '../i18n/react'
 import { t as translate } from '../i18n/core'
 import { formatJson } from '../jsonFormat'
 import { frontMatterAsCode } from '../markdownFrontMatter'
+import { tooltip } from '../tooltip'
 
 /** Text beyond this many bytes is not loaded; the viewer shows the beginning and offers the download. */
 export const TEXT_PREVIEW_BYTES = 1024 * 1024
@@ -337,13 +338,13 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   const downloadButton = (primary: boolean) => onDownload ? (
     <button type="button" onClick={download} disabled={!!downloadUnavailable} aria-disabled={downloadPending || undefined} data-file-viewer-download
       className={primary ? 'inline-flex items-center gap-1.5 rounded-md bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50 aria-disabled:opacity-50' : `${toolButton} aria-disabled:opacity-50`}
-      title={downloadUnavailable || t('fileViewer.link.download')} aria-label={t('fileViewer.link.download')}>
+      aria-label={t('fileViewer.link.download')} {...tooltip({ detail: downloadUnavailable })}>
       <Download size={14} />{primary ? t('fileViewer.link.download') : null}
     </button>
   ) : null
   const newTabLink = (primary: boolean) => openHref ? (
     <a href={openHref} target="_blank" rel="noopener noreferrer" data-file-viewer-new-tab className={primary ? 'inline-flex items-center gap-1.5 rounded-md border border-fw-border px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover' : toolButton}
-      title={t('fileViewer.link.newTab')} aria-label={t('fileViewer.link.newTab')}>
+      data-tooltip aria-label={t('fileViewer.link.newTab')}>
       <ExternalLink size={14} />{primary ? t('fileViewer.link.newTab') : null}
     </a>
   ) : null
@@ -402,21 +403,21 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
               </div>
             ) : null}
             {showEditor ? (
-              <button type="button" aria-pressed={wrap} onClick={() => setWrap(value => !value)} title={t('fileViewer.wrap')} aria-label={t('fileViewer.wrap')} data-file-viewer-wrap
+              <button type="button" aria-pressed={wrap} onClick={() => setWrap(value => !value)} data-tooltip aria-label={t('fileViewer.wrap')} data-file-viewer-wrap
                 className={`${toolButton} ${wrap ? 'border-fw-accent-border bg-fw-accent-surface text-fw-accent' : ''}`}>
                 <WrapText size={14} />
               </button>
             ) : null}
-            {onRefresh ? <button type="button" onClick={onRefresh} className={toolButton} title={t('common.refresh')} aria-label={t('common.refresh')}><RefreshCw size={14} /></button> : null}
-            {onOpenInCode ? <button type="button" onClick={onOpenInCode} className={toolButton} title={t('fileViewer.link.openInCode')} aria-label={t('fileViewer.link.openInCode')} data-file-viewer-open-in-code><Code2 size={14} /></button> : null}
+            {onRefresh ? <button type="button" onClick={onRefresh} className={toolButton} data-tooltip aria-label={t('common.refresh')}><RefreshCw size={14} /></button> : null}
+            {onOpenInCode ? <button type="button" onClick={onOpenInCode} className={toolButton} data-tooltip aria-label={t('fileViewer.link.openInCode')} data-file-viewer-open-in-code><Code2 size={14} /></button> : null}
             {loaded.state === 'text' ? (
-              <button type="button" onClick={handleCopy} disabled={!shownText || loading} className={toolButton} title={copied ? t('common.copied') : t('common.copy')} aria-label={copied ? t('common.copied') : t('common.copy')} data-file-viewer-copy>
+              <button type="button" onClick={handleCopy} disabled={!shownText || loading} className={toolButton} data-tooltip aria-label={copied ? t('common.copied') : t('common.copy')} data-file-viewer-copy>
                 {copied ? <Check size={14} /> : <Copy size={14} />}
               </button>
             ) : null}
             {loaded.state === 'text' || loaded.state === 'media' ? newTabLink(false) : null}
             {loaded.state === 'text' || loaded.state === 'media' ? downloadButton(false) : null}
-            <button ref={closeRef} type="button" onClick={onClose} aria-label={t('common.close')} title={t('common.close')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
+            <button ref={closeRef} type="button" onClick={onClose} aria-label={t('common.close')} data-tooltip className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
           </div>
         </div>
         {status}

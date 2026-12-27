@@ -208,7 +208,7 @@ try {
   stage('embedded workbench file and selection')
   // The Activity button appears before Chat renders the final reply. Its position
   // changes as the commit markers land and the timeline follows the bottom.
-  await page.waitForSelector('button[title="Open commit details in Code"]')
+  await page.waitForSelector('button[data-tooltip="Open commit details in Code"]')
   await page.locator('[aria-label="Expand activity"]').click()
   await page.waitForFunction(() => document.querySelector('[data-activity-expanded="true"]')?.style.height === '')
   await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt')
@@ -276,13 +276,13 @@ try {
   await remoteCode.click('.xterm-screen'); await page.keyboard.type('code ' + join(remoteRoot, 'src/remote.txt')); await page.keyboard.press('Enter')
   await remoteCode.waitForFunction(() => [...document.querySelectorAll('.monaco-list-row.focused')].some(row => row.innerText.includes('remote.txt')))
   assert.equal((await remoteWorkspace()).folders.length, 2)
-  await page.click('[data-tab-id="vscode-web:code-peer"] button[title="Close tab"]')
+  await page.click('[data-tab-id="vscode-web:code-peer"] button[aria-label="Close tab"]')
   await page.waitForFunction(() => !document.querySelector('iframe[data-code-node="code-peer"]'))
   assert.equal(await page.$eval('iframe[data-code-node="master"]', frame => frame.dataset.codeProof), 'same-frame')
   await launch('code-peer', remoteRoot)
   remoteCode = await codeFrame(page, 'code-peer'); await remoteCode.waitForSelector('.monaco-workbench', { timeout: 30000 })
   assert.equal((await remoteWorkspace()).folders.length, 2)
-  await page.click('[data-tab-id="vscode-web:code-peer"] button[title="Close tab"]')
+  await page.click('[data-tab-id="vscode-web:code-peer"] button[aria-label="Close tab"]')
   await owned.api('DELETE', '/api/terminals/' + encodeURIComponent(remoteTerminal.id))
   await page.click('[data-tab-id="vscode-web:master"]')
   stage('official Code terminal and helper')
@@ -318,7 +318,7 @@ try {
   assert.equal(await page.evaluate(() => document.querySelector('iframe[src*="vscode-web"]').dataset.codeProof), 'same-frame')
   stage('commit details and immutable diffs')
   // Clicking the real marker is the commit bridge producer, not a direct test-only command.
-  await page.evaluate(() => window.foxwarmTest.switchToSession('main')); await page.waitForSelector('button[title="Open commit details in Code"]'); await page.click('button[title="Open commit details in Code"]')
+  await page.evaluate(() => window.foxwarmTest.switchToSession('main')); await page.waitForSelector('button[data-tooltip="Open commit details in Code"]'); await page.click('button[data-tooltip="Open commit details in Code"]')
   const detailsFrame = await until(() => frameText(page, /rename and binary fixture[\s\S]*Changed files/), 'real SCM commit webview', 45000)
   assert((await detailsFrame.evaluate(() => document.body.innerText)).includes(owned.work)); assert((await detailsFrame.evaluate(() => document.body.innerText)).includes('binary'))
   const diffButton = await detailsFrame.$('button.file:not([disabled])'); assert(diffButton)
@@ -350,11 +350,11 @@ try {
   // Original Foxwarm sidebar and Setup run in the actual official webview bootstrap.
   await palette(code, 'View: Show Foxwarm')
   let sidebar = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'sidebar'), 'actual nested Foxwarm sidebar', 30000)
-  await sidebar.waitForSelector('[data-session-id="main"]'); assert(await sidebar.$('button[title="Create terminal tab"]'))
+  await sidebar.waitForSelector('[data-session-id="main"]'); assert(await sidebar.$('button[aria-label="Custom terminal tab"], button[aria-label="Terminals"]'))
   assert(sidebar.parentFrame() !== code && sidebar.parentFrame().parentFrame() !== page.mainFrame(), 'Sidebar leaf must live inside the official webview frame.')
   await sidebar.click('[data-session-id="main"]')
   const chat = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'chat'), 'actual nested Chat editor', 30000)
-  await chat.waitForFunction(() => document.body.innerText.includes('CODE-TURN-DONE')); assert(!await chat.$('button[title="Terminal"], button[aria-label="Toggle terminal panel"]'))
+  await chat.waitForFunction(() => document.body.innerText.includes('CODE-TURN-DONE')); assert(!await chat.$('button[aria-label="Terminal"], button[aria-label="Toggle terminal panel"]'))
   await sidebar.click('button[aria-label="Open settings"]')
   await sidebar.click('[data-open-appearance]')
   const setup = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'setup'), 'actual nested Setup editor', 30000)
@@ -394,7 +394,7 @@ try {
   await page.evaluate(() => document.activeElement?.blur())
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page); await page.waitForFunction(() => window.foxwarmTest?.switchToSession); await page.evaluate(id => { window.location.hash = '#tab/' + encodeURIComponent(id) }, persistedTabId); await page.waitForSelector('.xterm-screen, .xterm-rows', { timeout: 30000 })
   const appAfterReload = await owned.api('GET', `/api/terminals/${encodeURIComponent(appTerminal.id)}`); assert.equal(appAfterReload.body.terminal.pid, appTerminal.pid); assert.equal(appAfterReload.body.terminal.cwd, dirname(owned.work))
-  const terminalClose = '[data-workbench-tab-close="' + persistedTabId + '"], [data-tab-id="' + persistedTabId + '"] button[title="Close tab"]'
+  const terminalClose = '[data-workbench-tab-close="' + persistedTabId + '"], [data-tab-id="' + persistedTabId + '"] button[aria-label="Close tab"]'
   await page.waitForSelector(terminalClose, { visible: true })
   await page.locator(terminalClose).click()
   await page.waitForFunction(id => { const saved = JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4') || '{}'); return !(saved.state || saved).tabsById?.[id] }, {}, persistedTabId)

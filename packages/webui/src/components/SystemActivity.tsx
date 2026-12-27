@@ -267,7 +267,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
           {chips.map(entry => (
             <span key={entry.key} className="inline-flex max-w-full items-center gap-1 rounded-full bg-fw-accent-surface px-2.5 py-1 text-xs text-fw-accent" data-activity-filter={entry.key}>
               <ListFilter className="h-3 w-3" /><span className="truncate">{entry.label(scope[entry.key] as string, scope)}</span>
-              <button type="button" aria-label={t('systemActivity.removeFilter', { filter: entry.label(scope[entry.key] as string, scope) })} onClick={() => setScope(value => { const next = { ...value }; delete next[entry.key]; if (entry.key === 'sessionId') delete next.tree; return next })} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
+              <button type="button" aria-label={t('systemActivity.removeFilter', { filter: entry.label(scope[entry.key] as string, scope) })} data-tooltip onClick={() => setScope(value => { const next = { ...value }; delete next[entry.key]; if (entry.key === 'sessionId') delete next.tree; return next })} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
             </span>
           ))}
         </div>
@@ -283,7 +283,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
               return (
                 <li key={item.key} className="border-t border-fw-border-muted first:border-0" data-activity-row={item.key} data-activity-row-kind={item.kind}>
                   <div className="flex min-w-0 items-start gap-2 px-3 py-2 text-xs">
-                    <button type="button" aria-expanded={open} aria-label={open ? t('systemActivity.hideDetails') : t('systemActivity.showDetails')} onClick={() => setExpanded(open ? null : item.key)} className="mt-0.5 shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
+                    <button type="button" aria-expanded={open} aria-label={open ? t('systemActivity.hideDetails') : t('systemActivity.showDetails')} data-tooltip onClick={() => setExpanded(open ? null : item.key)} className="mt-0.5 shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
                       {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                     </button>
                     <div className="min-w-0 flex-1">
@@ -298,7 +298,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
                         {session ? (
                           <span className="flex min-w-0 max-w-full items-center gap-1">
                             <button type="button" onClick={() => narrow({ sessionId: session, tree: false })} title={t('systemActivity.showSession', { session })} className={`${cellLink} text-fw-text`}>{item.title || session}</button>
-                            {!item.deleted ? <button type="button" aria-label={t('systemActivity.openAtCall', { session })} title={t('systemActivity.openInSession')} onClick={() => openSessionAtSeq(session, item.seq ?? undefined, onOpenSession)} className="shrink-0 rounded p-0.5 hover:bg-fw-hover hover:text-fw-accent" data-activity-open={session}><ExternalLink className="h-3 w-3" /></button> : null}
+                            {!item.deleted ? <button type="button" aria-label={t('systemActivity.openAtCall', { session })} data-tooltip={t('systemActivity.openInSession')} onClick={() => openSessionAtSeq(session, item.seq ?? undefined, onOpenSession)} className="shrink-0 rounded p-0.5 hover:bg-fw-hover hover:text-fw-accent" data-activity-open={session}><ExternalLink className="h-3 w-3" /></button> : null}
                           </span>
                         ) : <span>{t('systemUsage.group.none')}</span>}
                         {item.node ? <><span aria-hidden>·</span><button type="button" onClick={() => narrow({ node: item.node! })} className={cellLink} title={t('systemActivity.detail.node')}>{item.node}</button></> : null}
@@ -343,7 +343,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
                     {session ? (
                       <div className="flex min-w-0 items-center gap-1">
                         <button type="button" onClick={() => narrow({ sessionId: session, tree: false })} title={t('systemActivity.showSession', { session })} className={`${cellLink} font-medium text-fw-text-strong`}>{item.title || session}</button>
-                        {!item.deleted ? <button type="button" aria-label={t('systemActivity.openAtCall', { session })} title={t('systemActivity.openInSession')} onClick={() => openSessionAtSeq(session, seq, onOpenSession)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent" data-activity-open={session}><ExternalLink className="h-3 w-3" /></button> : null}
+                        {!item.deleted ? <button type="button" aria-label={t('systemActivity.openAtCall', { session })} data-tooltip={t('systemActivity.openInSession')} onClick={() => openSessionAtSeq(session, seq, onOpenSession)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent" data-activity-open={session}><ExternalLink className="h-3 w-3" /></button> : null}
                       </div>
                     ) : <span className="text-fw-text-muted">{t('systemUsage.group.none')}</span>}
                     {item.agent || item.currentAgent ? (

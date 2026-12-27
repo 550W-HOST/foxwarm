@@ -24,7 +24,7 @@ export default function NoticeToast({ onClose, children, ...attributes }: { onCl
     <div role="status" {...attributes}
       className="pointer-events-auto flex w-fit max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
       {children}
-      <button type="button" data-notice-close onClick={onClose} aria-label={t('common.close')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
+      <button type="button" data-notice-close onClick={onClose} aria-label={t('common.close')} data-tooltip className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
         <X className="h-4 w-4" aria-hidden="true" />
       </button>
     </div>,

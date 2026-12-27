@@ -112,7 +112,7 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
     }
   }
 
-  const dismiss = <button type="button" className="ml-auto shrink-0 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text" aria-label={t('proposals.review.dismiss')} onClick={() => setNotice(null)}><X size={14} /></button>
+  const dismiss = <button type="button" className="ml-auto shrink-0 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text" aria-label={t('proposals.review.dismiss')} data-tooltip onClick={() => setNotice(null)}><X size={14} /></button>
   const frame = (tone: string, children: React.ReactNode) => <div data-session-review={tone} role="status"
     className={`sticky top-0 z-20 flex items-center gap-2 border-b px-4 py-2 text-sm ${tone === 'warning' ? 'border-fw-warning/30 bg-fw-warning-surface text-fw-text dark:bg-fw-warning-surface-strong/20' : tone === 'danger' ? 'border-fw-danger/30 bg-fw-danger-surface text-fw-danger dark:bg-fw-danger-surface-strong/20' : 'border-fw-border bg-fw-surface text-fw-text'}`}>
     <Lightbulb size={15} className="shrink-0 text-fw-accent" aria-hidden="true" />{children}</div>

@@ -4,7 +4,6 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'sessionPanel.brief': '简报',
   'sessionPanel.showBrief': '显示会话面板（简报有更新）',
-  'sessionPanel.showShortcutBrief': '显示会话面板（{shortcut}）· 简报有更新',
   'sessionPanel.brief.openPane': '在窗格中打开',
   'sessionPanel.brief.tabTitle': '简报 · {name}',
   'sessionPanel.brief.changes': '自你上次查看后有 {count} 处改动',
@@ -26,8 +25,6 @@ const zh: Translation<typeof en> = {
   'sessionPanel.label': '会话面板：{name}',
   'sessionPanel.show': '显示会话面板',
   'sessionPanel.hide': '隐藏会话面板',
-  'sessionPanel.showShortcut': '显示会话面板（{shortcut}）',
-  'sessionPanel.hideShortcut': '隐藏会话面板（{shortcut}）',
   'sessionPanel.menuItem': '会话面板',
   'sessionPanel.resize': '调整会话面板宽度',
   'sessionPanel.requests': '需要你回答',

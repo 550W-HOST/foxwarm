@@ -585,7 +585,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       aria-label={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')} placeholder={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')}
       className={mobileHome ? 'mobile-header-search w-full pr-11 [&::-webkit-search-cancel-button]:hidden' : 'min-w-0 flex-1 bg-transparent py-1 text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted [&::-webkit-search-cancel-button]:hidden'} />
     {mobileHome
-      ? query && <button type="button" aria-label={t('historySearch.clear')} onClick={() => { edit(''); queryInputRef.current?.focus() }} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-fw-text-muted"><X size={18} /></button>
+      ? query && <button type="button" aria-label={t('historySearch.clear')} data-tooltip onClick={() => { edit(''); queryInputRef.current?.focus() }} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-fw-text-muted"><X size={18} /></button>
       : <button type="submit" disabled={loading} data-search-submit className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-sm text-fw-accent-text disabled:opacity-50"><Search size={16} aria-hidden="true" /> {t('historySearch.submit')}</button>}
   </div>
 

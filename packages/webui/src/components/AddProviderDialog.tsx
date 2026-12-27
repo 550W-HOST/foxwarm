@@ -818,7 +818,7 @@ export default function AddProviderDialog({
             {hasDetectedKeyInSearch && (
               <button
                 type="button"
-                aria-label={t('setup.models.sheet.clearKnownAs')}
+                aria-label={t('setup.models.sheet.clearKnownAs')} data-tooltip
                 onClick={() => setSearchOrPaste('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
               >
@@ -1508,7 +1508,7 @@ export default function AddProviderDialog({
             <button
               type="button"
               onClick={requestClose}
-              aria-label={t('setup.models.sheet.cancel')}
+              aria-label={t('setup.models.sheet.cancel')} data-tooltip
               className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
             >
               <X className="h-4 w-4" />

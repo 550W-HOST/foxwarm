@@ -81,7 +81,7 @@ export default function InstanceBrand({ branding, hosted = hasHostChannel() }: {
             type="button"
             data-instance-menu=""
             aria-haspopup="menu"
-            title={t('sidebar.switchInstance')}
+            data-tooltip={t('sidebar.switchInstance')}
             onClick={event => { requestInstanceMenu(event.currentTarget.getBoundingClientRect()) }}
             className="foxwarm-instance-menu-button -mx-1.5 flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-0.5 text-inherit hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
           >{content}</button>

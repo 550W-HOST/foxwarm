@@ -253,7 +253,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
                         return (
                           <button key={action} type="button" data-nodes-path-open={action}
                             aria-disabled={!availability.available || undefined}
-                            title={availability.available ? undefined : availability.reason}
+                            data-tooltip={availability.available ? undefined : availability.reason}
                             onClick={() => { if (availability.available) { if (action === 'code') openCustomCode(node); else openCustomTerminal(node) } }}
                             className="rounded-lg border border-fw-border-strong px-2.5 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
                             {action === 'code' ? t('nodes.openCode') : t('nodes.newTerminal')}

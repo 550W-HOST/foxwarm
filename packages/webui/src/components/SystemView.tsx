@@ -642,7 +642,7 @@ export default function SystemView({
       <>
         {(managedBadge || phone && canSelect) && <ManagementSectionActions>
           {managedBadge}
-          {phone && canSelect && !selection.active ? <button type="button" data-session-select aria-label={t('system.sessions.select.label')} className="fw-button fw-button-ghost inline-flex h-11 w-11 items-center justify-center p-0" onClick={() => selection.enter()}>
+          {phone && canSelect && !selection.active ? <button type="button" data-session-select aria-label={t('system.sessions.select.label')} data-tooltip className="fw-button fw-button-ghost inline-flex h-11 w-11 items-center justify-center p-0" onClick={() => selection.enter()}>
             <ListChecks aria-hidden="true" className="h-5 w-5" />
           </button> : null}
         </ManagementSectionActions>}
@@ -705,7 +705,7 @@ export default function SystemView({
       <>
         {/* Webhooks are read-only here; they are defined in the config file. */}
         <ManagementSectionActions>
-          <button type="button" data-webhooks-edit-config aria-label={t('management.webhooks.editConfig')} title={t('management.webhooks.editConfig')} onClick={() => setSection('config')} className="inline-flex items-center gap-1.5 rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover">
+          <button type="button" data-webhooks-edit-config aria-label={t('management.webhooks.editConfig')} data-tooltip onClick={() => setSection('config')} className="inline-flex items-center gap-1.5 rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover">
             <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" /><span className="management-action-label">{t('management.webhooks.editConfig')}</span>
           </button>
         </ManagementSectionActions>

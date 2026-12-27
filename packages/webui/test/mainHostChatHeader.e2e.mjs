@@ -144,11 +144,11 @@ test('the Chat header links a child to its parent and offers its Node actions', 
     // The view switch shows the three Timeline views as icons: each is named by its label, with a
     // tooltip line on what it shows, and a press switches at once.
     const viewSwitch = '[data-chat-session-id="header-parent"] [role="group"][aria-label="Timeline view"]:has([data-timeline-view-switch])'
-    const views = () => page.$$eval(`${viewSwitch} button`, elements => elements.map(element => [element.dataset.timelineViewSwitch, element.getAttribute('aria-label'), element.title, element.getAttribute('aria-pressed')]))
+    const views = () => page.$$eval(`${viewSwitch} button`, elements => elements.map(element => [element.dataset.timelineViewSwitch, element.getAttribute('aria-label'), element.dataset.tooltipDetail, element.getAttribute('aria-pressed')]))
     assert.deepEqual(await views(), [
-      ['conversation', 'Conversation', 'Conversation\nMessages, with work folded into one line', 'true'],
-      ['grouped', 'Grouped', 'Grouped\nTool calls grouped between messages', 'false'],
-      ['detailed', 'Detailed', 'Detailed\nEvery message and tool call', 'false'],
+      ['conversation', 'Conversation', 'Messages, with work folded into one line', 'true'],
+      ['grouped', 'Grouped', 'Tool calls grouped between messages', 'false'],
+      ['detailed', 'Detailed', 'Every message and tool call', 'false'],
     ])
     await page.click(`${viewSwitch} [data-timeline-view-switch="grouped"]`)
     await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', {}, `${viewSwitch} [data-timeline-view-switch="grouped"]`)

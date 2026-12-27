@@ -139,7 +139,7 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
           type="button"
           onClick={() => setOpen(current => !current)}
           className={`inline-flex items-center justify-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring/40 ${rail ? 'h-8 w-8' : 'h-[34px] w-[34px]'} ${setupActive ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : open ? 'bg-fw-hover text-fw-text-strong dark:text-fw-text-inverse' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'}`}
-          title={t('sidebar.settings.menu')}
+          data-tooltip={t('sidebar.settings.menu')}
           aria-label={t('sidebar.settings.openMenu')}
           aria-haspopup="dialog"
           aria-expanded={open}

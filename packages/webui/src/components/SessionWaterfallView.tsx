@@ -225,7 +225,7 @@ const WaterfallRowView = memo(function WaterfallRowView({ row, context, top, id,
         title={[name, detail, figures].filter(Boolean).join('\n')}>
         {Array.from({ length: row.depth }, (_, level) => <span key={level} aria-hidden className="absolute inset-y-0 w-px bg-fw-border-muted" style={{ left: 16 + level * (phone ? 12 : 18) }} />)}
         {expandable
-          ? <button type="button" tabIndex={-1} aria-label={row.expanded ? t('waterfall.collapse', { name }) : t('waterfall.expand', { name })} onClick={event => { event.stopPropagation(); context.onToggle(row) }}
+          ? <button type="button" tabIndex={-1} aria-label={row.expanded ? t('waterfall.collapse', { name }) : t('waterfall.expand', { name })} data-tooltip onClick={event => { event.stopPropagation(); context.onToggle(row) }}
             className="relative flex h-5 w-4 shrink-0 items-center justify-center rounded-fw-sm bg-fw-surface text-fw-text-muted hover:text-fw-text-strong"><ChevronRight className={`h-3.5 w-3.5 transition-transform duration-fw ${row.expanded ? 'rotate-90' : ''}`} /></button>
           : <span className="w-4 shrink-0" />}
         <span className={`flex h-5 w-5 shrink-0 items-center justify-center ${leaving ? 'opacity-50' : ''}`}>{icon}</span>
@@ -575,11 +575,11 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
               options={[{ value: 'all', label: t('sequence.all') }, { value: 'connected', label: t('sequence.connected', { session: pinnedLabel }), title: t('sequence.connectedTitle', { session: pinnedLabel }) }]} />
           ) : null}
           <div role="group" aria-label={t('waterfall.zoom')} className="flex items-center gap-0.5">
-            <button type="button" aria-label={t('waterfall.zoomOut')} title={t('waterfall.zoomOut')} disabled={span === SPANS.at(-1)} onClick={() => zoom(1)} className="fw-button fw-button-ghost fw-button-compact fw-button-icon"><ZoomOut className="h-4 w-4" /></button>
+            <button type="button" aria-label={t('waterfall.zoomOut')} data-tooltip disabled={span === SPANS.at(-1)} onClick={() => zoom(1)} className="fw-button fw-button-ghost fw-button-compact fw-button-icon"><ZoomOut className="h-4 w-4" /></button>
             <span className="min-w-12 text-center text-fw-small tabular-nums text-fw-text-muted" title={t('waterfall.spanTitle')} data-waterfall-span>{spanLabel}</span>
-            <button type="button" aria-label={t('waterfall.zoomIn')} title={t('waterfall.zoomIn')} disabled={span === SPANS[0]} onClick={() => zoom(-1)} className="fw-button fw-button-ghost fw-button-compact fw-button-icon"><ZoomIn className="h-4 w-4" /></button>
+            <button type="button" aria-label={t('waterfall.zoomIn')} data-tooltip disabled={span === SPANS[0]} onClick={() => zoom(-1)} className="fw-button fw-button-ghost fw-button-compact fw-button-icon"><ZoomIn className="h-4 w-4" /></button>
           </div>
-          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={() => { jumpToNewest(); emptyPagesRef.current = 0; void loadNewest() }} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button type="button" aria-label={t('sequence.reload')} data-tooltip onClick={() => { jumpToNewest(); emptyPagesRef.current = 0; void loadNewest() }} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
       {error ? <div role="alert" className="rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-small text-fw-danger">{error}</div> : null}

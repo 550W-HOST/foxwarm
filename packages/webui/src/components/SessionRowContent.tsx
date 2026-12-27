@@ -98,7 +98,7 @@ function DetailedChildrenToggle({ total, expanded, activeCount, labelled, placem
       // Inherit the line's type: some themes size buttons separately.
       style={{ fontSize: 'inherit', lineHeight: 'inherit' }}
       className={`${className} text-left hover:bg-fw-text-strong/10 hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring`}
-      title={title}
+      data-tooltip={title}
       aria-label={labelled ? undefined : action}
       aria-expanded={expanded}
     >

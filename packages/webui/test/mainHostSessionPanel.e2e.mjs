@@ -135,11 +135,11 @@ test('the Session panel sits in its Chat tab and shows its requests and child se
 
     // Closed by default; the Chat header's button opens it.
     assert.equal(await page.$(PANEL), null)
-    const state = () => page.$eval(toggle(coord), button => [button.getAttribute('aria-pressed'), button.getAttribute('aria-label'), button.title])
-    assert.deepEqual(await state(), ['false', 'Show session panel', 'Show session panel (Ctrl+Alt+B)'])
+    const state = () => page.$eval(toggle(coord), button => [button.getAttribute('aria-pressed'), button.getAttribute('aria-label'), button.dataset.tooltip, button.dataset.tooltipKeys])
+    assert.deepEqual(await state(), ['false', 'Show session panel', 'Show session panel', 'Ctrl+Alt+B'])
     await page.click(toggle(coord))
     await page.waitForSelector(`[data-session-panel="${coord}"]`)
-    assert.deepEqual(await state(), ['true', 'Hide session panel', 'Hide session panel (Ctrl+Alt+B)'])
+    assert.deepEqual(await state(), ['true', 'Hide session panel', 'Hide session panel', 'Ctrl+Alt+B'])
     assert.equal(await page.$eval(PANEL, element => element.getAttribute('aria-label')), 'Session panel: Release coordinator')
     assert.equal(await frameMode(page), 'docked')
 

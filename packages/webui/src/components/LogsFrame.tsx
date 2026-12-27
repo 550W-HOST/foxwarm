@@ -54,7 +54,7 @@ export default function LogsFrame({ busy, older, newer, onLatest, time, onTimeCh
         <button type="button" className={LOG_BUTTON_CLASS} onClick={onLatest}>{t('logs.latest')}</button>
         <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); onJump() }}>
           <input type="datetime-local" step="1" aria-label={t('logs.time')} value={time} onChange={event => onTimeChange(event.target.value)} className="h-fw-control-compact min-w-0 rounded-fw-control border border-fw-border bg-fw-surface px-2 text-xs text-fw-text" />
-          <button type="submit" className={LOG_BUTTON_CLASS} disabled={jumpDisabled} title={t('logs.jumpHint')}>{t('logs.jump')}</button>
+          <button type="submit" className={LOG_BUTTON_CLASS} disabled={jumpDisabled} data-tooltip={t('logs.jumpHint')}>{t('logs.jump')}</button>
         </form>
       </div>
       <div className="flex items-center gap-2">

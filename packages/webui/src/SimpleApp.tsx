@@ -39,6 +39,7 @@ import { hasComposerDraft } from './composerDraft'
 import { useTopicActivity, type TopicNotice } from './topicActivity'
 import { PlainPresentationContext } from './plainPresentation'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
+import { tooltip } from './tooltip'
 import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
 
 const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
@@ -469,7 +470,7 @@ export default function SimpleApp() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-simple-header data-frame-row="inline" data-frame-drag className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2">
         {isMobile && <button type="button" data-simple-drawer-open onClick={openDrawer}
-          aria-label={attention > 0 ? t('simple.header.menuAttention', { count: attention }) : t('simple.header.menu')} title={t('simple.header.menu')}
+          aria-label={attention > 0 ? t('simple.header.menuAttention', { count: attention }) : t('simple.header.menu')} data-tooltip={t('simple.header.menu')}
           className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
           <Menu className="h-5 w-5" aria-hidden="true" />
           {attention > 0 && <span data-simple-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-canvas" />}
@@ -480,7 +481,7 @@ export default function SimpleApp() {
           <NotebookText size={16} aria-hidden="true" />{t('sessionPanel.brief')}
           {briefUnread && <span data-simple-brief-dot className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
         </button>}
-        {isMobile && <button type="button" data-simple-new-topic disabled={!canCreate || creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={paused ? t('simple.paused.notice') : t('simple.header.newTopic')}
+        {isMobile && <button type="button" data-simple-new-topic disabled={!canCreate || creating || paused} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} {...tooltip({ detail: paused ? t('simple.paused.notice') : undefined })}
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
           <SquarePen className="h-4 w-4" aria-hidden="true" />
         </button>}
@@ -520,7 +521,7 @@ export default function SimpleApp() {
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
           <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
-            <button type="button" data-simple-setup-close onClick={() => { if (confirmDiscardModels()) setSetupNonce(0) }} aria-label={t('common.close')} title={t('common.close')} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
+            <button type="button" data-simple-setup-close onClick={() => { if (confirmDiscardModels()) setSetupNonce(0) }} aria-label={t('common.close')} data-tooltip className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>

@@ -68,7 +68,7 @@ export default function TerminalList({ terminals, openTerminalIds, onOpen, onKil
                 <button
                   type="button"
                   onClick={() => onKill(terminal)}
-                  title={t('nodes.terminals.kill')}
+                  data-tooltip
                   aria-label={t('nodes.terminals.kill')}
                   className="foxwarm-terminal-list-kill inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-selected hover:text-fw-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
                 >

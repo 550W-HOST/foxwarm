@@ -207,7 +207,7 @@ async function copyReference(row, screenshot) {
   const count = await page.evaluate(() => window.__copied.length)
   await button.click()
   await page.waitForFunction(count => window.__copied.length > count, {}, count)
-  const after = await button.evaluate(element => ({ active: element.dataset.active, label: element.getAttribute('aria-label'), title: element.title }))
+  const after = await button.evaluate(element => ({ active: element.dataset.active, label: element.getAttribute('aria-label'), tooltip: element.dataset.tooltip }))
   return { text: await page.evaluate(() => window.__copied.at(-1)), before, after, button }
 }
 
@@ -219,7 +219,7 @@ test('message hover actions copy the message reference in Detailed and Conversat
     assert.equal(model.text, 'sessionId=fixture/timeline msg#14')
     assert.equal(model.after.active, 'true')
     assert.notEqual(model.after.label, model.before)
-    assert.equal(model.after.title, model.after.label)
+    assert.equal(model.after.tooltip, model.after.label)
     // Same size as the neighbouring copy action.
     const sizes = await model.button.evaluate(element => [element, element.previousElementSibling].map(button => `${button.offsetWidth}x${button.offsetHeight}`))
     assert.equal(sizes[0], sizes[1])

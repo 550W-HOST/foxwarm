@@ -493,7 +493,7 @@ export default function ModelSheet({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('setup.models.sheet.done')}
+            aria-label={t('setup.models.sheet.done')} data-tooltip
             className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
           >
             <X className="h-4 w-4" />

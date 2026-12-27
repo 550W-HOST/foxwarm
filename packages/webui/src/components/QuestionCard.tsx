@@ -29,6 +29,7 @@ import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
 import { t } from '../i18n/core'
+import { tooltip } from '../tooltip'
 
 const isTextEntry = (target: EventTarget | null) => target instanceof HTMLElement && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' && ['text', 'password'].includes((target as HTMLInputElement).type))
 
@@ -148,11 +149,11 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
         <button type="button" disabled={pending} onClick={skip} className="foxwarm-touch-target rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
         <span className="flex-1" />
         {last ? (
-          <button type="button" disabled={pending || !canSubmit} onClick={submit} title={shortcut} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="button" disabled={pending || !canSubmit} onClick={submit} {...tooltip({ name: t('questions.submit'), keys: shortcut })} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
             {pending ? t('approvals.sending') : t('questions.submit')}
           </button>
         ) : (
-          <button type="button" disabled={pending} onClick={advance} title={shortcut} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
+          <button type="button" disabled={pending} onClick={advance} {...tooltip({ name: t('questions.next'), keys: shortcut })} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
         )}
       </div>
     </div>

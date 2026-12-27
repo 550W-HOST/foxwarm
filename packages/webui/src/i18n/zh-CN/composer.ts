@@ -153,7 +153,6 @@ const zh: Translation<typeof en> = {
   'composer.stop': '停止会话',
   'composer.stopShort': '停止',
   'composer.send': '发送消息',
-  'composer.sendWithKey': '发送（{key}）',
   'composer.delivery.options': '发送选项',
   'composer.delivery.now': '立即发送',
   'composer.delivery.nowDescription': '唤醒会话，或在当前工作的下一步加入',

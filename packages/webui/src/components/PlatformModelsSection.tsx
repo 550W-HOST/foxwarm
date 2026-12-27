@@ -30,7 +30,7 @@ function ContextSize({ model, limits, onLimitChange }: ContextEditor & { model: 
             type="button"
             data-context-reset
             aria-label={t('platformModels.resetContext', { model: key })}
-            title={t('platformModels.resetContext', { model: key })}
+            data-tooltip
             onClick={() => onLimitChange(key, null)}
             className="rounded-md p-2 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
           >

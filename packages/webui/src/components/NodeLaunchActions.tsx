@@ -32,7 +32,7 @@ export default function NodeLaunchActions({ node, path, onOpenCode, onOpenTermin
         data-node-launch={action}
         // Not `disabled`, so the reason stays available as a tooltip and to keyboard focus.
         aria-disabled={!available || undefined}
-        title={title}
+        data-tooltip
         aria-label={title}
         onClick={event => {
           event.stopPropagation()

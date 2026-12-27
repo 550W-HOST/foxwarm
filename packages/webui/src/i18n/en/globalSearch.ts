@@ -2,7 +2,6 @@
 // Simple mode) and the shared parts of the Search tab and the mobile Search page.
 export default {
   'globalSearch.field': 'Search',
-  'globalSearch.fieldTitle': 'Search ({shortcut})',
   'globalSearch.placeholder': 'Search sessions and messages',
   'globalSearch.placeholderPages': 'Search sessions, messages and pages',
   'globalSearch.close': 'Close search',

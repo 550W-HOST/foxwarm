@@ -159,7 +159,6 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
               type="button"
               onClick={() => openAgents()}
               className={`inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${agentsActive ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'}`}
-              title={t('sidebar.nav.managementTitle')}
               aria-pressed={agentsActive}
             >
               <LayoutDashboard className="h-4 w-4" />

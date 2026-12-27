@@ -215,7 +215,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     triggerRef.current = element; setOpen(current => current === section ? null : section)
   }
   const itemProps = (section: StatusSection, title: string) => ({
-    type: 'button' as const, className: 'foxwarm-status-item', title, 'aria-label': title,
+    type: 'button' as const, className: 'foxwarm-status-item', 'data-tooltip': title, 'aria-label': title,
     'aria-expanded': open === section, 'aria-haspopup': 'dialog' as const,
     'data-active': open === section || undefined,
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => openSection(section, event.currentTarget),
@@ -228,14 +228,14 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
       <div className="flex h-full items-center gap-0.5">
         {onToggleTerminal && terminalNotice && <button {...itemProps('terminal', t('workbench.status.toggleTerminal'))} data-status-terminal-panel
           onClick={event => { const opening = open !== 'terminal'; openSection('terminal', event.currentTarget); if (opening) onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
-        {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" title={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
-        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: running })} aria-label={t('workbench.status.runningOverview', { count: running })}
+        {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" data-tooltip={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
+        <button type="button" className="foxwarm-status-item" data-status-running aria-label={t('workbench.status.runningOverview', { count: running })} data-tooltip
           onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{running}</span></button>
         <button {...itemProps('waiting', t('workbench.status.waitingTitle', { count: waiting.length }))}><Clock3 aria-hidden="true" /><span>{t('workbench.status.waiting')}</span><span>{waiting.length}</span></button>
         {tasks && <button {...itemProps('tasks', t('workbench.status.tasksTitle', { active: tasks.active, open: tasks.open }))}><ClipboardList aria-hidden="true" /><span>{t('workbench.status.tasks')}</span><span data-status-task-counts>{t('workbench.status.taskCounts', { active: tasks.active, open: tasks.open })}</span></button>}
       </div>
       <div className="foxwarm-status-usage-group flex h-full items-center gap-0.5">
-        {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} title={totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
+        {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} data-tooltip={totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
       </div>

@@ -110,7 +110,7 @@ export function SessionRows({ sessions, selectedId, currentId, nodeLabels, onSel
                 </div>
                 <span className="shrink-0 text-[11px] tabular-nums text-fw-text-muted">{session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : '—'}</span>
                 {onUnarchive && !selecting ? <UnarchiveButton sessionId={session.id} onUnarchive={onUnarchive} /> : null}
-                {selecting ? null : <button type="button" aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} onClick={event => { event.stopPropagation(); onOpen(session.id) }} className="rounded-md p-1 text-fw-text-muted opacity-60 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><ExternalLink className="h-3.5 w-3.5" /></button>}
+                {selecting ? null : <button type="button" aria-label={t('system.sessions.openNamed', { session: session.id })} data-tooltip={t('system.sessions.open')} onClick={event => { event.stopPropagation(); onOpen(session.id) }} className="rounded-md p-1 text-fw-text-muted opacity-60 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><ExternalLink className="h-3.5 w-3.5" /></button>}
               </div>
             </li>
           )

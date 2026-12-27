@@ -286,9 +286,9 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
     <header className="image-preview-header" data-frame-row="column" data-frame-drag>
       <h2 id={titleId} title={title}>{title}</h2>
       {multiple && <span className="image-preview-position" data-image-preview-position>{index + 1} / {count}</span>}
-      <button type="button" className="image-preview-action" data-preview-control="size" disabled={failed || !loaded} aria-label={actualSize ? t('timeline.image.fit') : t('timeline.image.actualSize')} aria-pressed={actualSize} title={actualSize ? t('timeline.image.fit') : t('timeline.image.actualSize')} onClick={toggleSize}>{actualSize ? <ZoomOut size={20} /> : <ZoomIn size={20} />}</button>
-      <button type="button" className="image-preview-action" data-preview-control="download" disabled={own?.onDownload ? own.downloadPending : pending} aria-label={t('timeline.files.download', { name: title })} title={t('timeline.image.download')} onClick={() => { void download() }}><Download size={20} /></button>
-      <button type="button" className="image-preview-action" data-preview-control="close" aria-label={t('timeline.image.close')} title={t('common.close')} onClick={onClose}><X size={22} /></button>
+      <button type="button" className="image-preview-action" data-preview-control="size" disabled={failed || !loaded} aria-label={actualSize ? t('timeline.image.fit') : t('timeline.image.actualSize')} aria-pressed={actualSize} data-tooltip onClick={toggleSize}>{actualSize ? <ZoomOut size={20} /> : <ZoomIn size={20} />}</button>
+      <button type="button" className="image-preview-action" data-preview-control="download" disabled={own?.onDownload ? own.downloadPending : pending} aria-label={t('timeline.files.download', { name: title })} data-tooltip={t('timeline.image.download')} onClick={() => { void download() }}><Download size={20} /></button>
+      <button type="button" className="image-preview-action" data-preview-control="close" aria-label={t('timeline.image.close')} data-tooltip={t('common.close')} onClick={onClose}><X size={22} /></button>
     </header>
     <div ref={bodyRef} className="image-preview-body">
       <div ref={stageRef} className="image-preview-stage" data-actual-size={actualSize || undefined} data-dragging={dragging || undefined} tabIndex={0} aria-label={t('timeline.image.preview')}
@@ -309,8 +309,8 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
         </>}
       </div>
       {multiple && <>
-        <button type="button" className="image-preview-nav" data-preview-control="previous" data-direction="previous" disabled={index <= 0} aria-label={t('timeline.image.previous')} title={t('timeline.image.previous')} onClick={() => onNavigate(-1)}><ChevronLeft size={24} /></button>
-        <button type="button" className="image-preview-nav" data-preview-control="next" data-direction="next" disabled={index >= count - 1} aria-label={t('timeline.image.next')} title={t('timeline.image.next')} onClick={() => onNavigate(1)}><ChevronRight size={24} /></button>
+        <button type="button" className="image-preview-nav" data-preview-control="previous" data-direction="previous" disabled={index <= 0} aria-label={t('timeline.image.previous')} data-tooltip onClick={() => onNavigate(-1)}><ChevronLeft size={24} /></button>
+        <button type="button" className="image-preview-nav" data-preview-control="next" data-direction="next" disabled={index >= count - 1} aria-label={t('timeline.image.next')} data-tooltip onClick={() => onNavigate(1)}><ChevronRight size={24} /></button>
       </>}
     </div>
     {alert && <div role="alert" className="image-preview-error">{alert}</div>}

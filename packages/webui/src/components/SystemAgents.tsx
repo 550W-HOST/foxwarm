@@ -23,6 +23,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { FinishedTemporaryAgents, TemporaryAgentCleanup } from './TemporaryAgents'
 import { AgentPermissionsSummary, AgentSkillsSummary } from './AgentSettingsSummaries'
 import { cleanableAgents } from '../temporaryAgents'
+import { tooltip } from '../tooltip'
 
 export type AgentRegistryEntry = {
   frozenForTransfer?: boolean
@@ -134,7 +135,7 @@ function AgentRow({ agent, depth, selected, onSelect, onCreateSession }: { agent
           {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}
           <div data-agent-last-activity>{agent.lastActivity ? formatRelativeTime(agent.lastActivity) : '—'}</div>
         </div>
-        {onCreateSession ? <button type="button" data-agent-row-new-session={agent.id} disabled={!!agent.frozenForTransfer} aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={agent.frozenForTransfer ? t('agentCreation.frozen') : t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"><Plus className="h-3.5 w-3.5" /></button> : null}
+        {onCreateSession ? <button type="button" data-agent-row-new-session={agent.id} disabled={!!agent.frozenForTransfer} aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} {...tooltip({ name: t('systemAgents.newSession'), detail: agent.frozenForTransfer ? t('agentCreation.frozen') : undefined })} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"><Plus className="h-3.5 w-3.5" /></button> : null}
       </div>
     </li>
   )
@@ -194,7 +195,7 @@ function AgentSessionList({ sessions, total, onInspect, onOpen, onShowAll }: { s
             <button type="button" onClick={() => onInspect(session.id)} className="min-w-0 flex-1 truncate text-left font-medium text-fw-text-strong hover:text-fw-accent" title={session.id}>{sessionShortName(session)}</button>
             <SessionStateText session={session} />
             <span className="shrink-0 text-fw-text-muted">{session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : '—'}</span>
-            <button type="button" onClick={() => onOpen(session.id)} aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
+            <button type="button" onClick={() => onOpen(session.id)} aria-label={t('system.sessions.openNamed', { session: session.id })} data-tooltip={t('system.sessions.open')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
           </li>
         ))}
       </ul>
@@ -340,7 +341,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
           </div>
           <div className="flex flex-wrap justify-end gap-2">
           <AgentSharing id={agent.id} />
-          <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} title={agent.frozenForTransfer ? t('agentCreation.frozen') : undefined} onClick={() => props.onCreateSession(agent.id)} className="fw-button fw-button-primary fw-button-compact shrink-0 whitespace-nowrap"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
+          <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} data-tooltip={agent.frozenForTransfer ? t('agentCreation.frozen') : undefined} onClick={() => props.onCreateSession(agent.id)} className="fw-button fw-button-primary fw-button-compact shrink-0 whitespace-nowrap"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
           </div>
         </div>
         {agent.frozenForTransfer ? <FrozenNotice agent={agent} /> : null}

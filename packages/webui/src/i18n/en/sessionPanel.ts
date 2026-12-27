@@ -2,7 +2,6 @@
 export default {
   'sessionPanel.brief': 'Brief',
   'sessionPanel.showBrief': 'Show session panel (brief updated)',
-  'sessionPanel.showShortcutBrief': 'Show session panel ({shortcut}) · Brief updated',
   'sessionPanel.brief.openPane': 'Open in pane',
   'sessionPanel.brief.tabTitle': 'Brief · {name}',
   'sessionPanel.brief.changes': { one: '1 change since you last looked', other: '{count} changes since you last looked' },
@@ -24,8 +23,6 @@ export default {
   'sessionPanel.label': 'Session panel: {name}',
   'sessionPanel.show': 'Show session panel',
   'sessionPanel.hide': 'Hide session panel',
-  'sessionPanel.showShortcut': 'Show session panel ({shortcut})',
-  'sessionPanel.hideShortcut': 'Hide session panel ({shortcut})',
   'sessionPanel.menuItem': 'Session panel',
   'sessionPanel.resize': 'Resize session panel',
   'sessionPanel.requests': 'Needs your answer',

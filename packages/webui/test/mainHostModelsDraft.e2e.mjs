@@ -21,7 +21,7 @@ const dirty = '[data-models-unsaved]'
 const detached = '[data-management-center="detached"]'
 const center = '[data-management-center="center"]'
 const save = `${bar} [data-save-bar-save]`
-const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`
+const close = id => `[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[aria-label="Close tab"]`
 
 // Models rechecks its draft a moment after it is shown again and disables Add while that runs, so a
 // click aimed at Add just before is lost. Wait for the check before acting there.

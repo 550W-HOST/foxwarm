@@ -54,7 +54,7 @@ function CopyAddress({ url }: { url: string }) {
   return (
     <span className="flex min-w-0 items-start gap-1">
       <span className="min-w-0 break-all font-mono" data-system-webhook-url>{url}</span>
-      <button type="button" aria-label={t('systemWebhooks.copyAddress')} title={t('systemWebhooks.copyAddress')} onClick={() => { void copyTextToClipboard(url).then(() => setCopied(true)) }}
+      <button type="button" aria-label={t('systemWebhooks.copyAddress')} data-tooltip onClick={() => { void copyTextToClipboard(url).then(() => setCopied(true)) }}
         className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
         {copied ? <Check className="h-3 w-3 text-fw-success" /> : <Copy className="h-3 w-3" />}
       </button>
@@ -115,7 +115,7 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
             {target ? (
               <span className="flex min-w-0 items-center gap-1">
                 <button type="button" onClick={() => onInspectSession(target)} className="min-w-0 truncate text-left text-fw-accent hover:underline" data-system-webhook-target={target}>{target}</button>
-                <button type="button" aria-label={t('systemWebhooks.inspector.openTarget')} title={t('system.sessions.open')} onClick={() => onOpenSession(target)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
+                <button type="button" aria-label={t('systemWebhooks.inspector.openTarget')} data-tooltip={t('system.sessions.open')} onClick={() => onOpenSession(target)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
               </span>
             ) : (
               <span className="flex items-start gap-1 text-fw-danger" data-system-webhook-target-missing>

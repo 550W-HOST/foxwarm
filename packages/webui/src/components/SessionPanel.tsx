@@ -336,7 +336,7 @@ function BriefSection({ id, stamp, memory, open, ...actions }: BriefActions & { 
   if (!brief || !hasBrief(brief)) return null
   return <Section id="brief" title={t('sessionPanel.brief')} count={null} unread={unread} action={<>
     <BriefAge time={brief.updatedAt} />
-    <button type="button" data-brief-open-pane onClick={open} aria-label={t('sessionPanel.brief.openPane')} title={t('sessionPanel.brief.openPane')} className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-fw-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><Maximize2 size={14} /></button>
+    <button type="button" data-brief-open-pane onClick={open} aria-label={t('sessionPanel.brief.openPane')} data-tooltip className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-fw-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><Maximize2 size={14} /></button>
   </>}>
     <BriefBody id={id} brief={brief} compact {...actions} />
   </Section>

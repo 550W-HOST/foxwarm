@@ -156,7 +156,7 @@ export function BriefReader({ id, title, stamp, onClose, side, ...actions }: Rea
         <div className="text-fw-ui font-semibold text-fw-text-strong">{t('sessionPanel.brief')}</div>
         <div className="flex items-center gap-1.5 text-fw-small text-fw-text-muted"><span className="truncate">{title}</span>{brief?.updatedAt && <>· <BriefAge time={brief.updatedAt} /></>}</div>
       </div>
-      <button type="button" autoFocus={side} aria-label={t('common.close')} className="fw-button fw-button-ghost" onClick={onClose}><X size={18} /></button>
+      <button type="button" autoFocus={side} aria-label={t('common.close')} data-tooltip className="fw-button fw-button-ghost" onClick={onClose}><X size={18} /></button>
     </div>
     const content = <div className="min-h-0 overflow-y-auto px-4 pb-6 pt-3">
       {body}

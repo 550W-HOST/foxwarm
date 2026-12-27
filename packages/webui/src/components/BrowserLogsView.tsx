@@ -110,10 +110,10 @@ export default function BrowserLogsView() {
 
   return <>
     <ManagementSectionActions>
-      <button type="button" data-browser-log-clear className="fw-button fw-button-ghost fw-button-compact fw-button-icon" aria-label={t('logs.clear')} title={t('logs.clear')} disabled={!shown.entries.length} onClick={() => void clear()}>
+      <button type="button" data-browser-log-clear className="fw-button fw-button-ghost fw-button-compact fw-button-icon" aria-label={t('logs.clear')} data-tooltip disabled={!shown.entries.length} onClick={() => void clear()}>
         <Trash2 className="h-4 w-4" aria-hidden="true" />
       </button>
-      <button type="button" data-browser-log-download className="fw-button fw-button-primary fw-button-compact" aria-label={t('logs.download')} title={t('logs.download')} onClick={download}>
+      <button type="button" data-browser-log-download className="fw-button fw-button-primary fw-button-compact" aria-label={t('logs.download')} data-tooltip onClick={download}>
         <Download className="h-3.5 w-3.5" aria-hidden="true" /><span className="max-md:hidden">{t('logs.download')}</span>
       </button>
     </ManagementSectionActions>

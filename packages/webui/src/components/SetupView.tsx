@@ -233,7 +233,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
   }
   const refreshAction = (section: SetupSectionId) => (
-    <button type="button" data-setup-refresh disabled={section === 'models' && savingModels} onClick={() => refreshSection(section)} title={t('management.refresh')} aria-label={t('management.refresh')}
+    <button type="button" data-setup-refresh disabled={section === 'models' && savingModels} onClick={() => refreshSection(section)} data-tooltip aria-label={t('management.refresh')}
       className="fw-button fw-button-compact fw-button-icon">
       <RefreshCw className="h-4 w-4" />
     </button>

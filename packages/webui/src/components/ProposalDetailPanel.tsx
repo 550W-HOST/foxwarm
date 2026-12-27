@@ -185,7 +185,7 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
         {proposal && <ProposalChip>{proposalKindLabel(proposal.kind)}</ProposalChip>}
         {proposal?.edited && <ProposalChip>{t('proposals.edited')}</ProposalChip>}
       </div>
-      <button type="button" className="task-button task-icon-button" data-proposal-close aria-label={t('proposals.detail.close')} onClick={onClose}><X className="h-4 w-4" /></button>
+      <button type="button" className="task-button task-icon-button" data-proposal-close aria-label={t('proposals.detail.close')} data-tooltip onClick={onClose}><X className="h-4 w-4" /></button>
     </div>
     {loading && !detail ? <p role="status" className="text-sm text-fw-text-muted">{t('proposals.detail.loading')}</p>
       : loadError && !detail ? <p role="alert" className="text-sm text-fw-danger">{loadError}</p>

@@ -250,7 +250,7 @@ export default function AcpEditorsPanel({ agentNames, directory }: {
     <SectionHeading
       title={t('editorPairing.title')}
       description={t('editorPairing.description')}
-      action={<button type="button" data-acp-editors-refresh disabled={refreshing} aria-label={t('management.refresh')} title={t('management.refresh')}
+      action={<button type="button" data-acp-editors-refresh disabled={refreshing} aria-label={t('management.refresh')} data-tooltip
         onClick={() => { setActionError(null); void load() }} className="fw-button fw-button-compact fw-button-icon">
         <RefreshCw aria-hidden="true" className={`h-4 w-4 ${refreshing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
       </button>}

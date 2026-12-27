@@ -70,7 +70,7 @@ function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }:
     <input ref={inputRef} data-management-search data-bare-field autoFocus={autoFocus} value={value} onChange={event => onChange(event.target.value)} onKeyDown={onKeyDown}
       placeholder={t('management.search')} aria-label={t('management.search')}
       className="min-w-0 flex-1 bg-transparent text-fw-text-strong outline-none placeholder:text-fw-text-muted" />
-    {value ? <button type="button" aria-label={t('management.search.clear')} onClick={() => onChange('')} className="text-fw-text-muted hover:text-fw-text"><X className="h-3.5 w-3.5" /></button>
+    {value ? <button type="button" aria-label={t('management.search.clear')} data-tooltip onClick={() => onChange('')} className="text-fw-text-muted hover:text-fw-text"><X className="h-3.5 w-3.5" /></button>
       : <kbd className="rounded border border-fw-border px-1 text-[10px]" aria-hidden="true">/</kbd>}
   </label>
 }
@@ -356,7 +356,7 @@ export default function ManagementCenter({
         {tabIcon(<LayoutDashboard className="h-4 w-4" />)}
         {/* The 212px column fits one line; English uses a shorter name than the tab title. */}
         <span data-workbench-pane-drag-blank data-management-column-title className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-4 text-fw-text-strong" title={title}>{simple ? title : t('management.columnTitle')}</span>
-        <button type="button" title={t('management.collapseNavigation')} aria-label={t('management.collapseNavigation')} onClick={() => { setNavHidden(true); writeStored(NAV_HIDDEN_KEY, '1') }}
+        <button type="button" data-tooltip aria-label={t('management.collapseNavigation')} onClick={() => { setNavHidden(true); writeStored(NAV_HIDDEN_KEY, '1') }}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><PanelLeftClose className="h-4 w-4" /></button>
       </WorkbenchHeaderDragArea>
       <div className="px-2.5 pb-2"><SearchField value={query} onChange={setQuery} onKeyDown={onSearchKey} inputRef={searchRef} /></div>
@@ -383,9 +383,9 @@ export default function ManagementCenter({
         </>}
         <div data-workbench-pane-drag-blank className="min-w-2 flex-1 self-stretch" />
         <div ref={setActions} data-management-actions className="flex shrink-0 items-center gap-2" />
-        {variant === 'center' && onOpenBeside && section && sections.includes(section) && <button type="button" data-management-open-beside title={t('management.openBesideTitle')} aria-label={t('management.openBeside')}
+        {variant === 'center' && onOpenBeside && section && sections.includes(section) && <button type="button" data-management-open-beside data-tooltip={t('management.openBesideTitle')} aria-label={t('management.openBeside')}
           onClick={() => onOpenBeside(section)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><Columns2 className="h-4 w-4" /></button>}
-        {variant === 'detached' && onMoveBack && section && <button type="button" data-management-move-back title={t('management.moveBack')} aria-label={t('management.moveBack')}
+        {variant === 'detached' && onMoveBack && section && <button type="button" data-management-move-back data-tooltip aria-label={t('management.moveBack')}
           onClick={() => onMoveBack(section)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><Undo2 className="h-4 w-4" /></button>}
         {workbench && <WorkbenchPaneControls />}
       </WorkbenchHeaderDragArea>

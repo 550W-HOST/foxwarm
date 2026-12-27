@@ -197,7 +197,7 @@ try {
   // A closed Code tab leaves nothing behind: its window is collected (the bootstrap's observer
   // on this document is gone with it).
   await page.evaluate(frame => { window.closedCodeWindow = new WeakRef(document.querySelector(frame).contentWindow) }, codeFrame)
-  await page.click(`${codeTab} button[title="Close tab"]`)
+  await page.click(`${codeTab} button[aria-label="Close tab"]`)
   await page.waitForFunction(frame => !document.querySelector(frame), {}, codeFrame)
   await until(async () => {
     await cdp.send('HeapProfiler.collectGarbage')

@@ -90,6 +90,7 @@ import {
   updateChatBottomFollow,
   type ChatViewportState,
 } from '../chatViewportState'
+import { tooltip } from '../tooltip'
 
 function getAsrStreamUrl() {
   const base = `${window.location.origin}${API_BASE_PATH}/asr/stream`
@@ -2821,9 +2822,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               className="min-w-0 flex-1 rounded-md border border-fw-border bg-fw-surface px-3 py-1.5 text-sm text-fw-text-strong focus:outline-fw-accent dark:border-fw-border-strong"
             />
             <span aria-live="polite" className="shrink-0 text-xs text-fw-text-muted tabular-nums" data-chat-search-count>{findCounter}</span>
-            <button type="button" onClick={() => findStep(-1)} disabled={!findHasMatches} aria-label={t('chat.search.previous')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronUp size={16} /></button>
-            <button type="button" onClick={() => findStep(1)} disabled={!findHasMatches} aria-label={t('chat.search.next')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronDown size={16} /></button>
-            <button type="button" onClick={closeSearch} aria-label={t('chat.search.close')} className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover"><X size={16} /></button>
+            <button type="button" onClick={() => findStep(-1)} disabled={!findHasMatches} aria-label={t('chat.search.previous')} data-tooltip className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronUp size={16} /></button>
+            <button type="button" onClick={() => findStep(1)} disabled={!findHasMatches} aria-label={t('chat.search.next')} data-tooltip className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover disabled:opacity-40"><ChevronDown size={16} /></button>
+            <button type="button" onClick={closeSearch} aria-label={t('chat.search.close')} data-tooltip className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover"><X size={16} /></button>
           </div>
           {(findWholeSession || findIncomplete) && <div className={`text-fw-small text-fw-text-muted ${mobileUi ? 'mt-2 rounded-fw-md border border-fw-border bg-fw-surface pl-3 pr-1' : 'mt-2 space-y-2 pl-1'}`}>
             <div className="flex min-w-0 items-center justify-between gap-3" data-chat-search-note>
@@ -2841,7 +2842,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           <NotebookText size={15} />{t('sessionPanel.brief')}{briefUnread && <span className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
         </button> : (
           <>
-            {mobileUi && onNewSession && <button type="button" aria-label={t('chat.header.newSessionLabel')} title={t('chat.header.newSession')} disabled={creatingSession}
+            {mobileUi && onNewSession && <button type="button" aria-label={t('chat.header.newSessionLabel')} data-tooltip={t('chat.header.newSession')} disabled={creatingSession}
               onClick={async () => { if (creatingSession) return; setCreatingSession(true); try { await onNewSession() } finally { setCreatingSession(false) } }}
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"><SquarePen size={20} /></button>}
             {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view,
@@ -2851,7 +2852,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               <button
                 onClick={onOpenTerminal}
                 className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-3 py-2 text-sm text-fw-text hover:bg-fw-hover dark:border-fw-border-strong dark:text-fw-text-strong dark:hover:bg-fw-hover"
-                title={t('chat.header.terminal')}
+                aria-label={t('chat.header.terminal')} data-tooltip
               >
                 <SquareTerminal className="h-4 w-4" />
                 <span className="foxwarm-chat-md-label">{t('chat.header.terminal')}</span>
@@ -2887,7 +2888,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onOpenBrief={showBrief} briefUnread={briefUnread}
             />
             {panelEnabled && <button type="button" ref={panelToggleRef} data-session-panel-toggle aria-pressed={!!panelMode} onClick={togglePanel}
-              title={t(panelMode ? 'sessionPanel.hideShortcut' : briefUnread ? 'sessionPanel.showShortcutBrief' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
+              {...tooltip({ name: t(panelMode ? 'sessionPanel.hide' : 'sessionPanel.show'), keys: workbenchShortcutLabel('toggle-session-panel') })}
+              data-tooltip-detail={!panelMode && briefUnread ? t('sessionPanel.brief.unread') : undefined}
               aria-label={t(panelMode ? 'sessionPanel.hide' : briefUnread ? 'sessionPanel.showBrief' : 'sessionPanel.show')}
               className={`relative rounded-lg p-2 transition-colors duration-fw ${panelMode ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}>
               <PanelRight size={20} aria-hidden="true" />
@@ -3075,7 +3077,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             onClick={scrollToTop}
             data-chat-scroll-button="top"
             className="absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-fw-border bg-fw-surface-raised text-fw-text shadow-fw-float transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong"
-            aria-label={t('chat.scrollTop')}
+            aria-label={t('chat.scrollTop')} data-tooltip
             style={mobileUi ? {top: 'calc(var(--chat-mobile-header-height, 60px) + 1rem)'} : undefined}
           >
             <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -3090,7 +3092,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             data-chat-scroll-button="bottom"
             className="absolute bottom-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-fw-border bg-fw-surface-raised text-fw-text shadow-fw-float transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong"
             style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 1rem)' }}
-            aria-label={t('chat.scrollBottom')}
+            aria-label={t('chat.scrollBottom')} data-tooltip
           >
             <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />

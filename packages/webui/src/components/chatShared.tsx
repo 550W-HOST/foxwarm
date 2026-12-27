@@ -428,7 +428,8 @@ export const IconToggleButton = ({ active, title, onClick, children, ...attribut
     type="button"
     {...attributes}
     onClick={onClick}
-    title={title}
+    aria-label={attributes['aria-label'] ?? title}
+    data-tooltip={title}
     data-active={active}
     className={`p-0.5 rounded ${active ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-border dark:bg-fw-surface-raised text-fw-text-muted hover:bg-fw-border-strong dark:hover:bg-fw-hover'}`}
   >
@@ -436,10 +437,9 @@ export const IconToggleButton = ({ active, title, onClick, children, ...attribut
   </button>
 )
 
-export const MiniToggleButton = ({ active, title, onClick, children }: { active: boolean; title: string; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) => (
+export const MiniToggleButton = ({ active, onClick, children }: { active: boolean; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) => (
   <button
     onClick={onClick}
-    title={title}
     data-active={active}
     className={`px-1.5 py-0.5 text-[10px] rounded ${active ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-border dark:bg-fw-surface-raised text-fw-text-muted hover:bg-fw-border-strong dark:hover:bg-fw-hover'}`}
   >

@@ -363,8 +363,9 @@ export default function SessionUiSettingsMenu({
         ref={triggerRef}
         onClick={() => setOpen(current => !current)}
         className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
-        title={t('sessionMenu.title')}
+        data-tooltip={t('sessionMenu.title')}
         aria-label={t(mobile && briefUnread ? 'sessionPanel.brief.menuUnread' : 'sessionMenu.open')}
+        aria-haspopup="dialog"
         aria-expanded={open}
       >
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}

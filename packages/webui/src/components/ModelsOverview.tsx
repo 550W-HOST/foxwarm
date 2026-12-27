@@ -450,7 +450,7 @@ export default function ModelsOverview({
       <button
         type="button"
         aria-label={t('setup.models.removeModel')}
-        title={t('setup.models.removeModel')}
+        data-tooltip
         onClick={(e) => {
           e.stopPropagation()
           onRemoveModel(pKey, leaf.modelId)
@@ -899,7 +899,7 @@ export default function ModelsOverview({
           <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-fw-lg border border-fw-border bg-fw-surface shadow-fw-float">
             <div className="flex items-center justify-between border-b border-fw-border px-5 py-3">
               <h3 id="chatgpt-sign-in-title" className="text-fw-title font-semibold text-fw-text-strong">{t('setup.chatgpt.signInTitle')}</h3>
-              <button type="button" aria-label={t('setup.models.sheet.cancel')} title={t('setup.models.sheet.cancel')} className="fw-button fw-button-ghost fw-button-icon" onClick={chatGpt.cancel}>
+              <button type="button" aria-label={t('setup.models.sheet.cancel')} data-tooltip className="fw-button fw-button-ghost fw-button-icon" onClick={chatGpt.cancel}>
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -921,7 +921,7 @@ export default function ModelsOverview({
               <button
                 type="button"
                 onClick={() => setCleanupOpen(false)}
-                aria-label={t('setup.models.sheet.cancel')}
+                aria-label={t('setup.models.sheet.cancel')} data-tooltip
                 className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
               >
                 <X className="h-4 w-4" />

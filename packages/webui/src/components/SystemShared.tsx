@@ -73,7 +73,7 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
   }, [open])
   return <>
     <button ref={trigger} type="button" aria-label={global ? t('system.usagePie.global') : loaded ? t('system.usagePie.loaded') : t('system.usagePie.label')} aria-haspopup="dialog" aria-expanded={open}
-      title={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: formatCompactCount(total) }) : t('system.usagePie.unavailable')}
+      data-tooltip={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: formatCompactCount(total) }) : t('system.usagePie.unavailable')}
       onKeyDown={event => event.stopPropagation()}
       onClick={event => { event.stopPropagation(); setOpen(!open) }}
       className={`flex shrink-0 items-center rounded-lg transition-colors hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${global ? 'gap-3 px-3 py-1.5 text-left' : 'h-8 w-8 justify-center'}`}>

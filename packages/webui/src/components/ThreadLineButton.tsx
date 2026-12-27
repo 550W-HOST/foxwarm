@@ -19,7 +19,7 @@ const ThreadLineButton = memo(function ThreadLineButton({
       type="button"
       aria-expanded={expanded}
       aria-label={label}
-      title={label}
+      data-tooltip
       onClick={(e) => {
         e.stopPropagation()
         onToggle()

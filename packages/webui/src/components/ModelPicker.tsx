@@ -125,7 +125,7 @@ function EffortRangeControl({
         aria-pressed={isFollowing}
         onClick={() => void commit(isFollowing ? resolvedValue : null)}
         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${isFollowing ? 'text-fw-accent' : 'text-fw-text-muted opacity-40'}`}
-        title={policyLabel}
+        data-tooltip={policyLabel}
         aria-label={child ? t('composer.effort.policyChild', { policy: policyLabel }) : t('composer.effort.policyCurrent', { policy: policyLabel })}
       >
         <PolicyIcon aria-hidden="true" className="h-3.5 w-3.5" />
@@ -715,7 +715,7 @@ export function ModelSelector({
               disabled={refreshing}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-fw-control text-fw-text hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-60 dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
               aria-label={t('composer.model.refresh')}
-              title={t('composer.model.refresh')}
+              data-tooltip
             >
               <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -728,7 +728,7 @@ export function ModelSelector({
                 }}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-fw-control text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
                 aria-label={t('composer.model.configure')}
-                title={t('composer.model.configure')}
+                data-tooltip
               >
                 <Settings aria-hidden="true" className="h-3.5 w-3.5" />
               </button>

@@ -222,7 +222,7 @@ PY`, timeout: 5 })
     .find(card => card.querySelector('.foxwarm-tool-call-summary')?.textContent.includes('batch.txt')))
   await batch.evaluate(card => card.querySelector('.foxwarm-tool-header').click())
   await page.waitForFunction(card => card.querySelectorAll('.foxwarm-diff-preview').length === 3, {}, batch)
-  await batch.evaluate(card => card.querySelector('button[title="Split"]').click())
+  await batch.evaluate(card => [...card.querySelectorAll('button')].find(button => button.textContent === 'Split').click())
   await page.waitForFunction(card => card.querySelectorAll('.foxwarm-diff-removed-header').length === 3, {}, batch)
   assert.deepEqual(await batch.evaluate(card => [...card.querySelectorAll('.foxwarm-diff-preview')].map(diff => [
     diff.querySelector('.foxwarm-diff-removed-header').parentElement.querySelector('.foxwarm-diff-span')?.textContent ?? null,

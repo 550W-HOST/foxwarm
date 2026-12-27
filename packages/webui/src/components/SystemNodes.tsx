@@ -126,10 +126,10 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
     const hasMenu = node.credentialManaged || (onOpenPermissions && !node.unavailable && !node.pending)
     if (!ports && !hasMenu) return null
     return <div className="flex items-center justify-end gap-0.5">
-      {ports ? <button type="button" aria-label={t('previews.portsOn', { node: node.displayName })} title={t('previews.ports')} data-node-ports-open={node.id}
+      {ports ? <button type="button" aria-label={t('previews.portsOn', { node: node.displayName })} data-tooltip={t('previews.ports')} data-node-ports-open={node.id}
         onClick={() => setPortsNode(node)}
         className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><EthernetPort className="h-4 w-4" /></button> : null}
-      {hasMenu ? <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} title={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
+      {hasMenu ? <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} data-tooltip aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
         onClick={event => setMenu({ node, trigger: event.currentTarget })}
         className="fw-button fw-button-ghost fw-button-icon fw-button-compact"><MoreHorizontal className="h-4 w-4" /></button> : null}
     </div>
@@ -139,7 +139,7 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
     ...(canReconnectNode(menu.node) ? [{ key: 'reconnect', label: t('systemNodes.reconnect'), icon: <RefreshCw size={16} />, onSelect: () => setReconnecting(menu.node) }] : []),
     ...(menu.node.credentialManaged ? [{ key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setDeleting(menu.node) }] : []),
   ] : []
-  const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
+  const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} data-tooltip onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (
     <div className="flex flex-wrap items-center gap-1.5 py-1" data-node-details={node.id}>
       {node.id !== node.displayName ? <span className="break-all font-mono text-fw-small text-fw-text-muted">{node.id}</span> : null}
@@ -192,7 +192,7 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   return (
     <div ref={ref} className="pb-4" data-node-surface>
       <ManagementSectionActions>
-        <button type="button" data-node-onboarding-open onClick={() => setOnboardingOpen(true)} aria-label={t('nodes.addNodes')} title={t('nodes.addNodes')} className="fw-button fw-button-primary fw-button-compact"><Plus className="h-4 w-4" /><span className="management-action-label">{t('nodes.addNodes')}</span></button>
+        <button type="button" data-node-onboarding-open onClick={() => setOnboardingOpen(true)} aria-label={t('nodes.addNodes')} data-tooltip className="fw-button fw-button-primary fw-button-compact"><Plus className="h-4 w-4" /><span className="management-action-label">{t('nodes.addNodes')}</span></button>
       </ManagementSectionActions>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
         <p className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="nodes">{t('systemNodes.summary', { online, total: nodes.length })}</p>

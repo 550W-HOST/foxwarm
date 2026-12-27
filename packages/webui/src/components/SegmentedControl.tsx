@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
+import { tooltip } from '../tooltip'
 
 /**
  * A small two-to-four-way switch between views of the same content (Management › Sessions' List /
@@ -52,7 +53,7 @@ export default function SegmentedControl<T extends string>({ label, value, optio
             aria-pressed={active}
             aria-label={icons ? option.label : undefined}
             data-active={active}
-            title={option.title ?? (icons ? [option.label, option.description].filter(Boolean).join('\n') : undefined)}
+            {...(option.title ? tooltip({ name: option.title }) : icons ? tooltip({ detail: option.description }) : {})}
             lang={option.lang}
             {...{ [attribute]: option.value }}
             onClick={() => onChange(option.value)}

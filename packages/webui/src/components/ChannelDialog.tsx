@@ -276,12 +276,12 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
   return createPortal(<dialog className="channel-dialog" ref={dialog} data-channel-dialog={kind} aria-labelledby="channel-title" {...backdrop}
     onCancel={event => { event.preventDefault(); exit() }}>
     <header>
-      {!instance && type && !discard && <button className="channel-icon -ml-2" aria-label={t('common.back')} disabled={saving} onClick={() => exit('back')}><ArrowLeft size={18} /></button>}
+      {!instance && type && !discard && <button className="channel-icon -ml-2" aria-label={t('common.back')} data-tooltip disabled={saving} onClick={() => exit('back')}><ArrowLeft size={18} /></button>}
       {type && <ChannelMark kind={type} />}
       <div className="min-w-0"><h2 id="channel-title" tabIndex={-1}>{title}</h2>
         {instance && kind === 'form' && <code className="block truncate text-[13px] text-fw-text-muted" title={id}>{id}</code>}
       </div>
-      <button className="channel-icon -mr-1.5 ml-auto" aria-label={t('common.close')} disabled={saving} onClick={() => exit()}><X size={19} /></button>
+      <button className="channel-icon -mr-1.5 ml-auto" aria-label={t('common.close')} data-tooltip disabled={saving} onClick={() => exit()}><X size={19} /></button>
     </header>
     {guard && touched && !discard && <div className="px-5 pt-3"><Warning>{t(guard)}</Warning></div>}
     {error && !discard && !guard && <div className="max-h-[25dvh] overflow-auto px-5 pt-3"><Warning error>{error}</Warning></div>}

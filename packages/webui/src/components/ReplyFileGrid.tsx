@@ -74,7 +74,7 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
       <span className="block truncate px-2 pt-1 text-xs text-fw-text-strong">{file.fileName}</span>
       <span className="block truncate px-2 pb-1.5 pt-0.5 text-[11px] text-fw-text-muted">{[type, formatFileSize(file.sizeBytes)].filter(Boolean).join(' · ')}</span>
     </button>
-    <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} title={t('timeline.files.download', { name: file.fileName })} onClick={() => { void download() }}><Download size={15} /></button>
+    <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} data-tooltip onClick={() => { void download() }}><Download size={15} /></button>
     {error && <div role="alert" className="px-2 pb-2 text-[11px] text-fw-warning">{error}</div>}
     {preview && (image
       ? <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />

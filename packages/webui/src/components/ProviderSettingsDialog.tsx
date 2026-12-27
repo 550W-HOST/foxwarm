@@ -291,7 +291,7 @@ export default function ProviderSettingsDialog({
             type="button"
             onClick={onClose}
             aria-label={t('setup.models.sheet.cancel')}
-            title={t('setup.models.sheet.cancel')}
+            data-tooltip
             className="fw-button fw-button-ghost fw-button-icon"
           >
             <X className="h-4 w-4" />

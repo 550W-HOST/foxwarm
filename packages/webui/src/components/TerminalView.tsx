@@ -479,7 +479,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
                   type="button"
                   onClick={onBack}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-strong md:hidden"
-                  aria-label={t('common.back')}
+                  aria-label={t('common.back')} data-tooltip
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>
@@ -532,7 +532,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
               <button
                 type="button"
                 onClick={() => { void killTerminal() }}
-                title={t('nodes.terminals.kill')}
+                data-tooltip
                 aria-label={t('nodes.terminals.kill')}
                 data-terminal-kill
                 className="foxwarm-terminal-kill inline-flex h-5 w-5 items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-danger"

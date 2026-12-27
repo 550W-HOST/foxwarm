@@ -163,7 +163,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
           {agent ? (
             <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-fw-accent-surface px-2.5 py-1 text-xs text-fw-accent" data-usage-agent-filter={agent}>
               <ListFilter className="h-3 w-3" /><span className="truncate">{t('systemUsage.agentFilter', { agent })}</span>
-              <button type="button" aria-label={t('systemUsage.clearAgent')} onClick={() => setAgent(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
+              <button type="button" aria-label={t('systemUsage.clearAgent')} data-tooltip onClick={() => setAgent(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
             </span>
           ) : null}
         </div>
@@ -230,7 +230,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                         {drill ? (
                           <button type="button" onClick={() => { setAgent(group.key); setGrouping('tree') }} title={t('systemUsage.showTrees', { agent: group.key! })} className="min-w-0 truncate text-left font-medium text-fw-accent hover:underline">{label}</button>
                         ) : <span className="min-w-0 truncate font-medium text-fw-text-strong" title={group.key ?? undefined}>{label}</span>}
-                        {openable ? <button type="button" aria-label={t('system.sessions.openNamed', { session: label })} title={t('system.sessions.open')} onClick={() => onOpenSession(group.key!)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent"><ExternalLink className="h-3 w-3" /></button> : null}
+                        {openable ? <button type="button" aria-label={t('system.sessions.openNamed', { session: label })} data-tooltip={t('system.sessions.open')} onClick={() => onOpenSession(group.key!)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent"><ExternalLink className="h-3 w-3" /></button> : null}
                       </div>
                       {detail ? <div className="truncate text-[11px] text-fw-text-muted" title={detail}>{detail}</div> : null}
                     </td>

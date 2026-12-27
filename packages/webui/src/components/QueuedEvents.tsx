@@ -101,7 +101,7 @@ export const QueuedEvents = memo(function QueuedEvents({ messages, total, omitte
         <ChevronRight size={14} aria-hidden="true" className={`shrink-0 transition-transform duration-fw ${expanded ? 'rotate-90' : ''}`} />
       </button>
       {onRunQueued && <><span aria-hidden="true">·</span>
-        <button type="button" data-run-queued disabled={disabled} onClick={onRunQueued} title={t('status.runQueuedHint')}
+        <button type="button" data-run-queued disabled={disabled} onClick={onRunQueued} data-tooltip={t('status.runQueuedHint')}
           className={`shrink-0 rounded-fw-sm transition-colors duration-fw hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-60 ${focusClass} ${isMobile ? 'min-h-11 px-1' : 'min-h-6'}`}>{runLabel}</button></>}
     </div>
     <div><div ref={ref}>

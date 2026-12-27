@@ -40,7 +40,7 @@ export function WorkbenchTabClose({ className, iconClassName = 'h-5 w-5' }: { cl
       type="button"
       data-workbench-tab-close={header.tab.id}
       className={className}
-      title={t('workbench.closeTab')}
+      data-tooltip
       aria-label={t('workbench.closeTab')}
       onPointerDown={event => event.stopPropagation()}
       onClick={event => { event.stopPropagation(); header.onCloseTab(header.tab.id) }}
@@ -65,7 +65,7 @@ function TabDragHandle({ header, children, className }: { header: WorkbenchTabHe
       {...listeners}
       data-workbench-tab-handle={header.tab.id}
       className={`${className || ''} shrink-0 touch-none select-none ${header.dragEnabled ? 'cursor-grab active:cursor-grabbing' : ''}`}
-      title={t('workbench.tabActions')}
+      data-tooltip={t('workbench.tabActions')}
       aria-label={t('workbench.tabActionsFor', { title: header.tab.title })}
       aria-haspopup="menu"
       aria-disabled={false}

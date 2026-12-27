@@ -54,7 +54,7 @@ export default function ChildConversationPanel({ session, name, state, stateLabe
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-fw-border px-3 text-sm text-fw-text-strong hover:border-fw-danger-border hover:bg-fw-danger-surface hover:text-fw-danger disabled:opacity-50">
             <Square className="h-3 w-3 fill-current" aria-hidden="true" />{t('simple.child.stop')}
           </button>}
-          <button ref={closeRef} type="button" data-child-view-close onClick={onClose} aria-label={t('common.close')} title={t('common.close')}
+          <button ref={closeRef} type="button" data-child-view-close onClick={onClose} aria-label={t('common.close')} data-tooltip
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
             <X className="h-5 w-5" aria-hidden="true" />
           </button>

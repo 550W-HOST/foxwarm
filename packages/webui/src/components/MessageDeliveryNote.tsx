@@ -54,7 +54,7 @@ export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery,
         aria-haspopup="menu"
         aria-expanded={!!anchor}
         aria-label={t('timeline.delivery.manage')}
-        title={t('timeline.delivery.manage')}
+        data-tooltip
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
         className="inline-flex h-5 w-6 items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
       ><Ellipsis size={14} /></button>}

@@ -3,14 +3,11 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'sidebar.collapse': '收起侧栏',
-  'sidebar.collapseShortcut': '收起侧栏（{shortcut}）',
   'sidebar.pinOpen': '固定侧栏',
   'sidebar.expand': '展开侧栏',
-  'sidebar.expandShortcut': '展开侧栏（{shortcut}）',
   'sidebar.switchInstance': '切换实例',
   'sidebar.nav.label': '工作区',
   'sidebar.nav.management': '管理',
-  'sidebar.nav.managementTitle': '打开管理中心',
   'sidebar.nav.proposals': '提案',
   'sidebar.nav.proposalsOpen': '提案：{count} 个待处理',
   'sidebar.nav.search': '搜索',

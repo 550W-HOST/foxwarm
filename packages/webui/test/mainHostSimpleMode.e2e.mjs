@@ -637,7 +637,7 @@ test('the sidebar: reminders, background work with Stop, the account menu, Setti
     await page.waitForFunction(id => !document.querySelector(`[data-simple-background-item="${id}"]`), { timeout: 20_000 }, prices)
     // Stop from the sidebar row: the open view says Stopping…, then Stopped.
     await page.hover(`[data-simple-background-item="${hotel}"]`)
-    assert.equal(await page.$eval(`[data-simple-background-stop="${hotel}"]`, node => `${node.getAttribute('aria-label')}|${node.title}`), 'Stop|Stop')
+    assert.equal(await page.$eval(`[data-simple-background-stop="${hotel}"]`, node => `${node.getAttribute('aria-label')}|${node.hasAttribute('data-tooltip')}`), 'Stop|true')
     await page.click(`[data-simple-background-stop="${hotel}"]`)
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Stopping…', { timeout: 5000 }, `${hotelView} [data-child-view-state]`)
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Stopped', { timeout: 20_000 }, `${hotelView} [data-child-view-state]`)

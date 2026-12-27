@@ -9,6 +9,7 @@ import type { TimerRow } from '../systemTimers'
 import { BackgroundWorkSection, RemindersSection } from './SimpleSidebarSections'
 import { FoxwarmMark } from './FoxwarmMark'
 import { groupTopics } from '../simpleTopic'
+import { tooltip } from '../tooltip'
 
 const MARKS = {
   running: { key: 'simple.menu.mark.running', tone: 'text-fw-text-muted' },
@@ -123,24 +124,24 @@ export default function SimpleSidebar(props: SimpleSidebarProps) {
     const running = background.filter(item => item.state === 'running').length
     const waiting = background.length - running
     return (
-      <nav data-simple-sidebar="rail" aria-label={t('simple.sidebar.label')} className="flex h-full w-14 shrink-0 flex-col items-center gap-1 border-r border-fw-border bg-fw-sidebar-surface py-3" data-frame-row="column">
-        <button type="button" data-simple-sidebar-toggle onClick={onToggle} className={rail} aria-label={t('sidebar.expand')} title={t('sidebar.expandShortcut', { shortcut: workbenchShortcutLabel('toggle-sidebar') })}>
+      <nav data-simple-sidebar="rail" data-tooltip-side="right" aria-label={t('simple.sidebar.label')} className="flex h-full w-14 shrink-0 flex-col items-center gap-1 border-r border-fw-border bg-fw-sidebar-surface py-3" data-frame-row="column">
+        <button type="button" data-simple-sidebar-toggle onClick={onToggle} className={rail} aria-label={t('sidebar.expand')} {...tooltip({ keys: workbenchShortcutLabel('toggle-sidebar') })}>
           <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
           {attention > 0 && <span data-simple-attention aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-fw-accent ring-2 ring-fw-sidebar-surface" />}
         </button>
-        <button type="button" data-simple-new-topic disabled={newTopicDisabled} onClick={onNewTopic} className={`${rail} disabled:opacity-50`} aria-label={t('simple.header.newTopic')} title={t('simple.header.newTopic')}>
+        <button type="button" data-simple-new-topic disabled={newTopicDisabled} onClick={onNewTopic} className={`${rail} disabled:opacity-50`} aria-label={t('simple.header.newTopic')} data-tooltip>
           <SquarePen className="h-4 w-4" aria-hidden="true" />
         </button>
-        <button type="button" data-simple-search onClick={onOpenSearch} className={rail} aria-label={t('globalSearch.field')} title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}>
+        <button type="button" data-simple-search onClick={onOpenSearch} className={rail} aria-label={t('globalSearch.field')} {...tooltip({ keys: workbenchShortcutLabel('open-search') })}>
           <Search className="h-4 w-4" aria-hidden="true" />
         </button>
         <div className="my-1 h-px w-6 bg-fw-border" aria-hidden="true" />
-        {background.length > 0 && <button type="button" data-simple-rail-background onClick={onToggle} className={rail} aria-label={t('simple.sidebar.backgroundCount', { count: background.length })} title={t('simple.sidebar.backgroundCount', { count: background.length })}>
+        {background.length > 0 && <button type="button" data-simple-rail-background onClick={onToggle} className={rail} aria-label={t('simple.sidebar.backgroundCount', { count: background.length })} data-tooltip>
           <LoaderCircle className={`h-4 w-4 ${running ? 'text-fw-accent motion-safe:animate-spin' : ''}`} aria-hidden="true" />
           <span className={`absolute -right-0.5 -top-0.5 min-w-4 rounded-full px-1 text-[10px] font-semibold leading-4 text-fw-accent-text ${waiting ? 'bg-fw-warning' : 'bg-fw-accent'}`}>{background.length}</span>
         </button>}
         {!isMember() && (
-          <button type="button" data-simple-rail-reminders onClick={onToggle} className={rail} aria-label={t('simple.sidebar.remindersCount', { count: reminders.rows.length })} title={t('simple.sidebar.remindersCount', { count: reminders.rows.length })}>
+          <button type="button" data-simple-rail-reminders onClick={onToggle} className={rail} aria-label={t('simple.sidebar.remindersCount', { count: reminders.rows.length })} data-tooltip>
             <AlarmClock className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
@@ -158,7 +159,7 @@ export default function SimpleSidebar(props: SimpleSidebarProps) {
         <FoxwarmMark className="h-6 w-6 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fw-text-strong">{brandName}</span>
         <button type="button" data-simple-sidebar-toggle onClick={onToggle}
-          aria-label={drawer ? t('common.close') : t('sidebar.collapse')} title={drawer ? t('common.close') : t('sidebar.collapseShortcut', { shortcut: workbenchShortcutLabel('toggle-sidebar') })}
+          aria-label={drawer ? t('common.close') : t('sidebar.collapse')} {...tooltip({ keys: drawer ? undefined : workbenchShortcutLabel('toggle-sidebar') })}
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong">
           {drawer ? <X className="h-4 w-4" aria-hidden="true" /> : <PanelLeftClose className="h-4 w-4" aria-hidden="true" />}
         </button>
@@ -168,7 +169,7 @@ export default function SimpleSidebar(props: SimpleSidebarProps) {
           className="inline-flex h-9 w-full items-center gap-2 rounded-lg border border-fw-border bg-fw-surface px-3 text-sm font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50">
           <SquarePen className="h-4 w-4" aria-hidden="true" />{t('simple.header.newTopic')}
         </button>
-        <button type="button" data-simple-search onClick={onOpenSearch} title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
+        <button type="button" data-simple-search onClick={onOpenSearch}
           className="inline-flex h-9 w-full items-center gap-2 rounded-lg bg-fw-surface-sunken px-3 text-sm text-fw-text-muted hover:bg-fw-hover dark:bg-fw-surface">
           <Search className="h-4 w-4" aria-hidden="true" /><span className="flex-1 text-left">{t('globalSearch.field')}</span>
           {!touch && <kbd className="font-sans text-[11px] text-fw-text-muted">{workbenchShortcutLabel('open-search')}</kbd>}

@@ -48,7 +48,7 @@ export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose
   return <aside data-proposal-agent-panel={agent} aria-label={t('proposals.agent.title')} aria-busy={loading} className="tasks-detail-panel text-fw-text">
     <div className="tasks-detail-head mb-4 flex items-center justify-between gap-2">
       <h3 className="text-sm font-semibold">{t('proposals.agent.title')}</h3>
-      <button type="button" className="task-button task-icon-button" aria-label={t('proposals.detail.close')} onClick={onClose}><X className="h-4 w-4" /></button>
+      <button type="button" className="task-button task-icon-button" aria-label={t('proposals.detail.close')} data-tooltip onClick={onClose}><X className="h-4 w-4" /></button>
     </div>
     <Select variant="toolbar" data-proposal-agent-select aria-label={t('proposals.filter.agent')} value={agent} onChange={onAgentChange} className="w-full" options={agents.map(name => ({ value: name, label: name }))} />
     {loading && !value ? <p role="status" className="mt-4 text-sm text-fw-text-muted">{t('proposals.detail.loading')}</p>

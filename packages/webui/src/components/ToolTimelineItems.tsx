@@ -258,7 +258,6 @@ const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName, age
           void download()
         }}
         className="inline-flex items-center gap-1 rounded-lg border border-fw-accent-border bg-fw-accent-surface px-2 py-1 text-xs font-medium text-fw-accent hover:bg-fw-accent-surface dark:border-fw-accent-border dark:bg-fw-accent-surface-strong/20 dark:text-fw-accent dark:hover:bg-fw-accent-surface-strong/30"
-        title={fileName ? t('timeline.files.download', { name: fileName }) : t('tools.downloadFile')}
       >
         <Download size={12} />
         <span>{fileName ? t('timeline.files.download', { name: fileName }) : t('tools.downloadFile')}</span>
@@ -1073,8 +1072,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
     <div className={`text-fw-text ${showDiffToggles ? 'relative' : ''}`}>
       {showDiffToggles && (
         <div data-search-exclude className={`foxwarm-tool-action-buttons ${actionButtonsToneClass} absolute top-1 right-0 flex gap-1`} onClick={(e) => e.stopPropagation()}>
-          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('unified') }} active={displayedDiffViewMode === 'unified'} title={t('tools.diffUnified')}>{t('tools.diffUnified')}</MiniToggleButton>
-          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('split') }} active={displayedDiffViewMode === 'split'} title={t('tools.diffSplit')}>{t('tools.diffSplit')}</MiniToggleButton>
+          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('unified') }} active={displayedDiffViewMode === 'unified'}>{t('tools.diffUnified')}</MiniToggleButton>
+          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('split') }} active={displayedDiffViewMode === 'split'}>{t('tools.diffSplit')}</MiniToggleButton>
         </div>
       )}
       {ctlPurpose !== undefined && call.name !== 'ctl' && <div data-ctl-summary className="mb-1 whitespace-pre-wrap break-all">{ctlPurpose}</div>}

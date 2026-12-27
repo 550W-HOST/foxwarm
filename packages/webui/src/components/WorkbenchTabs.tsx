@@ -71,7 +71,7 @@ export const WorkbenchTabVisual = forwardRef<HTMLDivElement, {
             onClose()
           }}
           className={closeClassName}
-          title={t('workbench.closeTab')}
+          data-tooltip
           aria-label={t('workbench.closeTab')}
         >
           <X className="h-3.5 w-3.5" />

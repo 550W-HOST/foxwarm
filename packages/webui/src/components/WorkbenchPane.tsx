@@ -65,7 +65,7 @@ function ToolbarButton({ title, disabled, onClick, children, collapseMarker }: {
       disabled={disabled}
       data-workbench-pane-collapse={collapseMarker}
       className={toolbarButtonClass}
-      title={title}
+      data-tooltip
       aria-label={title}
     >
       {children}
@@ -156,7 +156,7 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
         type="button"
         data-workbench-pane-actions
         className={`${toolbarButtonClass} ${menu ? 'bg-fw-hover text-fw-text-strong' : ''}`}
-        title={title}
+        data-tooltip
         aria-label={title}
         aria-haspopup="menu"
         aria-expanded={!!menu}

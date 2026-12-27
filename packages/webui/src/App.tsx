@@ -2437,7 +2437,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             <button
               type="button"
               onClick={() => setFirstRunSecretNotice(null)}
-              aria-label={t('workbench.dismissNotice')}
+              aria-label={t('workbench.dismissNotice')} data-tooltip
               className="rounded px-1.5 py-0.5 font-medium hover:bg-fw-hover"
             >
               ×

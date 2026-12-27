@@ -110,7 +110,7 @@ try {
   ])
   await shot('single-tab-terminal-menu-en')
   await closeMenu()
-  assert.equal(await page.$$eval('[aria-label="Close pane"], [title="Close pane"]', nodes => nodes.length), 0, 'no pane × anywhere')
+  assert.equal(await page.$$eval('[aria-label="Close pane"], [data-tooltip="Close pane"]', nodes => nodes.length), 0, 'no pane × anywhere')
 
   // Keyboard: Enter opens the menu on its first item; Escape returns to the button.
   await page.focus(actions('left'))
@@ -145,7 +145,7 @@ try {
   await page.waitForSelector(`[data-pane-id="right-top"] [data-tab-id="${T.research}"][data-tab-active]`)
   await shot('nested-merged-en')
   // Tab × closes that tab only, and the pane returns to what it showed before the merge.
-  await page.click(`[data-tab-id="${T.research}"] button[title="${en.text('workbench.closeTab')}"]`)
+  await page.click(`[data-tab-id="${T.research}"] button[aria-label="${en.text('workbench.closeTab')}"]`)
   await page.waitForFunction(id => decodeURIComponent(location.hash) === '#tab/' + id, {}, T.review)
   state = await layout()
   assert.deepEqual(state.root.children[0].tabIds, [T.review, T.notes])

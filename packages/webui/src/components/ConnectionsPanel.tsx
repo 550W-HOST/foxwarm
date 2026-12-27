@@ -127,7 +127,7 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
 
   const canConnect = !!data?.canConnect && !inBrowser
   const label = t('connections.connect')
-  const connectButton = canConnect ? <button type="button" data-connection-connect className="fw-button fw-button-primary fw-button-compact" aria-label={label} title={label}
+  const connectButton = canConnect ? <button type="button" data-connection-connect className="fw-button fw-button-primary fw-button-compact" aria-label={label} data-tooltip
     disabled={busy || connecting} onClick={() => void start()}><Plus size={16} /><span className="management-action-label">{label}</span></button> : null
   const menuEntries = (row: CloudConnection): ContextMenuEntry[] => [
     { key: 'agents', label: t('connections.editAgentsAction'), icon: <Pencil size={16} />, onSelect: () => { setError(null); setNotice(null); setEditing(row) } },
@@ -190,7 +190,7 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
               <div className="flex shrink-0 items-center gap-2">
                 {status === 'reconnect' && canConnect && <button type="button" data-connection-reconnect className="fw-button fw-button-compact" disabled={busy || connecting} onClick={() => void start(connection)}>{t('connections.reconnect')}</button>}
                 {status === 'paused' && <button type="button" data-connection-resume className="fw-button fw-button-compact" disabled={busy} onClick={() => void pause(connection, false)}>{t('connections.resume')}</button>}
-                <button type="button" data-connection-menu className="fw-button fw-button-ghost fw-button-icon fw-button-compact" disabled={busy || connecting} aria-label={actions} title={actions} aria-haspopup="menu" aria-expanded={menu?.connection.id === id}
+                <button type="button" data-connection-menu className="fw-button fw-button-ghost fw-button-icon fw-button-compact" disabled={busy || connecting} aria-label={actions} data-tooltip aria-haspopup="menu" aria-expanded={menu?.connection.id === id}
                   onClick={event => setMenu({ connection, trigger: event.currentTarget })}><MoreHorizontal size={16} /></button>
               </div>
             </li>
