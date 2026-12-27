@@ -75,9 +75,9 @@ Suppose an Agent needs to run `npm run build` several times. On the approval car
 
 Only WebUI administrators can add rules. You can extend the rule to this Agent or, for requests from the global policy, all Agents. You can also choose **End of day** or **Always**. The rule applies even when a timer, a Channel message or another Session wakes the original Session. Children and forks have their own identities and do not inherit a Session rule.
 
-For writes, you can allow the same tool to write one file, a directory and its subdirectories, or any file. Nodes that cannot check paths offer only the last option. For a Cloudflare connection you can allow the same command or any command declaring the same project name. The name only matches the rule. A command can still change or delete other Workers in the authorized accounts. Pausing, disconnecting or reauthorizing the connection ends the rule.
+For writes, you can allow the same tool to write one file, a directory and its subdirectories, or any file. When `edit` uses `apply_patch`, the only option is any file. That rule covers both patch and ordinary edits. Nodes that cannot check paths also offer only the any-file option. For a Cloudflare connection you can allow the same command or any command declaring the same project name. The name only matches the rule. A command can still change or delete other Workers in the authorized accounts. Pausing, disconnecting or reauthorizing the connection ends the rule.
 
-Denials and other approval requirements still apply. When several rules require approval for the same call, you can only approve it once. To see the source and expiration of a rule or revoke it, open **Management › Tool authorization › Approval rules**. After revoking it, you can choose a new duration at the next approval.
+New rules apply to future calls. Approve or reject each request already waiting for a decision separately. Denials and other approval requirements still apply. When several rules require approval for the same call, you can only approve it once. To see the source and expiration of a rule or revoke it, open **Management › Tool authorization › Approval rules**. After revoking it, you can choose a new duration at the next approval.
 
 ### Confirm every command
 
