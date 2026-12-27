@@ -262,7 +262,7 @@ export async function composeEnvironment({ chainTls = false } = {}) {
       if (keep) {
         // A failed run: the other services' logs, for the CI log.
         for (const name of ['postgres', 'versitygw', 'proxy', 'mock-llm', 'file-source', 'foxwarm-master'])
-          console.log(`--- logs of ${name}\n` + (await compose(['logs', '--no-color', '--tail', '60', name])).stdout)
+          console.log(`--- logs of ${name}\n` + (await compose(['logs', '--no-color', '--tail', name === 'proxy' ? 'all' : '60', name])).stdout)
       }
       if (!keep) {
         await compose(['down', '-v', '--remove-orphans', '-t', '30'])
