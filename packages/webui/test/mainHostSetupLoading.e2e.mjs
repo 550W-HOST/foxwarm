@@ -111,7 +111,8 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     await loads.release()
     await page.waitForSelector('[data-management-actions] [data-models-view]')
     await until(() => loads.held.some(req => req.url().endsWith('/api/setup/models/effective')), 'initial preview held')
-    assert.equal((await panelState(page, 'models')).loading, true)
+    assert.ok(await page.$('[data-add-provider-btn]'))
+    assert.ok(await page.$('[data-overview-default-model]'))
     assert.equal(await page.$('[data-provider-row]'), null)
     loads.holdPreview = false
     await loads.release()

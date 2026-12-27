@@ -36,6 +36,7 @@ import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
 import { ChatGptButton, ChatGptSignInPanel, ManageUsageLink } from './ChatGptConnect'
 import { useConfirm } from './ConfirmDialog'
+import { FoxPaneLoader } from './FoxLoaders'
 import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
 type ConnectionState =
@@ -172,6 +173,8 @@ export default function ModelsOverview({
   }
 
   const providerKeys = outline.providerOrder
+  // The first preview fills tables above provider actions. Keep the other draft controls usable.
+  const awaitingRows = providerKeys.length > 0 && !effective && effectiveError === null
   const isExpanded = (pKey: string, index: number) => {
     if (pKey in expandedProviders) return expandedProviders[pKey]
     // Expand the first provider by default when there are 1–2 providers so models are immediately visible.
@@ -528,7 +531,7 @@ export default function ModelsOverview({
         <div className="flex items-center justify-between gap-3 border-b border-fw-border px-4 py-3">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-fw-text-strong">{t('setup.models.providers')}</h3>
-            {effectiveLoading && (
+            {effectiveLoading && !awaitingRows && (
               <span className="inline-flex items-center gap-1 text-xs text-fw-text-muted">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {t('setup.models.loadingEffective')}
@@ -581,11 +584,17 @@ export default function ModelsOverview({
               </button>
             )}
           </div>
+        ) : awaitingRows ? (
+          <div className="flex min-h-48 items-center justify-center text-sm text-fw-text-muted">
+            <FoxPaneLoader label={t('setup.models.loadingEffective')} />
+          </div>
         ) : (
           <div className="divide-y divide-fw-border">
             {providerKeys.map((pKey, idx) => {
               const raw = outline.providers[pKey]
               const effProvider: EffectiveProvider | undefined = effective?.providers[pKey]
+              // A newly added provider also needs its first table before its actions can be used.
+              if (!effProvider && !effectiveMatchesYaml && effectiveError === null) return null
               const concrete = effProvider?.kind === 'concrete' ? effProvider : null
               const identity = effectiveMatchesYaml ? concrete : null
               const svcId = identity?.service || raw.service || null
