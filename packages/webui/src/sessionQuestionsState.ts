@@ -15,7 +15,7 @@ export interface SessionQuestionsState {
   /** Approval records by the tool call that requested them. */
   approvalByCallId: Map<string, ToolApprovalRecord>
   submit: (questionId: string, body: QuestionAnswerBody) => Promise<void>
-  decide: (approvalId: string, body: ApprovalDecisionBody) => Promise<void>
+  decide: (approvalId: string, body: ApprovalDecisionBody) => Promise<boolean>
   reload: () => void
   /** Latest request from a timeline card to open the dock on one question or approval. */
   dockRequest: { questionId: string; nonce: number } | null
@@ -67,7 +67,7 @@ export function useSessionQuestions(sessionId: string, projection: SessionQuesti
     } finally { reload() }
   }, [sessionId, reload])
   const decide = useCallback(async (approvalId: string, body: ApprovalDecisionBody) => {
-    try { await submitApprovalDecision(sessionId, approvalId, body) }
+    try { return await submitApprovalDecision(sessionId, approvalId, body) }
     finally { reload() }
   }, [sessionId, reload])
   return useMemo(() => {

@@ -59,6 +59,7 @@ import DefaultModelImpactDetails, { type DefaultModelImpact } from './DefaultMod
 import { useConfirm } from './ConfirmDialog'
 import NoticeToast, { noticeActionClass } from './NoticeToast'
 import SegmentedControl from './SegmentedControl'
+import ApprovalRulesList from './ApprovalRulesList'
 import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
 import SaveBar from './SaveBar'
@@ -447,10 +448,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [focus, setFocusTarget] = useContext(ManagementFocus)
   // Consume a Node request once. The selector belongs to this visit, even if the editor
   // stays mounted in a hidden tab and keeps its draft for the next visit.
+  const [authorizationView, setAuthorizationView] = useState<'policy' | 'rules'>('policy')
   const [authorizationNode, setAuthorizationNode] = useState<string>()
   useEffect(() => {
     if (!authorizationActive) setAuthorizationNode(undefined)
     else if (focus && typeof focus === 'object') {
+      setAuthorizationView('policy')
       setAuthorizationNode(focus.authorizationNode)
       setFocusTarget(null)
     }
@@ -1166,9 +1169,15 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         return <section id="setup-panel-config" data-setup-section="config" className={fillClass}>{config}</section>
       case 'authorization':
         return <section id="setup-panel-authorization" data-setup-section="authorization" className={fillClass}>
-          <ManagementSectionActions>{refreshAction('authorization')}</ManagementSectionActions>
-          <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0}
-            nodeId={authorizationNode} />
+          <ManagementSectionActions>
+            <SegmentedControl label={t('approvals.rules.view')} size="compact" attribute="data-authorization-view" value={authorizationView} onChange={setAuthorizationView}
+              options={[{ value: 'policy', label: t('approvals.rules.policy') }, { value: 'rules', label: t('approvals.rules.list') }]} />
+            {refreshAction('authorization')}
+          </ManagementSectionActions>
+          <div className={authorizationView === 'policy' ? 'contents' : 'hidden'}>
+            <ToolAuthorizationPanel active={authorizationActive && authorizationView === 'policy'} refreshRequest={panelRefresh.authorization || 0} nodeId={authorizationNode} />
+          </div>
+          {authorizationActive && authorizationView === 'rules' && <ApprovalRulesList refreshRequest={panelRefresh.authorization || 0} />}
         </section>
       case 'mcp':
         return <section id="setup-panel-mcp" data-setup-section="mcp" className={sectionClass}>

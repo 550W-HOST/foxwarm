@@ -24,6 +24,7 @@ import QuestionContent from './QuestionContent'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
+import { useApprovalFeedback } from './ApprovalRuleForm'
 import { approvalPlainSummary, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
@@ -483,7 +484,7 @@ export type DockItem = ({ kind: 'approval'; record: ToolApprovalRecord } | { kin
   waiting: boolean
   ownerLabel?: string
   submit?: (body: QuestionAnswerBody) => Promise<void>
-  decide?: (body: ApprovalDecisionBody) => Promise<void>
+  decide?: (body: ApprovalDecisionBody) => Promise<boolean>
 }
 
 const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => `${item.sessionId}\n${item.id}`
@@ -516,15 +517,17 @@ export function ownDockItems(questions: SessionQuestionsState | null): DockItem[
  */
 export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { isMobile?: boolean; sendKeyMode?: SendKeyMode }) {
   const questions = useSessionQuestionsContext()
-  return <QuestionDockView items={ownDockItems(questions)} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} />
+  const feedback = useApprovalFeedback(questions?.sessionId)
+  return <>{feedback.notice}<QuestionDockView onRuleFailure={feedback.failed} items={ownDockItems(questions)} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} /></>
 }
 
 /**
  * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
  * Session's question state) expands it on that item.
  */
-export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
+export function QuestionDockView({ items, onRuleFailure, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
   items: DockItem[]
+  onRuleFailure: () => void
   /** Tabs listed until "Show all" (the Session panel); the selected one is always listed. */
   tabLimit?: number
   /** The body takes its natural height and the container scrolls (the Session panel), instead of its own capped scroller. */
@@ -625,7 +628,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
             </div>
           )}
           {current.kind === 'approval' ? (
-            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={body => current.decide ? current.decide(body) : Promise.resolve()}
+            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={async body => { if (current.decide && !await current.decide(body)) onRuleFailure() }}
               batch={approvals > 1 ? { index: approvalItems.indexOf(current) + 1, total: approvals } : undefined} simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
           ) : (
             <>

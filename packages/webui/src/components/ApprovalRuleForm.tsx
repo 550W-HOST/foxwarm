@@ -1,0 +1,124 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Info, X } from 'lucide-react'
+import { API_BASE_PATH } from '../config'
+import { tooltip } from '../tooltip'
+import { useI18n } from '../i18n/react'
+import { formatEventTime } from '../i18n/format'
+import type { RuleMatch, RuleOffer, RuleSelection } from '../sessionApprovals'
+import SegmentedControl from './SegmentedControl'
+import { TimelineUsagePopover } from './TimelineUsagePopover'
+
+// Keep the outcome above the dock: the decided item (and sometimes the whole dock) goes away.
+export function useApprovalFeedback(sessionId?: string) {
+  const { t } = useI18n()
+  const [failedFor, setFailedFor] = useState<string | null>(null)
+  useEffect(() => setFailedFor(null), [sessionId])
+  return {
+    failed: () => setFailedFor(sessionId ?? ''),
+    notice: failedFor === (sessionId ?? '') && (
+      <div role="alert" className="mb-2 flex items-center gap-2 rounded-fw-md border border-fw-border bg-fw-surface px-3 py-2 text-fw-control text-fw-danger">
+        <span className="flex-1">{t('approvals.rules.saveFailed')}</span>
+        <button type="button" className="fw-button fw-button-icon fw-button-ghost" data-tooltip aria-label={t('common.close')} onClick={() => setFailedFor(null)}><X size={16} /></button>
+      </div>
+    ),
+  }
+}
+
+function RuleInfo({ text }: { text: string }) {
+  const { t } = useI18n()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const label = t('approvals.rules.info')
+  return <>
+    <button type="button" ref={trigger} aria-label={label} aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined}
+      {...tooltip({ name: text, describe: true })} onClick={() => setOpen(value => !value)}
+      className="fw-button fw-button-icon fw-button-ghost foxwarm-touch-target shrink-0 text-fw-text-muted"><Info size={15} aria-hidden="true" /></button>
+    <TimelineUsagePopover open={open} triggerRef={trigger} onClose={() => setOpen(false)} prefer="above" id={id} label={label} className="fw-popover">
+      <p className="max-w-72 p-3 text-fw-control text-fw-text">{text}</p>
+    </TimelineUsagePopover>
+  </>
+}
+
+export function RuleCondition({ match }: { match: RuleMatch }) {
+  const { t } = useI18n()
+  const { node, tool, kind, connection } = match
+  const detail = match.file ?? match.directory ?? match.command
+  return <span className="block min-w-0 break-words [overflow-wrap:anywhere]">
+    {kind === 'command' ? connection ? t('approvals.rules.connectedCommand') : t('approvals.rules.command', { node })
+      : kind === 'project' ? t('approvals.rules.project', { project: connection!.project! })
+      : kind === 'any' ? t('approvals.rules.any', { node })
+      : kind === 'anyFile' ? t('approvals.rules.anyFile', { node })
+      : kind === 'file' ? t('approvals.rules.file', { node }) : t('approvals.rules.directory', { node })}
+    {tool !== 'exec' && <code className="ml-2 text-fw-small text-fw-text-muted">{tool}</code>}
+    {detail && <code className="mt-0.5 block max-h-24 overflow-y-auto whitespace-pre-wrap text-fw-small text-fw-text-muted">{detail}</code>}
+  </span>
+}
+
+export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending, back, submit }: {
+  offer: RuleOffer
+  sessionId: string
+  approvalId: string
+  pending: boolean
+  back: () => void
+  submit: (rule: RuleSelection) => void
+}) {
+  const { t } = useI18n()
+  const group = useId()
+  const root = useRef<HTMLFieldSetElement>(null)
+  const [resolved, setResolved] = useState<RuleOffer | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [index, setIndex] = useState(0)
+  const [scope, setScope] = useState<RuleSelection['scope']>('session')
+  const [duration, setDuration] = useState<RuleSelection['duration']>('hour')
+  const choices = offer.resolvePaths ? resolved?.choices : offer.choices
+  useEffect(() => {
+    if (!offer.resolvePaths) return
+    const controller = new AbortController()
+    fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}/rule-offer`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : Promise.reject())
+      .then(setResolved).catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [sessionId, approvalId, offer.resolvePaths])
+  const ready = !!choices
+  useLayoutEffect(() => {
+    root.current?.scrollIntoView({ block: 'nearest' })
+    root.current?.querySelector('input')?.focus({ preventScroll: true })
+  }, [ready])
+  return <fieldset ref={root} disabled={pending} className="mt-3 min-w-0 scroll-mb-3 space-y-3 text-fw-control text-fw-text" data-approval-rule-form>
+    {choices ? <>
+      <div className="space-y-1">
+        {choices.map((choice, i) => {
+          const info = choice.kind === 'command' ? t('approvals.rules.commandInfo') : choice.kind === 'any' ? t('approvals.rules.anyInfo')
+            : choice.kind === 'project' ? t('approvals.rules.projectInfo') : choice.kind === 'anyFile' ? t('approvals.rules.anyFileInfo') : null
+          return <div key={choice.kind} className={`flex items-center gap-1 rounded-fw-control border pr-1 ${i === index ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border hover:bg-fw-hover'}`}>
+            <label className="foxwarm-touch-target flex min-w-0 flex-1 cursor-pointer items-start gap-2 px-2.5 py-2">
+              <input type="radio" name={group} value={choice.kind} checked={index === i} onChange={() => setIndex(i)} className="mt-0.5 shrink-0 accent-fw-accent" />
+              <RuleCondition match={choice} />
+            </label>
+            {info && <RuleInfo text={info} />}
+          </div>
+        })}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <p className="mb-1 truncate text-fw-small text-fw-text-muted">{t('approvals.rules.scope')} · {scope === 'session' ? offer.session : scope === 'agent' ? offer.agent : t('approvals.rules.all')}</p>
+          <SegmentedControl fill label={t('approvals.rules.scope')} value={scope} attribute="data-rule-scope" onChange={setScope} options={[
+            { value: 'session', label: t('approvals.rules.session') }, { value: 'agent', label: t('approvals.rules.agent') },
+            ...offer.allowAll ? [{ value: 'all' as const, label: t('approvals.rules.all') }] : [],
+          ]} />
+        </div>
+        <div className="min-w-0 flex-1 basis-64">
+          <p className="mb-1 text-fw-small text-fw-text-muted">{t('approvals.rules.duration')}{duration === 'today' && ` · ${formatEventTime(offer.dayEnd)}`}</p>
+          <SegmentedControl fill label={t('approvals.rules.duration')} value={duration} attribute="data-rule-duration" onChange={setDuration} options={[
+            { value: 'hour', label: t('approvals.rules.hour') }, { value: 'today', label: t('approvals.rules.today') }, { value: 'always', label: t('approvals.rules.always') },
+          ]} />
+        </div>
+      </div>
+    </> : <p role={failed ? 'alert' : 'status'}>{failed ? t('approvals.rules.loadFailed') : t('common.loading')}</p>}
+    <div className="flex items-center justify-between gap-2">
+      <button type="button" className="fw-button foxwarm-touch-target" onClick={back}>{t('common.back')}</button>
+      {choices && <button type="button" data-rule-save className="fw-button fw-button-primary foxwarm-touch-target" onClick={() => submit({ kind: choices[index].kind, scope, duration })}>{pending ? t('approvals.sending') : t('approvals.rules.save')}</button>}
+    </div>
+  </fieldset>
+}

@@ -339,7 +339,7 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     }))
     assert.deepEqual(await plainApproval(), {
       presentation: 'simple', lead: '“Clean up old drafts” needs your approval', summary: 'Remove old drafts', expanded: 'false', details: null,
-      note: 'Note (optional)', decisions: ['Reject', 'Approve'], owner: false, tab: '● 1. Clean up old drafts: Remove old drafts',
+      note: 'Note (optional)', decisions: ['Reject', 'Approve once'], owner: false, tab: '● 1. Clean up old drafts: Remove old drafts',
     })
     await shot(page, 'en-simple-approval-collapsed')
     await page.click('[data-question-dock] [data-approval-details]')
