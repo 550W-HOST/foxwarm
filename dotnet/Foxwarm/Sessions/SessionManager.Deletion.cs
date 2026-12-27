@@ -413,6 +413,7 @@ internal sealed partial class SessionManager
             lock (lifecycle)
                 identities[id].Retiring = true;
             operation.RetirementStarted.Add(id);
+            await RemoveSessionApprovalRulesAsync(id);
             mcp.InvalidateOwner(owner);
             Nodes.RetireSession(owner);
             await RetireCopyTransfersAsync(owner);

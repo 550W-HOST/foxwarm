@@ -646,7 +646,7 @@ internal sealed partial class SessionManager
                 && resolved.Args.ContainsKey("grant")
             )
                 _ = RequireSkillRunGrant(global, SkillRunRequester.For(target), resolved.Args);
-            return new(await AssessToolAsync(target, resolved, files, token, global: global), null);
+            return new(await AssessToolAsync(target, resolved, files, token, global: global, approvalRules: true), null);
         }
         catch (ToolAuthorizationDeniedException denied)
         {

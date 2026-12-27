@@ -56,6 +56,45 @@ public sealed partial class CloudConnectionTests
         runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)record["id"]!, approve, null, new() { ["kind"] = "administrator" });
 
     [Fact]
+    public async Task Project_rule_allows_different_commands_only_for_the_same_live_authorization()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var target = new TempDirectory();
+        await using var f = await Fixture.OpenAsync();
+        f.Peer.Expires = 3600;
+        var saved = await f.Confirm(await f.Candidate());
+        await using var runtime = await Start(f, target.Path);
+        var run = runtime.Call("exec", Publish(saved));
+        var pending = Assert.Single(await Pending(runtime, run));
+        var rule = new JsonObject { ["kind"] = "project", ["scope"] = "agent", ["duration"] = "always" };
+        var decision = await runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)pending["id"]!, true,
+            null, new() { ["kind"] = "administrator" }, ruleChoice: rule);
+        Assert.True((bool)decision["ruleSaved"]!);
+        Assert.Contains("published:" + Target, (await run).ToJsonString());
+        var next = Publish(saved);
+        next["command"] = "echo next:$CLOUDFLARE_ACCOUNT_ID";
+        Assert.Contains("next:" + Target, (await runtime.Call("exec", next).WaitAsync(TimeSpan.FromSeconds(10))).ToJsonString());
+        var different = Publish(saved);
+        different["connection"]!["project"] = "other";
+        var asks = runtime.Call("exec", different);
+        await Decide(runtime, Assert.Single(await Pending(runtime, asks)), false);
+        await asks;
+        var pause = saved.Reference;
+        pause["paused"] = true;
+        var paused = await f.Call("update", pause);
+        var resume = paused.Reference;
+        resume["paused"] = false;
+        var resumed = await f.Call("update", resume);
+        var asksAgain = runtime.Call("exec", Publish(resumed));
+        await Decide(runtime, Assert.Single(await Pending(runtime, asksAgain)), false);
+        await asksAgain;
+        await f.Call("disconnect", resumed.Reference);
+        var list = await runtime.Manager.ApprovalRuleListAsync(default);
+        Assert.Equal("inactive", (string?)list["rules"]![0]!["status"]);
+        Assert.Equal("connection_unavailable", (string?)(await runtime.Call("exec", Publish(resumed)))["code"]);
+    }
+
+    [Fact]
     public async Task DiscoveryOnlyListsAuthorizedAccountsAndExplainsEmptyResults()
     {
         await using var f = await Fixture.OpenAsync();

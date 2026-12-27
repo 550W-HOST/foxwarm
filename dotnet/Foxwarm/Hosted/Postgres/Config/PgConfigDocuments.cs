@@ -23,6 +23,7 @@ internal sealed class PgConfigDocuments(TenantDb database, string? writer = null
             ConfigDocumentName.Config => "config",
             ConfigDocumentName.Models => "models",
             ConfigDocumentName.ToolAuthorization => "tool-authorization",
+            ConfigDocumentName.ApprovalRules => "approval-rules",
             ConfigDocumentName.Mcp => "mcp",
             ConfigDocumentName.WebUi => "webui",
             _ => throw new ArgumentOutOfRangeException(nameof(name)),

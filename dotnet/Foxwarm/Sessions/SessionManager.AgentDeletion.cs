@@ -143,6 +143,8 @@ internal sealed partial class SessionManager
                         ? $"Agent \"{name}\" still owns Sessions outside this command's selection. Its folder was kept; earlier deletions were not rolled back."
                         : $"Agent deletion stopped because new owned sessions appeared: {string.Join(", ", remaining)}"
                 );
+            await authorization.ApprovalRules.UpdateAsync(null,
+                rule => (string?)rule["scope"] == "agent" && (string?)rule["agent"] == name);
             secrets?.Store.TransferToInstance(name);
             await agents.RemoveDeletedAsync(
                 name,
