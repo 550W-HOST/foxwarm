@@ -84,6 +84,19 @@ test('a silent hour opens on six complete activities and reads technical pages o
     const click = async () => third.$eval(toggle, button => button.click())
     await click()
     await page.waitForSelector(`${details} [aria-busy=true]`)
+    if (shots) {
+      await page.waitForFunction(element => {
+        const animation = element.getAnimations().find(item => item.transitionProperty === 'height')
+        if (!animation) return false
+        animation.pause()
+        animation.currentTime = animation.effect.getTiming().duration / 2
+        return true
+      }, {}, third)
+      assert.equal(await third.evaluate(element => getComputedStyle(element).overflowClipMargin), '0px')
+      await shot('conversation-opening')
+      await third.evaluate(element => element.getAnimations().forEach(animation => animation.play()))
+    }
+    await page.waitForFunction(element => !element.style.height, {}, third)
     await shot('conversation-loading')
     await held.respond({ status: 503, body: '{}' })
     await page.waitForSelector(`${details} [role=alert] button`)
@@ -105,6 +118,12 @@ test('a silent hour opens on six complete activities and reads technical pages o
     await page.waitForFunction(selector => document.querySelectorAll(selector).length === 6, {}, row)
     await page.waitForFunction(selector => [...document.querySelectorAll(selector)].every(element => !element.style.height), {}, row)
     await waitForWebUiReady(page)
+    const controls = await page.$$eval('[data-conversation-statistics]', rows => rows.map(row => {
+      const [summary, usage] = [...row.children].map(button => button.getBoundingClientRect())
+      return [summary.height, usage.height, usage.top - summary.top]
+    }))
+    assert.equal(controls.length, 6)
+    assert.ok(controls.every(([left, right, delta]) => left >= 44 && right >= 44 && Math.abs(delta) < 1), JSON.stringify(controls))
     await shot('conversation-phone')
     assert.deepEqual(errors, [])
   } finally { await host.cleanup() }

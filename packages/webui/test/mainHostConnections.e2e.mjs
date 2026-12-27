@@ -94,7 +94,15 @@ async function intercept(request) {
   if (cloud.result && /^\/api\/sessions\/[^/]+\/history/.test(url.pathname)) {
     const answer = await fetch(url, { headers: { authorization: `Bearer ${host.token}` } })
     const history = await answer.json()
-    for (const message of history.messages ?? []) for (const { functionResponse } of message.parts ?? [])
+    if (url.pathname.endsWith('/history/conversation')) {
+      // The real file-mode result is a refusal. Inject the hosted receipt in its owning row,
+      // where the Conversation projection would put an actual Cloudflare response.
+      const result = (await (await fetch(url.origin + url.pathname.slice(0, -'/conversation'.length), { headers: { authorization: `Bearer ${host.token}` } })).json()).messages
+        .find(message => message.parts.some(part => part.functionResponse?.tool_use_id?.startsWith('publish-')))
+      const owner = result && history.rows?.find(row => row.kind === 'activity' && row.seq <= result.__meta.seq && row.lastSeq >= result.__meta.seq)
+      if (owner) owner.attachments = [result]
+    }
+    for (const message of history.messages ?? history.rows?.flatMap(row => row.attachments ?? []) ?? []) for (const { functionResponse } of message.parts ?? [])
       if (functionResponse?.tool_use_id?.startsWith('publish-')) Object.assign(functionResponse, { name: 'code' in cloud.result ? 'exec' : 'ctl', response: cloud.result })
     return json(request, answer.status, history)
   }

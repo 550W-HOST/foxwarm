@@ -168,22 +168,74 @@ internal static partial class ConversationUsage
         };
     }
 
-    // Managed web-search action detection matching getPartWebSearchAction in webSearchAction.ts.
-    internal static bool WebSearch(JsonObject part, JsonObject message)
+    // Managed web-search recognition matching getPartWebSearchAction in webSearchAction.ts.
+    internal sealed record SearchAction(string Type, string? Query, string? Url, string? Error);
+
+    internal static bool WebSearch(JsonObject part, JsonObject message) =>
+        WebSearchAction(part, ConversationMessage.Parts(message)) is not null;
+
+    internal static SearchAction? WebSearchAction(JsonObject part, IEnumerable<JsonObject> parts)
     {
         var block = PartWebSearchOutputItem(part);
-        if (block is not JsonObject item) return false;
-        if (Text(item["type"]) == "web_search_tool_result")
+        if (block is not JsonObject item) return null;
+        var type = Text(item["type"]);
+        if (type == "web_search_tool_result")
         {
-            var paired = ConversationMessage.Parts(message).Any(candidate =>
+            var paired = parts.Any(candidate =>
                 AnthropicContentBlocks(candidate).Any(call =>
                     call is JsonObject callObject
                     && Text(callObject["type"]) == "server_tool_use"
                     && Text(callObject["name"]) == "web_search"
-                    && Text(callObject["id"]) == Text(item["tool_use_id"])));
-            return !paired;
+                    && SameId(callObject["id"], item["tool_use_id"])));
+            if (paired) return null;
+            var resultError = item["content"] is JsonObject resultContent
+                && Text(resultContent["type"]) == "web_search_tool_result_error"
+                ? Trimmed(resultContent["error_code"]) : null;
+            return new SearchAction("search_result", null, null, resultError);
         }
-        return HasWebSearchAction(item);
+        if (type == "server_tool_use" && Text(item["name"]) == "web_search")
+        {
+            var input = item["input"] as JsonObject;
+            var query = Trimmed(input?["query"]);
+            if (query is null) return null;
+            JsonObject? result = null;
+            foreach (var candidate in parts)
+            {
+                if (result is not null) break;
+                foreach (var call in AnthropicContentBlocks(candidate))
+                    if (call is JsonObject callObject
+                        && Text(callObject["type"]) == "web_search_tool_result"
+                        && SameId(callObject["tool_use_id"], item["id"]))
+                    {
+                        result = callObject;
+                        break;
+                    }
+            }
+            var error = result?["content"] is JsonObject content
+                && Text(content["type"]) == "web_search_tool_result_error"
+                ? Trimmed(content["error_code"]) : null;
+            return new SearchAction("search", query, null, error);
+        }
+        if (type != "web_search_call" || item["action"] is not JsonObject action) return null;
+        var actionType = Text(action["type"]);
+        if (actionType == "search")
+        {
+            var primary = Trimmed(action["query"]);
+            if (primary is null && action["queries"] is JsonArray queries)
+                foreach (var node in queries)
+                    if (Trimmed(node) is { } candidate)
+                    {
+                        primary = candidate;
+                        break;
+                    }
+            return primary is null ? null : new SearchAction("search", primary, null, null);
+        }
+        if (actionType == "open_page")
+        {
+            var url = SafeWebSearchUrl(action["url"]);
+            return url is null ? null : new SearchAction("open_page", null, url, null);
+        }
+        return null;
     }
 
     private static JsonNode NumberNode(double value) => JsonValue.Create(value == 0 ? 0d : value);
@@ -303,26 +355,12 @@ internal static partial class ConversationUsage
         return anthropic?["contentBlocks"] is JsonArray blocks ? blocks : [];
     }
 
-    private static bool HasWebSearchAction(JsonObject item)
+    private static bool SameId(JsonNode? left, JsonNode? right)
     {
-        var type = Text(item["type"]);
-        if (type == "web_search_tool_result") return true;
-        if (type == "server_tool_use" && Text(item["name"]) == "web_search")
-            return Trimmed((item["input"] as JsonObject)?["query"]) is not null;
-        if (type != "web_search_call" || item["action"] is not JsonObject action) return false;
-        switch (Text(action["type"]))
-        {
-            case "search":
-                if (Trimmed(action["query"]) is not null) return true;
-                if (action["queries"] is JsonArray queries)
-                    foreach (var queryNode in queries)
-                        if (Trimmed(queryNode) is not null) return true;
-                return false;
-            case "open_page":
-                return SafeWebSearchUrl(action["url"]) is not null;
-            default:
-                return false;
-        }
+        if (left is null || right is null) return left is null && right is null;
+        if (Text(left) is string leftText) return Text(right) == leftText;
+        if (Number(left) is double leftNumber && Number(right) is double rightNumber) return leftNumber == rightNumber;
+        return JsonNode.DeepEquals(left, right);
     }
 
     private static string? SafeWebSearchUrl(JsonNode? node)

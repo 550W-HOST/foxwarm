@@ -99,7 +99,7 @@ internal sealed class ConversationProjection(
         Begin(message).Messages.Add(message);
     }
 
-    private void Model(JsonObject message)
+    private void Model(JsonObject message, ConversationActivity counts)
     {
         var request = requests.For(message);
         var parts = message["parts"] as JsonArray ?? [];
@@ -119,7 +119,7 @@ internal sealed class ConversationProjection(
             if (part["functionCall"] is JsonObject call && Question(call))
             {
                 Flush();
-                rows.Add(new(message, "question", index));
+                rows.Add(new(message, "question", index) { QuestionResult = counts.QuestionResults.GetValueOrDefault(call) });
                 fragment = null;
                 continue;
             }
@@ -175,7 +175,7 @@ internal sealed class ConversationProjection(
             var role = Text(message["role"]);
             if (role == "model" && !Retry(message))
             {
-                Model(message);
+                Model(message, counts);
                 continue;
             }
             var all = counts.Communications(message);

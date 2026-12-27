@@ -60,6 +60,19 @@ export function appendConversationRows(state, rows) {
 
 const changed = () => Response.json({ error: 'Conversation changed.' }, { status: 409 })
 const detailKey = message => `${message.__meta?.seq}:0:detail:0`
+const keyKinds = new Set(['activity', 'user', 'notice', 'text', 'image', 'question', 'communication', 'live', 'detail'])
+/** Sequence of a key in the shape accepted by ConversationQuery.Position. */
+function keyPosition(key) {
+  const parts = String(key ?? '').split(':')
+  if (parts.length !== 4 || !keyKinds.has(parts[2])) return null
+  if (!/^[1-9][0-9]*$/.test(parts[0]) || !/^(0|[1-9][0-9]*)$/.test(parts[1]) || !/^(0|[1-9][0-9]*)$/.test(parts[3])) return null
+  const seq = Number(parts[0])
+  return Number.isSafeInteger(seq) ? seq : null
+}
+const encoder = new TextEncoder()
+const jsonBytes = value => encoder.encode(JSON.stringify(value)).length
+const parts = message => Array.isArray(message?.parts) ? message.parts : []
+const hasCall = message => parts(message).some(part => part?.functionCall != null)
 const pageSize = params => {
   const limit = Number(params.get('limit')) || 40
   return Math.min(100, Math.max(1, limit))
@@ -72,8 +85,8 @@ function conversationPage(state, url) {
   let start, end, target
   if (around != null) {
     const seq = Number(around)
-    let index = rows.findIndex(row => row.seq === seq && row.kind !== 'activity')
-    if (index < 0) index = rows.findIndex(row => row.kind === 'activity' && row.seq <= seq && row.lastSeq >= seq)
+    let index = rows.findIndex(row => row.seq === seq && !row.activity)
+    if (index < 0) index = rows.findIndex(row => row.activity && row.seq <= seq && (row.lastSeq ?? row.seq) >= seq)
     if (index >= 0) target = rows[index].key
     else {
       index = rows.findIndex(row => row.seq > seq)
@@ -91,7 +104,7 @@ function conversationPage(state, url) {
     start = Math.max(0, end - limit)
   }
   // Keep an Activity and its immediately following reply text on the same page.
-  const pair = at => at > 0 && at < rows.length && rows[at - 1].kind === 'activity' && rows[at].kind === 'text'
+  const pair = at => at > 0 && at < rows.length && rows[at - 1].activity != null && rows[at].kind === 'text'
   if (after == null && pair(start)) start--
   if (before == null && pair(end)) end++
   const page = {
@@ -109,27 +122,45 @@ function conversationPage(state, url) {
 function detailsPage(state, url) {
   const params = url.searchParams, rowKey = params.get('row'), limit = pageSize(params)
   if (params.has('version') && Number(params.get('version')) !== state.version) return changed()
-  const row = state.rows.find(item => item.key === rowKey && item.kind === 'activity')
+  const row = state.rows.find(item => item.key === rowKey && item.activity != null)
   if (!row) return changed()
   const messages = state.details[rowKey] || []
   const before = params.get('before'), after = params.get('after'), around = params.get('aroundSeq')
-  let start = 0, end = Math.min(messages.length, limit)
+  const anchor = before ?? after
+  const index = anchor == null ? -1 : messages.findIndex(message => Number(message.__meta?.seq) === keyPosition(anchor))
+  if (anchor != null && (index < 0 || detailKey(messages[index]) !== anchor)) return changed()
+  let start = after != null ? index + 1 : 0
+  let end = before != null ? index : messages.length
   if (around != null) {
-    const position = messages.findIndex(message => message.__meta?.seq === Number(around))
+    const target = Number(around)
+    const position = messages.findIndex(message => Number(message.__meta?.seq) === target)
     if (position < 0) return changed()
-    start = Math.max(0, position - Math.floor(limit / 2))
-    end = Math.min(messages.length, start + limit)
-  } else if (before != null || after != null) {
-    const position = messages.findIndex(message => detailKey(message) === (before ?? after))
-    if (position < 0) return changed()
-    if (after != null) { start = position + 1; end = Math.min(messages.length, start + limit) }
-    else { end = position; start = Math.max(0, end - limit) }
+    // Start at the target, or its call, so an oversized earlier fragment cannot hide it.
+    start = position > 0 && messages[position].role === 'tool' && hasCall(messages[position - 1]) ? position - 1 : position
   }
+  const backwards = before != null || (anchor == null && around == null && row.activity?.dynamic === true)
+  const batch = []
+  let size = 0
+  for (let position = backwards ? end - 1 : start; position >= start && position < end; position += backwards ? -1 : 1) {
+    if (batch.length >= limit || size >= 512 * 1024) {
+      const next = backwards ? position + 1 : position
+      if (next <= 0 || next >= messages.length || messages[next].role !== 'tool' || !hasCall(messages[next - 1])) {
+        if (backwards) start = next
+        else end = next
+        break
+      }
+    }
+    const fragment = messages[position]
+    size += jsonBytes(fragment)
+    batch.push(fragment)
+  }
+  if (backwards) batch.reverse()
   const page = {
-    historyVersion: state.version, latestSeq: state.latestSeq, row: rowKey, throughSeq: row.lastSeq,
-    messages: messages.slice(start, end), hasEarlier: start > 0, hasLater: end < messages.length,
+    historyVersion: state.version, latestSeq: state.latestSeq, row: rowKey, throughSeq: row.lastSeq ?? row.seq,
+    messages: batch, hasEarlier: start > 0, hasLater: end < messages.length,
   }
   if (start < end) {
+    page.through = detailKey(messages[end - 1])
     if (start > 0) page.prev = detailKey(messages[start])
     if (end < messages.length) page.next = detailKey(messages[end - 1])
   }

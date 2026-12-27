@@ -1,8 +1,6 @@
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Foxwarm.Tools;
 using static Foxwarm.Channels.WebUi.ConversationMessage;
 using static Foxwarm.Sessions.SessionWait;
 
@@ -19,8 +17,6 @@ internal static class ConversationSteps
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
     private static readonly Regex ExitCodeLine = new(@"^Exit code: (-?\d+)\s*$",
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
-    private static readonly Regex HttpUrl = new(@"\Ahttps?://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex UnsafeUrlChars = new(@"[\u0000-\u0020\u007f\\]", RegexOptions.CultureInvariant);
 
     private static readonly HashSet<string> Change = new(new[] { "write", "edit", "apply_patch", "delete", "move", "rename", "copy", "mkdir" },
         StringComparer.Ordinal);
@@ -32,8 +28,6 @@ internal static class ConversationSteps
         ["run_script"] = "builtin",
         ["wait"] = "builtin",
     };
-
-    private sealed record SearchAction(string Type, string? Query, string? Url, string? Error);
 
     // One row per step, in source order. A call without a result is in progress while `live`,
     // otherwise it never finished (a Stop or an interrupted turn).
@@ -63,8 +57,8 @@ internal static class ConversationSteps
             {
                 if (parts[partIndex] is not JsonObject part) continue;
                 var fallbackKey = $"{seq}:{partIndex}";
-                var action = PartWebSearchAction(part, allParts);
-                var outputItem = OutputItem(part);
+                var outputItem = ConversationUsage.PartWebSearchOutputItem(part);
+                var action = ConversationUsage.WebSearchAction(part, allParts);
                 if (action is not null
                     && !(outputItem is JsonObject item && Text(item["type"]) == "web_search_tool_result"))
                 {
@@ -131,40 +125,10 @@ internal static class ConversationSteps
         _ => true,
     };
 
-    private static JsonObject Record(JsonNode? value)
-    {
-        var current = value;
-        for (var depth = 0; depth < 16; depth++)
-        {
-            if (current is JsonObject obj) return obj;
-            if (current is JsonValue json && json.TryGetValue<string>(out var text))
-            {
-                try
-                {
-                    current = JsonNode.Parse(text);
-                    continue;
-                }
-                catch (JsonException)
-                {
-                    return new JsonObject();
-                }
-            }
-            break;
-        }
-        return new JsonObject();
-    }
-
     private static string Normalize(JsonNode? value)
     {
         if (Text(value) is not string text) return "";
         return Whitespace.Replace(text, " ").Trim();
-    }
-
-    private static string? CleanString(JsonNode? value)
-    {
-        if (Text(value) is not string text) return null;
-        var trimmed = text.Trim();
-        return trimmed.Length > 0 ? trimmed : null;
     }
 
     private static string? IdText(JsonNode? value)
@@ -211,82 +175,38 @@ internal static class ConversationSteps
     private static string? CtlSummary(JsonObject call)
     {
         if (Text(call["name"]) != "ctl") return null;
-        var args = Record(call["args"]);
-        var summary = Text(args["summary"]);
+        var summary = Text(ConversationActivity.ArgumentObject(call["args"])?["summary"]);
         if (string.IsNullOrWhiteSpace(summary)) return null;
-        if (CtlParser.Describe(args) is { } described)
-        {
-            var own = described.Source == "node" && described.Name == "exec"
-                || described.Source == "builtin" && described.Name == "run_script";
-            if (own && Text(described.Args["summary"]) is string targetSummary
-                && !string.IsNullOrWhiteSpace(targetSummary))
-                return null;
-        }
+        var target = ConversationActivity.Target(call);
+        var own = target.Source == "node" && target.Name == "exec"
+            || target.Source == "builtin" && target.Name == "run_script";
+        if (own && Text(target.Args?["summary"]) is string targetSummary
+            && !string.IsNullOrWhiteSpace(targetSummary))
+            return null;
         return summary;
-    }
-
-    // ctlCall.ts ctlAsUnified: a ctl command naming a capability becomes the unified call shape.
-    private static JsonObject CtlUnified(JsonObject call)
-    {
-        if (Text(call["name"]) != "ctl") return call;
-        var described = CtlParser.Describe(Record(call["args"]));
-        if (described is null) return call;
-        var descriptor = new JsonObject
-        {
-            ["source"] = described.Source,
-            ["name"] = described.Name,
-            ["args"] = described.Args.DeepClone(),
-        };
-        if (described.Server is not null) descriptor["server"] = described.Server;
-        if (described.Node is not null) descriptor["nodeId"] = described.Node;
-        return new JsonObject { ["name"] = "call_tool", ["args"] = descriptor };
     }
 
     // toolCardTitles.ts runTarget: the concrete tool and whether its own summary/reason applies.
     private static (string Name, JsonObject Args, bool Own) RunTarget(JsonObject call)
     {
-        var unified = CtlUnified(call);
-        var unifiedName = Text(unified["name"]) ?? "";
-        if (unifiedName != "call_tool")
-            return (unifiedName, Record(unified["args"]), OwnSources.ContainsKey(unifiedName));
-        var descriptor = Record(unified["args"]);
-        var target = ToolActivityTarget(unified);
-        if (target.Unchanged) return (unifiedName, descriptor, false);
-        var toolId = Text(descriptor["toolId"])?.Trim() ?? "";
-        var colon = toolId.IndexOf(':');
-        var source = colon > 0 ? toolId[..colon] : (Text(descriptor["source"]) ?? "").Trim();
-        var own = OwnSources.TryGetValue(target.Name, out var expected) && expected == source;
-        return (target.Name, target.Args, own);
-    }
-
-    // packages/shared/src/toolActivity.ts toolActivityTarget: the displayed tool and its arguments.
-    private static (string Name, JsonObject Args, bool Unchanged) ToolActivityTarget(JsonObject call)
-    {
-        var callName = Text(call["name"]) ?? "";
-        var args = Record(call["args"]);
-        if (callName != "call_tool") return (callName, args, true);
-        var id = Text(args["toolId"]) is string toolId ? toolId : "";
-        var separator = id.StartsWith("builtin:", StringComparison.Ordinal) ? id.IndexOf(':')
-            : id.StartsWith("mcp:", StringComparison.Ordinal) ? id.IndexOf('/')
-            : id.LastIndexOf('/');
-        var name = separator >= 0 ? id[(separator + 1)..] : (Text(args["name"]) ?? "");
-        if (string.IsNullOrWhiteSpace(name)) return (callName, args, true);
-        JsonNode? inner = args["args"];
-        if (!Truthy(inner) && Text(args["argsJson"]) is string json)
-        {
-            try { inner = JsonNode.Parse(json); }
-            catch (JsonException) { inner = null; }
-        }
-        return (name, inner as JsonObject ?? new JsonObject(), false);
+        var (unifiedName, _) = ConversationActivity.CtlAsUnified(call);
+        var unified = unifiedName ?? "";
+        var target = ConversationActivity.Target(call);
+        if (unified != "call_tool")
+            return (unified, target.Args ?? new JsonObject(), OwnSources.ContainsKey(unified));
+        if (string.IsNullOrWhiteSpace(target.Name))
+            return (unified, ConversationActivity.ArgumentObject(call["args"]) ?? new JsonObject(), false);
+        var own = OwnSources.TryGetValue(target.Name, out var expected) && expected == target.Source;
+        return (target.Name, target.Args ?? new JsonObject(), own);
     }
 
     private static JsonObject CallText(JsonObject call)
     {
         if (StatedSummary(call) is { } stated)
             return new JsonObject { ["summary"] = Normalize(JsonValue.Create(stated)) };
-        var target = ToolActivityTarget(CtlUnified(call));
-        var name = LastSegment(target.Name);
-        var args = target.Args;
+        var target = ConversationActivity.Target(call);
+        var name = LastSegment(target.Name ?? "");
+        var args = target.Args ?? new JsonObject();
         if (name == "read")
         {
             var file = FileName(Coalesce(args, "filePath", "path"));
@@ -328,114 +248,11 @@ internal static class ConversationSteps
 
     private static bool CommandFailed(JsonObject call, JsonObject response)
     {
-        if (ToolActivityTarget(CtlUnified(call)).Name != "exec") return false;
+        if (ConversationActivity.Target(call).Name != "exec") return false;
         var output = "";
         if (response["response"] is JsonObject body && Text(body["output"]) is string value) output = value;
         var matches = ExitCodeLine.Matches(output);
         return matches.Count > 0 && matches[^1].Groups[1].Value != "0";
-    }
-
-    private static JsonNode? OutputItem(JsonObject part)
-    {
-        var provider = part["providerMeta"] as JsonObject;
-        if ((provider?["openaiResponses"] as JsonObject)?["outputItem"] is { } outputItem) return outputItem;
-        foreach (var block in AnthropicBlocks(part))
-            if (Text(block["type"]) is "server_tool_use" or "web_search_tool_result") return block;
-        return null;
-    }
-
-    private static IEnumerable<JsonObject> AnthropicBlocks(JsonObject part)
-    {
-        if ((part["providerMeta"] as JsonObject)?["anthropic"] is not JsonObject anthropic
-            || anthropic["contentBlocks"] is not JsonArray blocks)
-            yield break;
-        foreach (var node in blocks)
-            if (node is JsonObject block) yield return block;
-    }
-
-    // webSearchAction.ts getPartWebSearchAction: a deferred result pairs with the Anthropic
-    // server_tool_use anywhere in the supplied messages, even in a later message.
-    private static SearchAction? PartWebSearchAction(JsonObject part, IReadOnlyList<JsonObject> allParts)
-    {
-        var block = OutputItem(part);
-        if (block is JsonObject result && Text(result["type"]) == "web_search_tool_result"
-            && allParts.Any(candidate => AnthropicBlocks(candidate).Any(call =>
-                Text(call["type"]) == "server_tool_use" && Text(call["name"]) == "web_search"
-                && SameId(call["id"], result["tool_use_id"]))))
-            return null;
-        return WebSearchAction(block, allParts);
-    }
-
-    private static SearchAction? WebSearchAction(JsonNode? block, IReadOnlyList<JsonObject> allParts)
-    {
-        if (block is not JsonObject item) return null;
-        var type = Text(item["type"]);
-        if (type == "web_search_tool_result")
-        {
-            var resultError = item["content"] is JsonObject resultContent
-                && Text(resultContent["type"]) == "web_search_tool_result_error"
-                ? CleanString(resultContent["error_code"]) : null;
-            return new SearchAction("search_result", null, null, resultError);
-        }
-        if (type == "server_tool_use" && Text(item["name"]) == "web_search")
-        {
-            var input = item["input"] as JsonObject;
-            var query = CleanString(input?["query"]);
-            if (query is null) return null;
-            JsonObject? result = null;
-            foreach (var candidate in allParts)
-            {
-                if (result is not null) break;
-                foreach (var call in AnthropicBlocks(candidate))
-                    if (Text(call["type"]) == "web_search_tool_result" && SameId(call["tool_use_id"], item["id"]))
-                    {
-                        result = call;
-                        break;
-                    }
-            }
-            var error = result?["content"] is JsonObject content
-                && Text(content["type"]) == "web_search_tool_result_error"
-                ? CleanString(content["error_code"]) : null;
-            return new SearchAction("search", query, null, error);
-        }
-        if (type != "web_search_call" || item["action"] is not JsonObject action) return null;
-        var actionType = Text(action["type"]);
-        if (actionType == "search")
-        {
-            var primary = CleanString(action["query"]);
-            if (primary is null && action["queries"] is JsonArray queries)
-                foreach (var node in queries)
-                    if (CleanString(node) is { } candidate)
-                    {
-                        primary = candidate;
-                        break;
-                    }
-            return primary is null ? null : new SearchAction("search", primary, null, null);
-        }
-        if (actionType == "open_page")
-        {
-            var url = SafeWebSearchUrl(action["url"]);
-            return url is null ? null : new SearchAction("open_page", null, url, null);
-        }
-        return null;
-    }
-
-    private static bool SameId(JsonNode? left, JsonNode? right)
-    {
-        if (left is null || right is null) return left is null && right is null;
-        if (Text(left) is string leftText) return Text(right) == leftText;
-        if (Number(left) is double leftNumber && Number(right) is double rightNumber) return leftNumber == rightNumber;
-        return JsonNode.DeepEquals(left, right);
-    }
-
-    private static string? SafeWebSearchUrl(JsonNode? node)
-    {
-        if (Text(node) is not string raw) return null;
-        var url = raw.Trim();
-        if (!HttpUrl.IsMatch(url) || UnsafeUrlChars.IsMatch(url)) return null;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed)) return null;
-        return parsed.Scheme is "http" or "https"
-            && !string.IsNullOrEmpty(parsed.Host) && parsed.UserInfo.Length == 0 ? url : null;
     }
 
     private static string Site(string url)

@@ -31,6 +31,7 @@ before(async () => {
     import InlineComposerEditor from './src/components/InlineComposerEditor'
     import { setLocalePreference } from './src/i18n'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { activityRow, conversationKey, conversationResponse, createConversationStore, detailMessage, textRow, userRow } from './test/conversationFixture.mjs'
     const params = new URLSearchParams(location.search)
     const zh = params.get('locale') === 'zh-CN'
     initializeThemeRuntime()
@@ -53,12 +54,35 @@ before(async () => {
     // Loaded, but Conversation leaves it out.
     if (params.get('hidden')) messages.push({ role: 'user', parts: [{ system: '<foxwarm-system kind="session-settings-changed">\\nHIDDEN-ROW\\n</foxwarm-system>' }], __meta: { seq: 143, timestamp: 1765001550000 } })
     if (params.get('clean') && !params.get('until')) messages.pop()
+    // The Conversation route sends display rows, not the raw history above. The block summary and
+    // the settings-changed bookkeeping row have no display row; the tool call and its receipt
+    // share one Activity.
+    const rowsBySeq = new Map(messages.flatMap(message => message.__meta?.seq ? [[message.__meta.seq, message]] : []))
+    const displayRows = [], displayDetails = {}
+    for (const message of messages) {
+      const seq = message.__meta?.seq
+      if (!seq || message.parts?.[0]?.system?.includes('kind="session-settings-changed"')) continue
+      if (seq === 138) {
+        const lastSeq = rowsBySeq.has(140) ? 140 : rowsBySeq.has(139) ? 139 : 138
+        const key = conversationKey(138, 0, 'activity')
+        displayRows.push(activityRow({ seq: 138, lastSeq, timestamp: message.__meta.timestamp,
+          activity: { called: 1, created: 0, sent: 0, received: 0, detailCount: [138, 139].filter(at => rowsBySeq.has(at)).length, pendingRequests: 0, missingRequests: 0, usage: null } }))
+        displayDetails[key] = [138, 139].filter(at => rowsBySeq.has(at)).map(at => detailMessage(at, rowsBySeq.get(at).__meta.timestamp, rowsBySeq.get(at).role, rowsBySeq.get(at).parts))
+        continue
+      }
+      if (seq === 139) continue
+      if (message.role === 'user' && message.parts?.[0]?.text !== undefined) displayRows.push(userRow(seq, message.__meta.timestamp, message.parts[0].text))
+      else if (message.role === 'model' && message.parts?.[0]?.text !== undefined) displayRows.push(textRow(seq, message.__meta.timestamp, 0, message.parts[0]))
+    }
+    const conversation = createConversationStore(displayRows, { details: displayDetails, version: 1,
+      latestSeq: Math.max(0, ...messages.map(message => message.__meta?.seq ?? 0)) })
     const session = { id: 'fixture/quote', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: queuedMessages.length }, queueLength: queuedMessages.length, messageCount: messages.length, historyVersion: 1 }
     window.__sent = []
     window.fetch = async (input, init) => {
       const url = String(input)
       if (init?.method === 'POST' && url.includes('/messages')) { window.__sent.push({ url, body: init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(init.body) }); return window.__fail ? new Response('{}', { status: 500 }) : Response.json({ ok: true, accepted: true }) }
       if (init?.method === 'POST') { window.__sent.push({ url, body: typeof init.body === 'string' ? JSON.parse(init.body) : null }); return window.__fail ? new Response('{}', { status: 500 }) : Response.json({ ok: true, success: true }) }
+      if (url.includes('/history/conversation')) return conversationResponse(url, conversation)
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages, queueLength: queuedMessages.length, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -80,7 +104,7 @@ before(async () => {
       value={{ version: 1, segments: [{ type: 'text', text: 'prefix' }, { type: 'pasted-text', id: 'block', text: 'original' }] }}
       onChange={draft => window.draft = draft} onBlur={() => {}} onCommandKeyDown={() => false}
     /> : <div style={{ display: 'flex', height: '100%' }}>
-      <div style={{ flex: 1, minWidth: 0, height: '100%' }}><Chat historyMode={params.get('historyMode') || 'active'} sessionId="fixture/quote" canonicalSessionId="fixture/quote" sessionDisplayName={zh ? '账单问题' : 'Invoice question'} timelineView={params.get('view') || 'detailed'} showUsageBadge={false}
+      <div style={{ flex: 1, minWidth: 0, height: '100%' }}><Chat {...(params.has('historyMode') ? { historyMode: params.get('historyMode') } : {})} sessionId="fixture/quote" canonicalSessionId="fixture/quote" sessionDisplayName={zh ? '账单问题' : 'Invoice question'} timelineView={params.get('view') || 'detailed'} showUsageBadge={false}
         surface={params.get('surface') || 'workbench'} onOpenHistoryReference={params.get('history') ? (sessionId, reference) => window.__history.push(sessionId + ' ' + reference) : undefined} /></div>
       {!params.get('clean') && <p id="outside" style={{ width: 80 }}>Outside text</p>}
     </div>
@@ -336,8 +360,10 @@ test('a quote never replaces text the draft still has selected', async () => {
 })
 
 test('a tool result that ends the history can be quoted and found again', async () => {
-  for (const view of ['detailed', 'conversation']) for (const historyMode of ['active', 'continuous']) {
-    await mount({ until: '139', clean: '1', view, historyMode })
+  // The coupled entries the app uses: Detailed reads active history, Conversation reads its
+  // paged display rows. Other combinations are not product entry states.
+  for (const [view, historyMode] of [['detailed', 'active'], ['conversation', 'continuous']]) {
+    await mount({ until: '139', clean: '1', view })
     // In Conversation the result is inside the folded Activity.
     if (view === 'conversation') {
       await page.evaluate(() => localStorage.setItem('composer_draft_v1_fixture/quote', JSON.stringify({ version: 1, segments: [{ type: 'quote', id: 'q1', reference: '139', text: 'TOOL-OUTPUT' }] })))
@@ -360,17 +386,15 @@ test('a tool result that ends the history can be quoted and found again', async 
 })
 
 test('a loaded source that the view leaves out is reported at once', async () => {
-  for (const historyMode of ['active', 'continuous']) {
-    await mount({ view: 'conversation', historyMode, hidden: '1' })
-    await page.evaluate(() => localStorage.setItem('composer_draft_v1_fixture/quote', JSON.stringify({ version: 1, segments: [{ type: 'quote', id: 'q1', reference: '143', text: 'HIDDEN-ROW' }] })))
-    await page.reload({ waitUntil: 'load' })
-    await page.waitForSelector(CHIP)
-    await wait(300)
-    assert.equal(await page.$('[data-quote-source="143"]'), null)
-    await page.click(`${CHIP} [data-composer-block-open]`)
-    await page.waitForSelector('[data-quote-source-gone]', { timeout: 3000 })
-    assert.equal(await page.$('.fw-exec-link-flash'), null)
-  }
+  await mount({ view: 'conversation', hidden: '1' })
+  await page.evaluate(() => localStorage.setItem('composer_draft_v1_fixture/quote', JSON.stringify({ version: 1, segments: [{ type: 'quote', id: 'q1', reference: '143', text: 'HIDDEN-ROW' }] })))
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector(CHIP)
+  await wait(300)
+  assert.equal(await page.$('[data-quote-source="143"]'), null)
+  await page.click(`${CHIP} [data-composer-block-open]`)
+  await page.waitForSelector('[data-quote-source-gone]', { timeout: 3000 })
+  assert.equal(await page.$('.fw-exec-link-flash'), null)
 })
 
 test('a chip can be removed, and opens its source with a highlight', async () => {

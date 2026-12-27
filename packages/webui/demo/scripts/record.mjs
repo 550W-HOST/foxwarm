@@ -5,6 +5,27 @@ import puppeteer from 'puppeteer-core'
 
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 const enc = encodeURIComponent
+// Showcase histories fit in a single display page, including their expanded steps.
+// Record each switch combination from Main; the static site only selects a capture.
+async function recordConversation(fetchApi, id) {
+  const path = `/sessions/${enc(id)}/history/conversation`
+  const read = async url => {
+    const { body } = await fetchApi(url + '&limit=100')
+    if (body.hasEarlier || body.hasLater) throw new Error(`Showcase exceeds one page: ${url}`)
+    return body
+  }
+  const projections = {}
+  for (const commentary of [0, 1]) for (const communications of ['none', 'all']) for (const usage of [0, 1]) {
+    const query = `commentary=${commentary}&communications=${communications}&usage=${usage}`
+    const page = await read(`${path}?${query}`)
+    const details = {}
+    for (const row of page.rows) if (row.activity?.detailCount) {
+      details[row.key] = await read(`${path}/details?${query}&version=${page.historyVersion}&row=${enc(row.key)}`)
+    }
+    projections[query] = { page, details }
+  }
+  return projections
+}
 
 export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirst = [] }) {
   const headers = { Authorization: `Bearer ${token}` }
@@ -50,16 +71,19 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
     const parents = ids.slice(index, index + 20).map(parentSessionId => ({ parentSessionId }))
     children.children.push(...(await fetchApi('/session-list/children', { method: 'POST', body: JSON.stringify({ mode: 'time', limit: 20, parents }) })).body.children || [])
   }
+  const conversations = {}
   for (const id of ids) {
     const history = await recordGet(`/sessions/${enc(id)}/history?tail=100`)
     const continuous = await recordGet(`/sessions/${enc(id)}/history/continuous`)
     await recordGet(`/sessions/${enc(id)}/history/turns`)
     await recordGet(`/sessions/${enc(id)}/questions`)
-    for (const block of contextBlocks([history, continuous])) {
+    const conversation = await recordConversation(fetchApi, id)
+    conversations[id] = conversation
+    for (const block of contextBlocks([history, continuous, conversation])) {
       await recordGet(`/sessions/${enc(id)}/context-blocks/${block}/expand?previewLength=4000`).catch(() => {})
       await recordGet(`/sessions/${enc(id)}/context-blocks/${block}/expand`).catch(() => {})
     }
-    for (const ref of references([history, continuous])) {
+    for (const ref of references([history, continuous, conversation])) {
       if (ref.apiPath) await recordBinary(`api:${ref.apiPath.split('?')[0]}`, `${baseUrl}/api${ref.apiPath}`)
       if (ref.downloadPath) await recordBinary(`path:${ref.downloadPath}`, `${baseUrl}/download?${new URLSearchParams({ path: ref.downloadPath })}`)
     }
@@ -88,7 +112,10 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
       const url = new URL(response.url())
       const request = response.request()
       if (!url.pathname.startsWith('/api/') || response.status() >= 300 && response.status() < 400) return
-      const path = url.pathname.slice(4) + url.search
+      const pathname = url.pathname.slice(4)
+      // The complete display pages and disclosures are recorded above.
+      if (/\/history\/conversation(?:\/details)?$/.test(pathname)) return
+      const path = pathname + url.search
       try {
         const text = await response.text()
         const type = response.headers()['content-type'] || ''
@@ -122,6 +149,7 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
     activity: Object.fromEntries((activity.results || []).map(result => [result.sessionId, result])),
     children: Object.fromEntries((children.children || []).map(group => [group.parentSessionId, group.sessions])),
     revision: byId.revision,
+    conversation: conversations,
     get,
     post,
     binary,

@@ -116,6 +116,66 @@ public abstract partial class ArchiveStoreContractTests
         Assert.Null(row["activity"]!["usage"]!["attribution"]!["models"]![0]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Conversation_question_card_gets_its_result_without_expanding_a_sibling_activity(bool failed)
+    {
+        await using var archive = await CreateAsync();
+        var call = CallPart("ask");
+        call["functionCall"]!["name"] = "ask_user";
+        var result = ResultPart("ask");
+        result["functionResponse"]!["name"] = "ask_user";
+        result["functionResponse"]!["response"]![failed ? "error" : "questionId"] = failed ? "hidden-error" : "question-1";
+        var page = Conversation(archive.Session("parent"), Said("model", 1, call), Said("tool", 2, result))
+            .Page(new(), new())!;
+        var status = page["rows"]![0]!["questionResult"]!;
+        if (failed) Assert.True(status["error"]!.GetValue<bool>());
+        else Assert.Equal("question-1", SessionWait.Text(status["questionId"]));
+        Assert.DoesNotContain("hidden-error", page.ToJsonString());
+        Assert.DoesNotContain("hidden-output", page.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("exec", false)]
+    [InlineData("ctl", false)]
+    [InlineData("ctl", true)]
+    public async Task Conversation_projects_hosted_connection_receipts_without_their_credentials(string name, bool usable)
+    {
+        await using var archive = await CreateAsync();
+        var part = ResultPart("lookup");
+        var response = part["functionResponse"]!;
+        response["name"] = name;
+        var body = new JsonObject { ["provider"] = "cloudflare", ["reason"] = "none", ["private"] = "hidden-value" };
+        if (name == "ctl") body["connections"] = usable ? new JsonArray("hidden-account") : new JsonArray();
+        else body["code"] = "connection_unavailable";
+        response["response"] = body;
+        var page = Conversation(archive.Session("parent"), Said("model", 1, CallPart("lookup")), Said("tool", 2, part))
+            .Page(new(), new())!;
+        var receipt = page["rows"]![0]!["attachments"]![0]!["parts"]![0]!["functionResponse"]!;
+        Assert.Equal(name, SessionWait.Text(receipt["name"]));
+        Assert.Equal("cloudflare", SessionWait.Text(receipt["response"]!["provider"]));
+        Assert.Equal("none", SessionWait.Text(receipt["response"]!["reason"]));
+        if (name == "ctl") Assert.Equal(usable, receipt["response"]!["connections"]!.AsArray().Count > 0);
+        else Assert.Equal("connection_unavailable", SessionWait.Text(receipt["response"]!["code"]));
+        Assert.DoesNotContain("hidden-", page.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Conversation_simple_step_after_a_live_call_updates_its_result_in_the_increment()
+    {
+        await using var archive = await CreateAsync();
+        var reader = Conversation(archive.Session("parent"), Said("model", 1, CallPart("one")), Said("tool", 2, ResultPart("one")),
+            Said("model", 3, CallPart("two")), Said("tool", 4, ResultPart("two")));
+        var key = SessionWait.Text(reader.Page(new(), new())!["rows"]![0]!["key"]);
+        var page = reader.Page(new(Row: key, After: "3:0:detail:0", Plain: true), new())!;
+        var step = Assert.Single(page["steps"]!.AsArray())!;
+        Assert.Equal("two", SessionWait.Text(step["id"]));
+        Assert.Equal("done", SessionWait.Text(step["state"]));
+        Assert.Equal("4:0:detail:0", SessionWait.Text(page["through"]));
+        Assert.Null(page["messages"]);
+    }
+
     [Fact]
     public async Task Conversation_retry_and_its_answer_share_the_retry_clock()
     {

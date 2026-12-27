@@ -1139,6 +1139,7 @@ const MessageRow = memo(function MessageRow({
   return (
     <div
       data-search-row={messageKey}
+      data-queued-preview={msg.__meta?.queuedPreview ? 'true' : undefined}
       data-quote-source={quoteSource(msg)}
       data-chat-history-start-key={nestedDepth === 0 ? getMessageViewportAnchorKey(msg) || undefined : undefined}
       className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
@@ -1154,7 +1155,9 @@ const MessageRow = memo(function MessageRow({
             : ''
         }`}
       >
-        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
+        {row.question ? <AskUserToolCard call={row.question} response={msg.conversation?.questionResult
+          ? { name: row.question.name, response: msg.conversation.questionResult }
+          : pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
@@ -1383,7 +1386,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
     {approvals.rejected ? <span data-activity-approval="rejected" className="inline-flex shrink-0 items-center gap-1 text-fw-danger"><ShieldX size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />{t('timeline.activity.rejected', { count: approvals.rejected })}</span> : null}
   </> : null
   const [revision, setRevision] = useState(0)
-  const { ref, prepare } = useThreadCardHeightTransition(`${expanded}:${revision}`)
+  const { ref, prepare } = useThreadCardHeightTransition(`${expanded}:${revision}`, 0)
   const prepareDetails = useCallback(() => { prepare(); setRevision(previous => previous + 1) }, [prepare])
   const { page, loading, failed, load } = useConversationDetails(rowProps.sessionId, position, expanded && activity.detailCount > 0, prepareDetails, reveal?.seq)
   const execSearch = useMemo(() => {

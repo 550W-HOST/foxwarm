@@ -19,7 +19,7 @@ import { deriveRequestTimings, type DerivedRequestTiming, type DurationSample } 
 import { readTextRedaction, sameTextRedaction, type TextRedactionTurn } from '../textRedaction'
 import { getContextScrollbarAnchorKey, getMessageStableKey, getMessageViewportAnchorKey } from '../chatViewportState'
 import { parseUserTextSegments } from '../messageQuote'
-import { deriveTimelineTimeMarkers, type TimelineTimeMarker } from './timelineTime'
+import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
@@ -626,7 +626,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     const prevMsg = index > 0 ? messages[index - 1] : null
     const nextMsg = index < messages.length - 1 ? messages[index + 1] : null
     const systemLikeMessage = !!conversation?.communication || (conversation && !conversation.activity && msg.role === 'user' ? false : isHeavySystemLikeMessage(msg))
-    const threadLikeMessage = systemLikeMessage || msg.role === 'model' || msg.role === 'tool'
+    // A live activity borrows the preceding input's position. Its layout is
+    // already that of the model work that will replace it on commit.
+    const threadLikeMessage = !!conversation?.activity || systemLikeMessage || msg.role === 'model' || msg.role === 'tool'
     const shouldSkipMargin = threadLikeMessage && previousIsThreadLike
     previousIsThreadLike = threadLikeMessage
 
@@ -681,7 +683,11 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       // from hiding its own cards.
       suppressWebSearchCards: collapsedGroup,
       usageBadge,
-      timeMarker: showTimeDividers && msg.conversation ? conversationMarker(msg.conversation) : ownsAnchor ? timeMarkers[index] ?? null : null,
+      timeMarker: !showTimeDividers ? null : msg.conversation ? conversationMarker(msg.conversation)
+        // Keep the input under the pointer when its persisted clock arrives.
+        : conversation && msg.role === 'user' && msg.__meta?.clientMessageId && typeof msg.__meta.timestamp === 'number'
+          ? selectTimelineTimeMarker(msg.__meta.timestamp, prevMsg?.__meta?.timestamp ?? null)
+          : ownsAnchor ? timeMarkers[index] ?? null : null,
       systemLikeMessage,
       interleavedToolGroup: pairedToolResponse !== null,
       marginClass: activityDetails ? '' : nestedDepth > 0 ? 'mt-2' : (shouldSkipMargin ? '' : 'mt-4'),
@@ -704,7 +710,12 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       if (row) {
         const activity = row.activity && { ...row.activity,
           summary: activityLabel(row.activity, plainActivity, input.liveTiming ? row.receivedAt : undefined) }
-        emitRow(index, null, false, null, { key: row.key, activity, communication: row.communication,
+        // A server cursor identifies a page position. Keep the mounted text/input
+        // identity of its draft when the server supplies the committed row.
+        const key = row.kind === 'user' && msg.__meta?.clientMessageId ? `client-${msg.__meta.clientMessageId}`
+          : row.kind === 'text' && msg.__meta?.llmRequestId
+            ? `${getMessageStableKey({ ...msg, conversation: undefined }, index)}-part-${row.partIndex}` : row.key
+        emitRow(index, null, false, null, { key, activity, communication: row.communication,
           literalUserText: row.kind === 'user' ? !!row.literalUserText : undefined,
           partIndex: activity ? undefined : row.partIndex, imageOnly: row.kind === 'image',
           question: row.kind === 'question' ? msg.parts[row.partIndex!].functionCall : undefined })

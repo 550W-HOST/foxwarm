@@ -81,10 +81,12 @@ internal static partial class ConversationAttachments
                 if (part["inlineDataRef"] is JsonObject reference) item["inlineDataRef"] = reference.DeepClone();
                 else item["inlineData"] = part["inlineData"]?.DeepClone();
             }
-            if (part["functionCall"] is JsonObject call && Text(call["name"]) is "send_file" or "functions.send_file")
+            if (part["functionCall"] is JsonObject call && Text(call["name"]) is "send_file" or "functions.send_file" or "call_tool" or "ctl"
+                && ConversationActivity.Target(call) is ("builtin", "send_file" or "functions.send_file", { } args))
             {
-                var send = Fields(call, "id", "name");
-                if (call["args"] is JsonObject args) send["args"] = Fields(args, "filePath", "sessionId", "channelTargetId", "node");
+                var send = Fields(call, "id");
+                send["name"] = "send_file";
+                send["args"] = Fields(args, "filePath", "sessionId", "channelTargetId", "node");
                 (item ??= new())["functionCall"] = send;
             }
             if (part["functionResponse"] is JsonObject response)
@@ -106,7 +108,7 @@ internal static partial class ConversationAttachments
                 {
                     selected ??= new();
                     AddReceipts(selected, body);
-                    if (name == "send_file" && body["fileDelivery"] is null && Text(body["fullPath"]) is string path) selected["fullPath"] = path;
+                    if (name is "send_file" or "call_tool" or "ctl" && !body.ContainsKey("fileDelivery") && Text(body["fullPath"]) is string path) selected["fullPath"] = path;
                 }
                 if (selected?.Count > 0)
                 {

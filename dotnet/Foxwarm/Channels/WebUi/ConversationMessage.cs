@@ -35,15 +35,9 @@ internal static class ConversationMessage
 
     internal static bool Question(JsonObject call)
     {
-        var args = call["args"] as JsonObject;
-        var name = Text(call["name"]);
-        if (name == "call_tool" && (Text(args?["toolId"]) == "builtin:ask_user"
-            || Text(args?["source"]) == "builtin" && Text(args?["name"]) == "ask_user"))
-        {
-            name = "ask_user";
-            args = args?["args"] as JsonObject;
-        }
-        return name == "ask_user" && !(args?["close"] is JsonValue close && close.TryGetValue<string>(out _));
+        if (Text(call["name"]) is not ("ask_user" or "call_tool" or "ctl")) return false;
+        var (source, name, args) = ConversationActivity.Target(call);
+        return source == "builtin" && name == "ask_user" && Text(args?["close"]) is null;
     }
 
     private static bool Lightweight(string system) => system.StartsWith("FROM:", StringComparison.Ordinal)

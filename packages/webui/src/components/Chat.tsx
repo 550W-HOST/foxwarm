@@ -235,6 +235,7 @@ type PendingViewportRestore =
   | {
       kind: 'prepend'
       protectedRange: ProtectedHistoryRange | null
+      reply?: { element: HTMLElement; offset: number }
       anchors: Array<{ messageKey: string; offsetPx: number }>
       scrollTop: number
       scrollHeight: number
@@ -371,11 +372,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }), [viewportSessionId])
   const sync = useChatConversationSync(sessionId, webUiIdentityMode, conversation ? 'active' : sourceMode, conversation ? undefined : initialContinuousAnchorSeq, historyFollowing)
   const runtime = sync.sessionRecord?.runtimeState
+  const readerSeq = useRef<() => number | undefined>(() => undefined)
   const display = useConversationPages(sessionId, conversation ? new URLSearchParams({
     commentary: showCommentary ? '1' : '0', communications: showInterAgentMessages ? 'all' : childView ? 'parent' : 'none',
     usage: showUsageBadge ? '1' : '0', ...(plainPresentation ? { plain: '1' } : {}),
   }).toString() : null, initialContinuousAnchorSeq, historyFollowing, sync.messages, sync.sessionRecord?.historyVersion,
-    `${runtime?.state}:${runtime?.since}:${sync.sessionRecord?.busyStartedAt}`)
+    `${runtime?.state}:${runtime?.since}:${sync.sessionRecord?.busyStartedAt}`, readerSeq, sync.connectionState === 'connected')
   const { continuousMessages, continuousHistoryReady, archivePage, loadArchivePage } = conversation ? display : sync
   const {
     messages: activeMessages, windowedHistory, queuedMessages, queueFooterCount, queuedOmitted, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
@@ -880,6 +882,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }, [isScrollReportStale, keepReaderInPlace])
 
+  readerSeq.current = () => getChatViewportAnchorSeq(readCurrentViewportState(-1) ?? currentViewportStateRef.current)
+
   const updateBottomFollowState = useCallback((userIntent: 'none' | 'leave' | 'toward-bottom' = 'none') => {
     const container = messagesContainerRef.current
     // A window that ends before the latest row has no bottom to rejoin; active history always
@@ -1279,7 +1283,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (resizeAnchor) anchors.unshift({ messageKey: resizeAnchor.messageKey, offsetPx: resizeAnchor.offsetPx, distance: -1, index: -1 })
     const current = resizeAnchor || readCurrentViewportState(-1)
     if (current?.kind === 'anchor') currentViewportStateRef.current = current
-    pendingViewportRestoreRef.current = { kind: 'prepend', protectedRange, anchors: anchors.slice(0, 8).map(({ messageKey, offsetPx }) => ({ messageKey, offsetPx })),
+    // A draft has no Archive anchor yet. Its own text survives the handoff,
+    // and an inserted usage row can move it relative to every older anchor.
+    const reply = Array.from(timeline.querySelectorAll<HTMLElement>('[data-conversation-body]')).find(element => {
+      const rect = element.getBoundingClientRect()
+      return rect.top <= viewport.top && rect.bottom > viewport.top
+    })
+    pendingViewportRestoreRef.current = { kind: 'prepend', protectedRange,
+      reply: reply && { element: reply, offset: reply.getBoundingClientRect().top - viewport.top }, anchors: anchors.slice(0, 8).map(({ messageKey, offsetPx }) => ({ messageKey, offsetPx })),
       scrollTop: container.scrollTop, scrollHeight: container.scrollHeight, interactionVersion: userInteractionVersionRef.current }
   }, [isScrollReportStale, keepReaderInPlace, readCurrentViewportState, readProtectedHistoryRange])
 
@@ -1744,14 +1755,23 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     buildStreamingAssistantMessage(streamingAssistantDraft)
   ), [streamingAssistantDraft])
 
+  const [queuedEvents, queuedRows] = useMemo(() => {
+    const events = conversation && !plainPresentation ? queuedMessages.filter(isQueuedEvent) : []
+    return [events, events.length ? queuedMessages.filter(message => !events.includes(message)) : queuedMessages]
+  }, [conversation, plainPresentation, queuedMessages])
+
   // Conversation hides model bookkeeping; technical views retain the existing snapshot and rows.
   const timelineMessages = useMemo(() => {
     const shown = visibleMessages.some(isEffortChangeMessage) ? visibleMessages.filter(message => !isEffortChangeMessage(message)) : visibleMessages
     const baseMessages = timelineView === 'conversation'
       ? shown.filter(message => !isInternalTimelineMessage(message))
       : snapshotSystemMessage ? [snapshotSystemMessage, ...shown] : shown
-    return streamingAssistantMessage && displayingLatest ? [...baseMessages, streamingAssistantMessage] : baseMessages
-  }, [timelineView, snapshotSystemMessage, streamingAssistantMessage, visibleMessages, displayingLatest])
+    if (!displayingLatest) return baseMessages
+    const live = streamingAssistantMessage ? [...baseMessages, streamingAssistantMessage] : baseMessages
+    if (!conversation || !queuedRows.length) return live
+    const ids = new Set(live.map(getClientMessageId).filter(Boolean))
+    return [...live, ...queuedRows.filter(message => !ids.has(getClientMessageId(message)))]
+  }, [timelineView, snapshotSystemMessage, streamingAssistantMessage, visibleMessages, displayingLatest, conversation, queuedRows])
   useLayoutEffect(() => keepAttachedBottom(true), [keepAttachedBottom, timelineMessages, queuedMessages, timelineWindow])
 
   // The visible area is mounted before paint; the 500px reading buffer follows one bounded
@@ -2106,6 +2126,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
     }
 
+    const scroller = messagesContainerRef.current
+    if (pending.reply && scroller?.contains(pending.reply.element)) {
+      const offset = pending.reply.element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      readingPlaceRef.current = null
+      scrollTimelineBy(scroller, offset - pending.reply.offset)
+      pendingViewportRestoreRef.current = null
+      const state = readCurrentViewportState(-1)
+      if (state?.kind === 'anchor') currentViewportStateRef.current = state
+      return
+    }
     if (applyViewportAnchorCandidates(pending.anchors)) {
       pendingViewportRestoreRef.current = null
       return
@@ -2693,10 +2723,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const imageSessionId = outerImageSessionId ?? (isMember() ? sessionId : null)
 
   // Conversation has no bubble for queued events, so one line says what they are. Simple mode keeps its plain sentence.
-  const [queuedEvents, queuedRows] = useMemo(() => {
-    const events = timelineView === 'conversation' && !plainPresentation ? queuedMessages.filter(isQueuedEvent) : []
-    return [events, events.length ? queuedMessages.filter(message => !events.includes(message)) : queuedMessages]
-  }, [timelineView, plainPresentation, queuedMessages])
   const renderQueuedCard = useCallback((message: Message) => <ChatTimeline sessionId={sessionId} messages={[message]} isMobile={isMobile} {...queuedCardView(message)} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} />,
     [sessionId, isMobile, showUserMessageMetadata, onOpenCodeFile, onOpenCodeCommit])
   const queueState = sessionRecord?.runtimeState?.state
@@ -2951,8 +2977,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 </button>
               </div>
             )}
-            {historyMode === 'continuous' && <div className="mb-3 flex items-center justify-between gap-3 text-xs text-fw-text-muted" data-continuous-history>
-              <span>{archivePage.loading || !continuousHistoryReady && !earlierHistoryError && !archivePage.error ? t('chat.history.loading') : archivePage.error ? t('chat.history.failed') : archivePage.hasEarlier || continuousWindowStart > 0 ? t('chat.history.scrollUp') : ''}</span>
+            {historyMode === 'continuous' && <div className={`mb-3 flex items-center justify-between gap-3 text-xs text-fw-text-muted ${conversation ? 'h-4' : ''}`} data-continuous-history>
+              <span>{archivePage.loading && archivePage.direction !== 'latest' || !continuousHistoryReady && !earlierHistoryError && !archivePage.error ? t('chat.history.loading') : archivePage.error ? t('chat.history.failed') : archivePage.hasEarlier || continuousWindowStart > 0 ? t('chat.history.scrollUp') : ''}</span>
               {(archivePage.error || archivePage.hasEarlier) && <button type="button" disabled={archivePage.loading} className="text-fw-accent hover:underline" onClick={() => {
                 const state = captureCurrentViewportState()
                 const interactionVersion = userInteractionVersionRef.current
@@ -2978,7 +3004,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 <ToolCallActivityContext.Provider value={!displayingLatest ? NO_RUNNING_TOOL_CALLS : toolCallActivity ?? (sessionRecord?.runtimeState?.perCallToolActivity ? NO_RUNNING_TOOL_CALLS : undefined)}>
                 <ToolScriptProgressContext.Provider value={toolScriptProgress}>
                 <SentVersionContext.Provider value={sentVersion}>
-                  <ConnectionCardContext.Provider value={connectionCard}><ExecLinkContext.Provider value={execLinkController}><ChatTimeline sessionId={sessionId} historyMessages={messages} contextMessages={contextMessages} currentHistoryMessages={activeMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execTarget} renderMessageFooter={displayingLatest && queueFooterCount > 0 && queuedMessages.length === 0 ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></ExecLinkContext.Provider></ConnectionCardContext.Provider>
+                  <ConnectionCardContext.Provider value={connectionCard}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} historyMessages={messages} contextMessages={contextMessages} currentHistoryMessages={activeMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execTarget} renderMessageFooter={displayingLatest && queueFooterCount > 0 && (conversation ? !queuedEvents.length : !queuedMessages.length) ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></QueuedMessageActionsContext.Provider></ExecLinkContext.Provider></ConnectionCardContext.Provider>
                 </SentVersionContext.Provider>
                 </ToolScriptProgressContext.Provider>
                 </ToolCallActivityContext.Provider>
@@ -2995,6 +3021,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 showNewerHistory()
               }}>{t('chat.history.loadNewer')}</button>
             )}
+            {conversation && displayingLatest && archivePage.error && archivePage.direction === 'latest' && <div role="alert" className="text-xs text-fw-warning">
+              {t('chat.history.failed')} <button type="button" className="text-fw-accent hover:underline" onClick={() => void loadArchivePage('latest')}>{t('common.retry')}</button>
+            </div>}
             {displayingLatest && <ProcessingStatus
               key={sessionId}
               sessionBusy={sessionBusy}
@@ -3015,9 +3044,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               busyStartedAt={sessionRecord?.busyStartedAt}
               onAskForResults={plainPresentation && !noControls ? askForResults : undefined}
             />}
-            {displayingLatest && queuedMessages.length > 0 && (
+            {displayingLatest && (conversation ? queuedEvents.length : queuedMessages.length) > 0 && (
               <div className="foxwarm-queued-preview min-w-0 max-w-full" data-queued-preview="true" aria-label={t('chat.queued.label')}>
-                <ThreadCardHeightContext.Provider value={cardHeightContext}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} contextMessages={contextMessages} messages={queuedRows} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} renderMessageFooter={queueFooterCount > 0 && !queuedEvents.length ? renderQueuedFooter : undefined} />
+                <ThreadCardHeightContext.Provider value={cardHeightContext}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}>{!conversation && <ChatTimeline sessionId={sessionId} contextMessages={contextMessages} messages={queuedRows} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} renderMessageFooter={queueFooterCount > 0 && !queuedEvents.length ? renderQueuedFooter : undefined} />}
                 {queuedEvents.length > 0 && queueFooterCount > 0 && <QueuedEvents messages={queuedEvents} total={queuedMessages.length + queuedOmitted} omitted={queuedOmitted} running={turnRunning} isMobile={isMobile} disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping} onRunQueued={runQueued} renderCard={renderQueuedCard} />}
                 </QueuedMessageActionsContext.Provider></ExecLinkContext.Provider></ThreadCardHeightContext.Provider>
               </div>

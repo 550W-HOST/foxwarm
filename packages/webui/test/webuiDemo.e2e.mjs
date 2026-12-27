@@ -106,6 +106,9 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
         await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
         if (view === 'conversation' && id === 'tidepool/fix-ci') {
           await page.waitForSelector('.foxwarm-turn-rail-tick', { visible: true })
+          await page.click('[data-activity-toggle="top"]')
+          await page.waitForSelector('[data-activity-details] [data-search-row]')
+          assert.equal(await page.$('[data-activity-details] [role=alert]'), null)
         }
       }
     }

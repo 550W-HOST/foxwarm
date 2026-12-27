@@ -50,6 +50,7 @@ export interface ConversationRow {
   message?: Message
   attachments?: Message[]
   linkBase?: FunctionResponse['__meta']
+  questionResult?: { questionId?: string; error?: boolean }
   communication?: SessionCommunication
   activity?: ConversationActivity
 }

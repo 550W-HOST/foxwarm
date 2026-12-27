@@ -204,6 +204,11 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         var batch = new List<JsonObject>();
         var first = backwards ? Math.Max(start, end - query.Limit - 1) : start;
         var last = backwards ? end : Math.Min(end, start + query.Limit + 1);
+        // A call may have been disclosed before its receipt existed. Reproject just
+        // that pair for a Simple-mode update, keyed by the original step.
+        var updateCall = query.Plain && query.After is not null && index >= 0 && start < messages.Count
+            && Text(messages[start]["role"]) == "tool" && Parts(messages[index]).Any(part => part["functionCall"] is not null);
+        if (updateCall) first = index;
         var originals = Originals(messages.Skip(first).Take(last - first).Select(Seq), token);
         for (var i = backwards ? end - 1 : start; i >= start && i < end; i += backwards ? -1 : 1)
         {
@@ -225,8 +230,12 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         if (backwards) batch.Reverse();
         page["row"] = row.Key;
         page["throughSeq"] = row.Last;
+        if (start < end) page["through"] = Key(end - 1);
         if (query.Plain)
+        {
+            if (updateCall) batch.Insert(0, row.Detail(originals[Seq(messages[index])]));
             page["steps"] = ConversationSteps.Project(batch, timing?.RuntimeState?["busy"]?.GetValue<bool>() == true && row.Last == latest);
+        }
         else page["messages"] = new JsonArray(batch.ToArray());
         Cursors(page, start, end, messages.Count, Key);
         return page;

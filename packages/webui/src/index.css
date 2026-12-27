@@ -1552,6 +1552,13 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   --foxwarm-conversation-reasoning-badge: initial;
 }
 
+@media (pointer: coarse) {
+  [data-timeline-activity] [data-activity-toggle],
+  [data-timeline-activity] [data-conversation-statistics] > :first-child,
+  [data-timeline-activity] [data-conversation-usage-toggle] { padding-block: 14px; }
+  [data-activity-timer] { min-height: 44px; }
+}
+
 [data-conversation-body] {
   --foxwarm-conversation-reasoning-badge: none;
 }

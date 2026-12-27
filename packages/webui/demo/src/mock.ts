@@ -7,6 +7,7 @@ import { inspectModelsYaml } from '../../src/setupModels'
 type Json = any
 type Recorded = { status: number; body: Json }
 type Binary = { type: string; base64: string }
+type DemoConversation = Record<string, { page: Json; details: Record<string, Json> }>
 
 export type DemoSnapshot = {
   recordedAt: number
@@ -17,6 +18,7 @@ export type DemoSnapshot = {
   activity: Record<string, Json>
   children: Record<string, Json[]>
   revision: string
+  conversation: Record<string, DemoConversation>
   get: Record<string, Recorded>
   post: Record<string, Recorded>
   binary: Record<string, Binary>
@@ -216,6 +218,19 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     const timerOwner = path === '/timers' && url.searchParams.get('sessionId')
     const allTimers = timerOwner && snapshot.get['/timers']?.body
     if (allTimers) return json({ ...allTimers, timers: (allTimers.timers || []).filter((timer: Json) => timer.sessionId === timerOwner) })
+    const conversation = /^\/sessions\/([^/]+)\/history\/conversation(\/details)?$/.exec(path)
+    if (conversation) {
+      const params = url.searchParams
+      const key = `commentary=${params.get('commentary') ?? 1}&communications=${params.get('communications') ?? 'all'}&usage=${params.get('usage') ?? 1}`
+      const capture = snapshot.conversation[decodeURIComponent(conversation[1])]?.[key]
+      if (!capture) return json({}, 404)
+      const { page, details } = capture
+      if (conversation[2]) return json(details[params.get('row')!] ?? {}, details[params.get('row')!] ? 200 : 404)
+      const seq = Number(params.get('aroundSeq'))
+      const target = seq && (page.rows.find((row: Json) => !row.activity && row.seq === seq)?.key
+        ?? Object.values(details).find(detail => detail.messages.some((message: Json) => message.__meta?.seq === seq))?.row)
+      return json(target ? { ...page, target } : page)
+    }
     const recorded = getIndex.get(path)?.get(sortedQuery(url.searchParams))
     if (recorded) return json(recorded.body, recorded.status)
 

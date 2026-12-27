@@ -61,8 +61,8 @@ before(async () => {
     all.forEach(addDisplayRows)
     const active = short ? [...all] : [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
     window.conversation = display
-    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, historyVersion: 1 }
-    window.requests = []; window.turnReads = 0; window.failTurns = false; window.failPages = false
+    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, get historyVersion() { return display.version } }
+    window.requests = []; window.disclosures = []; window.turnReads = 0; window.failTurns = false; window.failPages = false
     // Pages matching holdPages answer once released, with the rows there were when asked.
     window.holdPages = null; window.held = []
     window.release = () => { window.holdPages = null; for (const resolve of window.held.splice(0)) resolve() }
@@ -72,7 +72,10 @@ before(async () => {
       if (url.pathname.endsWith('/history/turns')) window.turnReads += 1
       if (url.pathname.endsWith('/history/turns')) return window.failTurns ? new Response('', { status: 503 }) : json({ turns: all.filter(row => row.role === 'user').map(row => ({ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: row.parts[0].text })), latestSeq, hasEarlier: false })
       if (url.pathname.endsWith('/history/conversation/details') || url.pathname.endsWith('/history/conversation')) {
-        if (url.pathname.endsWith('/history/conversation/details')) return conversationResponse(url, window.conversation)
+        if (url.pathname.endsWith('/history/conversation/details')) {
+          window.disclosures.push(url.search)
+          return conversationResponse(url, window.conversation)
+        }
         window.requests.push(url.search)
         if (window.failPages) return new Response('', { status: 503 })
         const response = conversationResponse(url, window.conversation)
@@ -86,12 +89,12 @@ before(async () => {
         const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
         const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
         if (window.holdPages !== null && url.search.includes(window.holdPages)) await new Promise(resolve => window.held.push(resolve))
-        return json({ messages, firstSeq, lastSeq, latestSeq, historyVersion: 1, hasMore: after !== null ? (lastSeq ?? after) < latestSeq : firstSeq > 1 })
+        return json({ messages, firstSeq, lastSeq, latestSeq, historyVersion: display.version, hasMore: after !== null ? (lastSeq ?? after) < latestSeq : firstSeq > 1 })
       }
       if (url.pathname.endsWith('/history')) {
         const after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
         const messages = after === null ? active : active.filter(row => row.__meta.seq > after)
-        return json({ session: { ...session }, messages, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq, nextMessageSeq: latestSeq + 1, prefixLength: active.length - messages.length, historyComplete: after === null })
+        return json({ session: { ...session }, messages, queuedMessages: [], queueLength: 0, historyVersion: display.version, latestSeq, nextMessageSeq: latestSeq + 1, prefixLength: active.length - messages.length, historyComplete: after === null })
       }
       if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
       if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
@@ -118,7 +121,7 @@ before(async () => {
         window.conversation.latestSeq = row.__meta.seq
         session.messageCount = active.length; session.latestMessageSeq = all.length
         window.socket.state()
-        window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+        window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: display.version, messageCount: active.length, queueLength: 0, queuedMessages: [] })
         if (index % 10 === 9) await new Promise(requestAnimationFrame)
       }
     }
@@ -136,18 +139,10 @@ before(async () => {
         whole: indices.length > 0 && indices.every((index, at) => index !== undefined && (!at || index === indices[at - 1] + 1)) }
     }
     window.rowIndexForSeq = seq => window.conversation.rows.findIndex(row => row.seq === seq)
-    // Commits kept aside while a page loads, in the reducer of Chat's history.
-    window.aside = () => {
-      const element = document.querySelector('.foxwarm-chat-root')
-      let fiber = element[Object.keys(element).find(key => key.startsWith('__reactFiber$'))]
-      for (; fiber; fiber = fiber.return) for (let hook = fiber.memoizedState; hook?.next !== undefined; hook = hook.next)
-        if (hook.memoizedState?.archivePendingMessages) return hook.memoizedState.archivePendingMessages.length
-      return 0
-    }
     // Drops the connection, commits what is missed meanwhile, and lets Chat reconnect.
     window.reconnect = async missed => { const socket = window.socket; socket.readyState = 3; await window.commit(missed); socket.onclose?.({}) }
     const root = createRoot(document.getElementById('root'))
-    window.show = view => root.render(<Chat sessionId={id} canonicalSessionId={id} sessionDisplayName="Loaded rows fixture" timelineView={view} />)
+    window.show = (view, options = {}) => root.render(<Chat sessionId={id} canonicalSessionId={id} sessionDisplayName="Loaded rows fixture" timelineView={view} {...options} />)
     window.show('conversation')
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-loaded-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
@@ -192,7 +187,7 @@ async function scroll(page, deltaY, done) {
     const next = await place(page)
     assert.ok(deltaY < 0 ? next.seq <= last.seq : next.seq >= last.seq, `scrolling ${deltaY} went from message ${last.seq} to ${next.seq}`)
     stuck = next.seq === last.seq && next.top === last.top ? stuck + 1 : 0
-    assert.ok(stuck < 150, `stopped at message ${next.seq}: ${JSON.stringify(await loaded(page))}`)
+    assert.ok(stuck < 60, `stopped at message ${next.seq}: ${JSON.stringify(await loaded(page))}`)
     last = next
   }
 }
@@ -369,17 +364,73 @@ test('messages arriving while the bottom button loads the end do not stop it', a
   await page.close()
 })
 
+test('an unrelated commit keeps the second batch of an open activity mounted', async () => {
+  const page = await open('/?folded-short')
+  await page.$eval('[data-activity-toggle="top"]', toggle => toggle.click())
+  const cards = '[data-activity-details] .foxwarm-tool-card'
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 20, {}, cards)
+  await page.$eval('[data-activity-details] > button:last-child', button => button.click())
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 40, {}, cards)
+  await page.evaluate(selector => { window.reading = document.querySelectorAll(selector)[29]; window.reading.scrollIntoView({ block: 'center' }) }, cards)
+  await pause(400)
+  const y = await page.evaluate(() => window.reading.getBoundingClientRect().top)
+  await page.evaluate(() => window.commit(1))
+  await page.waitForFunction(() => window.loaded().last === 301)
+  await pause(100)
+  assert.equal(await page.evaluate(() => window.disclosures.length), 2)
+  assert.equal(await page.evaluate(() => window.reading.isConnected), true)
+  assert.ok(Math.abs(await page.evaluate(() => window.reading.getBoundingClientRect().top) - y) <= 2)
+  await page.close()
+})
+
 test('a failed page does not collect new messages aside', async () => {
   const page = await open()
   await scroll(page, -700, at => at.seq <= LAST - 60)
   await page.evaluate(() => { window.failPages = true })
   for (let step = 0; step < 100 && !await page.evaluate(() => document.querySelector('[data-continuous-history]').textContent.includes('Retry')); step += 1) { await page.mouse.wheel({ deltaY: -700 }); await pause(40) }
+  await page.waitForSelector('[data-continuous-history] button:not(:disabled)')
+  const held = await place(page)
   await page.evaluate(() => { window.failPages = false; return window.commit(60) })
-  assert.equal(await page.evaluate(() => window.aside()), 0)
-  await page.click(bottomButton)
-  await shown(page, LAST + 60)
+  await page.waitForFunction(seq => window.loaded().last === seq, {}, LAST + 60)
+  assert.deepEqual(await place(page), held)
   const now = await loaded(page)
   assert.ok(now.whole && now.last === LAST + 60, JSON.stringify(now))
+  await page.close()
+})
+
+test('a tail read retries on its own and does not push the loaded rows while pending', async () => {
+  const page = await open('/?short')
+  const tops = () => page.$$eval('[data-chat-message-anchor-key]', rows => rows.slice(0, 4).map(row => row.getBoundingClientRect().top))
+  const initial = await tops()
+  await page.evaluate(() => { window.failPages = true; return window.commit(1) })
+  await page.waitForSelector('.foxwarm-chat-messages [role=alert] button')
+  await page.evaluate(() => { window.failPages = false; window.holdPages = '' })
+  await page.waitForFunction(() => window.held.length)
+  assert.deepEqual(await tops(), initial)
+  await page.evaluate(() => window.release())
+  await shown(page, 5)
+  assert.deepEqual(await tops(), initial)
+  await page.close()
+})
+
+test('a rewrite or display change reloads the row the reader is looking at', async () => {
+  const page = await open()
+  await scroll(page, -700, at => at.seq < LAST - 70)
+  await pause(400)
+  const held = await place(page)
+  for (const flag of ['showCommentary', 'showInterAgentMessages', 'showUsageBadge', 'historyVersion']) {
+    await page.evaluate(name => {
+      window.requests.length = 0
+      window.holdPages = 'aroundSeq='
+      if (name === 'historyVersion') { window.conversation.version++; window.socket.state() }
+      else window.show('conversation', { [name]: false })
+    }, flag)
+    await page.waitForFunction(() => window.held.length)
+    assert.deepEqual(await place(page), held, flag + ': during the read')
+    await page.evaluate(() => window.release())
+    await pause(150)
+    assert.deepEqual(await place(page), held, flag + ': after the read')
+  }
   await page.close()
 })
 

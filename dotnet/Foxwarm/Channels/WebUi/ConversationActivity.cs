@@ -19,6 +19,7 @@ internal sealed partial class ConversationActivity
     // of its ID; that invocation also supplies legacy delivery arguments.
     private readonly record struct Invocation(string? Request, long Sequence, string Id);
     private readonly Dictionary<JsonObject, (Invocation Key, JsonObject Call)> receipts = [];
+    internal readonly Dictionary<JsonObject, JsonObject> QuestionResults = [];
     private readonly HashSet<Invocation> calls = [];
     private readonly HashSet<Invocation> outcomes = [];
     private readonly HashSet<Invocation> hostedCalls = [];
@@ -47,7 +48,17 @@ internal sealed partial class ConversationActivity
             if (part["functionCall"] is JsonObject call && CallId(call) is { } id)
                 latest[id] = (Key(message, id), call);
             if (part["functionResponse"] is JsonObject response && ToolUseId(response) is { } receiptId
-                && latest.TryGetValue(receiptId, out var pair)) receipts[response] = pair;
+                && latest.TryGetValue(receiptId, out var pair))
+            {
+                receipts[response] = pair;
+                if (response["response"] is JsonObject body && Question(pair.Item2))
+                {
+                    var result = new JsonObject();
+                    if (Text(body["questionId"]) is string questionId) result["questionId"] = questionId;
+                    if (body["error"] is not null) result["error"] = true;
+                    QuestionResults[pair.Item2] = result;
+                }
+            }
         }
     }
 
@@ -358,19 +369,17 @@ internal sealed partial class ConversationActivity
             return rawArgs as JsonObject;
         if (name == "call_tool")
         {
+            var target = Target(original);
             var descriptor = ArgumentObject(rawArgs);
-            if (descriptor is null)
-                return null;
-            if (Text(descriptor["toolId"]) == "builtin:send_to_session"
-                || Text(descriptor["source"]) == "builtin"
-                    && Text(descriptor["name"]) == "send_to_session")
-                return descriptor["args"] as JsonObject;
+            if (target.Source == "builtin" && target.Name == "send_to_session"
+                && descriptor?["args"] is JsonObject args)
+                return args;
         }
         return null;
     }
 
     // ctlAsUnified in ctlCall.ts: ctl names a concrete capability in the former call_tool shape.
-    private static (string? Name, JsonNode? Args) CtlAsUnified(JsonObject call)
+    internal static (string? Name, JsonNode? Args) CtlAsUnified(JsonObject call)
     {
         var name = Text(call["name"]);
         var rawArgs = call["args"];
@@ -393,18 +402,25 @@ internal sealed partial class ConversationActivity
         );
     }
 
-    // target() in conversationActivity.ts: the builtin/external target and real arguments.
-    private static (string? Source, string? Name, JsonObject? Args) Target(JsonObject original)
+    // The displayed tool target and real arguments, shared by activity facts, delivery
+    // receipts and Simple-mode steps: a builtin/external target for direct calls, or the
+    // unified descriptor's concrete tool (builtin:, mcp:, a path tool ID, or source/name).
+    internal static (string? Source, string? Name, JsonObject? Args) Target(JsonObject original)
     {
         var (name, rawArgs) = CtlAsUnified(original);
         if (name != "call_tool")
             return ("builtin", name, ArgumentObject(rawArgs));
         var descriptor = ArgumentObject(rawArgs);
-        string? builtin = null;
-        if (Text(descriptor?["toolId"]) is string toolId && BuiltinToolId().Match(toolId) is { Success: true } match)
-            builtin = match.Groups[1].Value;
-        var source = builtin is not null ? "builtin" : Text(descriptor?["source"]);
-        var targetName = builtin ?? Text(descriptor?["name"]);
+        var toolId = Text(descriptor?["toolId"]) is string id ? id : "";
+        var separator = toolId.StartsWith("builtin:", StringComparison.Ordinal) ? toolId.IndexOf(':')
+            : toolId.StartsWith("mcp:", StringComparison.Ordinal) ? toolId.IndexOf('/')
+            : toolId.LastIndexOf('/');
+        var targetName = separator >= 0 ? toolId[(separator + 1)..] : Text(descriptor?["name"]);
+        if (string.IsNullOrWhiteSpace(targetName))
+            targetName = null;
+        var trimmedId = toolId.Trim();
+        var colon = trimmedId.IndexOf(':');
+        var source = colon > 0 ? trimmedId[..colon] : Text(descriptor?["source"])?.Trim();
         JsonNode? rawTargetArgs = null;
         if (descriptor is not null)
             rawTargetArgs = descriptor.TryGetPropertyValue("args", out var value) && value is not null
@@ -413,7 +429,7 @@ internal sealed partial class ConversationActivity
         return (source, targetName, ArgumentObject(rawTargetArgs));
     }
 
-    private static JsonObject? ArgumentObject(JsonNode? value)
+    internal static JsonObject? ArgumentObject(JsonNode? value)
     {
         if (value is JsonObject obj)
             return obj;
@@ -801,9 +817,6 @@ internal sealed partial class ConversationActivity
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex Whitespace();
-
-    [GeneratedRegex(@"^builtin:(.+)$", RegexOptions.CultureInvariant)]
-    private static partial Regex BuiltinToolId();
 
     [GeneratedRegex(@"\. Initial message sent\.$", RegexOptions.CultureInvariant)]
     private static partial Regex InitialMessageSent();

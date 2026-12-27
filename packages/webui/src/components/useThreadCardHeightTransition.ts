@@ -12,7 +12,7 @@ export const ThreadCardsStartOpenContext = createContext(false)
 const DURATION_MS = 240
 
 /** `expanded` is any value that changes with the card's contents after `prepare`. */
-export function useThreadCardHeightTransition(expanded: boolean | string): {
+export function useThreadCardHeightTransition(expanded: boolean | string, clipMargin = 24): {
   ref: RefObject<HTMLDivElement>
   prepare: () => void
 } {
@@ -102,10 +102,10 @@ export function useThreadCardHeightTransition(expanded: boolean | string): {
     element.style.boxSizing = 'border-box'
     element.style.transition = 'none'
     element.style.height = `${start}px`
-    // Clip overflowing body paint during interpolation while leaving 24px for the
-    // disclosure gutter and nearby action controls outside the card bounds.
+    // Thread cards have a disclosure gutter. A Conversation activity has no
+    // gutter: even one extra line of paint can cover the following activity.
     element.style.overflow = 'clip'
-    element.style.overflowClipMargin = '24px'
+    element.style.overflowClipMargin = `${clipMargin}px`
     void element.offsetHeight
     releaseSlot?.()
     element.addEventListener('transitionend', onEnd)
@@ -116,7 +116,7 @@ export function useThreadCardHeightTransition(expanded: boolean | string): {
       started = true
     })
     fallback = window.setTimeout(finish, DURATION_MS + 120)
-  }, [expanded, notifyChat])
+  }, [clipMargin, expanded, notifyChat])
 
   useLayoutEffect(() => () => {
     cancelRef.current?.()

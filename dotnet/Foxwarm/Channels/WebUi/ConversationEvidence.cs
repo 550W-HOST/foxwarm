@@ -72,7 +72,7 @@ internal static class ConversationEvidence
                     summary["__meta"] = Select(metadata, "approval", "sessionMessages", "toolScriptSubCalls", "placementBefore", "placementAfter");
                 if (response["response"] is JsonObject body)
                 {
-                    var receipt = Select(body, "canceled", "sentNotifications");
+                    var receipt = Select(body, "canceled", "sentNotifications", "questionId");
                     if (body["error"] is not null) receipt["error"] = true;
                     if (Text(response["name"]) is null or "task" or "send_to_session" or "send_to_channel" or "create_child_session" or "call_tool" or "ctl")
                         receipt["output"] = Text(body["output"]);

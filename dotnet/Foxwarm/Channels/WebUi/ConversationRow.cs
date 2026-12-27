@@ -13,6 +13,7 @@ internal sealed class ConversationRow(JsonObject message, string kind, int? part
     internal int? PartIndex { get; } = partIndex;
     internal string Key { get; } = $"{Seq(message)}:{partIndex ?? 0}:{kind}:{ordinal}";
     internal JsonObject? Activity { get; set; }
+    internal JsonObject? QuestionResult { get; init; }
     internal JsonObject? Communication { get; init; }
     internal bool Literal { get; init; }
     internal bool RuntimeOnly { get; init; }
@@ -75,6 +76,7 @@ internal sealed class ConversationRow(JsonObject message, string kind, int? part
         var row = new JsonObject { ["key"] = Key, ["kind"] = Kind, ["seq"] = First, ["lastSeq"] = Last };
         if (PartIndex is int index) row["partIndex"] = index;
         if (Literal) row["literalUserText"] = true;
+        if (QuestionResult is not null) row["questionResult"] = QuestionResult;
         if (ReasoningBadges is not null) row["reasoningBadges"] = ReasoningBadges;
         if (Marker is double marker) row["marker"] = marker;
         else if (ClockStart is double candidate) row["clockStart"] = candidate;
