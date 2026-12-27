@@ -45,6 +45,23 @@ public sealed partial class ToolApprovalGateTests
     }
 
     [Fact]
+    public async Task An_unnamed_ask_keeps_its_rule_when_an_earlier_rule_is_inserted_and_removed()
+    {
+        await using var f = await ScriptFixture.Create();
+        const string policy = "version: 1\nrules:\n  - {op: env.write, action: ask}";
+        await Policy(f.Manager, policy);
+        var first = Start(f, "first", "write", Write("site"));
+        var rule = await Remember(f, Choice("anyFile"));
+        Assert.Null(rule["anchor"]!["id"]);
+        await first;
+        await Policy(f.Manager, policy.Replace("rules:", "rules:\n  - {op: env.read, action: allow}"));
+        Assert.Null((await Start(f, "inserted", "write", Write("second")).WaitAsync(TimeSpan.FromSeconds(10))).Response!["error"]);
+        Assert.Equal("active", (string?)(await f.Manager.ApprovalRuleListAsync(default))["rules"]![0]!["status"]);
+        await Policy(f.Manager, policy);
+        Assert.Null((await Start(f, "removed", "write", Write("third")).WaitAsync(TimeSpan.FromSeconds(10))).Response!["error"]);
+    }
+
+    [Fact]
     public async Task A_named_ask_survives_unrelated_insertions_but_never_overrides_a_new_first_match()
     {
         await using var f = await ScriptFixture.Create();

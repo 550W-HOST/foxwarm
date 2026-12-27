@@ -14,14 +14,22 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
 
     internal Lazy<Task<ApprovalRuleOffer>>? Paths { get; init; }
 
-    internal static JsonObject Trigger(string? layer, JsonObject? rule) =>
-        new()
+    internal static JsonObject Trigger(string? layer, ToolAuthorizationPolicy policy, JsonObject? rule)
+    {
+        // The generated rule-N is a label for diagnostics, not part of the authored decision.
+        if (rule is not null && policy.SourceRules is { } source && source[rule.GetElementIndex()]!["id"] is null)
+        {
+            rule = rule.DeepClone().AsObject();
+            rule.Remove("id");
+        }
+        return new()
         {
             ["layer"] = OperatorCeiling.Label(layer),
-            ["id"] = (string?)rule?["id"] ?? "defaultAction",
+            ["id"] = rule is null ? "defaultAction" : (string?)rule["id"],
             ["reason"] = (string?)rule?["reason"],
             ["revision"] = rule is null ? "ask" : ToolAuthorizationAuthority.Revision(Encoding.UTF8.GetBytes(rule.ToJsonText())),
         };
+    }
 
     internal static ApprovalRuleOffer? For(AuthorizationAssessment assessment)
     {
@@ -48,7 +56,7 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
             if (assessment.Asking is not [var layer] || layer.Layer == OperatorCeiling.Layer
                 || layer.Decision.AskingRules.ToArray() is not [var rule])
                 return null;
-            anchor = Trigger(layer.Layer, rule);
+            anchor = Trigger(layer.Layer, layer.Policy, rule);
         }
         if (request.Name == "exec")
         {
