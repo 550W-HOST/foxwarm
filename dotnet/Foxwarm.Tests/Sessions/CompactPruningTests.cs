@@ -136,6 +136,15 @@ public sealed partial class CompactLifecycleTests
         );
         Assert.Equal(0, fixture.Planner.Requests);
         Assert.Equal(1, fixture.Owner.Entry.Snapshot().HistoryVersion);
+        var saved = (await fixture.Store.LoadAsync("s"))!;
+        Assert.Equal(before.History.Count, saved.History.Count);
+        Assert.DoesNotContain(saved.History, row => row.ToJsonString().Contains("pruningEstimate"));
+        var page = Foxwarm.Channels.WebUi.WebUiContract.History(
+            saved, fixture.Models, false, false, 1, null, null
+        );
+        var estimate = page["messages"]![0]!["__meta"]!["pruningEstimate"]!;
+        Assert.Equal(saved.NextMessageSeq - 1, estimate["seq"]!.GetValue<long>());
+        Assert.True(estimate["after"]!.GetValue<int>() < estimate["before"]!.GetValue<long>() * .6);
         var activeSkill = fixture.Owner.History()[1]["parts"]![0]!["functionResponse"]![
             "response"
         ]!["output"]!.ToString();

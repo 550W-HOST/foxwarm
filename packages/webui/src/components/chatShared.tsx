@@ -383,6 +383,7 @@ export interface Message {
     }
     llmSegment?: { outputStart: number; outputEndExclusive: number; complete: boolean }
     contextBlock?: ContextBlockMessageMeta
+    pruningEstimate?: { seq: number; before: number; after: number }
     preservedFromBlockId?: number
     [key: string]: any
   }

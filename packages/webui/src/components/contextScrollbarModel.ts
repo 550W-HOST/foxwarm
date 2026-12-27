@@ -296,24 +296,21 @@ export const getContextScrollbarContextUsage = (messages: Message[], capacityTok
   }
   if (usageIndex < 0 || promptTokens === null) return null
   const estimateRows = (rows: Message[]) => rows.reduce((total, message) => total + estimateTokenCount(formatMessageForContextEstimate(message)), 0)
-  // Provider usage measured the context before any later compaction. Only the newest completion
-  // stays in active history; its estimate already spans consecutive compactions. Treat the
-  // estimated share it removed as the share of real context it removed.
-  let completionIndex = -1
-  for (let index = committed.length - 1; index > usageIndex; index -= 1) {
-    if (committed[index].compaction || isCompactCompletionMaintenanceMessage(committed[index])) {
-      completionIndex = index
-      break
-    }
-  }
+  // The last rewrite spans any consecutive rewrites since the provider measurement.
+  // Pruning includes its boundary row; a completion excludes its own new marker.
   let anchoredTokens = promptTokens
   let tailStart = usageIndex + 1
-  if (completionIndex >= 0) {
-    const { before, after } = committed[completionIndex].compaction?.estimatedTokens || {}
-    // Older completions carry no estimate; the stale measurement would overstate usage.
+  let estimated = false
+  for (let index = committed.length - 1; index >= usageIndex; index -= 1) {
+    const row = committed[index]
+    const pruning = row.__meta?.pruningEstimate
+    if (!pruning && (index === usageIndex || !(row.compaction || isCompactCompletionMaintenanceMessage(row)))) continue
+    const { before, after } = pruning ?? row.compaction?.estimatedTokens ?? {}
     if (typeof before !== 'number' || typeof after !== 'number' || !Number.isFinite(before) || !Number.isFinite(after) || before <= 0 || after < 0) return null
-    anchoredTokens = (promptTokens + estimateRows(committed.slice(usageIndex + 1, completionIndex))) * Math.min(1, after / before)
-    tailStart = completionIndex
+    tailStart = pruning ? index + 1 : index
+    anchoredTokens = (promptTokens + estimateRows(committed.slice(usageIndex + 1, tailStart))) * Math.min(1, after / before)
+    estimated = true
+    break
   }
   const usedTokens = Math.min(capacityTokens, Math.max(0, anchoredTokens + estimateRows(committed.slice(tailStart))))
   return {
@@ -321,7 +318,7 @@ export const getContextScrollbarContextUsage = (messages: Message[], capacityTok
     freeTokens: Math.max(0, capacityTokens - usedTokens),
     capacityTokens,
     usageAnchorKey: usageIndex >= 0 ? getMessageStableKey(committed[usageIndex], usageIndex) : null,
-    ...(completionIndex >= 0 || ['estimated', 'reported-input-plus-estimate'].includes(committed[usageIndex].__meta?.usage?.contextTokensSource) ? { estimated: true } : {}),
+    ...(estimated || ['estimated', 'reported-input-plus-estimate'].includes(committed[usageIndex].__meta?.usage?.contextTokensSource) ? { estimated: true } : {}),
   }
 }
 

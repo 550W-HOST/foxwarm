@@ -166,7 +166,7 @@ internal sealed partial class SessionCompactor
                 : catalog.Resolve(SessionWait.Text(live.AuthorityEnvelope["model"]))
         );
         var estimatedBefore =
-            PendingEstimateBefore(liveRows)
+            PendingEstimateBefore(liveRows, live.AuthorityEnvelope)
             ?? EstimateContext(liveRows, memorySnapshot, audioRate);
         var estimatedAfter = EstimateContext(
             history.Select(row => row.ToJson()),
@@ -222,6 +222,7 @@ internal sealed partial class SessionCompactor
         history.Add(HistoryMessage.FromJson(completion));
         var frozenHistory = SessionHistory.FromMessages(history);
         var envelope = (JsonObject)live.AuthorityEnvelope.DeepClone();
+        envelope.Remove("pruningEstimate");
         envelope["nextBlockId"] = nextBlockId;
         var meta = (JsonObject)live.Meta.DeepClone();
         meta["messageCount"] = history.Count;
@@ -237,6 +238,7 @@ internal sealed partial class SessionCompactor
         var previousVersion = live.HistoryVersion;
         void Publish(SessionState state)
         {
+            state.AuthorityEnvelope.Remove("pruningEstimate");
             state.PublishCommittedHistoryRewrite(
                 frozenHistory,
                 previousVersion,
@@ -377,9 +379,11 @@ internal sealed partial class SessionCompactor
     /// still describes the context that the last reported usage measured, so the ratio spans both
     /// compactions.
     /// </summary>
-    internal static long? PendingEstimateBefore(IEnumerable<JsonObject> rows)
+    private static long? PendingEstimateBefore(IEnumerable<JsonObject> rows, JsonObject envelope)
     {
         long? before = null;
+        var pruning = envelope["pruningEstimate"] as JsonObject;
+        var boundary = SessionWait.Number(pruning?["seq"]);
         foreach (var row in rows)
         {
             if (
@@ -393,6 +397,9 @@ internal sealed partial class SessionCompactor
                 && row["__meta"]?["usage"] is JsonObject
             )
                 before = null;
+            if (boundary.HasValue && SessionWait.Number(row["__meta"]?["seq"]) == boundary
+                && SessionWait.Number(pruning?["before"]) is double original)
+                before = (long)original;
         }
         return before;
     }
