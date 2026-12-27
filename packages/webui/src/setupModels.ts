@@ -1,3 +1,4 @@
+import modelFields from '../../shared/src/modelFields.json'
 import { formatCompactCount, t } from './i18n'
 import {
   Alias,
@@ -389,24 +390,13 @@ const KNOWN_PROVIDER_FIELDS = new Set([
   'apiKey',
   'models',
   'model',
-  'contextLimit',
-  'maxOutput',
-  'imageInput',
-  'audioInput',
+  ...Object.keys(modelFields.inputs),
+  ...Object.keys(modelFields.behavior),
   'effort',
   'pricing',
   'perMessageEffort',
   'listPrices',
   'historyReasoningField',
-  'providerImageOutputFormat',
-  'maxRequestImageBytes',
-  'maxRequestImages',
-  'asyncCompact',
-  'compactPrewarm',
-  'disallowEmptyResponse',
-  'idleCompactMinutes',
-  'idleCompactMinContextPercent',
-  'idleCompactSessions',
   'webSearch',
   'targets',
 ])

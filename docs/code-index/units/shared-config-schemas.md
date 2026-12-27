@@ -1,11 +1,13 @@
 # Unit: Shared config schemas
 
-Files: packages/shared/src/configSchemas.ts, packages/shared/src/toolAuthorizationPolicySchema.ts, packages/shared/src/toolAuthorizationPolicySchema.fixtures.json
+Files: packages/shared/src/configSchemas.ts, packages/shared/src/modelFields.json, packages/shared/src/toolAuthorizationPolicySchema.ts, packages/shared/src/toolAuthorizationPolicySchema.fixtures.json
 Secondary files: packages/shared/src/agentRulesSchema.ts, packages/shared/src/index.ts, packages/shared/package.json, packages/webui/src/yamlConfigSchemas.ts, packages/vscode-web/foxwarm-fs/src/configSchemas.ts
 
 ## Purpose
 
 Owns pure, public-safe Draft-07 schema objects for Foxwarm Models and App configuration and the global tool authorization policy so build-time browser consumers reuse one definition without exposing runtime configuration data. The application schema includes optional Vector connection/enablement, startup-only session/vector worker placement, trusted executable Node-provider definitions, the bounded session-worker idle setting, and the vector-maintenance boolean/object toggle.
+
+`modelFields.json` supplies ordinary leaf settings to the editor schemas, Setup’s known provider fields and the [Main server resolver](./model-configuration.md). The Main server embeds it at build time. Add ordinary switches under `behavior`: the outermost scope, standard value, built-in shadow check, routing fingerprint inclusion and editor schema travel together. `inputs` have explicit endpoint, account or built-in sources. Keep field order stable within each group: virtual validation reports the first forbidden setting. Rebuild the Code extension for changes to either schema source.
 
 ## Key exports
 

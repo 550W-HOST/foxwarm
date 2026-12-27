@@ -1,0 +1,58 @@
+{
+  "inputs": {
+    "contextLimit": {
+      "scope": "app", "standard": 200000, "builtin": true, "fingerprint": true,
+      "schema": {"type": "integer", "minimum": 1, "description": "Context limit in tokens. Known models default to built-in values."}
+    },
+    "maxOutput": {
+      "scope": "app", "standard": 32768, "builtin": true, "fingerprint": true,
+      "schema": {"type": "integer", "minimum": 1, "description": "Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value."}
+    },
+    "providerImageOutputFormat": {
+      "scope": "app", "standard": "webp", "builtin": false, "fingerprint": true,
+      "schema": {"enum": ["webp", "jpeg"], "description": "Format used for optimized input images: webp, or jpeg with PNG for transparent images."}
+    },
+    "maxRequestImageBytes": {
+      "scope": "defaults", "standard": 25165824, "builtin": false, "fingerprint": true,
+      "schema": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority."}
+    },
+    "maxRequestImages": {
+      "scope": "defaults", "standard": 600, "builtin": false, "fingerprint": true,
+      "schema": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "Maximum number of distinct input images from Session history in a Responses or Chat Completions request."}
+    },
+    "imageInput": {
+      "scope": "defaults", "standard": true, "builtin": true, "fingerprint": true,
+      "schema": {"type": "boolean", "default": true, "description": "Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead."}
+    },
+    "audioInput": {
+      "scope": "defaults", "standard": false, "builtin": true, "fingerprint": true,
+      "schema": {"type": "boolean", "default": false, "description": "Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio."}
+    }
+  },
+  "behavior": {
+    "asyncCompact": {
+      "scope": "provider", "standard": true, "builtin": false, "fingerprint": true,
+      "schema": {"type": "boolean", "description": "Whether background compaction may use this provider or model. Model entries override the provider default."}
+    },
+    "compactPrewarm": {
+      "scope": "provider", "standard": "off", "builtin": false, "fingerprint": true,
+      "schema": {"enum": ["off", "busy", "always"], "description": "Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default."}
+    },
+    "idleCompactMinutes": {
+      "scope": "defaults", "standard": 0, "builtin": false, "fingerprint": false,
+      "schema": {"type": "number", "minimum": 0, "description": "Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults."}
+    },
+    "idleCompactMinContextPercent": {
+      "scope": "defaults", "standard": 0.5, "builtin": false, "fingerprint": false,
+      "schema": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults."}
+    },
+    "idleCompactSessions": {
+      "scope": "defaults", "standard": ["*"], "builtin": false, "fingerprint": false,
+      "schema": {"type": "array", "items": {"type": "string", "pattern": "^(?:\\*(?:/main)?|[a-zA-Z0-9_-]+/\\*|(?=\\s*\\S)(?:[a-zA-Z0-9_-]+/)?[^/*\\u0000]+)$"}, "description": "Allow idle compaction for any matching Session ID. Use exact IDs, \"agent/*\" for one Agent, \"*/main\" for every main Session, or \"*\" for all. The main Agent uses bare IDs. Each list replaces the inherited list (model, provider, defaults). Default: all Sessions. Use [] for none."}
+    },
+    "disallowEmptyResponse": {
+      "scope": "provider", "standard": false, "builtin": false, "fingerprint": true,
+      "schema": {"type": "boolean", "description": "Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default."}
+    }
+  }
+}

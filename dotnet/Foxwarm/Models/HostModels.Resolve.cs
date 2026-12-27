@@ -121,114 +121,57 @@ internal sealed partial class HostModels
                 $"knownAs value \"{spec.KnownAs}\" was not found in the built-in model table."
             );
 
-        // Helper for ordered candidate chains: first non-null wins, second non-null is exact fallback.
-        static (JsonNode Value, string Source, JsonNode? FallbackValue, string? FallbackSource) Pick(
-            params (JsonNode? Value, string Source)[] candidates
+        // The first two present layers give both the effective value and the exact fallback
+        // shown when Setup proposes removing an override. Keep gated facts visible in preview.
+        void Resolve(
+            string name, JsonNode standard, string scope = "provider",
+            JsonNode? fact = null, string? source = null, bool applyFact = true
         )
         {
-            JsonNode? value = null;
-            string? source = null;
-            JsonNode? fallbackValue = null;
-            string? fallbackSource = null;
-            foreach (var (candidate, candidateSource) in candidates)
-            {
-                if (candidate is null)
-                    continue;
-                if (value is null)
-                {
-                    value = candidate;
-                    source = candidateSource;
-                }
-                else
-                {
-                    fallbackValue = candidate;
-                    fallbackSource = candidateSource;
-                    break;
-                }
-            }
-            return (value!, source!, fallbackValue, fallbackSource);
+            JsonNode? Read(JsonObject? layer) => layer?[name] is not { } value ? null
+                : name is "contextLimit" or "maxOutput" ? JsonValue.Create(PositiveSetting(value, name))
+                : value;
+
+            (JsonNode? Value, string Source)[] layers =
+            [
+                (Read(model), "model"),
+                (Read(provider), "provider"),
+                (scope != "provider" ? Read(defaults) : null, "defaults"),
+                (scope == "app" ? Read(llm) : null, "app"),
+                (applyFact ? fact : null, source ?? "builtin"),
+                (standard, "standard"),
+            ];
+            var first = Array.FindIndex(layers, layer => layer.Value is not null);
+            var (value, origin) = layers[first];
+            var fallback = layers.Skip(first + 1).FirstOrDefault(layer => layer.Value is not null);
+            config[name] = value!.DeepClone();
+            fields[name] = new ResolvedFieldProvenance(
+                value.DeepClone(), origin, fact, fact is null ? null : source,
+                fallback.Value?.DeepClone(), fallback.Source
+            );
         }
 
-        // contextLimit
-        var builtinContextNode =
-            builtin?.ContextLimit is double bCtx ? JsonValue.Create(bCtx) : null;
-        var ctxPick = Pick(
-            (model?["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(model["contextLimit"], 1, "contextLimit")) : null, "model"),
-            (provider["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(provider["contextLimit"], 1, "contextLimit")) : null, "provider"),
-            (defaults["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(defaults["contextLimit"], 1, "contextLimit")) : null, "defaults"),
-            (llm["contextLimit"] is not null ? JsonValue.Create(PositiveSetting(llm["contextLimit"], 1, "contextLimit")) : null, "app"),
-            (builtinContextNode, factSource ?? "builtin"),
-            (JsonValue.Create(200000d), "standard")
-        );
-        var context = SessionWait.Number(ctxPick.Value)!.Value;
-        config["contextLimit"] = context;
-        fields["contextLimit"] = new ResolvedFieldProvenance(
-            ctxPick.Value,
-            ctxPick.Source,
-            builtinContextNode,
-            builtinContextNode is not null ? factSource : null,
-            ctxPick.FallbackValue,
-            ctxPick.FallbackSource
-        );
-        if (match.Model?.Window is double realWindow && context > realWindow)
-            warnings.Add(
-                $"contextLimit ({FormatTokens(context)}) exceeds the model's context window ({FormatTokens(realWindow)})."
-            );
+        void ResolveSetting(string name, JsonNode? fact = null, string? source = null,
+            bool applyFact = true, JsonNode? standard = null)
+        {
+            var field = ModelFields.All[name];
+            Resolve(name, standard ?? field.Standard, field.Scope, fact, source, applyFact);
+        }
 
-        // maxOutput
-        var builtinMaxOutNode =
-            builtin?.MaxOutput is double bOut ? JsonValue.Create(bOut) : null;
-        var maxOutPick = Pick(
-            (model?["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(model["maxOutput"], 1, "maxOutput")) : null, "model"),
-            (provider["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(provider["maxOutput"], 1, "maxOutput")) : null, "provider"),
-            (defaults["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(defaults["maxOutput"], 1, "maxOutput")) : null, "defaults"),
-            (llm["maxOutput"] is not null ? JsonValue.Create(PositiveSetting(llm["maxOutput"], 1, "maxOutput")) : null, "app"),
-            (builtinMaxOutNode, builtinSource ?? "builtin"),
-            (JsonValue.Create(32768d), "standard")
-        );
-        var maxOutput = SessionWait.Number(maxOutPick.Value)!.Value;
-        config["maxOutput"] = maxOutput;
-        fields["maxOutput"] = new ResolvedFieldProvenance(
-            maxOutPick.Value,
-            maxOutPick.Source,
-            builtinMaxOutNode,
-            builtinMaxOutNode is not null ? builtinSource : null,
-            maxOutPick.FallbackValue,
-            maxOutPick.FallbackSource
-        );
-        if (match.Model?.OutputLimit is double realOutput && maxOutput > realOutput)
-            warnings.Add(
-                $"maxOutput ({FormatTokens(maxOutput)}) exceeds the model's output limit ({FormatTokens(realOutput)})."
-            );
-
-        // providerImageOutputFormat
-        var imgFmtPick = Pick(
-            (SessionWait.Text(model?["providerImageOutputFormat"]) is { } mf ? JsonValue.Create(mf) : null, "model"),
-            (Text(provider, "providerImageOutputFormat") is { } pf ? JsonValue.Create(pf) : null, "provider"),
-            (Text(defaults, "providerImageOutputFormat") is { } df ? JsonValue.Create(df) : null, "defaults"),
-            (Text(llm, "providerImageOutputFormat") is { } lf ? JsonValue.Create(lf) : null, "app"),
-            (JsonValue.Create("webp"), "standard")
-        );
-        config["providerImageOutputFormat"] = imgFmtPick.Value.DeepClone();
-        fields["providerImageOutputFormat"] = new ResolvedFieldProvenance(
-            imgFmtPick.Value,
-            imgFmtPick.Source,
-            FallbackValue: imgFmtPick.FallbackValue,
-            FallbackSource: imgFmtPick.FallbackSource
-        );
-
-        // Request limits belong to the endpoint. A relay serving a known model can have
-        // a much smaller envelope than the model's first-party service.
+        ResolveSetting("contextLimit", JsonValue.Create(builtin?.ContextLimit), factSource);
+        ResolveSetting("maxOutput", JsonValue.Create(builtin?.MaxOutput), builtinSource);
+        ResolveSetting("providerImageOutputFormat");
+        // Request limits belong to the endpoint, not the known model behind a relay.
         if (type != "anthropic")
         {
-            var (mib, count) = endpointService?.Id switch
+            (int? mib, int? count) = endpointService?.Id switch
             {
                 "openai" or ChatGptAccount.ServiceId => (128, 1500),
                 "google" => (12, 3600),
-                _ => (24, 600),
+                _ => ((int?)null, (int?)null),
             };
-            ResolveSetting("maxRequestImageBytes", mib * 1024 * 1024);
-            ResolveSetting("maxRequestImages", count);
+            ResolveSetting("maxRequestImageBytes", standard: JsonValue.Create(mib * 1024 * 1024));
+            ResolveSetting("maxRequestImages", standard: JsonValue.Create(count));
         }
 
         var detector = TextRedactionOptions.Resolve(defaults, provider, model);
@@ -243,59 +186,26 @@ internal sealed partial class HostModels
                 lookupSecret,
                 connection.MissingSecrets
             );
+
         config["textRedaction"] = detector;
-
-        // imageInput
-        var builtinImageNode =
-            builtin?.ImageInput is bool bImg ? JsonValue.Create(bImg) : null;
-        var imagePick = Pick(
-            (model?["imageInput"]?.DeepClone(), "model"),
-            (provider["imageInput"]?.DeepClone(), "provider"),
-            (defaults["imageInput"]?.DeepClone(), "defaults"),
-            (builtinImageNode, factSource ?? "builtin"),
-            (JsonValue.Create(true), "standard")
-        );
-        config["imageInput"] = imagePick.Value.DeepClone();
-        fields["imageInput"] = new ResolvedFieldProvenance(
-            imagePick.Value,
-            imagePick.Source,
-            builtinImageNode,
-            builtinImageNode is not null ? factSource : null,
-            imagePick.FallbackValue,
-            imagePick.FallbackSource
-        );
-
-        // audioInput (Q5 endpoint guard)
         var protocolSupportsAudio = type is "openai" or "openai-responses" or "openai-ws";
-        var endpointSupportsAudio =
-            protocolSupportsAudio && endpointService?.SupportsFeature("audioInput") == true;
-        var builtinAudioRaw = builtin?.AudioInput is bool bAud ? JsonValue.Create(bAud) : null;
-        var builtinAudioApplied =
-            builtin?.AudioInput == true && endpointSupportsAudio
-                ? JsonValue.Create(true)
-                : null;
-        var audioPick = Pick(
-            (model?["audioInput"]?.DeepClone(), "model"),
-            (provider["audioInput"]?.DeepClone(), "provider"),
-            (defaults["audioInput"]?.DeepClone(), "defaults"),
-            (builtinAudioApplied, builtinSource ?? "builtin"),
-            (JsonValue.Create(false), "standard")
-        );
-        config["audioInput"] = audioPick.Value.DeepClone();
-        fields["audioInput"] = new ResolvedFieldProvenance(
-            audioPick.Value,
-            audioPick.Source,
-            builtinAudioRaw,
-            builtinAudioRaw is not null ? builtinSource : null,
-            audioPick.FallbackValue,
-            audioPick.FallbackSource
-        );
-        if (
-            builtin?.AudioInput == true
-            && !endpointSupportsAudio
-            && protocolSupportsAudio
-            && audioPick.Source == "standard"
-        )
+        var endpointSupportsAudio = protocolSupportsAudio && endpointService?.SupportsFeature("audioInput") == true;
+        ResolveSetting("imageInput", JsonValue.Create(builtin?.ImageInput), factSource);
+        ResolveSetting("audioInput", JsonValue.Create(builtin?.AudioInput), builtinSource,
+            applyFact: builtin?.AudioInput == true && endpointSupportsAudio);
+
+        var context = SessionWait.Number(config["contextLimit"])!.Value;
+        var maxOutput = SessionWait.Number(config["maxOutput"])!.Value;
+        if (match.Model?.Window is double realWindow && context > realWindow)
+            warnings.Add(
+                $"contextLimit ({FormatTokens(context)}) exceeds the model's context window ({FormatTokens(realWindow)})."
+            );
+        if (match.Model?.OutputLimit is double realOutput && maxOutput > realOutput)
+            warnings.Add(
+                $"maxOutput ({FormatTokens(maxOutput)}) exceeds the model's output limit ({FormatTokens(realOutput)})."
+            );
+        if (builtin?.AudioInput == true && !endpointSupportsAudio && protocolSupportsAudio
+            && fields["audioInput"].Source == "standard")
             suggestions.Add(
                 new ModelSuggestion("audioInput", JsonValue.Create(true), builtinSource ?? "builtin")
             );
@@ -310,53 +220,8 @@ internal sealed partial class HostModels
             )
                 throw new InvalidDataException("keepReasoningOnError must be boolean.");
 
-        var asyncCompactPick = Pick(
-            (model?["asyncCompact"]?.DeepClone(), "model"),
-            (provider["asyncCompact"]?.DeepClone(), "provider"),
-            (JsonValue.Create(true), "standard")
-        );
-        config["asyncCompact"] = asyncCompactPick.Value.DeepClone();
-        fields["asyncCompact"] = new ResolvedFieldProvenance(
-            asyncCompactPick.Value,
-            asyncCompactPick.Source,
-            FallbackValue: asyncCompactPick.FallbackValue,
-            FallbackSource: asyncCompactPick.FallbackSource
-        );
-
-        void ResolveSetting(string field, JsonNode standard)
-        {
-            var pick = Pick(
-                (model?[field], "model"),
-                (provider[field], "provider"),
-                (defaults[field], "defaults"),
-                (standard, "standard")
-            );
-            config[field] = pick.Value.DeepClone();
-            fields[field] = new ResolvedFieldProvenance(
-                pick.Value.DeepClone(),
-                pick.Source,
-                FallbackValue: pick.FallbackValue?.DeepClone(),
-                FallbackSource: pick.FallbackSource
-            );
-        }
-        // The defaults allowlist excludes this field.
-        ResolveSetting("compactPrewarm", "off");
-        ResolveSetting("idleCompactMinutes", 0);
-        ResolveSetting("idleCompactMinContextPercent", .5);
-        ResolveSetting("idleCompactSessions", new JsonArray("*"));
-
-        var disallowEmptyPick = Pick(
-            (model?["disallowEmptyResponse"]?.DeepClone(), "model"),
-            (provider["disallowEmptyResponse"]?.DeepClone(), "provider"),
-            (JsonValue.Create(false), "standard")
-        );
-        config["disallowEmptyResponse"] = disallowEmptyPick.Value.DeepClone();
-        fields["disallowEmptyResponse"] = new ResolvedFieldProvenance(
-            disallowEmptyPick.Value,
-            disallowEmptyPick.Source,
-            FallbackValue: disallowEmptyPick.FallbackValue,
-            FallbackSource: disallowEmptyPick.FallbackSource
-        );
+        foreach (var name in ModelFields.Behavior)
+            ResolveSetting(name);
 
         config["keepReasoningOnError"] =
             model?["keepReasoningOnError"]?.DeepClone()
@@ -394,32 +259,13 @@ internal sealed partial class HostModels
         var endpointSupportsPerMessage =
             protocolSupportsPerMessage
             && endpointService?.SupportsFeature(MessageEffort.Option) == true;
-        var builtinPerMsgRaw =
-            builtin?.PerMessageEffort is bool bPme ? JsonValue.Create(bPme) : null;
-        var builtinPerMsgApplied =
-            builtin?.PerMessageEffort == true && endpointSupportsPerMessage
-                ? JsonValue.Create(true)
-                : null;
-        var perMsgPick = Pick(
-            (model?[MessageEffort.Option]?.DeepClone(), "model"),
-            (provider[MessageEffort.Option]?.DeepClone(), "provider"),
-            (builtinPerMsgApplied, builtinSource ?? "builtin"),
-            (JsonValue.Create(false), "standard")
-        );
-        config[MessageEffort.Option] = perMsgPick.Value.DeepClone();
-        fields[MessageEffort.Option] = new ResolvedFieldProvenance(
-            perMsgPick.Value,
-            perMsgPick.Source,
-            builtinPerMsgRaw,
-            builtinPerMsgRaw is not null ? builtinSource : null,
-            perMsgPick.FallbackValue,
-            perMsgPick.FallbackSource
-        );
+        Resolve(MessageEffort.Option, false, fact: JsonValue.Create(builtin?.PerMessageEffort),
+            source: builtinSource, applyFact: builtin?.PerMessageEffort == true && endpointSupportsPerMessage);
         if (
             builtin?.PerMessageEffort == true
             && !endpointSupportsPerMessage
             && protocolSupportsPerMessage
-            && perMsgPick.Source == "standard"
+            && fields[MessageEffort.Option].Source == "standard"
         )
             suggestions.Add(
                 new ModelSuggestion(
@@ -462,27 +308,10 @@ internal sealed partial class HostModels
             );
         if (type == "openai-completions")
         {
-            var builtinReasoningNode =
-                builtin?.HistoryReasoningField is { } bReason
-                    ? JsonValue.Create(bReason)
-                    : null;
-            var reasonPick = Pick(
-                (model?["historyReasoningField"]?.DeepClone(), "model"),
-                (provider["historyReasoningField"]?.DeepClone(), "provider"),
-                (builtinReasoningNode, builtinSource ?? "builtin"),
-                (JsonValue.Create("reasoning_content"), "standard")
-            );
-            if (SessionWait.Text(reasonPick.Value) is not ("reasoning_content" or "reasoning"))
+            Resolve("historyReasoningField", "reasoning_content",
+                fact: JsonValue.Create(builtin?.HistoryReasoningField), source: builtinSource);
+            if (SessionWait.Text(config["historyReasoningField"]) is not ("reasoning_content" or "reasoning"))
                 throw new InvalidDataException("Invalid historyReasoningField.");
-            config["historyReasoningField"] = reasonPick.Value.DeepClone();
-            fields["historyReasoningField"] = new ResolvedFieldProvenance(
-                reasonPick.Value,
-                reasonPick.Source,
-                builtinReasoningNode,
-                builtinReasoningNode is not null ? builtinSource : null,
-                reasonPick.FallbackValue,
-                reasonPick.FallbackSource
-            );
         }
 
         // effort (field-by-field + effort-consistency guard)
@@ -866,21 +695,8 @@ internal sealed partial class HostModels
         if (rejectUnknown)
             foreach (var field in scope.Select(pair => pair.Key))
                 if (
-                    field
-                        is not (
-                            "contextLimit"
-                            or "maxOutput"
-                            or "providerImageOutputFormat"
-                            or "maxRequestImageBytes"
-                            or "maxRequestImages"
-                            or "imageInput"
-                            or "audioInput"
-                            or "retryIntervalsMs"
-                            or "textRedaction"
-                            or "idleCompactMinutes"
-                            or "idleCompactMinContextPercent"
-                            or "idleCompactSessions"
-                        )
+                    field is not ("retryIntervalsMs" or "textRedaction")
+                    && !ModelFields.Defaults.Contains(field)
                     && !ResponsesWsSettings.Fields.Contains(field)
                 )
                     throw new InvalidDataException(label + " has unsupported field " + field + ".");
@@ -924,19 +740,10 @@ internal sealed partial class HostModels
             throw new InvalidDataException(
                 label + ".providerImageOutputFormat must be webp or jpeg."
             );
-        // imageInput is a models.yaml capability; the legacy app llm block does not supply it.
-        if (
-            modelsScope
-            && scope.ContainsKey("imageInput")
-            && (scope["imageInput"] is not JsonValue flag || !flag.TryGetValue<bool>(out _))
-        )
-            throw new InvalidDataException(label + ".imageInput must be boolean.");
-        if (
-            modelsScope
-            && scope.ContainsKey("audioInput")
-            && (scope["audioInput"] is not JsonValue audio || !audio.TryGetValue<bool>(out _))
-        )
-            throw new InvalidDataException(label + ".audioInput must be boolean.");
+        foreach (var field in ModelFields.Booleans)
+            if ((modelsScope || field.Scope == "app") && scope.ContainsKey(field.Name)
+                && (scope[field.Name] is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
+                throw new InvalidDataException(label + "." + field.Name + " must be boolean.");
     }
 
     internal static IReadOnlyList<int> DefaultRetryIntervalsMs { get; } =
