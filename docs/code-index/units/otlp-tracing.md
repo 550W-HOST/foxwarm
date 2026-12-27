@@ -2,7 +2,7 @@
 
 Files: `dotnet/Foxwarm/Telemetry/OtlpConfiguration.cs`, `dotnet/Foxwarm/Telemetry/FoxwarmTraces.cs`, `dotnet/Foxwarm/Telemetry/FoxwarmTraces.GenAi.cs`, `dotnet/Foxwarm/Telemetry/FoxwarmTraces.TraceField.cs`, `dotnet/Foxwarm.Tests/Telemetry/OtlpTraceTests.cs`, `dotnet/Foxwarm.Tests/Telemetry/OtlpEnvironmentTests.cs`
 
-Secondary files: `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionTurnRunner.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `packages/shared/src/configSchemas.ts`
+Secondary files: `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionTurnRunner.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.Responses.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.Send.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `packages/shared/src/configSchemas.ts`
 
 Operator configuration and content controls are documented in `docs/otlp-tracing.md`.
 

@@ -430,8 +430,10 @@ public sealed class PlatformModelTests
         Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
 
-    [Fact]
-    public async Task Cancellation_after_terminal_usage_keeps_one_debit_and_no_retry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancellation_after_terminal_usage_keeps_one_debit_and_no_retry(bool prewarm)
     {
         using var temp = new TempDirectory();
         var key = Path.Combine(temp.Path, "platform-key");
@@ -452,8 +454,8 @@ public sealed class PlatformModelTests
                 "turn",
                 RequestHistory.FromMutable([]),
                 (_, _) => Task.FromResult(""),
-                ModelRequestScope.CompactPrewarm,
-                "compact-prewarm"
+                prewarm ? ModelRequestScope.CompactPrewarm : ModelRequestScope.Canonical,
+                prewarm ? "compact-prewarm" : "normal-turn"
             ),
             new(),
             stop.Token
@@ -482,6 +484,8 @@ public sealed class PlatformModelTests
             sent.Add(model);
             var response = (int?)body["max_output_tokens"] == 16
                 ? """{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":100,"output_tokens":16}}}"""
+                : stop is not null
+                ? """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":16},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}}"""
                 : model == "chat"
                 ? """{"type":"response.failed","response":{"tool_usage":{"web_search":{"num_requests":1}},"error":{"message":"fixture failure"}}}"""
                 : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
