@@ -51,7 +51,10 @@ internal sealed partial class ConversationActivity
         }
     }
 
-    // First-line metadata tag parser matching parseFoxwarmMetadataLine in chatShared.tsx.
+    // Match the WebUI's complete metadata line (including spaced attributes, closing
+    // tags and the five named escapes). ParseWrapper reads leading transport wrappers:
+    // it accepts inline bodies, spans lines and decodes arbitrary HTML entities. Using
+    // that looser boundary here would count quoted wrapper-like text as deliveries.
     internal static FoxwarmTag? ParseFoxwarmMetadataLine(string text)
     {
         var firstLine = text.IndexOf('\n') is var end && end > 0 ? text[..end] : text;

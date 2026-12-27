@@ -18,7 +18,6 @@ internal sealed record ConversationTimingContext
 internal static partial class ConversationTiming
 {
     private const double MinWaitingGapMs = 2000;
-    private const string TaskReminderPrefix = "<foxwarm-system kind=\"task-reminder\"";
 
     private readonly record struct RightBoundary(double? Time, int Index);
 
@@ -61,50 +60,27 @@ internal static partial class ConversationTiming
             && Bool(meta?["queuedPreview"]) != true;
     }
 
-    private static bool IsCompactCompletionMaintenance(JsonObject message)
+    internal static bool IsCompactCompletionMaintenance(JsonObject message)
     {
         if (Text(message["role"]) != "user" || message["parts"] is not JsonArray parts)
             return false;
         var meta = message["__meta"] as JsonObject;
         if (parts.Count == 1 && parts[0] is JsonObject single && single.Count == 1
-            && IsCompactCompletedText(single["system"]))
+            && SessionContinuation.CompactText(single["system"]))
             return true;
         return Bool(meta?["goalReminder"]) == true
             && Text(meta?["goalReminderKind"]) == "compact-completion"
             && parts.Count == 2
             && parts[0] is JsonObject marker && marker.Count == 1
             && parts[1] is JsonObject reminder && reminder.Count == 1
-            && IsCompactCompletedText(marker["system"])
+            && SessionContinuation.CompactText(marker["system"])
             && IsCompactCompletionGoalReminderText(reminder["system"]);
-    }
-
-    private static bool IsCompactCompletedText(JsonNode? value)
-    {
-        if (Text(value) is not string text) return false;
-        var marker = text.Trim();
-        return SelfClosingSystem().IsMatch(marker)
-            && SessionBoundaryKind().IsMatch(marker)
-            && CompactCompletedEvent().IsMatch(marker);
     }
 
     private static bool IsCompactCompletionGoalReminderText(JsonNode? value) =>
         Text(value) is { } text
         && GoalReminder().Match(text) is { Success: true } match
         && match.Groups[1].Value.Trim().Length > 0;
-
-    private static bool IsTaskReminderMessage(JsonObject message)
-    {
-        if (Text(message["role"]) != "user") return false;
-        var meta = message["__meta"] as JsonObject;
-        return Bool(meta?["taskReminder"]) == true
-            && message["parts"] is JsonArray { Count: 1 } parts
-            && parts[0] is JsonObject { Count: 1 } part
-            && Text(part["system"]) is { } system
-            && system.StartsWith(TaskReminderPrefix, StringComparison.Ordinal)
-            && system.Length > TaskReminderPrefix.Length
-            && system[TaskReminderPrefix.Length] is ' ' or '>'
-            && system.EndsWith("</foxwarm-system>", StringComparison.Ordinal);
-    }
 
     private static string PartMetadataLine(JsonObject part) =>
         Text(part["system"]) is { Length: > 0 } system ? system : Text(part["text"]) ?? "";
@@ -482,7 +458,7 @@ internal static partial class ConversationTiming
                 {
                     if (!timingEvidence[index]) continue;
                     var message = history[index];
-                    if (Text(message["role"]) != "user" || IsTaskReminderMessage(message)) continue;
+                    if (Text(message["role"]) != "user" || TaskReminder.IsRow(message)) continue;
                     if (boundaries[index] == "visible"
                         && (ReferenceEquals(message, rightMessage)
                             || ConversationActivity.ReceivedSessionCommunication(message) is null))
@@ -571,26 +547,14 @@ internal static partial class ConversationTiming
                 && ReadWorkInterval(lastMeta?["llmRequestTiming"]) is not null
                 && Bool((lastMeta?["llmSegment"] as JsonObject)?["complete"]) != false
                 && !Parts(last).Any(part => part["functionCall"] is JsonObject);
-            var incompleteIdle = Text(runtime?["state"]) == "idle"
-                && SessionContinuation.IsIncomplete(history) && !completedRequest;
             var liveEndpoint = Text(runtime?["state"]) == "waiting"
                 || (Bool(runtime?["busy"]) == true
                     && Text(runtime?["state"]) is ("requesting-model" or "running-tool"));
-            double? end = incompleteIdle ? null
-                : liveEndpoint ? context?.Now
+            double? end = liveEndpoint ? context?.Now
                 : completedRequest ? Timestamp(lastMeta?["timestamp"]) : null;
             Close(new(end, count - 1), liveEndpoint && end is not null);
         }
     }
-
-    [GeneratedRegex(@"\A<foxwarm-system\b[^>]*\/>\z")]
-    private static partial Regex SelfClosingSystem();
-
-    [GeneratedRegex(@"\bkind=(?:""session-boundary""|'session-boundary')")]
-    private static partial Regex SessionBoundaryKind();
-
-    [GeneratedRegex(@"\bevent=(?:""compact-completed""|'compact-completed')")]
-    private static partial Regex CompactCompletedEvent();
 
     [GeneratedRegex(@"\A<foxwarm-system kind=""goal-reminder""(?: hint=""[^""]*"")?>\n([\s\S]+)\n</foxwarm-system>\z")]
     private static partial Regex GoalReminder();

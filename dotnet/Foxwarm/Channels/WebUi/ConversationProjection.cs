@@ -11,7 +11,7 @@ internal sealed record ConversationOptions(bool Commentary = true, bool Communic
 // request's final usage) must be settled before slicing the result into display pages.
 internal sealed class ConversationProjection(
     IReadOnlyList<JsonObject> history, ConversationOptions options, long? tailRetry,
-    ConversationTimingContext? timing = null)
+    ConversationTimingContext? timing = null, bool clipped = false)
 {
     private const int SegmentDuration = 10 * 60 * 1000;
     private readonly ConversationUsage.RequestMap requests = ConversationUsage.BuildRequests(history);
@@ -20,7 +20,6 @@ internal sealed class ConversationProjection(
     private readonly Dictionary<JsonObject, List<JsonObject>> deliveries = [];
     private ConversationRow? activity;
     private double? segmentStart;
-    private readonly HashSet<string> pending = new(StringComparer.Ordinal);
     private readonly HashSet<ConversationUsage.Request> started = [];
     private double? nextCut;
 
@@ -40,6 +39,7 @@ internal sealed class ConversationProjection(
 
     private void Flush(bool reply = false)
     {
+        nextCut = null;
         if (activity is null) return;
         if (reply) activity.Preview = null;
         foreach (var source in activity.Sources)
@@ -47,7 +47,6 @@ internal sealed class ConversationProjection(
         rows.Add(activity);
         activity = null;
         segmentStart = null;
-        nextCut = null;
     }
 
     private static double? Start(ConversationUsage.Request request) =>
@@ -58,15 +57,25 @@ internal sealed class ConversationProjection(
     {
         if (!started.Add(request)) return;
         var start = Start(request);
-        if (activity is null || pending.Count > 0 || start is not > 0 || segmentStart is not > 0
-            || start - segmentStart < SegmentDuration || !request.Messages.Any(HasTechnical)) return;
+        if (activity is null || start is not > 0 || segmentStart is not > 0
+            || start - segmentStart < SegmentDuration || !StartsWithWork(request)) return;
         activity.InlineTime = segmentStart;
         Flush();
         nextCut = start;
     }
 
-    private bool HasTechnical(JsonObject message) => Parts(message).Any(part =>
-        !(part["functionCall"] is JsonObject call && Question(call)) && Technical(message, part));
+    // A new independent request ends the previous tool batch, even when an old receipt
+    // is missing. A visible reply before its first tool already divides the activities.
+    private bool StartsWithWork(ConversationUsage.Request request)
+    {
+        foreach (var message in request.Messages)
+        foreach (var part in Parts(message))
+        {
+            if (ShowText(message, part) || Image(part) || part["functionCall"] is JsonObject call && Question(call)) return false;
+            if (Technical(message, part)) return true;
+        }
+        return false;
+    }
 
     private bool Technical(JsonObject message, JsonObject part) => Body(part) && !ShowText(message, part)
         || part["system"] is not null || part["functionCall"] is not null || part["functionResponse"] is not null
@@ -87,8 +96,6 @@ internal sealed class ConversationProjection(
 
     private void Add(JsonObject message)
     {
-        foreach (var part in Parts(message))
-            if (Text(part["functionResponse"]?["tool_use_id"]) is { } id) pending.Remove(id);
         Begin(message).Messages.Add(message);
     }
 
@@ -118,7 +125,6 @@ internal sealed class ConversationProjection(
             }
             if (Technical(message, part))
             {
-                if (Text(part["functionCall"]?["id"]) is { Length: > 0 } id) pending.Add(id);
                 var row = Begin(message, index);
                 if (Body(part) && !text) row.Preview = (message, index);
                 if (parts.Count == 1 && !text && !image) row.Messages.Add(message);
@@ -205,7 +211,7 @@ internal sealed class ConversationProjection(
         {
             var previous = history.LastOrDefault(item => Boundary(item) is not null);
             var start = previous is null ? live : Math.Max(live, Time(previous) ?? live);
-            var baseline = Time(history[^1]);
+            var baseline = history.LastOrDefault(message => !Hidden(message)) is { } last ? Time(last) : null;
             rows.Add(new(history[^1], "live")
             {
                 Activity = new JsonObject { ["runtimeOnly"] = true }, RuntimeOnly = true,
@@ -219,47 +225,87 @@ internal sealed class ConversationProjection(
     private void Markers()
     {
         if (!options.Dividers) return;
-        var indices = history.Select((message, index) => (message, index)).ToDictionary(item => item.message, item => item.index);
-        var marked = new HashSet<JsonObject>();
-        JsonObject? previous = null;
-        var showed = false;
+        // Marker ownership is per persisted message. Walk even the source fragments
+        // without their own row: a visible reply can share the previous activity's clock
+        // and still supply the time floor for later parts of that same request.
+        var owners = new Dictionary<JsonObject, ConversationRow>();
+        var activities = new Dictionary<JsonObject, ConversationRow>();
+        var paired = new HashSet<JsonObject>();
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
-            var message = row.Message;
-            if (row.Reply && i > 0 && rows[i - 1].Activity is not null
-                || row.Activity is null && (Text(message["role"]) == "tool" || Retry(message))
-                || !marked.Add(message)) continue;
-            var index = indices[message];
-            var baseline = index > 0 ? Time(history[index - 1]) : null;
-            var start = row.InlineTime ?? Number(message["__meta"]?["llmRequestTiming"]?["startedAt"]) ?? Time(message);
-            if (requests.For(message) is { } request)
+            if (row.Activity is not null) activities[row.Message] = row;
+            if (row.Reply && i > 0 && rows[i - 1].Activity is not null)
             {
-                if (previous is not null && requests.For(previous) == request) start = Time(previous);
-                else if (request.Messages.Any(item => item["__meta"]?["llmRequestTiming"] is not null)) start = Start(request);
-                else if (message["__meta"]?["llmSegment"] is not null) start = null;
+                paired.Add(rows[i - 1].Message);
+                continue;
             }
-            if (row.Activity is not null)
+            if (row.Activity is null && (Text(row.Message["role"]) == "tool" || Grouped(row.Message))) continue;
+            owners.TryAdd(row.Message, row);
+        }
+        var leading = new List<JsonObject>();
+        foreach (var item in history)
+        {
+            var boundary = Boundary(item) is not null;
+            if (!boundary || Text(item["role"]) == "model") leading.Add(item);
+            if (boundary) break;
+        }
+        var leadingStart = ConversationTiming.GetActivityStart(leading, history, ConversationTiming.GetLiveRequestStart(timing));
+        var seen = new HashSet<ConversationUsage.Request>();
+        JsonObject? previous = null;
+        double? baseline = null;
+        // A clipped page already has preceding units outside the evidence window.
+        var showed = clipped;
+        static bool Grouped(JsonObject message) => Retry(message) || Text(message["role"]) == "user"
+            && message["parts"] is JsonArray { Count: 1 } parts && Text(parts[0]?["system"]) is { } system
+            && Foxwarm.Sessions.SessionSequenceProjection.ParseWrapper(system) is { Tag: "foxwarm-system" } tag
+            && tag.Attributes.GetValueOrDefault("kind") is "event" or "goal-reminder" or "task-reminder";
+        foreach (var message in history)
+        {
+            if (Hidden(message)) continue;
+            var request = requests.For(message);
+            var first = request is not null && seen.Add(request);
+            if (owners.TryGetValue(message, out var row))
             {
-                if (previous is null) start = row.InlineTime ?? ConversationTiming.GetActivityStart(row.Sources, history);
-                else if (Text(message["role"]) == "tool")
+                var start = Origin(row, request, first);
+                if (start is >= 0)
                 {
-                    var executions = Parts(message).Select(part => ConversationTiming.ReadWorkInterval(part["functionResponse"]?["executionTiming"]))
-                        .OfType<ConversationWorkInterval>().ToArray();
-                    if (executions.Length > 0)
-                    {
-                        start = executions.Min(span => span.Start);
-                        if (Time(previous) is double cut && executions.Any(span => span.Start <= cut && cut <= span.End))
-                            start = Math.Max(start.Value, cut);
-                    }
-                    else if (i + 1 == rows.Count || !rows[i + 1].Reply) start = null;
+                    row.PreviousTime = baseline;
+                    if (!showed || baseline is null || Math.Abs(start.Value - baseline.Value) >= 60_000) row.Marker = start;
+                    showed = true;
                 }
             }
-            if (Boundary(message) is not null || row.Kind == "image") previous = message;
-            if (start is not >= 0) continue;
-            row.PreviousTime = baseline;
-            if (!showed || baseline is null || Math.Abs(start.Value - baseline.Value) >= 60_000) row.Marker = start;
-            showed = true;
+            if (Boundary(message) is not null || request is not null && Parts(message).Any(Image)) previous = message;
+            baseline = Time(message);
+        }
+
+        double? Origin(ConversationRow row, ConversationUsage.Request? request, bool first)
+        {
+            var message = row.Message;
+            if (row.InlineTime is double inline) return inline;
+            var activity = activities.GetValueOrDefault(message);
+            if (activity is { Messages.Count: > 0 } && activity.Messages.All(ConversationTiming.IsCompactCompletionMaintenance)) return null;
+            var start = Number(message["__meta"]?["llmRequestTiming"]?["startedAt"]) ?? Time(message);
+            if (request is not null)
+            {
+                if (previous is not null && (requests.For(previous) == request || Text(previous["role"]) != "model" && !first))
+                    return Time(previous);
+                var origin = request.Messages.Select(item => ConversationTiming.ReadWorkInterval(item["__meta"]?["llmRequestTiming"])?.Start)
+                    .FirstOrDefault(value => value is not null);
+                if (message["__meta"]?["llmSegment"] is JsonObject segment
+                    && (origin is null || first && Number(segment["outputStart"]) > 0)) return null;
+                if (origin is not null) start = origin;
+            }
+            if (activity is null) return start;
+            if (previous is null) return leadingStart;
+            if (Grouped(message)) return ConversationTiming.GetActivityStart([message]) ?? (paired.Contains(message) ? start : null);
+            if (Text(message["role"]) != "tool") return start;
+            var executions = Parts(message).Select(part => ConversationTiming.ReadWorkInterval(part["functionResponse"]?["executionTiming"]))
+                .OfType<ConversationWorkInterval>().ToArray();
+            if (executions.Length == 0) return paired.Contains(message) ? start : null;
+            var earliest = executions.Min(span => span.Start);
+            return Time(previous) is double cut && executions.Any(span => span.Start <= cut && cut <= span.End)
+                ? Math.Max(earliest, cut) : earliest;
         }
     }
 }

@@ -118,25 +118,25 @@ internal static class WebUiSessionImages
 
     internal static void ProjectMessage(JsonObject message, string sessionId, bool archive)
     {
-            if (message["parts"] is not JsonArray parts)
-                return;
-            foreach (var part in parts.OfType<JsonObject>())
-                if (
-                    (part["inlineDataRef"] ?? part["audioRef"]) is JsonObject reference
-                    && SessionWait.Text(reference["blobId"]) is { } blobId
-                )
-                    reference["apiPath"] =
-                        "/sessions/"
-                        + Uri.EscapeDataString(sessionId)
-                        + "/blobs/"
-                        + Uri.EscapeDataString(blobId)
-                        + (
-                            archive && SessionWait.Number(message["__meta"]?["seq"]) is { } seq
-                                ? "?archiveSeq="
-                                    + seq.ToString(
-                                        System.Globalization.CultureInfo.InvariantCulture
-                                    )
-                                : ""
-                        );
+        if (message["parts"] is not JsonArray parts)
+            return;
+        foreach (var part in parts.OfType<JsonObject>())
+            if (
+                (part["inlineDataRef"] ?? part["audioRef"]) is JsonObject reference
+                && SessionWait.Text(reference["blobId"]) is { } blobId
+            )
+                reference["apiPath"] =
+                    "/sessions/"
+                    + Uri.EscapeDataString(sessionId)
+                    + "/blobs/"
+                    + Uri.EscapeDataString(blobId)
+                    + (
+                        archive && SessionWait.Number(message["__meta"]?["seq"]) is { } seq
+                            ? "?archiveSeq="
+                                + seq.ToString(
+                                    System.Globalization.CultureInfo.InvariantCulture
+                                )
+                            : ""
+                    );
     }
 }

@@ -64,6 +64,7 @@ internal static class ConversationMessage
 
     internal static bool Hidden(JsonObject message)
     {
+        if (TaskReminder.IsRow(message)) return true;
         var meta = message["__meta"];
         if (Text(meta?["synthetic"]) == "persistentMemorySnapshot"
             || meta?["compactPreview"]?.GetValue<bool>() == true && meta["temporary"]?.GetValue<bool>() == true
@@ -76,8 +77,6 @@ internal static class ConversationMessage
             var tag = SessionSequenceProjection.ParseWrapper(system);
             if (tag?.Tag == "foxwarm-system" && tag.Attributes.GetValueOrDefault("kind") switch
                 {
-                    "task-reminder" => meta?["taskReminder"]?.GetValue<bool>() == true
-                        && message["parts"] is JsonArray { Count: 1 } && system.EndsWith("</foxwarm-system>", StringComparison.Ordinal),
                     "session-settings-changed" => true,
                     "session-boundary" => tag.Attributes.GetValueOrDefault("event") == "first-run",
                     _ => false,

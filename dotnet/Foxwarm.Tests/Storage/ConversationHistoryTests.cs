@@ -26,6 +26,144 @@ public abstract partial class ArchiveStoreContractTests
         new(store, SessionAuthorityContractTests.Snapshot("parent", SessionAuthorityContractTests.History(messages),
             messages.Max(ConversationMessage.Seq) + 1));
 
+    private static JsonObject TimedReply(long seq, long start, long end, params JsonObject[] parts)
+    {
+        var message = Said("model", seq, parts);
+        var meta = message["__meta"]!;
+        meta["timestamp"] = end;
+        meta["llmRequestId"] = $"request-{seq}";
+        meta["llmRequestTiming"] = new JsonObject
+        {
+            ["startedAt"] = start, ["completedAt"] = end, ["durationMs"] = end - start,
+        };
+        meta["usage"] = new JsonObject { ["inputTokens"] = 1 };
+        return message;
+    }
+
+    [Fact]
+    public async Task Conversation_around_edges_and_cursors_match_full_history()
+    {
+        await using var archive = await CreateAsync();
+        var reader = Conversation(archive.Session("parent"), Enumerable.Range(1, 90).Select(i => i % 2 == 1
+            ? Said("user", i, Text("question"))
+            : TimedReply(i, i * 1000 - 500, i * 1000, Text("answer"))).ToArray());
+        foreach (var usage in new[] { true, false })
+        {
+            var options = new ConversationOptions(Usage: usage);
+            var all = reader.Page(new(200), options)!["rows"]!.AsArray();
+            foreach (var limit in new[] { 1, 10, 40 })
+            for (var seq = 1; seq <= 90; seq++)
+            {
+                var page = reader.Page(new(limit, Around: seq), options)!;
+                var rows = page["rows"]!.AsArray();
+                Assert.Contains(rows, row => JsonNode.DeepEquals(row!["key"], page["target"]));
+                var earlier = !JsonNode.DeepEquals(rows[0]!["key"], all[0]!["key"]);
+                var later = !JsonNode.DeepEquals(rows[^1]!["key"], all[^1]!["key"]);
+                Assert.Equal(earlier, (bool)page["hasEarlier"]!);
+                Assert.Equal(later, (bool)page["hasLater"]!);
+                Assert.Equal(earlier ? (string?)rows[0]!["key"] : null, (string?)page["prev"]);
+                Assert.Equal(later ? (string?)rows[^1]!["key"] : null, (string?)page["next"]);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Conversation_around_keeps_an_oversized_target_and_stops_there()
+    {
+        await using var archive = await CreateAsync();
+        var reader = Conversation(archive.Session("parent"), Said("user", 1, Text("earlier")),
+            Said("user", 2, Text(new string('a', 270000))), Said("user", 3, Text("later")));
+        var page = reader.Page(new(Around: 2), new())!;
+        Assert.Equal((string?)page["target"], (string?)Assert.Single(page["rows"]!.AsArray())!["key"]);
+        Assert.NotNull(page["prev"]);
+        Assert.NotNull(page["next"]);
+    }
+
+    [Fact]
+    public async Task Conversation_stops_near_visible_mixed_replies_and_deliveries()
+    {
+        await using var archive = await CreateAsync();
+        var store = archive.Session("parent");
+        var mixed = Enumerable.Range(1, 300).SelectMany(i => new[]
+        {
+            TimedReply(2 * i - 1, i * 1000, i * 1000 + 500, Text("progress"), CallPart($"c{i}")),
+            Said("tool", i * 2, ResultPart($"c{i}")),
+        }).ToArray();
+        var reader = Conversation(store, mixed);
+        Assert.InRange(reader.Read(1, 600, true, 43, new(), default).Messages.Count, 40, 50);
+        Assert.InRange(reader.Read(1, 600, true, 3, new(), default).Messages.Count, 3, 6);
+        var deliveries = Enumerable.Range(1, 100).Select(i => Said("user", i, new JsonObject
+        {
+            ["system"] = "<foxwarm-message type=\"inter-agent\" sourceSessionId=\"agent/peer\">\nnote\n</foxwarm-message>",
+        })).ToArray();
+        reader = Conversation(store, deliveries);
+        Assert.Equal(43, reader.Read(1, 100, true, 43, new(), default).Messages.Count);
+        Assert.Equal(100, reader.Read(1, 100, true, 43, new(Communications: false), default).Messages.Count);
+    }
+
+    [Fact]
+    public async Task Conversation_skips_hidden_reminders_when_marking_idle_gaps()
+    {
+        await using var archive = await CreateAsync();
+        var reminder = Said("user", 3, new JsonObject { ["system"] = "<foxwarm-system kind=\"task-reminder\" seq=\"3\">Continue</foxwarm-system>" });
+        reminder["__meta"]!["taskReminder"] = true;
+        reminder["__meta"]!["timestamp"] = 3600000;
+        var reader = Conversation(archive.Session("parent"), Said("user", 1, Text("start")), TimedReply(2, 100, 5000, Text("reply")),
+            reminder, TimedReply(4, 3600100, 3609000, CallPart("c")), TimedReply(5, 3609500, 3610000, Text("done")));
+        var row = reader.Page(new(), new())!["rows"]![3]!;
+        Assert.Equal(3600100, SessionWait.Number(row["marker"]));
+        Assert.True((SessionWait.Number(row["activity"]!["waitedMs"]) ?? 0) < 1000);
+        Assert.Null(row["activity"]!["usage"]!["attribution"]!["models"]![0]);
+    }
+
+    [Fact]
+    public async Task Conversation_retry_and_its_answer_share_the_retry_clock()
+    {
+        await using var archive = await CreateAsync();
+        var retry = Said("model", 2, Text("retry"));
+        retry["__meta"]!["noticeType"] = "llm-retry";
+        retry["__meta"]!["timestamp"] = 120000;
+        var rows = Conversation(archive.Session("parent"), TimedReply(1, 100, 500, Text("first")), retry,
+            TimedReply(3, 120100, 120500, Text("done"))).Page(new(), new(Usage: false))!["rows"]!.AsArray();
+        Assert.Equal(120000, SessionWait.Number(rows[^2]!["marker"]));
+        Assert.Null(rows[^1]!["marker"]);
+    }
+
+    [Fact]
+    public async Task Conversation_new_request_ends_orphan_batch_and_visible_reply_supersedes_cut()
+    {
+        await using var archive = await CreateAsync();
+        var store = archive.Session("parent");
+        var start = TimedReply(1, 100, 200, CallPart("lost"));
+        var next = TimedReply(2, 601000, 631000, CallPart("next"));
+        var cut = Conversation(store, start, next).Page(new(), new())!["rows"]!.AsArray();
+        Assert.Equal(2, cut.Count);
+        Assert.All(cut, row => Assert.NotNull(row!["inlineTime"]));
+        var mixed = TimedReply(3, 601000, 631000, Text("progress"), CallPart("next"));
+        foreach (var usage in new[] { true, false })
+        {
+            var rows = Conversation(store, start, Said("tool", 2, ResultPart("lost")), mixed).Page(new(), new(Usage: usage))!["rows"]!.AsArray();
+            Assert.Equal(3, rows.Count);
+            Assert.All(rows, row => Assert.Null(row!["inlineTime"]));
+        }
+    }
+
+    [Fact]
+    public async Task Conversation_does_not_repeat_the_start_of_a_segmented_request_after_its_text()
+    {
+        await using var archive = await CreateAsync();
+        var text = Said("model", 2, Text("progress"));
+        text["__meta"]!["timestamp"] = 91000;
+        text["__meta"]!["llmRequestId"] = "request-3";
+        text["__meta"]!["llmSegment"] = new JsonObject { ["outputStart"] = 0, ["complete"] = false };
+        var call = TimedReply(3, 1000, 91000, CallPart("b"));
+        call["__meta"]!["llmSegment"] = new JsonObject { ["outputStart"] = 1, ["complete"] = true };
+        var rows = Conversation(archive.Session("parent"), TimedReply(1, 100, 900, CallPart("a")), text, call)
+            .Page(new(), new())!["rows"]!.AsArray();
+        Assert.Equal(3, rows.Count);
+        Assert.Null(rows[^1]!["marker"]);
+    }
+
     [Fact]
     public async Task Conversation_pages_disclose_complete_activities_and_preserve_mixed_part_positions()
     {

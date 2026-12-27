@@ -11,7 +11,6 @@ internal static partial class ConversationUsage
 {
     private const double MaxSafeInteger = 9_007_199_254_740_991d;
     private const double MaxDateMilliseconds = 8_640_000_000_000_000d;
-    private const string Unavailable = "unavailable";
 
     // One logical model request in the loaded effective source, linked by a non-empty
     // __meta.llmRequestId; a request without an ID owns one message.
@@ -61,13 +60,14 @@ internal static partial class ConversationUsage
             ? NormalizeMessageUsage((message["__meta"] as JsonObject)?["usage"])
             : null;
 
-    internal static string FormatUsageModel(JsonObject message)
+    internal static string? FormatUsageModel(JsonObject message)
     {
         var meta = message["__meta"] as JsonObject;
         var modelId = Trimmed(meta?["modelId"]);
         var effort = Trimmed(meta?["effort"]);
         var virtualModelKey = Trimmed(meta?["virtualModelKey"]);
-        var model = modelId is not null ? effort is not null ? $"{modelId} ({effort})" : modelId : Unavailable;
+        if (modelId is null) return null;
+        var model = effort is not null ? $"{modelId} ({effort})" : modelId;
         return virtualModelKey is not null ? $"{virtualModelKey} \u2192 {model}" : model;
     }
 
@@ -274,7 +274,7 @@ internal static partial class ConversationUsage
         return string.IsNullOrEmpty(id) ? null : id;
     }
 
-    private static bool HasTool(JsonObject message) => ConversationMessage.Parts(message)
+    internal static bool HasTool(JsonObject message) => ConversationMessage.Parts(message)
         .Any(part => part["functionCall"] is not null || WebSearch(part, message));
 
     private static bool IsComplete(JsonObject message)

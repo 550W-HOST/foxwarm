@@ -42,8 +42,12 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
 
     // Stop only at unambiguous display boundaries, not at a number of source messages.
     // Read through the nearest neighbouring unit too, for attribution, timing and hasMore.
-    private List<JsonObject> Read(long first, long last, bool descending, int boundaries, CancellationToken token)
+    internal (List<JsonObject> Messages, bool Clipped) Read(long first, long last, bool descending, int boundaries, ConversationOptions options, CancellationToken token)
     {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var standalone = new ConversationActivity([]);
+        var haveBoundary = false;
+        var hasReceipt = false;
         List<JsonObject> messages = [];
         foreach (var (_, read) in source.Rows(first, last, descending, token))
         {
@@ -55,27 +59,52 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
                 restoreContent.Add(Seq(message));
             messages.Add(message);
             if (Hidden(message)) continue;
-            var role = Text(message["role"]);
-            if (role == "user" && Input(message) == "user" && ConversationActivity.ReceivedSessionCommunication(message) is null
-                || role == "model" && !Retry(message) && message["__meta"]?["llmSegment"] is null
-                    && Parts(message).All(Body) && Parts(message).Any(part => Text(part["phase"]) != "commentary" && part["functionCall"] is null))
+            if (Boundary(message))
             {
+                // A tool receipt between two visible breaks always owns a displayed
+                // activity. Count only this certain extra row, never the three guards.
+                if (haveBoundary && hasReceipt && boundaries > 4) boundaries--;
                 if (--boundaries == 0) break;
+                haveBoundary = true;
+                hasReceipt = false;
             }
+            else if (Text(message["role"]) == "tool") hasReceipt = true;
         }
         if (descending) messages.Reverse();
-        return messages;
+        return (messages, boundaries == 0);
+
+        bool Boundary(JsonObject message)
+        {
+            if (Notice(message)) return true;
+            if (Text(message["role"]) == "model")
+            {
+                // A segmented reply can receive its tools, timing and usage in another
+                // fragment. Only count self-contained requests, at most once per ID.
+                if (Retry(message) || message["__meta"]?["llmSegment"] is not null) return false;
+                var visible = Parts(message).Any(part => Body(part) && (options.Commentary
+                    || (Text(part["phase"]) is { Length: > 0 } phase ? phase != "commentary" : !ConversationUsage.HasTool(message))));
+                return visible && (Text(message["__meta"]?["llmRequestId"]) is not { Length: > 0 } id || seen.Add(id));
+            }
+            // A receipt with its own delivery metadata is conclusive. Legacy receipts
+            // that need a preceding call are projected later but cannot stop this scan.
+            var deliveries = standalone.Communications(message);
+            if (deliveries.Any(item => options.Communications || options.Peer is not null && Text(item["peerSessionId"]) == options.Peer)) return true;
+            return Text(message["role"]) == "user" && deliveries.All(item => Text(item["direction"]) != "received")
+                && Input(message) != "activity";
+        }
     }
 
     internal JsonObject? Page(ConversationQuery query, ConversationOptions options, CancellationToken token = default,
         ConversationTimingContext? timing = null)
     {
         var pivot = ConversationQuery.Position(query.Row ?? query.Before ?? query.After) ?? query.Around ?? latest;
-        var count = query.Around is null ? query.Limit : (query.Limit + 1) / 2;
+        // Near either end an around page can be filled entirely from the other side.
+        // Keep at least one proven display boundary outside each returned edge.
+        var count = query.Limit;
         var left = query.Row is not null || query.After is not null ? 3 : count + 3;
         var right = query.Row is not null || query.Before is not null ? 3 : count + 3;
-        var messages = Read(1, Math.Min(latest, pivot), true, left, token);
-        if (pivot < latest) messages.AddRange(Read(pivot + 1, latest, false, right, token));
+        var (messages, clipped) = Read(1, Math.Min(latest, pivot), true, left, options, token);
+        if (pivot < latest) messages.AddRange(Read(pivot + 1, latest, false, right, options, token).Messages);
         long? retry = null;
         foreach (var item in snapshot.History.Reverse())
         {
@@ -85,7 +114,7 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
             break;
         }
         var rows = new ConversationProjection(messages, options, retry,
-            messages.Count > 0 && Seq(messages[^1]) == latest ? timing : null).Build(token);
+            messages.Count > 0 && Seq(messages[^1]) == latest ? timing : null, clipped).Build(token);
         var page = new JsonObject { ["historyVersion"] = snapshot.HistoryVersion, ["latestSeq"] = latest };
         if (query.Row is not null)
         {
@@ -115,23 +144,26 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         if (query.After is null && Pair(start)) start--;
         if (query.Before is null && Pair(end)) end++;
         var originals = Originals(rows.Skip(start).Take(end - start).Select(row => row.ContentSeq).OfType<long>().Where(restoreContent.Contains), token);
-        var wire = new List<JsonObject>();
+        // Grow one contiguous interval. Around pages start at the target, so even a
+        // single oversized reply cannot displace the message the reader asked for.
+        var min = start;
+        var max = end;
+        var center = query.Around is not null ? Math.Clamp(index, min, max) : query.After is not null ? min : max;
+        start = end = center;
+        var wire = new JsonObject[max - min];
         var size = 0;
-        var backwards = query.After is null && query.Around is null;
-        for (var i = backwards ? end - 1 : start; i >= start && i < end; i += backwards ? -1 : 1)
+        while (start > min || end < max)
         {
-            if (size >= 256 * 1024 && query.Around is null && !Pair(backwards ? i + 1 : i))
-            {
-                if (backwards) start = i + 1;
-                else end = i;
-                break;
-            }
+            var leftPair = start > min && Pair(start) && start < end;
+            var rightPair = end < max && Pair(end) && start < end;
+            if (size >= 256 * 1024 && !leftPair && !rightPair) break;
+            var takeLeft = end == max || start > min && (leftPair || !rightPair && center - start < end - center);
+            var i = takeLeft ? --start : end++;
             var data = rows[i].Wire(rows[i].ContentSeq is long seq ? originals.GetValueOrDefault(seq) : null);
             size += Encoding.UTF8.GetByteCount(data.ToJsonString());
-            wire.Add(data);
+            wire[i - min] = data;
         }
-        if (backwards) wire.Reverse();
-        page["rows"] = new JsonArray(wire.ToArray());
+        page["rows"] = new JsonArray(wire[(start - min)..(end - min)]);
         Cursors(page, start, end, rows.Count, i => rows[i].Key);
         return page;
     }
@@ -149,7 +181,10 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         {
             var position = messages.FindIndex(message => Seq(message) == target);
             if (position < 0) return null;
-            start = Math.Max(0, position - query.Limit / 2);
+            // Start at the target (or its call) so an oversized earlier fragment
+            // cannot consume the entire budget before the requested message.
+            start = position > 0 && Text(messages[position]["role"]) == "tool"
+                && Parts(messages[position - 1]).Any(part => part["functionCall"] is not null) ? position - 1 : position;
         }
         var backwards = query.Before is not null || anchor is null && query.Around is null && row.Activity?["dynamic"]?.GetValue<bool>() == true;
         var size = 0;
