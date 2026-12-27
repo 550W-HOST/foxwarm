@@ -268,6 +268,16 @@ const zh: Translation<typeof en> = {
   'timeline.markdown.image': '图片：{alt}',
   'timeline.markdown.taskDone': '已完成',
   'timeline.markdown.taskOpen': '未完成',
+
+  'timeline.artifact.expand': '展开',
+  'timeline.artifact.collapse': '收起',
+  'timeline.artifact.preview': '预览',
+  'timeline.artifact.loading': '正在加载预览…',
+  'timeline.artifact.unavailable': '预览不可用',
+  'timeline.artifact.loadFailed': '无法加载预览',
+  'timeline.artifact.renderFailed': '无法显示这个预览，仍可下载源文件。',
+  'timeline.artifact.unsupported': '这里不支持这种预览。可以下载源文件，在其他应用中打开。',
+  'timeline.artifact.downloadFailed': '无法下载',
 }
 
 export default zh

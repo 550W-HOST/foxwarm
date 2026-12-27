@@ -13,7 +13,6 @@ const zh: Translation<typeof en> = {
   'management.pinNavigation': '显示导航栏',
   'management.switchSection': '切换分区',
   'management.openBeside': '在右侧打开',
-  'management.openBesideTitle': '作为单独的标签页在管理中心右侧打开',
   'management.moveBack': '移回管理中心',
   'management.openElsewhere': '已在另一个标签页中打开',
   'management.back': '返回管理',

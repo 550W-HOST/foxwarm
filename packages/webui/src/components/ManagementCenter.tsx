@@ -383,7 +383,7 @@ export default function ManagementCenter({
         </>}
         <div data-workbench-pane-drag-blank className="min-w-2 flex-1 self-stretch" />
         <div ref={setActions} data-management-actions className="flex shrink-0 items-center gap-2" />
-        {variant === 'center' && onOpenBeside && section && sections.includes(section) && <button type="button" data-management-open-beside data-tooltip={t('management.openBesideTitle')} aria-label={t('management.openBeside')}
+        {variant === 'center' && onOpenBeside && section && sections.includes(section) && <button type="button" data-management-open-beside data-tooltip aria-label={t('management.openBeside')}
           onClick={() => onOpenBeside(section)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><Columns2 className="h-4 w-4" /></button>}
         {variant === 'detached' && onMoveBack && section && <button type="button" data-management-move-back data-tooltip aria-label={t('management.moveBack')}
           onClick={() => onMoveBack(section)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><Undo2 className="h-4 w-4" /></button>}

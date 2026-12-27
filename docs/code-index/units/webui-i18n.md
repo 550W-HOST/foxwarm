@@ -69,7 +69,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `globalSearch` | [Global search](./webui-global-search.md): the sidebar search field, the rail tooltip, the palette's groups, rows, states and key hints |
 | `historySearch` | Search tab and mobile Search page: box, scope chips, result cards, availability hints, range rows, errors |
 | `chat` | The Chat frame: header, connection and history notices, find in chat, Code launch, usage totals, the sent version and debug dialogs |
-| `timeline` | Timeline cards: messages and their actions, time separators, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks |
+| `timeline` | Timeline cards: messages and their actions, time separators, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks, the frame of charts and interactive previews |
 | `tools` | Tool cards, exec and file links, diffs and tool results |
 | `fileViewer` | The [file viewer](./webui-file-viewer.md) and the file-link menu |
 | `questions`, `approvals` | The question and approval dock, question cards and answer bubbles, approval state on tool cards |

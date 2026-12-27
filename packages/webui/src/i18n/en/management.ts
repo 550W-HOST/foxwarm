@@ -13,7 +13,6 @@ export default {
   'management.pinNavigation': 'Show navigation',
   'management.switchSection': 'Switch section',
   'management.openBeside': 'Open beside',
-  'management.openBesideTitle': 'Open as a separate tab beside Management',
   'management.moveBack': 'Move back to Management',
   'management.openElsewhere': 'Open in another tab',
   'management.back': 'Back to Management',

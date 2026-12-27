@@ -266,4 +266,15 @@ export default {
   'timeline.markdown.image': 'Image: {alt}',
   'timeline.markdown.taskDone': 'Done',
   'timeline.markdown.taskOpen': 'Not done',
+
+  // Charts and interactive previews (ArtifactView.tsx).
+  'timeline.artifact.expand': 'Expand',
+  'timeline.artifact.collapse': 'Collapse',
+  'timeline.artifact.preview': 'Preview',
+  'timeline.artifact.loading': 'Loading preview…',
+  'timeline.artifact.unavailable': 'Preview unavailable',
+  'timeline.artifact.loadFailed': 'Could not load the preview',
+  'timeline.artifact.renderFailed': 'This preview could not be displayed. You can still download its source.',
+  'timeline.artifact.unsupported': 'This preview is not supported here. Download the source to open it elsewhere.',
+  'timeline.artifact.downloadFailed': 'Download unavailable',
 } as const
