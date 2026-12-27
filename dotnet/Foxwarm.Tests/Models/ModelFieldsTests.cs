@@ -6,6 +6,30 @@ namespace Foxwarm.Tests;
 
 public sealed class ModelFieldsTests
 {
+    [Theory]
+    [InlineData("contextLimit", "app", true, true)]
+    [InlineData("maxOutput", "app", true, true)]
+    [InlineData("providerImageOutputFormat", "app", false, true)]
+    [InlineData("maxRequestImageBytes", "defaults", false, true)]
+    [InlineData("maxRequestImages", "defaults", false, true)]
+    [InlineData("imageInput", "defaults", true, true)]
+    [InlineData("audioInput", "defaults", true, true)]
+    [InlineData("asyncCompact", "provider", false, true)]
+    [InlineData("compactPrewarm", "provider", false, true)]
+    [InlineData("idleCompactMinutes", "defaults", false, false)]
+    [InlineData("idleCompactMinContextPercent", "defaults", false, false)]
+    [InlineData("idleCompactSessions", "defaults", false, false)]
+    [InlineData("disallowEmptyResponse", "provider", false, true)]
+    public void Leaf_settings_keep_their_scope_and_preview_and_routing_policies(
+        string name, string scope, bool builtin, bool fingerprint
+    )
+    {
+        var field = ModelFields.All[name];
+        Assert.Equal(scope, field.Scope);
+        Assert.Equal(builtin, field.Builtin);
+        Assert.Equal(fingerprint, field.Fingerprint);
+    }
+
     [Fact]
     public void Leaf_overrides_reach_preview_cleanup_and_routing()
     {
