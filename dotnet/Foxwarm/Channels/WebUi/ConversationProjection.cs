@@ -72,7 +72,7 @@ internal sealed class ConversationProjection(
         foreach (var part in Parts(message))
         {
             if (ShowText(message, part) || Image(part) || part["functionCall"] is JsonObject call && Question(call)) return false;
-            if (Technical(message, part)) return true;
+            if (Body(part) || part["functionCall"] is not null || ConversationUsage.WebSearch(part, message)) return true;
         }
         return false;
     }

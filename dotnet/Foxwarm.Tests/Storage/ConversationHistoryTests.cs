@@ -148,6 +148,29 @@ public abstract partial class ArchiveStoreContractTests
         }
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Conversation_reasoning_before_a_reply_stays_with_the_previous_activity(bool reply, bool call)
+    {
+        await using var archive = await CreateAsync();
+        var parts = new List<JsonObject> { new() { ["thinking"] = "still working" } };
+        if (reply) parts.Add(Text("progress"));
+        if (call) parts.Add(CallPart("next"));
+        var reader = Conversation(archive.Session("parent"), TimedReply(1, 100, 200, CallPart("first")),
+            Said("tool", 2, ResultPart("first")), TimedReply(3, 601000, 631000, parts.ToArray()));
+        var rows = reader.Page(new(), new())!["rows"]!.AsArray();
+        Assert.Equal(reply && call ? 3 : 2, rows.Count);
+        Assert.Equal(reply ? "text" : "activity", SessionWait.Text(rows[1]!["kind"]));
+        Assert.Equal(!reply, rows[0]!["inlineTime"] is not null);
+        var owner = rows[reply ? 0 : 1]!;
+        Assert.Equal(reply ? 2 : 1, SessionWait.Number(owner["activity"]!["usage"]!["usage"]!["inputTokens"]));
+        var details = reader.Page(new(Row: SessionWait.Text(owner["key"])), new())!;
+        Assert.Contains("still working", details["messages"]!.ToJsonString());
+        Assert.DoesNotContain("progress", details["messages"]!.ToJsonString());
+    }
+
     [Fact]
     public async Task Conversation_does_not_repeat_the_start_of_a_segmented_request_after_its_text()
     {
