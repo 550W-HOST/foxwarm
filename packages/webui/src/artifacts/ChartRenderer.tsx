@@ -26,14 +26,15 @@ type LegendFit = { bottom: boolean; entries?: { columns: number; labelLimit: num
 // Fix nominal domains to the full snapshot, in Vega's own order, so Latest changes neither
 // colors nor shapes. Legends list only the visible series; matching domains keep them merged.
 function stabilizeSeries(spec: any, rows: Record<string, any>[], visible: Record<string, any>[]) {
-  const units = [spec, ...(spec.layer || [])]
+  const units: any[] = spec.layer || [spec]
   const defs = units.flatMap(unit => LEGEND_CHANNELS.flatMap(channel => {
-    const own = unit.encoding?.[channel]
-    return own?.field ? [{ unit, channel, def: { ...spec.encoding?.[channel], ...own } }] : []
+    const shared = spec.encoding?.[channel], own = unit.encoding?.[channel] ?? shared
+    return own?.field ? [{ unit, channel, def: { ...shared, ...own } }] : []
   }))
   const nominal = (d: any) => (d.type ? d.type === 'nominal' : !d.scale?.type) && !d.aggregate && !d.bin && !d.timeUnit
   // A field shown as ordinal elsewhere keeps its data-driven domain, so its legends still merge.
   const mixed = new Set(defs.filter(d => !nominal(d.def)).map(d => d.def.field))
+  const sources: string[] = []
   for (const channel of LEGEND_CHANNELS) {
     const group = defs.filter(d => d.channel === channel)
     if (group.some(({ def }) => mixed.has(def.field) || def.scale === null || def.scale?.domain)) continue
@@ -43,6 +44,11 @@ function stabilizeSeries(spec: any, rows: Record<string, any>[], visible: Record
     const domain = [...series(rows)]
     if (sort !== null) domain.sort((a, b) => ascending(a, b) * (sort === 'descending' ? -1 : 1))
     const shown = series(visible), values = domain.filter(value => shown.has(value))
+    // Vega-Lite merges legends whose domains are equal. Repeating a value, which scales ignore,
+    // keeps different fields with the same categories apart.
+    const source = fields.join()
+    if (!sources.includes(source)) sources.push(source)
+    domain.push(...Array(sources.indexOf(source)).fill(domain[0]))
     for (const { unit, def } of group) {
       const legend = def.legend === null ? null : { ...def.legend, values }
       unit.encoding = { ...unit.encoding, [channel]: { ...def, scale: { ...def.scale, domain }, legend } }

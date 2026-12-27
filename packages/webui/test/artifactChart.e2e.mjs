@@ -288,3 +288,42 @@ test('the first eight colors stay apart with simulated red-green color blindness
     }
   })
 })
+
+test('color and shape on different fields keep separate legends when their categories match', async () => {
+  const chart = {
+    type: 'chart', schemaVersion: 1, title: 'Predictions',
+    data: [['a', 'c'], ['b', 'b'], ['c', 'a']].map(([predicted, actual], x) => ({ predicted, actual, x })),
+    controls: { recent: 2 },
+    spec: { mark: 'point', encoding: {
+      x: { field: 'x', type: 'quantitative' },
+      color: { field: 'predicted', type: 'nominal' }, shape: { field: 'actual', type: 'nominal' },
+    } },
+  }
+  await withChart(chart, async page => {
+    const latest = await read(page)
+    assert.equal(latest.legends, 2)
+    assert.deepEqual(latest.labels, ['b', 'c', 'a', 'b'])
+    await toggleLatest(page)
+    const all = await read(page)
+    assert.equal(all.legends, 2)
+    assert.deepEqual(all.labels, ['a', 'b', 'c', 'a', 'b', 'c'])
+  })
+})
+
+test('the legend drops series that only a hidden layer shows', async () => {
+  const chart = {
+    type: 'chart', schemaVersion: 1, title: 'Layers',
+    data: [['a', 'x'], ['b', 'y'], ['c', 'z']].map(([c, s], step) => ({ c, s, step })),
+    controls: { recent: 2 },
+    spec: {
+      encoding: { x: { field: 'step', type: 'quantitative' }, color: { field: 'c', type: 'nominal' } },
+      layer: [{ name: 'first', mark: 'point' }, { name: 'second', mark: 'circle', encoding: { color: { field: 's', type: 'nominal' } } }],
+    },
+  }
+  await withChart(chart, async page => {
+    assert.deepEqual((await read(page)).labels, ['b', 'c', 'y', 'z'])
+    await page.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent === 'first').click())
+    await settle(page)
+    assert.deepEqual((await read(page)).labels, ['y', 'z'])
+  })
+})
