@@ -138,6 +138,7 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
       const fetch = window.fetch
       window.branchRequests = []
       const resume = new Promise(resolve => { window.resumeRefresh = resolve })
+      const more = new Promise(resolve => { window.resumeMore = resolve })
       let revision = 0
       window.fetch = async (...args) => {
         const response = await fetch(...args)
@@ -146,14 +147,23 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
         const body = await response.json()
         // Hold any background invalidation. Neither click should wait for it.
         if (path.endsWith('/sidebar')) await resume
-        else window.branchRequests.push([path, JSON.parse(args[1]?.body ?? '{}').parents])
+        else {
+          window.branchRequests.push([path, JSON.parse(args[1]?.body ?? '{}').parents])
+          await more
+        }
         // Like Main, reject a cursor from a previous revision.
         if (JSON.parse(args[1]?.body ?? '{}').parents?.some(parent => parent.cursor)) body.reset = true
         body.revision = `change-${++revision}`
         return Response.json(body)
       }
     })
-    await page.click(`${LIST} [data-session-continuation-owner="lead"]`)
+    const moreButton = `${LIST} [data-session-continuation-owner="lead"]`
+    await page.waitForSelector(`${moreButton}:enabled`)
+    const height = await page.$eval(moreButton, button => button.offsetHeight)
+    await page.click(moreButton)
+    await page.waitForSelector(`${moreButton}:disabled`)
+    assert.deepEqual(await page.$eval(moreButton, button => [button.textContent.trim(), button.offsetHeight]), ['Loading…', height])
+    await page.evaluate(() => window.resumeMore())
     await page.waitForFunction(() => document.querySelectorAll('[data-session-list-scroll-container] [data-session-id^="lead-old-"]').length === 11, { timeout: 3000 })
     assert.deepEqual(await branchRows(page, 'lead'), ['lead-active-b', 'lead-active-a', ...Array.from({ length: 11 }, (_, index) => 'lead-old-' + String(24 - index).padStart(2, '0'))])
 

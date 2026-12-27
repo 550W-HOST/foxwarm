@@ -1500,7 +1500,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               </button>
             ))}
             {showMoreChildren && branchRow('more', (
-              continuationRow({ onClick: () => bounded.onLoadMoreChildren(session.id), disabled: branchLoadState?.status === 'loading', label: t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }), contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
+              continuationRow({
+                onClick: () => bounded.onLoadMoreChildren(session.id),
+                disabled: branchLoadState?.status === 'loading',
+                label: branchLoadState?.status === 'loading' ? t('common.loading')
+                  : t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }),
+                contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16,
+                owner: session.id,
+              })
             ))}
           </div>
         )}
