@@ -32,6 +32,27 @@ public sealed class VectorStorageTests
         Assert.False(Directory.Exists(root));
     }
 
+    [Fact]
+    public async Task Child_connects_even_when_the_temp_path_exceeds_the_Unix_socket_limit()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        await using var f = await VectorFixture.CreateAsync();
+        var temp = Directory.CreateDirectory(Path.Combine(f.Temp.Path, new string('t', 120)));
+        var original = Environment.GetEnvironmentVariable("TMPDIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", temp.FullName);
+            await using var service = new VectorService(f.Data, f.Configuration(child: true));
+            await service.StartAsync();
+            Assert.NotNull(service.ChildPid);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", original);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
