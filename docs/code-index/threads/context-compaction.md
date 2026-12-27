@@ -18,6 +18,8 @@ At the automatic trigger, response-only pruning is attempted before layered plan
 
 Pruning is a provider-free rewrite of direct history. Under Session-worker placement, both pruning paths serialize through the exact owner, persist authority, publish the complete projection, and expose the existing `historyVersion` mutation signal so an open Chat refreshes same-count rewritten rows.
 
+Each committed pruning saves `pruningEstimate` (`seq`, `before`, `after`) in the Session envelope. The sequence is the inclusive live frontier at commit. Only WebUI active history projects the estimate onto that row's metadata; the rewrite adds no history row or model input. Consecutive pruning and layered rewrites carry forward the original estimate until a new measured reply. A layered completion supersedes the envelope estimate.
+
 ## Candidate policy and planning
 
 - The engine decides every operation; the planner writes the summaries. A regular compaction writes one new level-1 block from the raw messages after the newest block (more than 2,000 estimated tokens are required) and merges blocks so that each level holds at most three and levels never increase from oldest to newest. The policy, budgets and migration are canonical in [D-context-log-retention](#d-context-log-retention).

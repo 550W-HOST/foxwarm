@@ -116,6 +116,8 @@ internal static partial class WebUiContract
                 .Where(message => message.Sequence is long actual && actual > seq)
                 .ToArray();
         var preview = QueuedPreview(snapshot);
+        var pruning = snapshot.AuthorityEnvelope["pruningEstimate"] as JsonObject;
+        var boundary = SessionWait.Number(pruning?["seq"]);
         var result = new JsonObject
         {
             ["session"] = Session(
@@ -131,6 +133,9 @@ internal static partial class WebUiContract
                     .Select(message =>
                     {
                         var projected = message.ToJson();
+                        // Only the browser copy carries the estimate, on the last row covered by it.
+                        if (boundary.HasValue && message.Sequence == boundary && projected["__meta"] is JsonObject meta)
+                            meta["pruningEstimate"] = pruning!.DeepClone();
                         WebUiMessageTransport.ProjectMessage(projected);
                         return (JsonNode?)projected;
                     })

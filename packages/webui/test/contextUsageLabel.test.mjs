@@ -14,7 +14,7 @@ const outdir = await mkdtemp(path.join(tmpdir(), 'foxwarm-webui-context-usage-te
 const entry = path.join(outdir, 'entry.tsx')
 await esbuild.build({
   stdin: {
-    contents: `export { default as ContextUsageLabel } from ${JSON.stringify(path.join(webuiRoot, 'src/components/ContextUsageLabel.tsx'))}\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'\n`,
+    contents: `export { default as ContextUsageLabel, ActiveContextUsageLabel } from ${JSON.stringify(path.join(webuiRoot, 'src/components/ContextUsageLabel.tsx'))}\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'\n`,
     resolveDir: webuiRoot,
     loader: 'tsx',
     sourcefile: entry,
@@ -29,7 +29,17 @@ await esbuild.build({
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   logLevel: 'silent',
 })
-const { ContextUsageLabel, createElement, renderToStaticMarkup } = await import(pathToFileURL(path.join(outdir, 'label.mjs')).href)
+const { ContextUsageLabel, ActiveContextUsageLabel, createElement, renderToStaticMarkup } = await import(pathToFileURL(path.join(outdir, 'label.mjs')).href)
+
+test('pruning scales the last reported usage until the next measured reply', () => {
+  const reply = (seq, contextTokens) => ({ role: 'model', parts: [{ text: 'done' }], __meta: { seq, usage: { contextTokens } } })
+  const activeMessages = [reply(7, 8000)]
+  activeMessages[0].__meta.pruningEstimate = { seq: 7, before: 6000, after: 1500 }
+  const label = () => renderToStaticMarkup(createElement(ActiveContextUsageLabel, { activeMessages, compactThreshold: 10000 }))
+  assert.match(label(), /Context usage 20%/)
+  activeMessages.push(reply(8, 3100))
+  assert.match(label(), /Context usage 31%/)
+})
 
 const usage = (usedTokens, capacityTokens) => ({ usedTokens, freeTokens: Math.max(0, capacityTokens - usedTokens), capacityTokens, usageAnchorKey: null })
 const render = props => {
