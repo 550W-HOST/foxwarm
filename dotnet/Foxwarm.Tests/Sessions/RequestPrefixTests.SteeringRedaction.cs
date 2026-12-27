@@ -23,6 +23,7 @@ public sealed partial class RequestPrefixTests
             excluded
         );
         detector.Labels[excluded] = "skip";
+        detector.Labels[correction] = "correction";
         var settings = TextRedactionTests.Settings(detector.Endpoint);
         settings["keepValues"] = new JsonArray(kept);
         settings["excludeLabels"] = new JsonArray("skip");
@@ -202,6 +203,16 @@ public sealed partial class RequestPrefixTests
             r => TextOf(r) == "Child: " + first + " then " + correction
         );
         var childId = (string)childRow["__meta"]!["llmRequestId"]!;
+        // The commentary is already committed. The child's final suffix carries the counts
+        // for the correction alone, even though both placeholders were restored in its output.
+        var childSummary = Assert.Single(rows, row =>
+            (string?)row["__meta"]?["llmRequestId"] == childId
+            && row["__meta"]?["textRedaction"] is not null
+        )["__meta"]!["textRedaction"]!;
+        Assert.Equal(1, (int)childSummary["replaced"]!);
+        var label = Assert.Single(childSummary["labels"]!.AsObject());
+        Assert.Equal("correction", label.Key);
+        Assert.Equal(1, (int)label.Value!["detected"]!);
         var journal = await manager.Journal.ReconstructAsync(childId);
         Assert.Equal("server-steer", (string?)journal["attempts"]![0]!["start"]!["origin"]);
         Assert.Equal(
