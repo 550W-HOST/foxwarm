@@ -30,9 +30,13 @@ internal sealed partial class WebUIChannel
                 SessionApprovals.Status(record) == "pending" && MayDecide(request, record);
             if (request.HttpContext.Features.Get<BrowserPrincipal>() is { Administrator: true }
                 && SessionApprovals.Status(record) == "pending"
-                && SessionWait.Text(view["sessionId"]) is { } id
-                && sessions.FindCanonical(id)?.ApprovalWaiters.Offer((string)record["id"]!) is { } offer)
-                record["ruleOffer"] = offer.Preview(sessions.Clock.Zone);
+                && SessionWait.Text(view["sessionId"]) is { } id)
+            {
+                if (sessions.FindCanonical(id)?.ApprovalWaiters.Offer((string)record["id"]!) is { } offer)
+                    record["ruleOffer"] = offer.Preview(sessions.Clock.Zone);
+                else if (record["facts"]?["connection"] is not null && record["rules"] is JsonArray { Count: > 0 })
+                    record["ruleUnavailable"] = "multipleAsks";
+            }
         }
     }
 
@@ -54,6 +58,18 @@ internal sealed partial class WebUIChannel
         app.MapDelete("/api/setup/authorization/approval-rules/{ruleId}", async (string ruleId) =>
             await sessions.Authorization.ApprovalRules.UpdateAsync(null, rule => (string?)rule["id"] == ruleId)
                 ? Results.NoContent() : Results.NotFound());
+
+        // Start optional remote path inspection only when an administrator opens the rule form.
+        app.MapGet("/api/sessions/{id}/approvals/{approvalId}/rule-offer", async (string id, string approvalId, HttpRequest request) =>
+        {
+            if (request.HttpContext.Features.Get<BrowserPrincipal>() is not { Administrator: true })
+                return NotApprover();
+            var owner = await FindRouteAsync(request, id);
+            if (owner?.ApprovalWaiters.Offer(approvalId) is not { } offer)
+                return Results.NotFound();
+            var resolved = offer.Paths is null ? offer : await offer.Paths.Value;
+            return Results.Ok(resolved.Preview(sessions.Clock.Zone));
+        });
 
         // Full arguments of one approval request, including any beyond the stored preview.
         app.MapGet(
@@ -141,7 +157,8 @@ internal sealed partial class WebUIChannel
                         SessionWait.Text(body["note"]),
                         Decider(request),
                         ruleChoice: body["rule"] as JsonObject,
-                        accountId: request.HttpContext.Features.Get<BrowserPrincipal>()?.Id
+                        accountId: request.HttpContext.Features.Get<BrowserPrincipal>()?.Id,
+                        displayName: request.HttpContext.Features.Get<BrowserPrincipal>()?.DisplayName
                     );
                 }
                 catch (KeyNotFoundException error)

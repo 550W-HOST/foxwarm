@@ -91,6 +91,7 @@ public sealed partial class CloudConnectionTests
         await f.Call("disconnect", resumed.Reference);
         var list = await runtime.Manager.ApprovalRuleListAsync(default);
         Assert.Equal("inactive", (string?)list["rules"]![0]!["status"]);
+        Assert.Equal("connectionChanged", (string?)list["rules"]![0]!["inactiveReason"]);
         Assert.Equal("connection_unavailable", (string?)(await runtime.Call("exec", Publish(resumed)))["code"]);
     }
 
