@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
@@ -54,9 +53,9 @@ public sealed class RequestLifecycleTests
             async (_, token) =>
             {
                 events.Add("wait");
-                waitStarted = Stopwatch.GetTimestamp();
-                // Measure the actual wait; no assumption about timer or scheduler precision.
-                await Task.Delay(50, token);
+                waitStarted = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                // Separate the two possible start times beyond millisecond rounding.
+                await Task.Delay(20, token);
             }, journal: journal);
         var manifests = new List<string>();
         RequestHistory Input(string text) => RequestHistory.FromMutable([ResponsesWsTests.Message("user", text)]);
@@ -87,7 +86,7 @@ public sealed class RequestLifecycleTests
                 {
                     PrepareRetry = _ =>
                     {
-                        waitEnded = Stopwatch.GetTimestamp();
+                        waitEnded = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                         events.Add("safe point");
                         return Task.FromResult<RequestHistory?>(consumed ? Input("consumed") : null);
                     },
@@ -105,11 +104,11 @@ public sealed class RequestLifecycleTests
         Assert.Equal(manifests[1], answer.JournalRequestId);
         Assert.Equal(1, answer.JournalAttempt);
         Assert.Contains(consumed ? "consumed" : "adopted", (await peer.RequestAt(1)).Body);
-        var elapsed = (double)answer.AssistantMessage!["__meta"]!["llmRequestTiming"]!["durationMs"]!;
+        var started = (double)answer.AssistantMessage!["__meta"]!["llmRequestTiming"]!["startedAt"]!;
         if (consumed)
-            Assert.True(elapsed <= Stopwatch.GetElapsedTime(waitEnded).TotalMilliseconds);
+            Assert.True(started >= waitEnded - 1);
         else
-            Assert.True(elapsed >= Stopwatch.GetElapsedTime(waitStarted, waitEnded).TotalMilliseconds);
+            Assert.True(started <= waitStarted + 1);
     }
 
     [Fact]

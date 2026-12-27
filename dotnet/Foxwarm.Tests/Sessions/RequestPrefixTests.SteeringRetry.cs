@@ -16,6 +16,15 @@ public sealed partial class RequestPrefixTests
         await using var manager = await CreateManager(temp.Path, peer.Uri, websocket: true, steering: true);
         var owner = await manager.CreateNamedAsync("main", "successors", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(manager.Overview, "steering");
+        await sink.TypeAsync("overview-snapshot");
+        var retries = new List<ModelRetryEvent>();
+        owner.Entry.RetryPresented = (value, _, _) =>
+        {
+            retries.Add(value);
+            return Task.CompletedTask;
+        };
         var injected = false;
         if (failHandoff)
             owner.Entry.BeforeCanonicalNotification = () =>
@@ -23,7 +32,7 @@ public sealed partial class RequestPrefixTests
                 if (!injected && owner.History().LastOrDefault()?["__meta"]?["wsSteeredModel"] is not null)
                 {
                     injected = true;
-                    throw new IOException("Failed after committing steered input.");
+                    throw new AuthorityCommittedException("Failed after committing steered input.", new IOException());
                 }
                 return Task.CompletedTask;
             };
@@ -91,12 +100,34 @@ public sealed partial class RequestPrefixTests
         foreach (var value in new[] { "first-update", "second-update", "answer-1", "answer-2" })
             Assert.Equal(2, replay.Split(value).Length);
         var rows = owner.History();
+        var retry = Assert.Single(retries);
+        Assert.Equal(1, retry.Attempt);
+        Assert.Equal(2, retry.NextAttempt);
+        var events = await sink.EventsAsync(items => items.Count(IsModelEnd) >= 2);
+        static bool IsModelEnd(JsonObject item) =>
+            (string?)item["kind"] == "model" && (string?)item["phase"] == "end";
+        var ends = events.Where(IsModelEnd).ToArray();
+        Assert.Equal(["error", "ok"], ends.Select(item => (string?)item["outcome"]));
+        Assert.True((bool)ends[0]["retry"]!);
         string? previousId = null;
+        long previousEnd = 0;
+        int? previousIteration = null;
         foreach (var n in new[] { 1, 2, 4 })
         {
             var row = Assert.Single(rows, item => (string?)item["parts"]?[0]?["text"] == $"answer-{n}");
             var id = (string)row["__meta"]!["llmRequestId"]!;
-            var attempts = (await manager.Journal.ReconstructAsync(id))["attempts"]!.AsArray();
+            var record = await manager.Journal.ReconstructAsync(id);
+            var iteration = (int)record["iteration"]!;
+            var timing = row["__meta"]!["llmRequestTiming"]!;
+            var attempts = record["attempts"]!.AsArray();
+            if (previousIteration is not null)
+            {
+                Assert.Equal(previousIteration + 1, iteration);
+                Assert.Equal(1, (int)attempts[0]!["start"]!["parentAttempt"]!);
+                Assert.True((double)timing["startedAt"]! >= previousEnd - 1);
+            }
+            previousEnd = (long)timing["completedAt"]!;
+            previousIteration = iteration;
             Assert.Equal(n == 4 ? 2 : 1, attempts.Count);
             Assert.Equal(previousId, (string?)attempts[0]!["start"]!["parentRequestId"]);
             if (n == 4)
