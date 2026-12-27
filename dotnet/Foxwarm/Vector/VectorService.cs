@@ -159,6 +159,32 @@ internal sealed class VectorService : IAsyncDisposable
     private async Task StartChildAsync()
     {
         var name = Guid.NewGuid().ToString("N");
+        if (OperatingSystem.IsWindows())
+        {
+            await ConnectChildAsync(name);
+            return;
+        }
+
+        // A relative pipe name expands under TMPDIR, which can exceed sun_path by itself.
+        var directory = Directory.CreateDirectory(
+            "/tmp/foxwarm-" + name,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+        );
+        var socket = Path.Combine(directory.FullName, "vector");
+        try
+        {
+            await ConnectChildAsync(socket);
+        }
+        finally
+        {
+            // Only the initial rendezvous needs a name. The connected streams own the session.
+            File.Delete(socket);
+            directory.Delete();
+        }
+    }
+
+    private async Task ConnectChildAsync(string name)
+    {
         var transport = new NamedPipeServerStream(
             name,
             PipeDirection.InOut,
