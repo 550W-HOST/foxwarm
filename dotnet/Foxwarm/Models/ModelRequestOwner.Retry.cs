@@ -81,17 +81,17 @@ internal sealed partial class ModelRequestOwner
         return failure;
     }
 
-    // These two recoveries stay on the current route and bypass health, notification and delay.
-    private static bool TryImmediateRecovery(
+    // Immediate recoveries bypass health, notification and delay. Authentication failures
+    // after visible output or a second rejection instead go through ordinary retry policy.
+    private static (FailedSend Failure, bool RetryImmediately) ResolveFailure(
         RequestRun run,
         SendAttempt send,
-        FailedSend failed,
-        out ModelAttemptFailure failure
+        FailedSend failed
     )
     {
         var spec = run.Spec;
         var catalog = run.Captured.Catalog;
-        failure = failed.Failure;
+        var failure = failed.Failure;
         var bodyLimit = failed.BodyLimit;
         var planAccess = send.PlanAccess;
         if (
@@ -109,7 +109,7 @@ internal sealed partial class ModelRequestOwner
             // Preserve the route and redaction requirement. The rejected input is already
             // journaled. Dropping the tail alone could bring older images back into view.
             run.ShortenPlan(spec.PlannerHistory, omitImages: bodyLimit);
-            return true;
+            return (failed, true);
         }
         if (planAccess is not null && failure.Cause == "authentication")
         {
@@ -117,7 +117,7 @@ internal sealed partial class ModelRequestOwner
             run.RejectedAccess ??= planAccess;
             if (first && !send.PlanOutput)
             {
-                return true;
+                return (failed, true);
             }
             if (first)
                 // Part of the reply is already out: an interrupted stream, whose ordinary
@@ -134,7 +134,7 @@ internal sealed partial class ModelRequestOwner
                 );
             }
         }
-        return false;
+        return (failed with { Failure = failure }, false);
     }
 
     private readonly record struct FailedSend(

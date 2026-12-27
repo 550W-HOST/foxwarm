@@ -162,19 +162,18 @@ internal sealed partial class ModelRequestOwner(
                 // A steered child may have changed both the retry input and the timing origin.
                 run.History = send.History;
                 run.StartedAt = send.StartedAt;
-                var failed = outcome.Failure;
-                if (TryImmediateRecovery(run, send, failed, out var classified))
+                var (failed, retryImmediately) = ResolveFailure(run, send, outcome.Failure);
+                var failure = failed.Failure;
+                if (retryImmediately)
                 {
                     if (attempt == run.Limit)
                         run.Limit++;
-                    overview.End("error", failed.Failure.Status, failed.Failure.Kind, retry: true);
+                    overview.End("error", failure.Status, failure.Kind, retry: true);
                     continue;
                 }
-                var decision = DecideRetry(run, send, classified);
-                overview.End("error", classified.Status, classified.Kind, !decision.Final, decision.Cooldown);
-                await NotifyWaitAndRefreshAsync(
-                    run, send, failed with { Failure = classified }, decision, cancellationToken
-                );
+                var decision = DecideRetry(run, send, failure);
+                overview.End("error", failure.Status, failure.Kind, !decision.Final, decision.Cooldown);
+                await NotifyWaitAndRefreshAsync(run, send, failed, decision, cancellationToken);
             }
             throw new InvalidOperationException("Unreachable attempt limit.");
         }

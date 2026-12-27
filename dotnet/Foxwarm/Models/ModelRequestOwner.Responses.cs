@@ -18,14 +18,18 @@ internal sealed partial class ModelRequestOwner
         CancellationToken cancellationToken
     )
     {
-        private sealed class CurrentResponse(TextRedactionStats? stats)
+        private sealed class CurrentResponse(string? id, int attempt, TextRedactionStats? stats)
         {
+            internal string? Id { get; } = id;
+            internal int Attempt { get; } = attempt;
             internal TextRedactionStats? Stats { get; } = stats;
             internal bool Prepared { get; set; }
             internal Activity? Span { get; set; }
         }
 
-        private CurrentResponse current = new(send.Options.TextRedactionStats);
+        private CurrentResponse current = new(
+            send.Cursor.Id, send.Cursor.Attempt, send.Options.TextRedactionStats
+        );
         private readonly RequestSpec spec = send.Spec;
         private readonly RequestHooks hooks = send.Hooks;
         private readonly JournalCursor cursor = send.Cursor;
@@ -39,8 +43,8 @@ internal sealed partial class ModelRequestOwner
 
         internal ResponsesClientOptions Bind()
         {
-            if (cursor.Id is not null)
-                hooks.JournalRequestStarted?.Invoke(cursor.Id);
+            if (current.Id is not null)
+                hooks.JournalRequestStarted?.Invoke(current.Id);
             var options = send.Options with
             {
                 CommitAssistantSegment = spec.Scope == ModelRequestScope.Canonical
@@ -57,7 +61,7 @@ internal sealed partial class ModelRequestOwner
                 && leaf.ProviderType == "openai-ws"
                 && leaf.WsSettings.Steering
                 && journal is not null
-                && cursor.Id is not null
+                && current.Id is not null
                 && (
                     options.ExtraFields is null
                     || !options.ExtraFields.Any(pair =>
@@ -85,7 +89,7 @@ internal sealed partial class ModelRequestOwner
                             leaf.Key,
                             send.Options.HistoryCompatibility
                         ),
-                        () => cursor.Id!,
+                        () => current.Id!,
                         StartSuccessorAsync
                     ),
                 };
@@ -95,10 +99,11 @@ internal sealed partial class ModelRequestOwner
 
         private async Task<JsonObject> CommitSegmentAsync(JsonObject message, bool deliver)
         {
+            var response = current;
             var meta = message["__meta"]!.AsObject();
-            if (cursor.Id is not null)
-                meta["llmRequestId"] = cursor.Id;
-            meta["llmAttempt"] = cursor.Attempt;
+            if (response.Id is not null)
+                meta["llmRequestId"] = response.Id;
+            meta["llmAttempt"] = response.Attempt;
             meta["modelId"] = leaf.Key;
             if (send.ResponseEffort is null)
                 meta.Remove("effort");
@@ -122,11 +127,11 @@ internal sealed partial class ModelRequestOwner
             if (!cancellationToken.IsCancellationRequested)
                 hooks.BeginAttempt?.Invoke();
             overview.Begin(spec, captured, leaf, send.Number);
-            if (journal is not null && cursor.Id is not null)
+            if (journal is not null && current.Id is not null)
                 await JournalAttemptStartAsync(
                         journal,
-                        cursor.Id,
-                        cursor.Attempt,
+                        current.Id,
+                        current.Attempt,
                         attribution.Model,
                         captured.Routing is null ? null : captured.Route.Key,
                         attribution.Type,
@@ -159,7 +164,7 @@ internal sealed partial class ModelRequestOwner
         {
             if (
                 journal is null
-                || cursor.Id is null
+                || current.Id is null
                 || Redaction(failureKind) is not { } record
             )
                 return;
@@ -167,8 +172,8 @@ internal sealed partial class ModelRequestOwner
             {
                 await journal
                     .AppendRedactionAsync(
-                        cursor.Id,
-                        cursor.Attempt,
+                        current.Id,
+                        current.Attempt,
                         record
                     )
                     .ConfigureAwait(false);
@@ -188,21 +193,21 @@ internal sealed partial class ModelRequestOwner
                 spec.Purpose,
                 number,
                 payload,
-                cursor.Id,
-                cursor.Id is null ? null : cursor.Attempt
+                current.Id,
+                current.Id is null ? null : current.Attempt
             );
 
         internal async Task RecordFailedAttemptAsync(string outcome, JsonObject error)
         {
             if (!current.Prepared)
                 return;
-            if (journal is not null && cursor.Id is not null)
+            if (journal is not null && current.Id is not null)
                 try
                 {
                     await journal
                         .AppendAttemptResultAsync(
-                            cursor.Id,
-                            cursor.Attempt,
+                            current.Id,
+                            current.Attempt,
                             outcome,
                             null,
                             error
@@ -243,10 +248,10 @@ internal sealed partial class ModelRequestOwner
                     meta.Remove("effort");
                 else
                     meta["effort"] = send.ResponseEffort;
-                if (cursor.Id is not null)
+                if (current.Id is not null)
                 {
-                    meta["llmRequestId"] = cursor.Id;
-                    meta["llmAttempt"] = cursor.Attempt;
+                    meta["llmRequestId"] = current.Id;
+                    meta["llmAttempt"] = current.Attempt;
                 }
                 if (result.Usage is not null)
                     meta["usage"] = result.Usage.DeepClone();
@@ -261,19 +266,19 @@ internal sealed partial class ModelRequestOwner
                 if (meta.Parent is null)
                     message["__meta"] = meta;
             }
-            if (journal is not null && cursor.Id is not null)
+            if (journal is not null && current.Id is not null)
             {
                 result = result with
                 {
-                    JournalRequestId = cursor.Id,
-                    JournalAttempt = cursor.Attempt,
+                    JournalRequestId = current.Id,
+                    JournalAttempt = current.Attempt,
                 };
                 try
                 {
                     await journal
                         .AppendChatResultAsync(
-                            cursor.Id,
-                            cursor.Attempt,
+                            current.Id,
+                            current.Attempt,
                             JournalResult(result),
                             result.ConfirmedSteeringParent
                                 ? CancellationToken.None
@@ -307,11 +312,10 @@ internal sealed partial class ModelRequestOwner
             TextRedactionStats? childRedaction
         )
         {
-            var parentId = cursor.Id!;
-            var parentAttempt = cursor.Attempt;
+            var previous = current;
             parent = await SettleAsync(parent);
             // Never append a second result to the finished parent if the local transition fails.
-            current = new(childRedaction);
+            current.Prepared = false;
             try
             {
                 await hooks.Turn!.Steering!.CommitAsync(parent, batch, leaf.Key);
@@ -333,6 +337,7 @@ internal sealed partial class ModelRequestOwner
                     spec.CacheKey
                 );
                 cursor.AdoptSuccessor(child.RequestId);
+                current = new(child.RequestId, 1, childRedaction);
                 await child.Completion;
                 var observed = await journal.EnqueueAttemptStartAsync(
                     child.RequestId,
@@ -342,8 +347,8 @@ internal sealed partial class ModelRequestOwner
                     attribution.Type,
                     semanticContext,
                     send.Instructions,
-                    parentRequestId: parentId,
-                    parentAttempt: parentAttempt
+                    parentRequestId: previous.Id,
+                    parentAttempt: previous.Attempt
                 );
                 await observed.Completion;
                 current.Prepared = true;
