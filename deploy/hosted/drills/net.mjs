@@ -98,10 +98,21 @@ export async function roundRobinProxy(targets) {
 }
 
 export async function freePort(host = '127.0.0.1') {
-  const server = createServer()
-  server.listen(0, host)
-  await once(server, 'listening')
-  const { port } = server.address()
-  await new Promise(resolve => server.close(resolve))
-  return port
+  return (await freePorts(1, host))[0]
+}
+
+// Hold every allocation until the whole group has distinct ports. Releasing a
+// listener before asking for the next one lets the kernel assign its port again.
+export async function freePorts(count, host) {
+  const servers = []
+  try {
+    for (let i = 0; i < count; i++) {
+      const server = createServer().listen(0, host)
+      await once(server, 'listening')
+      servers.push(server)
+    }
+    return servers.map(server => server.address().port)
+  } finally {
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))))
+  }
 }
