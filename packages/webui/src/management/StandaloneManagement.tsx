@@ -5,6 +5,7 @@ import { normalizeWebUiBranding, type WebUiBranding } from '../webUiBranding'
 import { useMobileChatViewport } from '../chatPreferences'
 import ManagementCenter from '../components/ManagementCenter'
 import type { SetupViewProps } from '../components/SetupView'
+import type { TimelineScope } from '../components/SessionTimeline'
 import type { SystemViewProps } from '../components/SystemView'
 import { ManagementRuntimeProvider, useManagementNavigator } from './ManagementRuntime'
 import { managementAvailability, type ManagementAvailability } from './offered'
@@ -44,7 +45,9 @@ export default function StandaloneManagement({ initialSection, initialFocus, nav
   footer?: ReactNode
 } & Pick<SetupViewProps, 'focusModelsRequest' | 'onFocusModelsRequestHandled' | 'webUiSettings' | 'onBrandingSaved'>) {
   const [section, setShownSection] = useState<ManagementSection | null>(initialSection)
-  const setSection = useCallback((next: ManagementSection | null) => {
+  const [timelineScope, setTimelineScope] = useState<TimelineScope>({ connectedOnly: false })
+  const setSection = useCallback((next: ManagementSection | null, scope?: TimelineScope) => {
+    if (next === 'timeline') setTimelineScope(scope ?? { connectedOnly: false })
     if (!simple || next === null || (SIMPLE_SECTION_IDS as readonly ManagementSection[]).includes(next)) setShownSection(next)
   }, [simple])
   const [availability, setAvailability] = useState<ManagementAvailability>()
@@ -80,7 +83,7 @@ export default function StandaloneManagement({ initialSection, initialFocus, nav
       }).catch(() => {})
     return () => controller.abort()
   }, [loaded, setup.onBrandingSaved])
-  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession, agentRequest } : undefined} initialFocus={initialFocus}
+  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession, agentRequest, timelineScope, setTimelineScope } : undefined} initialFocus={initialFocus}
     setup={{
       webUiSettings: loaded ? settings : undefined,
       onBrandingSaved: setSettings,

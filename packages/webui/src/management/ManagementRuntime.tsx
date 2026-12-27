@@ -86,7 +86,7 @@ export { ManagementSectionActions } from './sectionActions'
 interface ManagementRuntimeProps {
   /** Workbench tabs outlive their visible hosts, e.g. when their pane is collapsed. */
   tabsById?: Readonly<Record<string, WorkbenchTab>>
-  navigate: (section: ManagementSection) => void
+  navigate: SystemViewProps['navigate']
   system?: Omit<SystemViewProps, 'targets' | 'navigate' | 'onOpenSetupAuthorization'>
   setup: Omit<SetupViewProps, 'targets' | 'navigate'>
   taskFocus?: TaskFocusRequest | null

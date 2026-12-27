@@ -68,7 +68,8 @@ import { BriefReader } from './components/SessionBrief'
 import type { OpenCodeFileHandler } from './components/CodeFileLink'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
 import { sessionDisplayTitle } from './sessionTitle'
-import { setAppHash } from './appNavigation'
+import { isAppNavigation, setAppHash } from './appNavigation'
+import type { TimelineScope } from './components/SessionTimeline'
 
 // A section link selects the existing detached tab, or switches the center in place.
 type RouteState = { view: 'tab'; tabId: string | null; section?: ManagementSection }
@@ -515,6 +516,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const currentContextSessionId = focusedActiveTab?.type === 'chat'
     ? focusedActiveTab.sessionId
     : allTabs.some(tab => tab.type === 'chat' && tab.sessionId === lastVisitedSessionId) ? lastVisitedSessionId : ''
+  // Switching Workbench tabs may unmount every system page. Keep Timeline's scope here
+  // and reset it only on an explicit request to open the section.
+  const [timelineScope, setTimelineScope] = useState<TimelineScope>({ sessionId: currentContextSessionId, connectedOnly: !!currentContextSessionId })
   const visibleSessionIds = useMemo(() => {
     const visiblePanes = isMobile ? (focusedPane ? [focusedPane] : paneNodes.slice(0, 1)) : paneNodes
     const activeSessionIds = visiblePanes.map(pane => {
@@ -657,6 +661,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   useEffect(() => {
     const handleHashChange = () => {
       const nextRoute = getHashState()
+      if (nextRoute.section === 'timeline' && !isAppNavigation()) setTimelineScope({ sessionId: currentContextSessionId, connectedOnly: !!currentContextSessionId })
       if (!setupOobe && nextRoute.tabId && tabsById[nextRoute.tabId]) {
         if (nextRoute.tabId !== currentRouteTabIdRef.current) setTabRevealRequest({ tabId: nextRoute.tabId })
         activateTab(nextRoute.tabId)
@@ -669,7 +674,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
     window.addEventListener('hashchange', handleHashChange)
     return () => window.removeEventListener('hashchange', handleHashChange)
-  }, [activateTab, isMobile, setupOobe, tabsById])
+  }, [activateTab, isMobile, setupOobe, tabsById, currentContextSessionId])
 
   useEffect(() => {
     if (setupOobe && route.tabId !== MANAGEMENT_TAB_ID) {
@@ -1158,8 +1163,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (pending && (route.tabId !== pending.fromTabId || focusedPaneId !== pending.paneId)) cancelPendingChatNavigation()
   }, [route.tabId, focusedPaneId, cancelPendingChatNavigation])
 
-  function openManagementSection(section: ManagementSection) {
+  function openManagementSection(section: ManagementSection, scope?: TimelineScope) {
     if (isMember()) section = 'tasks'
+    if (section === 'timeline') setTimelineScope(scope ?? { sessionId: currentContextSessionId, connectedOnly: !!currentContextSessionId })
     if (isMobile) {
       cancelPendingChatNavigation()
       if (!showSessionList || window.location.hash) handleBackToList()
@@ -2393,7 +2399,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,
                 onAgentsChanged: () => { void Promise.all([fetchAgents(), fetchSessions()]) },
-                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest,
+                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest, timelineScope, setTimelineScope,
                 nodeLaunch, nodePendingApprovals: isMobile ? undefined : nodePendingApprovals,
                 onOpenAgentMemory: (workspace, filePath) => {
                   if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)
@@ -2499,7 +2505,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           primaryTab={homeTab} onSelectTab={setHomeTab}
           renderPage={(page, visible) => page === 'manage'
             ? <ManagementCenter hostId="mobile:manage" variant="phone" section={phoneSection} badges={badges} availability={availability}
-                visible={showHome && visible} onSelect={setPhoneSection} onBack={() => setPhoneSection(null)} />
+                visible={showHome && visible} onSelect={openManagementSection} onBack={() => setPhoneSection(null)} />
             : renderTabContent({ id: 'mobile:search', type: 'search', title: 'Search' }, undefined, showHome && visible)}
           sessions={sidebarSessions}
           agents={agents}

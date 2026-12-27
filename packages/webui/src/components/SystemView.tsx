@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2, ListChecks } from 'lucide-react'
 import { ManagementSectionActions, useManagementNavigator, type ManagementTarget } from '../management/ManagementRuntime'
+import type { TimelineScope } from './SessionTimeline'
 import type { ManagementSection, SystemSectionId } from '../management/sections'
 import type { Session } from './SessionListCore'
 import type { TokenUsage } from './TokenUsageDetails'
@@ -47,7 +48,9 @@ export interface SystemViewProps {
   /** The System sections to render, each placed where the Management runtime shows it. */
   targets: ManagementTarget<SystemSection>[]
   /** Shows another Management section, such as Sessions from an Agent's row. */
-  navigate: (section: ManagementSection) => void
+  navigate: (section: ManagementSection, scope?: TimelineScope) => void
+  timelineScope: TimelineScope
+  setTimelineScope: (scope: TimelineScope) => void
   currentSession?: string
   onSelectSession: (sessionId: string) => void
   onCreateAgent?: (request: AgentCreationRequest) => Promise<void>
@@ -83,7 +86,7 @@ function compareDisplayNodes(left: WebUiNodeTarget, right: WebUiNodeTarget) {
 
 /**
  * The System sections of the Management center (Overview, Sessions, Agents, Nodes, Timers,
- * Webhooks, Usage, Activity). One instance owns the bounded Session catalog, the Node directory
+ * Webhooks, Timeline, Usage, Activity). One instance owns the bounded Session catalog, the Node directory
  * and the Agent registry these sections share, and renders each requested section.
  */
 export default function SystemView({
@@ -99,6 +102,8 @@ export default function SystemView({
   agentRequest,
   sessionsRequest,
   usageRequest,
+  timelineScope,
+  setTimelineScope,
   nodeLaunch,
   nodePendingApprovals,
 }: SystemViewProps) {
@@ -121,7 +126,6 @@ export default function SystemView({
   const [searchQuery, setSearchQuery] = useState('')
   const [nodeFilter, setNodeFilter] = useState<string | null>(null)
   const [modelFilter, setModelFilter] = useState<string | null>(null)
-  const [timelineRequest, setTimelineRequest] = useState<{ sessionId?: string; nonce: number } | null>(null)
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(currentSession || null)
   const visible = targets.some(target => target.active)
   const { nodes: nodeTargets, agentDefaultNode, previewSupport, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory({ enabled: visible })
@@ -626,15 +630,13 @@ export default function SystemView({
     section === 'overview' ? (
       <div className="pb-4">
         {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
-        <SystemOverview phone={phone} onShowTimeline={sessionId => {
-          setTimelineRequest(previous => ({ sessionId, nonce: (previous?.nonce ?? 0) + 1 }))
-          setSection('timeline')
-        }} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
+        <SystemOverview phone={phone} onShowTimeline={sessionId => navigate('timeline', { sessionId: sessionId || currentSession, connectedOnly: !!sessionId })}
+          onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
           onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} />
       </div>
     ) : section === 'timeline' ? (
       <Suspense fallback={<div className="p-6 text-fw-ui text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}>
-        <SessionTimeline key={timelineRequest?.nonce} currentSession={timelineRequest ? timelineRequest.sessionId : currentSession} onSelectSession={onSelectSession} />
+        <SessionTimeline scope={timelineScope} onScopeChange={setTimelineScope} currentSession={currentSession} onSelectSession={onSelectSession} />
       </Suspense>
     ) : section === 'sessions' ? (
       <>

@@ -1,3 +1,4 @@
+import type { TimelineViewProps } from './SessionTimeline'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowRight, ChevronRight, CircleX, ShieldAlert, Layers, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { openSessionAtSeq } from '../chatViewportState'
@@ -252,12 +253,9 @@ const WaterfallRowView = memo(function WaterfallRowView({ row, context, top, id,
 })
 
 /** Sessions, their model calls and tool calls as nested rows over a scrolling, proportional time axis. */
-export default function SessionWaterfallView({ currentSession, onSelectSession, viewSwitch }: { currentSession?: string; onSelectSession: (sessionId: string) => void; viewSwitch?: ReactNode }) {
+export default function SessionWaterfallView({ pinned, connectedOnly, setConnectedOnly, onSelectSession, viewSwitch }: TimelineViewProps) {
   const { t } = useI18n()
-  const pinned = currentSession || null
   const { data, paging, loading, error, loadNewest, loadOlder, trimOlder } = useSequencePaging()
-  const [connectedOnly, setConnectedOnly] = useState(!!pinned)
-  useEffect(() => { setConnectedOnly(!!pinned) }, [pinned])
   const [now, setNow] = useState(Date.now())
   // The zoom of All is remembered; one chosen while Connected lasts while the view stays on that Session.
   const [allSpan, setAllSpan] = useState(readSpan)
@@ -313,8 +311,12 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   const scale = useMemo(() => model && from !== null && laneWidth ? buildTimeScale(model, from, Math.max(from + 1, now), pxPerMs) : null, [model, from, laneWidth, now, pxPerMs])
   const items = useMemo(() => new Map(model && scale ? [...model.sessions.values()].map(session => [session.id, waterfallItems(session.calls, scale)]) : []), [model, scale])
   const laneContent = scale ? Math.max(laneWidth, Math.ceil(scale.width) + endRoom) : laneWidth
-  // While following, the window is the end of the axis even before the browser has scrolled there.
-  const left = following ? laneContent - laneWidth : Math.min(view.left, laneContent - laneWidth)
+  // Project the horizontal anchor before deriving rows. On a zoom the old scrollLeft
+  // belongs to a different scale and would briefly evict the vertical anchor.
+  const anchor = anchorRef.current
+  const maxLeft = laneContent - laneWidth
+  const left = following ? maxLeft : Math.min(maxLeft, scale && anchor
+    ? Math.max(0, Math.round(scale.x(anchor.time) - anchor.px)) : view.left)
 
   const inView = useCallback((call: WaterfallCall) => !!scale && scale.x(call.end) >= left && scale.x(call.start) <= left + laneWidth, [scale, left, laneWidth])
   const rows = useMemo(() => {
@@ -370,10 +372,9 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element || !scale) return
-    const target = followRef.current ? laneContent - laneWidth : anchorRef.current ? Math.max(0, scale.x(anchorRef.current.time) - anchorRef.current.px) : element.scrollLeft
-    if (Math.abs(element.scrollLeft - target) >= 1) element.scrollLeft = target
+    if (Math.abs(element.scrollLeft - left) >= 1) element.scrollLeft = left
     measure()
-  }, [scale, laneContent, laneWidth, measure])
+  }, [scale, left, measure])
 
   // Vertical place: rows coming and going don't move the row under the pointer, or else the
   // first row in view. Rows leaving above the very top leave room that the next ones reuse.
@@ -513,8 +514,11 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
       // An earlier page can extend a short group at the front.
       if (row.type === 'group' && row.expanded) {
         for (const call of row.calls) next.delete(`group|${call.key}`)
-      } else next.set(row.key, !row.expanded)
-      if (row.type === 'session' && row.sessionCount === 1) next.set(`summary|${row.sessionId}`, !row.expanded)
+      } else {
+        // A leaf's arrow controls its calls; a parent's arrow controls only its subtree.
+        const key = row.type === 'session' && row.sessionCount === 1 ? `summary|${row.sessionId}` : row.key
+        next.set(key, !row.expanded)
+      }
       return next
     })
   }, [])

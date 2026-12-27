@@ -246,15 +246,43 @@ try {
   assert.match(await page.$eval(trace, node => node.textContent), /requesting/)
   // A trace targets the selected Session even while another Session is current.
   await page.click(`${trace} [data-overview-trace-action="timeline"]`)
-  await page.waitForSelector('[data-management-section="timeline"] [data-sequence-shown="connected"][aria-pressed="true"]')
+  const connected = '[data-sequence-shown="connected"]'
+  const all = '[data-sequence-shown="all"]'
+  const scope = async (id, related) => {
+    await page.waitForSelector(`${related ? connected : all}[aria-pressed="true"]`, { timeout: 8000 })
+    await page.waitForFunction((selector, name) => document.querySelector(selector)?.textContent.includes(name), { timeout: 8000 }, connected, id.split('/').at(-1))
+  }
+  const overview = async () => {
+    await page.click('[data-status-running]')
+    await page.waitForSelector(watchRow)
+  }
+  const showWatch = async () => {
+    await page.click(watchRow)
+    await page.waitForSelector(trace)
+    await page.click(`${trace} [data-overview-trace-action="timeline"]`)
+  }
+  await scope(watch, true)
   await page.waitForSelector(`[data-waterfall-key="session|${watch}"]`)
-  await page.click('[data-status-running]')
-  await page.waitForSelector('[data-overview-timeline]')
+  // Explicit navigation resets the scope to the current Chat; returning to a tab retains it.
+  await page.click('[data-management-nav="usage"]')
+  await page.waitForSelector('[data-management-section-content="usage"]')
+  await page.click('[data-management-nav="timeline"]')
+  await scope(main, true)
+  await overview()
   await page.click('[data-overview-timeline]')
-  await page.waitForSelector('[data-session-waterfall]')
-  assert.equal(await page.$('[data-sequence-shown="connected"]'), null)
-  await page.click('[data-status-running]')
-  await page.waitForSelector(watchRow)
+  await scope(main, false)
+  await overview()
+  await showWatch()
+  await scope(watch, true)
+  await page.click(all)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), main)
+  await page.waitForSelector('[data-chat-timeline="committed"]')
+  await page.click('[data-tab-id="system:agents"]')
+  await scope(watch, false)
+
+  await page.evaluate(() => { location.hash = '#tab/manage:timeline' })
+  await scope(main, true)
+  await overview()
   await page.click(watchRow)
   await page.waitForSelector(trace)
   // Inspect selects that Session in System › Sessions.
@@ -285,6 +313,20 @@ try {
     await page.screenshot({ path: join(shots, 'overview-zh-CN.png'), captureBeyondViewport: false })
     await page.setViewport({ width: 1440, height: 940 })
   }
+  // Put Overview and the detached Timeline in the same pane. Switching tabs unmounts SystemView.
+  await page.click('[data-overview-timeline]')
+  await page.waitForSelector('[data-session-waterfall]')
+  await page.click('[data-management-open-beside]')
+  await page.waitForSelector('[data-management-center="detached"]')
+  await page.click('[data-workbench-tab-close="system:agents"], [data-tab-id="system:agents"] button[aria-label="关闭标签页"]')
+  await page.click('[data-waterfall-span]')
+  await overview()
+  assert.equal(await page.$('[data-session-waterfall]'), null)
+  await showWatch()
+  await scope(watch, true)
+  await overview()
+  await page.click('[data-overview-timeline]')
+  await scope(main, false)
   await decide(main, 'reject')
   holds.get('hold-late')?.()
   await Promise.all([idle(main), idle(watch)])

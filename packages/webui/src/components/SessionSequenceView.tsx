@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { TimelineViewProps } from './SessionTimeline'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, RefreshCw } from 'lucide-react'
 import { CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX, openSessionAtSeq, updateChatBottomFollow, type ChatBottomFollowState } from '../chatViewportState'
 import { SessionMessageNamesContext } from './SessionMessageCard'
@@ -111,12 +112,9 @@ function ColumnHeader({ column, width, pinned, onOpen }: { column: SequenceColum
   )
 }
 
-export default function SessionSequenceView({ currentSession, onSelectSession, viewSwitch }: { currentSession?: string; onSelectSession: (sessionId: string) => void; viewSwitch?: ReactNode }) {
+export default function SessionSequenceView({ pinned, connectedOnly, setConnectedOnly, onSelectSession, viewSwitch }: TimelineViewProps) {
   const { t } = useI18n()
-  const pinned = currentSession || null
   const { data, paging, loading, error, loadNewest, loadOlder, trimOlder } = useSequencePaging()
-  const [connectedOnly, setConnectedOnly] = useState(!!pinned)
-  useEffect(() => { setConnectedOnly(!!pinned) }, [pinned])
   const [now, setNow] = useState(Date.now())
   const [highlightKey, setHighlightKey] = useState<string | null>(null)
   const [viewport, setViewport] = useState({ top: 0, height: 0, width: 0 })

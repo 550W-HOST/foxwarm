@@ -328,7 +328,7 @@ export function waterfallRows(model: WaterfallModel, items: Map<string, Waterfal
     const summary = `summary|${id}`
     const branch = children.length > 0
     const callsOpen = expansion.get(summary) ?? false
-    const expanded = expansion.get(key) ?? (branch || callsOpen)
+    const expanded = branch ? expansion.get(key) ?? true : callsOpen
     const count = 1 + children.reduce((sum, child) => sum + child.count, 0)
     const all = [...own, ...children.flatMap(child => child.calls)]
     const rows: WaterfallRow[] = [{ type: 'session', key, depth, sessionId: id, session, expanded, calls: expanded ? own : all, sessionCount: count }]

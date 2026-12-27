@@ -40,9 +40,13 @@ before(async () => {
         initializeThemeRuntime()
         window.opened = []
         const current = new URLSearchParams(location.search).get('current') || undefined
+        function Timeline() {
+          const [scope, onScopeChange] = React.useState({ sessionId: current, connectedOnly: !!current })
+          return React.createElement(View, { scope, onScopeChange, onSelectSession: id => window.opened.push(id) })
+        }
         void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-          React.createElement('div', { 'data-system-section': 'sessions', style: { height: '100vh', overflow: 'auto', padding: 16 } },
-            React.createElement(View, { currentSession: current, onSelectSession: id => window.opened.push(id) }))))
+          React.createElement('div', { 'data-system-section': 'timeline', style: { height: '100vh', overflow: 'auto', padding: 16 } },
+            React.createElement(Timeline))))
       `,
       loader: 'tsx', resolveDir: packageRoot, sourcefile: 'waterfall-fixture.tsx',
     },
@@ -186,19 +190,61 @@ test('totals cover the time in view, and missing costs never look complete', asy
   await page.close()
 })
 
-test('a first child reveals the branch unless the user closed it', async () => {
+test('a first child opens the branch, and only a manual branch collapse hides it on return', async () => {
   const now = Date.now()
-  const sessions = [{ id: 'a' }, { id: 'b' }]
+  const sessions = [{ id: 'parent' }]
   respond = () => answer(now, sessions.map(({ id }) => call(id, 1, now - 60_000, now - 10_000)), { sessions })
   const page = await open()
-  await expand(page, 'session|b')
-  await page.click('[data-waterfall-key="session|b"] button')
-  sessions.push({ id: 'a-child', parentSessionId: 'a' }, { id: 'b-child', parentSessionId: 'b' })
+  const parent = '[data-waterfall-key="session|parent"] button'
+  const child = '[data-waterfall-key="session|child"]'
+  await page.click(parent)
+  await page.click(parent)
+  sessions.push({ id: 'child', parentSessionId: 'parent' })
   await page.click('[aria-label="Reload"]')
-  await page.waitForSelector('[data-waterfall-key="session|a-child"]')
-  assert.deepEqual((await rows(page)).map(row => row.key), ['session|a', 'summary|a', 'session|a-child', 'session|b'])
-  await expand(page, 'session|b')
-  assert.ok(await page.$('[data-waterfall-key="session|b-child"]'))
+  await page.waitForSelector(child, { timeout: 5000 })
+  assert.deepEqual((await rows(page)).map(row => row.key), ['session|parent', 'summary|parent', 'session|child'])
+  await page.click(parent)
+  await page.click('[aria-label="Zoom out"]')
+  await page.waitForFunction(() => document.querySelector('[data-waterfall-span]').textContent === '10m')
+  assert.equal(await page.$(child), null)
+  await page.close()
+})
+
+test('reopening a branch never expands its calls when the child leaves the window', async () => {
+  const now = Date.now()
+  const events = Array.from({ length: 60 }, (_, i) => call('parent', i + 1, now - (60 - i) * 20_000, now - (60 - i) * 20_000 + 19_000))
+  events.push(call('child', 1, now - 3 * MINUTE, now - MINUTE))
+  respond = () => answer(now, events, { sessions: [{ id: 'parent' }, { id: 'child', parentSessionId: 'parent' }] })
+  const page = await open()
+  await page.click('[data-waterfall-key="session|parent"] button')
+  await expand(page, 'session|parent')
+  await scrollBy(page, -1300)
+  assert.deepEqual((await rows(page)).map(row => row.key), ['session|parent'])
+  await expand(page, 'session|parent')
+  await page.click('[data-waterfall-jump-newest]')
+  await page.waitForSelector('[data-waterfall-key="summary|parent"][aria-expanded="true"]')
+  await page.close()
+})
+
+test('zooming away from the newest activity keeps the first surviving row in place', async () => {
+  const now = Date.now()
+  const events = ['a', 'b', 'c'].flatMap(id => Array.from({ length: 90 }, (_, i) => {
+    const start = now - (90 - i) * 20_000
+    return call(id, i + 1, start, start + 15_000)
+  }))
+  respond = () => answer(now, events)
+  const page = await open()
+  for (const id of ['c', 'b', 'a']) await expand(page, `session|${id}`)
+  await scrollBy(page, -900, 200)
+  const edge = await page.$eval('[data-waterfall-scroll]', e => e.getBoundingClientRect().top + 32)
+  for (const direction of ['in', 'out', 'out', 'out', 'in', 'in']) {
+    const before = (await rows(page)).filter(row => row.top >= edge)
+    await page.click(`[aria-label="Zoom ${direction}"]`)
+    await sleep(250)
+    const after = new Map((await rows(page)).map(row => [row.key, row.top]))
+    const kept = before.find(row => after.has(row.key))
+    assert.ok(kept && Math.abs(after.get(kept.key) - kept.top) <= 1, `Zoom ${direction}: ${kept?.key} moved`)
+  }
   await page.close()
 })
 
