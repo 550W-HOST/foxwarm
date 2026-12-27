@@ -96,11 +96,9 @@ internal sealed partial class HostModels
     internal static readonly string[] Efforts = ["none", "low", "medium", "high", "xhigh", "max"];
     private readonly Dictionary<string, ConcreteHostModel> entries = new(StringComparer.Ordinal);
     private readonly string[] displayKeys = [];
-    // Keys of string-shorthand aliases. Each maps to its target leaf in `entries` but stays the
-    // key that is listed, stored and reported.
     // Setup drops these concrete-only fields when a provider is converted to a virtual route.
-    internal static readonly IEnumerable<string> VirtualProviderConcreteFields = new[]
-    {
+    internal static readonly string[] VirtualProviderConcreteFields =
+    [
         "models",
         "model",
         "service",
@@ -112,31 +110,23 @@ internal sealed partial class HostModels
         "extraFields",
         "extraHeaders",
         "pricing",
-        "contextLimit",
-        "maxOutput",
-        "providerImageOutputFormat",
-        "maxRequestImageBytes",
-        "maxRequestImages",
-        "imageInput",
-        "audioInput",
+        .. ModelFields.Inputs,
         "textRedaction",
         "streamContentInactivityTimeoutMs",
         "effort",
         "historyReasoningField",
-        "asyncCompact",
-        "compactPrewarm",
-        "idleCompactMinutes",
-        "idleCompactMinContextPercent",
-        "idleCompactSessions",
-        "disallowEmptyResponse",
+        .. ModelFields.Behavior,
         "keepReasoningOnError",
         MessageEffort.Option,
         "messageThreads",
         "webSearch",
         "imageGeneration",
         "sameProviderAs",
-    }.Concat(ResponsesWsSettings.Fields);
+        .. ResponsesWsSettings.Fields,
+    ];
 
+    // Keys of string-shorthand aliases. Each maps to its target leaf in `entries` but stays the
+    // key that is listed, stored and reported.
     private readonly HashSet<string> namedAliases = new(StringComparer.Ordinal);
     private readonly string defaultKey = "";
     private readonly ModelConfiguration? owner;
