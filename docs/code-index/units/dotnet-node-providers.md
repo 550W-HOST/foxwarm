@@ -64,7 +64,7 @@ Full-file consumers retain their actual authorization owners. Shared `AuthorizeT
 [2026-12-07] **Directly selected by the user.** A tool call on a Provider Node discovers that Node at most once and reuses the descriptor for tool resolution, authorization ancestry and its file or exec target. Each Provider request starts an adapter process, and a full `list` is the most expensive one, so the previous independent re-resolution at the effect cost one to two extra `list` requests per call (two with ToolScript).
 
 - **Freshness:** a call's descriptor does not outlive its call. Each call resolves again, from the [short-lived inventory](#d-provider-inventory-reuse).
-- **Waits:** an approval wait inside a call clears its descriptors and lists again for the effect, without the cached inventory. A direct exec segment's preparation is the start of each member's call; a member reuses its preparation's descriptor only when no member waited for approval and it starts in the segment's first parallel wave.
+- **Waits:** an approval wait inside a call clears its descriptors and lists again for the effect, without the cached inventory. A parallel group's preparation is the start of each member's call; a member reuses its preparation's descriptor only when no member waited for approval and it starts in the group's first parallel wave.
 - **Not `inspect`:** the optional lifecycle `inspect` cannot replace `list` here. Providers need not declare it, it carries the Session/Agent control-plane envelope, and exact discovery also maintains the provider's authorization forest from its complete inventory (parent admission and pruning), which a single-Node answer cannot supply.
 
 ### D-provider-inventory-reuse
