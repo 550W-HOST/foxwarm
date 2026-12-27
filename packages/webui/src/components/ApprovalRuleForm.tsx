@@ -40,7 +40,7 @@ function RuleInfo({ text }: { text: string }) {
   </>
 }
 
-export function RuleCondition({ match }: { match: RuleMatch }) {
+export function RuleCondition({ match, compact = false }: { match: RuleMatch; compact?: boolean }) {
   const { t } = useI18n()
   const { node, tool, kind, connection } = match
   const detail = match.file ?? match.directory ?? match.command
@@ -50,8 +50,8 @@ export function RuleCondition({ match }: { match: RuleMatch }) {
       : kind === 'any' ? t('approvals.rules.any', { node })
       : kind === 'anyFile' ? t('approvals.rules.anyFile', { node })
       : kind === 'file' ? t('approvals.rules.file', { node }) : t('approvals.rules.directory', { node })}
-    {tool !== 'exec' && <code className="ml-2 text-fw-small text-fw-text-muted">{tool}</code>}
-    {detail && <code className="mt-0.5 block max-h-24 overflow-y-auto whitespace-pre-wrap text-fw-small text-fw-text-muted">{detail}</code>}
+    {tool !== 'exec' && !detail && <code className="ml-2 text-fw-small text-fw-text-muted">{tool}</code>}
+    {detail && <code title={compact ? detail : undefined} className={`block text-fw-small text-fw-text-muted ${compact ? 'truncate' : 'mt-0.5 max-h-24 overflow-y-auto whitespace-pre-wrap'}`}>{tool !== 'exec' && `${tool} · `}{detail}</code>}
   </span>
 }
 
@@ -87,7 +87,8 @@ export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending
   }, [ready])
   return <fieldset ref={root} disabled={pending} className="mt-3 min-w-0 scroll-mb-3 space-y-3 text-fw-control text-fw-text" data-approval-rule-form>
     {choices ? <>
-      <div className="space-y-1">
+      <div role="radiogroup" aria-labelledby={group} className="space-y-1">
+        <p id={group} className="text-fw-small text-fw-text-muted">{t('approvals.rules.allow')}</p>
         {choices.map((choice, i) => {
           const info = choice.kind === 'command' ? t('approvals.rules.commandInfo') : choice.kind === 'any' ? t('approvals.rules.anyInfo')
             : choice.kind === 'project' ? t('approvals.rules.projectInfo') : choice.kind === 'anyFile' ? t('approvals.rules.anyFileInfo') : null

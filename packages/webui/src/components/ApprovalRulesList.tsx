@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { Fragment, useEffect, useState } from 'react'
+import { ChevronDown, ShieldCheck } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { formatEventTime } from '../i18n/format'
 import { useI18n } from '../i18n/react'
@@ -7,6 +7,7 @@ import type { RuleMatch, RuleSelection } from '../sessionApprovals'
 import { RuleCondition } from './ApprovalRuleForm'
 import { useConfirm } from './ConfirmDialog'
 import EmptyState from './EmptyState'
+import { StatusBadge } from './StatusBadge'
 
 const inactiveLabels = {
   expired: 'approvals.rules.expired',
@@ -23,7 +24,6 @@ interface SavedRule {
   scope: RuleSelection['scope']
   agent: string
   session: string
-  approvalId: string
   accountId?: string
   displayName?: string
   createdAt: number
@@ -39,6 +39,8 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
   const [rules, setRules] = useState<SavedRule[] | null>(null)
   const [error, setError] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [limit, setLimit] = useState(50)
   useEffect(() => {
     const controller = new AbortController()
     setError(false)
@@ -63,34 +65,60 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
       setRules(current => current?.filter(item => item.id !== rule.id) ?? null)
     },
   })
-  return <div className="w-full max-w-5xl" data-approval-rules>
-    {!rules.length && <EmptyState icon={<ShieldCheck />} title={t('approvals.rules.empty')} description={t('approvals.rules.emptyHint')} />}
-    <ul className="divide-y divide-fw-border">
-      {rules.map(rule => {
-        const { match, anchor, scope, agent, session } = rule
-        const applies = scope === 'all' ? t('approvals.rules.all') : scope === 'session' ? t('approvals.rules.sessionScope', { session }) : t('approvals.rules.agentScope', { agent })
-        const layer = anchor.layer === 'global' ? t('approvals.rules.global') : anchor.layer === 'connection' ? t('approvals.rules.connection') : t('approvals.rule.agentLayer', { agent: anchor.layer.slice(6) })
-        const trigger = anchor.id === 'defaultAction' ? t('approvals.rule.default') : anchor.id || t('approvals.rules.unnamed')
-        return <li key={rule.id} className="flex min-w-0 items-start gap-2 py-3 text-fw-control text-fw-text first:pt-0">
-          <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-            <RuleCondition match={match} />
-            {match.connection && <p className="text-fw-small text-fw-text-muted">{match.node} · {t('approvals.cloudflareAccountId', { id: match.connection.accountId })}</p>}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-fw-small text-fw-text-muted">
-              <span>{applies}</span>
-              <span>{rule.expiresAt ? t('approvals.rules.expires', { time: formatEventTime(rule.expiresAt) }) : t('approvals.rules.always')}</span>
-              {rule.inactiveReason && <span className="text-fw-warning">{t(inactiveLabels[rule.inactiveReason])}</span>}
-            </div>
-            <details className="text-fw-small text-fw-text-muted">
-              <summary className="cursor-pointer hover:text-fw-text">{t('approvals.rules.source')} · {layer}{!match.connection && ` · ${trigger}`}</summary>
-              {anchor.reason && <p>{anchor.reason}</p>}
-              <p>{t('approvals.rules.added', { name: rule.displayName || rule.accountId || t('approvals.rules.admin'), time: formatEventTime(rule.createdAt) })}</p>
-              <p className="font-mono">{session} · {rule.approvalId}</p>
-            </details>
-          </div>
-          <button type="button" className="fw-button fw-button-compact foxwarm-touch-target shrink-0" data-rule-revoke onClick={() => void revoke(rule)}>{t('approvals.rules.revoke')}</button>
-        </li>
-      })}
-    </ul>
+  return <div className="w-full max-w-5xl shrink-0 [container-type:inline-size]" data-approval-rules>
+    {!rules.length ? <EmptyState icon={<ShieldCheck />} title={t('approvals.rules.empty')} description={t('approvals.rules.emptyHint')} /> : (
+      <div className="overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface">
+        <table className="w-full table-fixed text-left text-fw-control text-fw-text" aria-label={t('approvals.rules.list')}>
+          <thead className="bg-fw-surface-sunken text-fw-small text-fw-text-muted">
+            <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+              <th>{t('approvals.rules.rule')}</th>
+              <th className="w-[18%]">{t('approvals.rules.scope')}</th>
+              <th className="w-40">{t('approvals.rules.duration')}</th>
+              <th className="w-24">{t('approvals.rules.status')}</th>
+              <th className="w-44" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-fw-border-muted">
+            {rules.slice(0, limit).map(rule => {
+              const { match, anchor, scope, agent, session, inactiveReason } = rule
+              const open = expanded === rule.id
+              const applies = scope === 'all' ? t('approvals.rules.all') : scope === 'session' ? t('approvals.rules.sessionScope', { session }) : t('approvals.rules.agentScope', { agent })
+              const layer = anchor.layer === 'global' ? t('approvals.rules.global') : anchor.layer === 'connection' ? t('approvals.rules.connection') : t('approvals.rule.agentLayer', { agent: anchor.layer.slice(6) })
+              const trigger = anchor.id === 'defaultAction' ? t('approvals.rule.default') : anchor.id || t('approvals.rules.unnamed')
+              const expired = inactiveReason === 'expired'
+              return <Fragment key={rule.id}>
+                <tr data-rule-row className="hover:bg-fw-hover [&>td]:px-3 [&>td]:py-2">
+                  <td className="text-fw-ui text-fw-text-strong"><RuleCondition match={match} compact={!open} /></td>
+                  <td className="[overflow-wrap:anywhere]">{applies}</td>
+                  <td className="tabular-nums">{rule.expiresAt ? formatEventTime(rule.expiresAt) : t('approvals.rules.always')}</td>
+                  <td>
+                    <StatusBadge tone={expired ? 'muted' : inactiveReason ? 'warning' : 'accent'}>
+                      {expired ? t('approvals.rules.expired') : inactiveReason ? t('approvals.rules.inactive') : t('approvals.rules.active')}
+                    </StatusBadge>
+                  </td>
+                  <td>
+                    <div className="flex items-center justify-end gap-2">
+                      <button type="button" className="fw-button fw-button-compact fw-button-ghost foxwarm-touch-target" data-rule-source aria-expanded={open} onClick={() => setExpanded(open ? null : rule.id)}>
+                        {t('approvals.rules.source')}<ChevronDown aria-hidden="true" size={14} className={open ? 'rotate-180' : ''} />
+                      </button>
+                      <button type="button" className="fw-button fw-button-compact foxwarm-touch-target" data-rule-revoke onClick={() => void revoke(rule)}>{t('approvals.rules.revoke')}</button>
+                    </div>
+                  </td>
+                </tr>
+                {open && <tr className="bg-fw-surface-sunken text-fw-small text-fw-text-muted [overflow-wrap:anywhere]">
+                  <td colSpan={5} className="space-y-1 px-3 py-2">
+                    {inactiveReason && !expired && <p className="text-fw-warning">{t(inactiveLabels[inactiveReason])}</p>}
+                    <p>{layer} · {match.connection ? `${match.node} · ${t('approvals.cloudflareAccountId', { id: match.connection.accountId })}` : trigger}{anchor.reason && ` — ${anchor.reason}`}</p>
+                    <p>{t('approvals.rules.added', { name: rule.displayName || rule.accountId || t('approvals.rules.admin'), time: formatEventTime(rule.createdAt) })} · {t('approvals.rules.sessionScope', { session })}</p>
+                  </td>
+                </tr>}
+              </Fragment>
+            })}
+          </tbody>
+        </table>
+        {rules.length > limit && <button type="button" className="fw-button fw-button-ghost m-2" onClick={() => setLimit(value => value + 50)}>{t('approvals.rules.more')}</button>}
+      </div>
+    )}
     {dialog}
   </div>
 }

@@ -8,7 +8,7 @@ The Tool authorization section of [Setup](./webui-setup-view.md): the global pol
 
 ## Behavior
 
-- The header switches between Policy and Approval rules. Switching keeps the policy draft mounted. A Node permissions link selects Policy. `ApprovalRulesList` loads [managed rules](./tool-operation-approval-staging.md#approval-rules) on entry and refresh, with scope, expiry, source and any reason for inactivity. Confirming Revoke removes one rule; a later approval can set a different duration.
+- The header switches between Policy and Approval rules. Switching keeps the policy draft mounted. A Node permissions link selects Policy. `ApprovalRulesList` loads [managed rules](./tool-operation-approval-staging.md#approval-rules) on entry and refresh. It shows condition, scope, expiry and status in columns, stacked in narrow panes. Source expands in place with the original trigger, administrator, Session and any reason for inactivity. Confirming Revoke removes one rule; a later approval can set a different duration.
 - `ToolAuthorizationPanel` loads on mount and Refresh, preserving drafts and their base revisions. A save conflict keeps edits; **Reload policy** or Cancel then fetches the current revision. An absent policy explains the defaults and shows the [starter](#d-setup-authorization-entry) and the [management Agents template](#d-setup-management-agents). Save and Ctrl/Meta+S skip unedited text. Load, preview and save reveal located errors only in the matching document. Scripted drafts use **Preview rules**. The collapsible `RuleList` below `SaveBar` shows the server expansion and any non-allow default or preview error; saved policies also show load warnings and expose the list for [ineffective rules](./tool-authorization.md#setup-editor).
 
 ## Tests

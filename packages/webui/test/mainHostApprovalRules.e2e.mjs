@@ -85,7 +85,7 @@ test('an administrator can add and revoke an approval rule, and sees a failed sa
     await page.waitForSelector('[data-authorization-view="rules"]', { visible: true })
     await page.click('[data-authorization-view="rules"]')
     await page.waitForSelector('[data-rule-revoke]', { visible: true })
-    await page.click('[data-approval-rules] summary')
+    await page.click('[data-rule-source]')
     await capture('list')
     await page.click('[data-rule-revoke]')
     await page.waitForSelector('[data-confirm-dialog-confirm]')
