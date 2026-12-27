@@ -1174,9 +1174,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // title column of the rows it continues. `contentX` is those rows' content start. `owner` names
   // the list being continued (a parent Session ID, `roots`, `pinned` or `group:<key>`), and with
   // `data-session-continuation` gives tests and tools a stable anchor independent of the copy.
-  const continuationRow = (props: { onClick: () => void; label: string; contentX: number; owner: string; attributes?: Record<string, string> }) => (
+  const continuationRow = (props: { onClick: () => void; label: string; contentX: number; owner: string; disabled?: boolean; attributes?: Record<string, string> }) => (
     <button
       type="button"
+      disabled={props.disabled}
       onClick={props.onClick}
       data-session-continuation="more"
       data-session-continuation-owner={props.owner}
@@ -1293,9 +1294,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const emptyWindow = !!boundedChildPage && !branchLoadState && children.length === 0
     const isExpanded = isFiltering || (expandedSessions.has(session.id) && !emptyWindow)
     const hiddenCount = childTotal === null ? 0 : Math.max(0, childTotal - children.length)
-    const showBranchLoading = branchLoadState?.status === 'loading'
+    const showBranchLoading = branchLoadState?.status === 'loading' && children.length === 0
     const showBranchRetry = branchLoadState?.status === 'error' || (!boundedChildPage && !branchLoadState)
-    const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !branchLoadState
+    const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !showBranchLoading && !showBranchRetry
     const contentPaddingLeft = `${12 + level * 16}px`
 
     // Get display ID (with parent prefix removed if applicable)
@@ -1480,7 +1481,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 className="p-2 text-xs text-fw-text-muted"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
               >
-                {children.length ? t('sessionList.children.loadingMore') : t('sessionList.children.loading')}
+                {t('sessionList.children.loading')}
               </div>
             ))}
             {showBranchRetry && branchRow('retry', (
@@ -1499,7 +1500,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               </button>
             ))}
             {showMoreChildren && branchRow('more', (
-              continuationRow({ onClick: () => bounded.onLoadMoreChildren(session.id), label: t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }), contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
+              continuationRow({ onClick: () => bounded.onLoadMoreChildren(session.id), disabled: branchLoadState?.status === 'loading', label: t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }), contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
             ))}
           </div>
         )}

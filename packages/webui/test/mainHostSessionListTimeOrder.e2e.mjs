@@ -40,6 +40,7 @@ async function seedOrderedTree(data, now = Date.now()) {
   await add('lead-active-b', 'Check the sidebar order', now - 5 * 60 * 1000, { parentSessionId: 'lead' })
   await add('triage', 'Weekly triage', now - 3 * HOUR, { sidebarOrder: 1000 })
   await add('notes', 'Meeting notes', now - HOUR)
+  await add('notes-draft', 'Draft minutes', now - 2 * HOUR, { parentSessionId: 'notes' })
   await add('triage-old', 'Older issue', now - 48 * HOUR, { parentSessionId: 'triage' })
   await writeFile(join(data, 'state/sessions.json'), JSON.stringify({ sessions: rows }))
 }
@@ -85,7 +86,7 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
 
     const limited = await fixture.api('GET', '/api/sessions?limit=2')
     assert.equal(limited.body.sessions.length, 2)
-    assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, 30)
+    assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, 31)
     assert.equal((await fixture.api('GET', '/api/sessions?limit=101')).status, 400)
 
     const page = await fixture.openApp()
@@ -95,6 +96,30 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     await page.waitForSelector(`${LIST} [data-session-id="lead"] button[aria-expanded="false"]`)
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_session_list_view_mode_v1')), 'time')
     assert.deepEqual(await page.$$eval(`${LIST} [data-session-id]`, rows => rows.map(row => row.dataset.sessionId)), ['lead', 'notes', 'triage'])
+
+    // Hold a replay with exactly the same children as its preview. The next row must stay put.
+    await page.evaluate(() => {
+      const fetch = window.fetch
+      window.fetch = async (...args) => {
+        const response = await fetch(...args)
+        if (!response.url.endsWith('/session-list/children')) return response
+        window.fetch = fetch
+        const body = await response.json()
+        body.children.find(group => group.parentSessionId === 'notes').sessions[0].displayName = 'Updated minutes'
+        await new Promise(resolve => { window.releaseNotes = resolve })
+        return Response.json(body)
+      }
+    })
+    const notesToggle = `${LIST} [data-session-id="notes"] button[aria-expanded]`
+    await page.click(notesToggle)
+    await page.waitForFunction(() => window.releaseNotes && document.querySelector('[data-session-id="notes-draft"]'))
+    const triageTop = () => page.$eval(`${LIST} [data-session-id="triage"]`, row => row.getBoundingClientRect().top)
+    const top = await triageTop()
+    assert.equal(await page.$('[data-session-branch-loading="notes"]'), null)
+    await page.evaluate(() => window.releaseNotes())
+    await page.waitForFunction(() => document.querySelector('[data-session-id="notes-draft"]')?.textContent.includes('Updated minutes'))
+    assert.equal(await triageTop(), top)
+    await page.click(notesToggle)
 
     // Opening the pinned parent by hand shows the active children first, then the newest old one.
     await page.click(`${LIST} [data-session-id="lead"] button[aria-expanded="false"]`)

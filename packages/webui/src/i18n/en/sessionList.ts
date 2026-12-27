@@ -63,7 +63,6 @@ export default {
   'sessionList.children.unknown': 'Unknown children',
   'sessionList.children.active': '{count} active',
   'sessionList.children.loading': 'Loading child sessions…',
-  'sessionList.children.loadingMore': 'Loading more child sessions…',
   'sessionList.children.loadFailed': 'Failed to load child sessions',
   'sessionList.children.retry': 'Failed to load child sessions. Retry',
   'sessionList.children.retryMore': 'Failed to load more child sessions. Retry',
