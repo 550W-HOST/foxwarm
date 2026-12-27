@@ -30,7 +30,7 @@ internal sealed class OverviewFeed : IAsyncDisposable
     internal const int QueueCapacity = 8192;
     internal const int MaxEventsPerDelta = 400;
     internal const int MaxRows = 1000;
-    internal const int RecentLimit = 20;
+    internal const int RecentLimit = 40;
     private static readonly TimeSpan TopologyInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan TopologyMinimumInterval = TimeSpan.FromSeconds(2);
 

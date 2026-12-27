@@ -51,6 +51,9 @@ export interface SystemViewProps {
   navigate: (section: ManagementSection, scope?: TimelineScope) => void
   timelineScope: TimelineScope
   setTimelineScope: (scope: TimelineScope) => void
+  /** The latest request to open Activity with filters; its owner outlives this view. */
+  activityRequest: { filters: ActivityFilters } | null
+  setActivityRequest: (request: { filters: ActivityFilters }) => void
   currentSession?: string
   onSelectSession: (sessionId: string) => void
   onCreateAgent?: (request: AgentCreationRequest) => Promise<void>
@@ -104,6 +107,8 @@ export default function SystemView({
   usageRequest,
   timelineScope,
   setTimelineScope,
+  activityRequest,
+  setActivityRequest,
   nodeLaunch,
   nodePendingApprovals,
 }: SystemViewProps) {
@@ -163,11 +168,10 @@ export default function SystemView({
     setStatusFilter(sessionsRequest.status)
   }, [sessionsRequest?.status, sessionsRequest?.nonce])
   const [timersSessionFilter, setTimersSessionFilter] = useState<string | null>(null)
-  const [activityRequest, setActivityRequest] = useState<{ filters: ActivityFilters; nonce: number } | null>(null)
   const showActivity = useCallback((filters: ActivityFilters) => {
-    setActivityRequest(current => ({ filters, nonce: (current?.nonce || 0) + 1 }))
+    setActivityRequest({ filters })
     setSection('activity')
-  }, [setSection])
+  }, [setSection, setActivityRequest])
   const showSessionTimers = (sessionId: string) => {
     setTimersSessionFilter(sessionId)
     setSection('timers')
@@ -628,7 +632,7 @@ export default function SystemView({
   const inspectSessionFromSection = (sessionId: string) => sessionMap.has(sessionId) ? showSession(sessionId) : onSelectSession(sessionId)
   const renderSection = (section: SystemSection, phone: boolean) => (
     section === 'overview' ? (
-      <div className="pb-4">
+      <div className={phone ? 'pb-4' : 'flex min-h-full flex-col pb-4'}>
         {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
         <SystemOverview phone={phone} onShowTimeline={sessionId => navigate('timeline', { sessionId: sessionId || currentSession, connectedOnly: !!sessionId })}
           onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
@@ -727,7 +731,7 @@ export default function SystemView({
     return render(
       <div className={phone ? 'h-full overflow-y-auto overflow-x-hidden px-4' : 'mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 pt-4'} data-system-section={section} data-system-scroll={phone ? '' : undefined}>
         <div className={phone ? '' : 'min-h-0 flex-1 overflow-y-auto'} data-system-scroll={phone ? undefined : ''}>
-          <div className={!phone && split ? 'h-full pb-4' : ''}>{renderSection(section, phone)}</div>
+          <div className={phone ? '' : split ? 'h-full pb-4' : section === 'overview' ? 'h-full' : ''}>{renderSection(section, phone)}</div>
         </div>
       </div>,
     )

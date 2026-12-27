@@ -14,7 +14,8 @@ import { screenshotDir } from './screenshots.mjs'
 // per group, no wire leaves the Main server for a target in either layout, and a target that
 // starts working is promoted to a card after those already shown, pulses unless motion is
 // reduced, and leaves again a while after its work ends. Hovering or focusing a Session or Models
-// row highlights what it relates to.
+// row highlights what it relates to. In a pane (`pane`), the latest list fills the height the
+// diagram leaves with whole rows, continues with earlier calls and holds still while pointed at.
 // FOXWARM_SCREENSHOT_DIR=<dir> also writes light and dark, English and Chinese screenshots.
 const webui = new URL('..', import.meta.url).pathname
 const shots = screenshotDir(import.meta.url)
@@ -109,12 +110,19 @@ before(async () => {
       }
     }
     window.WebSocket = Socket
+    // The Activity index: \`past\` earlier calls, one a minute, newest first.
+    window.fetch = async () => new Response(JSON.stringify({ hasMore: false, next: null, items: Array.from({ length: Number(params.get('past') || 0) }, (_, index) => ({
+      key: 'k' + index, sessionId: 'atlas/past-' + index, tool: 'read', source: 'node', server: null, node: 'build-01', startedAt: ${NOW} - (index + 1) * 60000, durationMs: 20, outcome: index % 9 === 4 ? 'error' : 'ok', rules: null })) }), { headers: { 'Content-Type': 'application/json' } })
     window.overviewEmit = frame => window.overviewSocket.emit({ ...frame, at: Date.now(), overviewId: window.overviewId })
     const noop = () => {}
+    const actions = window.overviewActions = []
+    // \`pane\`: the section's place in Management, as SystemView lays it out.
+    const Frame = ({ children }) => params.get('pane') ? <div data-pane style={{ height: '100vh', overflowY: 'auto', padding: '0 16px' }}><div className="h-full"><div className="flex min-h-full flex-col pb-4">{children}</div></div></div>
+      : <div style={{ padding: '16px 24px' }}>{children}</div>
     setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(
-      <div style={{ padding: '16px 24px' }}>
-        <SystemOverview onShowTimeline={noop} onOpenSession={noop} onInspectSession={noop} onShowAgent={noop} onShowNodes={noop} onShowSection={noop} onShowActivity={noop} />
-      </div>))
+      <Frame>
+        <SystemOverview phone={params.has('phone')} onShowTimeline={noop} onOpenSession={noop} onInspectSession={noop} onShowAgent={noop} onShowNodes={noop} onShowSection={noop} onShowActivity={filters => actions.push(filters)} />
+      </Frame>))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'system-overview-scale-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, outdir: 'overview-scale-fixture', loader: { '.css': 'css' }, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   // The app's stylesheet, then the component styles this bundle imports.
@@ -131,10 +139,10 @@ before(async () => {
 })
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
 
-async function mount({ data = 'busy', lang = 'en', mode = 'light', width = 1480, motion = 'reduce' } = {}) {
-  await page.setViewport({ width, height: 940, deviceScaleFactor: shots ? 2 : 1 })
+async function mount({ data = 'busy', lang = 'en', mode = 'light', width = 1480, height: viewport = 940, motion = 'reduce', query = '' } = {}) {
+  await page.setViewport({ width, height: viewport, deviceScaleFactor: shots ? 2 : 1 })
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion }])
-  await page.goto(`${fixtureUrl}/?data=${data}&lang=${lang}&mode=${mode}`)
+  await page.goto(`${fixtureUrl}/?data=${data}&lang=${lang}&mode=${mode}${query}`)
   await page.waitForSelector('[data-system-overview][data-overview-ready]', { timeout: 15000 })
   await page.evaluate(() => document.fonts.ready)
   await sleep(300)
@@ -295,8 +303,123 @@ test('hovering or focusing a row highlights its model keys, APIs and Nodes; at a
   assert.equal(await page.$('[data-linked]'), null, 'the row coming back does not link on its own')
 })
 
+const latest = () => page.evaluate(() => {
+  const list = document.querySelector('.ov-latest ul'), pane = document.querySelector('[data-pane]')
+  const rows = [...list.children], box = list.getBoundingClientRect()
+  return { count: rows.length, row: rows[0]?.offsetHeight, room: Math.floor((list.clientHeight + 0.5) / (rows[0]?.offsetHeight || 26)), clipped: rows.some(row => row.getBoundingClientRect().bottom > box.bottom + 1),
+    scrolls: pane ? pane.scrollHeight > pane.clientHeight : null, top: box.top, texts: rows.map(row => row.querySelector('.ov-entry').textContent) }
+})
+const settledLatest = async count => { await page.waitForFunction(n => document.querySelectorAll('[data-overview-latest]').length === n, {}, count); return latest() }
+const finish = (id, name) => page.evaluate((id, name) => window.overviewEmit({ type: 'overview-delta', events: [
+  { kind: 'tool', phase: 'start', id, sessionId: 'harbor/main', tool: { source: 'builtin', name }, at: Date.now() }, { kind: 'tool', phase: 'end', id, ok: true, at: Date.now() },
+] }), id, name)
+
+test('the latest list fills the height the diagram leaves with whole rows, at least 3', async () => {
+  const seen = []
+  for (const height of [560, 1000, 1200]) {
+    await mount({ height, query: '&pane=1&past=40' })
+    const list = await latest()
+    assert.equal(list.count, Math.max(3, list.room), `rows at ${height} px`)
+    assert.equal(list.clipped, false)
+    seen.push(list)
+  }
+  assert.equal(seen[0].count, 3)
+  assert.equal(seen[0].scrolls, true, 'a short pane scrolls as a whole')
+  assert.ok(seen[1].count > 3 && seen[2].count > seen[1].count, JSON.stringify(seen.map(list => list.count)))
+  assert.equal(seen[2].scrolls, false)
+  // The feed's own three come first, then what finished before it.
+  assert.match(seen[2].texts[0], /kestrel\/main.*run_script/)
+  assert.match(seen[2].texts[3], /atlas\/past-0.*read on build-01/)
+  // Resizing the pane changes the count; the wires still meet their rows.
+  await page.setViewport({ width: 1480, height: 1000 })
+  await settledLatest(seen[1].count)
+  await page.setViewport({ width: 1480, height: 1440 })
+  await page.waitForFunction(() => document.querySelectorAll('[data-overview-latest]').length > 20)
+  const tall = await latest()
+  assert.equal(tall.count, tall.room, `40 kept rows fill 1,440 px (${tall.room} fit)`)
+  const gap = await page.evaluate(() => {
+    const path = document.querySelector('[data-wire="sr|harbor/build-check"]'), start = path.getPointAtLength(0), stage = document.querySelector('.ov-stage').getBoundingClientRect()
+    const row = document.querySelector('[data-overview-session="harbor/build-check"]').getBoundingClientRect()
+    return Math.abs(stage.top + start.y - (row.top + row.height / 2))
+  })
+  assert.ok(gap < 6, `the wire starts ${gap} px from its row`)
+  await page.click('[data-overview-latest-all]')
+  assert.deepEqual(await page.evaluate(() => window.overviewActions), [{ kind: 'all' }])
+  // With few entries the list doesn't grow into a large empty box.
+  await mount({ height: 1440, query: '&pane=1&past=0' })
+  assert.deepEqual([(await latest()).count, (await latest()).room], [3, 8])
+  // A phone shows a fixed number.
+  await mount({ width: 390, height: 844, query: '&phone=1&past=40' })
+  assert.equal((await latest()).count, 5)
+})
+
+test('the latest list holds still under the mouse or keyboard focus', async () => {
+  await mount({ height: 1000, query: '&pane=1&past=40' })
+  const before = await latest()
+  await page.hover('[data-overview-latest]')
+  await page.waitForSelector('[data-overview-held]')
+  await finish(51, 'held_call')
+  // The diagram gains a row and a card meanwhile; the list stays where it is.
+  await page.evaluate(() => window.overviewEmit({ type: 'overview-delta', events: [], sessions: Array.from({ length: 9 }, (_, index) => ({ id: `${['rivet', 'sable', 'iris'][index % 3]}/new-${index}`, agent: ['rivet', 'sable', 'iris'][index % 3], active: true, state: 'requesting-model', since: Date.now() })) }))
+  await page.waitForSelector('[data-overview-session="iris/new-2"]')
+  await sleep(100)
+  const held = await latest()
+  assert.deepEqual([held.texts, held.top], [before.texts, before.top])
+  await page.mouse.move(2, 2)
+  await page.waitForFunction(() => !document.querySelector('[data-overview-held]') && document.querySelector('[data-overview-latest]').textContent.includes('held_call'))
+  assert.ok((await latest()).top > before.top, 'the diagram takes its height again')
+
+  await page.focus('[data-overview-latest-all]')
+  await page.keyboard.press('Tab')
+  await page.waitForSelector('[data-overview-held]')
+  const read = (await latest()).texts
+  await finish(52, 'focus_call')
+  await sleep(100)
+  // Moving between rows keeps the hold: the next row is the one that was next.
+  await page.keyboard.press('Tab')
+  await sleep(100)
+  assert.deepEqual((await latest()).texts, read)
+  assert.equal(await page.evaluate(() => document.activeElement.querySelector('.ov-entry').textContent), read[1])
+  await page.evaluate(() => document.activeElement.blur())
+  await page.waitForFunction(() => document.querySelector('[data-overview-latest]').textContent.includes('focus_call'))
+})
+
+test('keyboard focus in the diagram gives it its height back while the mouse holds the list', async () => {
+  await mount({ height: 1000, query: '&pane=1&past=40' })
+  await page.hover('[data-overview-latest]')
+  await page.waitForSelector('[data-overview-held]')
+  await page.evaluate(() => window.overviewEmit({ type: 'overview-delta', events: [], sessions: Array.from({ length: 9 }, (_, index) => {
+    const agent = ['rivet', 'sable', 'iris'][index % 3]
+    return { id: `${agent}/new-${index}`, agent, active: true, state: 'requesting-model', since: Date.now() }
+  }) }))
+  await page.waitForSelector('[data-overview-session="iris/new-2"]')
+  const clipped = () => page.evaluate(() => {
+    const stage = document.querySelector('.ov-stage')
+    return [...stage.querySelectorAll('button')].filter(button => button.getBoundingClientRect().bottom > stage.getBoundingClientRect().bottom + 1).length
+  })
+  assert.ok(await clipped() > 0, 'the held diagram hides its new rows')
+  await page.focus('[data-overview-latest-all]')
+  await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
+  await sleep(100)
+  assert.ok(await page.evaluate(() => document.querySelector('.ov-stage').contains(document.activeElement)), 'focus moved into the diagram')
+  assert.equal(await clipped(), 0)
+})
+
+test('the trace goes to the shorter column', async () => {
+  await mount({ height: 1000, query: '&pane=1' })
+  const heights = () => page.$eval('.ov-main', node => node.offsetHeight)
+  const before = await heights()
+  await page.click('[data-overview-session="kestrel/push-triage"]')
+  await page.waitForSelector('.ov-sessions [data-overview-trace]')
+  const after = await heights(), trace = await page.$eval('[data-overview-trace]', node => node.offsetHeight)
+  assert.ok(after - before < trace, `the Main server grew from ${before} to ${after} px`)
+  await page.click('[data-overview-trace-action="close"]')
+  await page.waitForFunction(() => !document.querySelector('[data-overview-trace]'))
+})
+
 test('nothing active, and Chinese copy, light and dark', async () => {
   const quiet = await mount({ data: 'quiet' })
+  assert.equal(await page.$eval('[data-overview-latest-none]', node => node.textContent), 'Finished model requests and tool calls appear here.')
   console.log(JSON.stringify({ quietHeight: quiet }))
   assert.deepEqual(await cards('.ov-api[data-ov-target], .ov-trow[data-ov-target]'), [])
   assert.deepEqual(await wires(), [])

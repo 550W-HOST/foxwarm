@@ -34,7 +34,7 @@ const SCOPE_LABELS: Array<{ key: keyof Scope; label: (value: string, scope: Scop
 ]
 
 // Requests from elsewhere apply once, not again when the section remounts.
-let appliedRequest = 0
+let appliedRequest: SystemActivityProps['request'] = null
 
 // Below this list width the columns no longer fit; each call becomes a stacked entry.
 const STACKED_BELOW = 960
@@ -110,8 +110,8 @@ function Detail({ item, stacked }: { item: ActivityItem; stacked: boolean }) {
 }
 
 export interface SystemActivityProps {
-  /** Opens the section with these filters; a new nonce repeats the request. */
-  request?: { filters: ActivityFilters; nonce: number } | null
+  /** Opens the section with these filters; each new object is a new request. */
+  request?: { filters: ActivityFilters } | null
   onOpenSession: (sessionId: string) => void
 }
 
@@ -149,8 +149,8 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
   const stacked = width > 0 && width < STACKED_BELOW
 
   useEffect(() => {
-    if (!request || request.nonce <= appliedRequest) return
-    appliedRequest = request.nonce
+    if (!request || request === appliedRequest) return
+    appliedRequest = request
     const { kind: requestedKind, outcome: requestedOutcome, origin: requestedOrigin, text: requestedText, from: _from, to: _to, ...rest } = request.filters
     setScope(rest)
     setKind(requestedKind || 'changes')
@@ -158,7 +158,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
     setOrigin(requestedOrigin || '')
     setText(requestedText || ''); setSearch(requestedText || '')
     setPeriod('all')
-  }, [request?.nonce])
+  }, [request])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(text.trim()), 300)

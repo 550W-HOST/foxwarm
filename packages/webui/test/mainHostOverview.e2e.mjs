@@ -12,7 +12,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
@@ -169,6 +169,25 @@ try {
   await until(async () => { const [models, tools, failures, denied] = await counters(); return models >= 4 && tools >= 1 && failures >= 1 && denied >= 1 }, 'the counters')
   const latest = await page.$$eval('[data-overview-latest]', nodes => nodes.map(node => node.dataset.overviewLatest))
   assert.ok(latest.includes('deny'), latest.join(' '))
+  // View all opens every call each time, also after the system sections were unmounted.
+  const activityKind = '[data-management-section="activity"] [data-activity-kind="all"]'
+  for (let visit = 1; visit <= 2; visit++) {
+    await page.click('[data-overview-latest-all]')
+    await page.waitForSelector('[data-management-section="activity"] [data-system-activity]')
+    await page.waitForSelector(activityKind, { timeout: 3000 }).catch(() => assert.fail(`View all, visit ${visit}, does not show all calls`))
+    await chooseManagementSection(page, 'tasks')
+    await page.waitForFunction(() => !document.querySelector('[data-system-activity]'))
+    await page.click('[data-status-running]')
+    await page.waitForSelector('[data-system-overview][data-overview-ready]')
+  }
+  // The feed and the Activity index record the end of a call within the margin the list matches them by.
+  const ends = socketFrames.filter(frame => !frame.sent && frame.data.includes('"overview-delta"')).flatMap(frame => JSON.parse(frame.data).events || []).filter(item => item.kind === 'tool' && item.phase === 'end')
+  const indexed = (await host.api('POST', '/api/activity', { kind: 'all', limit: 40 })).body.items.filter(item => item.outcome === 'ok')
+  assert.ok(ends.length && indexed.length)
+  for (const item of indexed) {
+    const gap = Math.min(...ends.map(end => Math.abs(end.at - item.startedAt - item.durationMs)))
+    assert.ok(gap < 250, `${item.tool} ended ${gap} ms apart in the two records`)
+  }
 
   // Three Sessions at once: an approval pending, a held request in another Agent, a command running.
   // Start the short-lived command last so a slow retry or approval save cannot outlast it.

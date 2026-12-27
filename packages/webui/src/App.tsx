@@ -70,6 +70,7 @@ import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } f
 import { sessionDisplayTitle } from './sessionTitle'
 import { isAppNavigation, setAppHash } from './appNavigation'
 import type { TimelineScope } from './components/SessionTimeline'
+import type { SystemViewProps } from './components/SystemView'
 
 // A section link selects the existing detached tab, or switches the center in place.
 type RouteState = { view: 'tab'; tabId: string | null; section?: ManagementSection }
@@ -1215,6 +1216,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     setUsageRequest(current => ({ period, nonce: (current?.nonce || 0) + 1 }))
     openManagementSection('usage')
   }
+
+  const [activityRequest, setActivityRequest] = useState<SystemViewProps['activityRequest']>(null)
 
   const openTasksTab = () => openManagementSection('tasks')
   const [taskFocus, setTaskFocus] = useState<TaskFocusRequest | null>(null)
@@ -2399,7 +2402,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,
                 onAgentsChanged: () => { void Promise.all([fetchAgents(), fetchSessions()]) },
-                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest, timelineScope, setTimelineScope,
+                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest, timelineScope, setTimelineScope, activityRequest, setActivityRequest,
                 nodeLaunch, nodePendingApprovals: isMobile ? undefined : nodePendingApprovals,
                 onOpenAgentMemory: (workspace, filePath) => {
                   if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)
