@@ -4,7 +4,7 @@ import { getLatestCommittedMessageSeq } from './chatHistoryState'
 import type { Message } from './components/chatShared'
 import { getConversationTurn, mergeTurnPages, type ConversationTurn, type TurnIndexPage } from './conversationTurns'
 
-type TurnIndex = TurnIndexPage & { sessionId: string }
+type TurnIndex = TurnIndexPage & { sessionId: string; failedAt?: number }
 
 /** The largest page the server returns (`WebUiTurnIndex.MaxLimit`), used to load every earlier turn. */
 export const TURN_PAGE_MAX = 2000
@@ -58,18 +58,23 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
     }
   }, [enabled, sessionId, windowVersion])
 
-  // Counts the hundreds of messages since the index was read, so a failed read is tried again after the next.
-  const behind = enabled && index?.sessionId === sessionId ? Math.max(0, Math.floor((getLatestCommittedMessageSeq(messages) - index.latestSeq) / 100)) : 0
+  // An append can cross the refresh threshold before its display page arrives.
+  // The gap on that page belongs to the same read. After a failed read, wait
+  // for the next hundred messages, even if the page keeps moving.
+  const latest = Math.max(getLatestCommittedMessageSeq(messages), unloadedThrough)
+  const behind = enabled && index?.sessionId === sessionId ? Math.max(0, Math.floor((latest - (index.failedAt ?? index.latestSeq)) / 100)) : 0
   // A detached page omits the live end. A burst can also outrun a whole
   // display page before the next index read. Fill either gap on the rail.
-  const gap = enabled && index?.sessionId === sessionId && index.latestSeq < unloadedThrough ? unloadedThrough : 0
+  const gap = !behind && enabled && index?.sessionId === sessionId && index.failedAt === undefined && index.latestSeq < unloadedThrough ? unloadedThrough : 0
   useEffect(() => {
     if (!behind && !gap) return
     const controller = new AbortController()
     fetch(turnsUrl(sessionId), { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
       .then(data => setIndex(previous => ({ sessionId, ...(previous?.sessionId === sessionId ? mergeTurnPages(previous, readTailPage(data)) : readTailPage(data)) })))
-      .catch(() => {})
+      .catch(() => {
+        if (!controller.signal.aborted) setIndex(current => current?.sessionId === sessionId ? { ...current, failedAt: latest } : current)
+      })
     return () => controller.abort()
   }, [behind, gap, sessionId])
 

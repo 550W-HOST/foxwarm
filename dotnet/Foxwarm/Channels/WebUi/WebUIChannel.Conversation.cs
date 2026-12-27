@@ -13,7 +13,7 @@ internal sealed partial class WebUIChannel
         var confirmed = new JsonArray();
         if (!string.IsNullOrEmpty(confirm) && (snapshot.Queue.Any(item => item.ClientMessageId == confirm)
             || snapshot.History.Any(item => item.Data.TryGetProperty("__meta", out var meta) && HistoryMessage.Text(meta, "clientMessageId") == confirm)))
-            confirmed.Add(confirm);
+            confirmed.Add(JsonValue.Create(confirm));
         var history = snapshot.History.Select(item => item.ToJson());
         var tail = new JsonObject
         {
