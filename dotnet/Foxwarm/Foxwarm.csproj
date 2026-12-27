@@ -59,7 +59,7 @@
       CopyToPublishDirectory="PreserveNewest"
     />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <Content
       Include="Timers/THIRD-PARTY-NOTICES.md"
       CopyToOutputDirectory="PreserveNewest"
