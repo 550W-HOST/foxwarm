@@ -1,7 +1,7 @@
 # Unit: Live overview feed
 
 Files: `dotnet/Foxwarm/Overview/OverviewFeed.cs`, `dotnet/Foxwarm/Overview/OverviewState.cs`, `dotnet/Foxwarm/Overview/OverviewCounters.cs`, `dotnet/Foxwarm/Overview/OverviewTopology.cs`
-Secondary files: `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Models/ModelRouting.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Approvals.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Catalog.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Timers.cs`, `dotnet/Foxwarm/Sessions/SessionManager.McpNotifications.cs`, `dotnet/Foxwarm/MessageRouter.cs`, `dotnet/Foxwarm/MessageRouter.External.cs`, `dotnet/Foxwarm/McpInboundSessions.cs`, `dotnet/Foxwarm/WebhookHttp.cs`, `dotnet/Foxwarm/Sessions/AgentCatalog.Rules.cs`, `dotnet/Foxwarm/Timers/MainTimers.Crud.cs`
+Secondary files: `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.Retry.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.Preparation.cs`, `dotnet/Foxwarm/Models/ModelRouting.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Approvals.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Catalog.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Timers.cs`, `dotnet/Foxwarm/Sessions/SessionManager.McpNotifications.cs`, `dotnet/Foxwarm/MessageRouter.cs`, `dotnet/Foxwarm/MessageRouter.External.cs`, `dotnet/Foxwarm/McpInboundSessions.cs`, `dotnet/Foxwarm/WebhookHttp.cs`, `dotnet/Foxwarm/Sessions/AgentCatalog.Rules.cs`, `dotnet/Foxwarm/Timers/MainTimers.Crud.cs`
 
 ## Purpose
 

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Telemetry;
@@ -160,18 +159,21 @@ internal sealed partial class ModelRequestOwner(
                     return result;
 
                 cancellationToken.ThrowIfCancellationRequested();
+                // A steered child may have changed both the retry input and the timing origin.
+                run.History = send.History;
+                run.StartedAt = send.StartedAt;
                 var failed = outcome.Failure;
-                if (TryImmediateRecovery(run, failed, out var classified))
+                if (TryImmediateRecovery(run, send, failed, out var classified))
                 {
                     if (attempt == run.Limit)
                         run.Limit++;
                     overview.End("error", failed.Failure.Status, failed.Failure.Kind, retry: true);
                     continue;
                 }
-                var decision = DecideRetry(run, send.Target, classified, attempt, failed.CompactPrewarm);
+                var decision = DecideRetry(run, send, classified);
                 overview.End("error", classified.Status, classified.Kind, !decision.Final, decision.Cooldown);
                 await NotifyWaitAndRefreshAsync(
-                    run, send.Target.Leaf, attempt, failed with { Failure = classified }, decision, cancellationToken
+                    run, send, failed with { Failure = classified }, decision, cancellationToken
                 );
             }
             throw new InvalidOperationException("Unreachable attempt limit.");
@@ -209,68 +211,6 @@ internal sealed partial class ModelRequestOwner(
         {
             // Success, final failure and abort all end the request here.
             cursor.End();
-        }
-    }
-
-    private static bool DeclaresWebSearch(ConcreteHostModel leaf, JsonNode payload) =>
-        payload is JsonObject body && leaf.ProviderType switch
-        {
-            "openai" or "openai-responses" or "openai-ws" => ResponsesRequestPlan.HasSearchTool(body),
-            "anthropic" => AnthropicRequestSerializer.HasSearchTool(body),
-            _ => false,
-        };
-
-    private static ChatResult JournalResult(ChatResult result)
-    {
-        if (result.CommittedSegments.Count == 0)
-            return result;
-        var assistant = result.AssistantMessage is null
-            ? new JsonObject { ["role"] = "model" }
-            : (JsonObject)result.AssistantMessage.DeepClone();
-        assistant["parts"] = new JsonArray(
-            result
-                .CommittedSegments.Append(result.AssistantMessage)
-                .Where(message => message is not null)
-                .SelectMany(message => message!["parts"] as JsonArray ?? [])
-                .Select(part => part?.DeepClone())
-                .ToArray()
-        );
-        return result with { AssistantMessage = assistant };
-    }
-
-    private static async Task JournalAttemptStartAsync(
-        ILlmJournalStore store,
-        string requestId,
-        int attempt,
-        string concreteModelId,
-        string? virtualModelKey,
-        string providerType,
-        JsonNode payload,
-        string effectivePrompt,
-        Task manifestCompletion
-    )
-    {
-        try
-        {
-            var receipt = await store
-                .EnqueueAttemptStartAsync(
-                    requestId,
-                    attempt,
-                    concreteModelId,
-                    virtualModelKey,
-                    providerType,
-                    payload,
-                    effectivePrompt
-                )
-                .ConfigureAwait(false);
-            await Task.WhenAll(manifestCompletion, receipt.Completion).ConfigureAwait(false);
-        }
-        catch (Exception error)
-        {
-            throw new LlmJournalPreparationException(
-                "LLM journal attempt start could not be made durable.",
-                error
-            );
         }
     }
 }

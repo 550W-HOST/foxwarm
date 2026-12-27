@@ -84,6 +84,7 @@ internal sealed partial class ModelRequestOwner
     // These two recoveries stay on the current route and bypass health, notification and delay.
     private static bool TryImmediateRecovery(
         RequestRun run,
+        SendAttempt send,
         FailedSend failed,
         out ModelAttemptFailure failure
     )
@@ -92,7 +93,7 @@ internal sealed partial class ModelRequestOwner
         var catalog = run.Captured.Catalog;
         failure = failed.Failure;
         var bodyLimit = failed.BodyLimit;
-        var planAccess = failed.PlanAccess;
+        var planAccess = send.PlanAccess;
         if (
             spec.PlannerHistory is not null
             && !failed.HistoryOverridden
@@ -101,7 +102,7 @@ internal sealed partial class ModelRequestOwner
             && (
                 spec.PlannerHistory.IncludesTail
                     && (bodyLimit || RequestSizeDiagnostics.IsSizeFailure(failure))
-                || bodyLimit && failed.ImageBudget is { LabelsOnly: false, HasImages: true }
+                || bodyLimit && failed.CanOmitImages
             )
         )
         {
@@ -114,7 +115,7 @@ internal sealed partial class ModelRequestOwner
         {
             var first = run.RejectedAccess is null;
             run.RejectedAccess ??= planAccess;
-            if (first && !failed.PlanOutput)
+            if (first && !send.PlanOutput)
             {
                 return true;
             }
@@ -142,22 +143,19 @@ internal sealed partial class ModelRequestOwner
         string? RequestCause,
         bool BodyLimit,
         bool HistoryOverridden,
-        Foxwarm.Images.ImageRequestBudget? ImageBudget,
-        Foxwarm.ChatGpt.ChatGptAccess? PlanAccess,
-        bool PlanOutput,
-        bool CompactPrewarm
+        bool CanOmitImages
     );
 
     private readonly record struct RetryDecision(bool Final, bool Cooldown, string? Cause);
 
     private RetryDecision DecideRetry(
         RequestRun run,
-        AttemptTarget target,
-        ModelAttemptFailure failure,
-        int attempt,
-        bool compactPrewarm
+        SendAttempt send,
+        ModelAttemptFailure failure
     )
     {
+        var target = send.Target;
+        var attempt = send.Number;
         var spec = run.Spec;
         var catalog = run.Captured.Catalog;
         var request = run.Captured.Routing;
@@ -171,7 +169,7 @@ internal sealed partial class ModelRequestOwner
                 ? "missing-api-key"
                 : failure.Cause;
         var routed =
-            !compactPrewarm && failure.Countable && request is not null && selection is not null
+            !send.Options.CompactPrewarm && failure.Countable && request is not null && selection is not null
                 ? routing.Failed(request, selection, cause is not null)
                 : null;
         var terminalTarget = routed?.Terminal == true;
@@ -213,14 +211,15 @@ internal sealed partial class ModelRequestOwner
 
     private async Task NotifyWaitAndRefreshAsync(
         RequestRun run,
-        ConcreteHostModel leaf,
-        int attempt,
+        SendAttempt send,
         FailedSend failed,
         RetryDecision decision,
         CancellationToken cancellationToken
     )
     {
         var spec = run.Spec;
+        var leaf = send.Target.Leaf;
+        var attempt = send.Number;
         var hooks = run.Hooks;
         var captured = run.Captured;
         var catalog = captured.Catalog;

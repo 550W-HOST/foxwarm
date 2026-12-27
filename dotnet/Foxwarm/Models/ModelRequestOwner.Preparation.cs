@@ -7,7 +7,12 @@ internal sealed partial class ModelRequestOwner
 {
     private sealed class SendAttempt(RequestRun run, AttemptTarget target, int number)
     {
-        internal RequestRun Run { get; } = run;
+        internal RequestSpec Spec { get; } = run.Spec;
+        internal RequestHooks Hooks { get; } = run.Hooks;
+        internal CapturedRequest Captured { get; } = run.Captured;
+        internal JournalCursor Cursor { get; } = run.Cursor;
+        internal RequestHistory History { get; set; } = run.History;
+        internal long? StartedAt { get; set; } = run.StartedAt;
         internal AttemptTarget Target { get; } = target;
         internal int Number { get; } = number;
         internal required string Instructions { get; init; }
@@ -25,7 +30,7 @@ internal sealed partial class ModelRequestOwner
             Foxwarm.Overview.OverviewFeed? feed
         )
         {
-            var progress = Run.Hooks.Progress;
+            var progress = Hooks.Progress;
             var watched = progress is not null && feed is { Active: true };
             if (!watched && PlanAccess is null)
                 return progress;
@@ -210,12 +215,11 @@ internal sealed partial class ModelRequestOwner
             CancellationToken cancellationToken
         )
     {
-        var run = send.Run;
-        var spec = run.Spec;
+        var spec = send.Spec;
         var leaf = send.Target.Leaf;
         var options = send.Options;
         var prepared = ConcreteRequestHistory.PrepareRequest(
-            run.History.Messages,
+            send.History.Messages,
             leaf.Key,
             options.HistoryCompatibility,
             websocket: leaf.ProviderType == "openai-ws"
