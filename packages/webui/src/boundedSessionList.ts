@@ -393,7 +393,15 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       setBranchLoadStates(currentStates => { const next = new Map(currentStates); for (const [branch, loadState] of currentStates) if (loadState.status === 'loading' && branchTargetsRef.current.has(branch) && !continuations.current.has(branch)) next.set(branch, { status: 'error', message }); return next })
       console.error('Failed bounded Session collapse replay', error)
     }) }, [replayOwnedWindows, isCurrentOwner])
-  const loadMoreRoots = useCallback(async () => { const current = stateRef.current; await replayOwnedWindows(current.rootTarget + 50, new Map(branchTargetsRef.current)) }, [replayOwnedWindows])
+  const loadMoreRoots = useCallback(async () => {
+    // A refresh can supersede this request. Give it the requested window immediately;
+    // pressing the same continuation again before it loads still asks for the same page.
+    const current = stateRef.current
+    const next = { ...current, rootTarget: Math.max(current.rootTarget, current.rootIds.length + 50) }
+    stateRef.current = next
+    setState(next)
+    await replayOwnedWindows(next.rootTarget, new Map(branchTargetsRef.current))
+  }, [replayOwnedWindows])
   // An initial window grows from the rows it loaded.
 
 
