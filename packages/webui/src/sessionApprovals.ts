@@ -1,6 +1,31 @@
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 
+export interface RuleMatch {
+  kind: 'command' | 'any' | 'project' | 'file' | 'directory' | 'anyFile'
+  node: string
+  tool: string
+  command?: string
+  file?: string
+  directory?: string
+  connection?: { accountId: string; project?: string }
+}
+
+export interface RuleSelection {
+  kind: RuleMatch['kind']
+  scope: 'session' | 'agent' | 'all'
+  duration: 'hour' | 'today' | 'always'
+}
+
+export interface RuleOffer {
+  agent: string
+  session: string
+  choices: RuleMatch[]
+  allowAll: boolean
+  dayEnd: number
+  resolvePaths: boolean
+}
+
 export type ToolApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled'
 
 /** A tool call that matched an `ask` rule, as recorded by its Session. */
@@ -44,6 +69,8 @@ export interface ToolApprovalRecord {
   note?: string
   /** Whether the current WebUI identity may decide this pending request. */
   canDecide?: boolean
+  ruleOffer?: RuleOffer
+  ruleUnavailable?: 'multipleAsks'
 }
 
 /** Presentation-only approval outcome stored beside a tool result. */
@@ -59,6 +86,7 @@ export interface ToolApprovalMeta {
 
 export interface ApprovalDecisionBody {
   decision: 'approve' | 'reject'
+  rule?: RuleSelection
   note?: string
 }
 
@@ -230,13 +258,13 @@ export async function fetchApprovalArgs(sessionId: string, approvalId: string, s
   return payload.args
 }
 
-export async function submitApprovalDecision(sessionId: string, approvalId: string, body: ApprovalDecisionBody): Promise<void> {
+export async function submitApprovalDecision(sessionId: string, approvalId: string, body: ApprovalDecisionBody): Promise<boolean> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (response.ok) return
+  if (response.ok) return !body.rule || (await response.json()).ruleSaved === true
   const payload = await response.json().catch(() => ({}))
   throw new ApprovalDecisionError(typeof payload?.error === 'string' ? payload.error : t('approvals.decisionFailedStatus', { status: response.status }), response.status, payload?.code === 'APPROVAL_NOT_PENDING')
 }

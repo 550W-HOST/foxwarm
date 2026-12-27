@@ -151,7 +151,7 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Approve this call (2/2)', {}, decision('approve'))
     await shot(page, 'approval-batch-second')
     await page.click(decision('reject'))
-    await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item="approval"]').length === 0 && document.querySelector('[data-question-dock] [data-approval-decision="approve"]')?.textContent === 'Approve')
+    await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item="approval"]').length === 0 && document.querySelector('[data-question-dock] [data-approval-decision="approve"]')?.textContent === 'Approve once')
     await sleep(1500)
     // One approval left: still waiting, not running.
     assert.deepEqual(await counts(), { running: 'Running0', waiting: 'Waiting1' })

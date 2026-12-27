@@ -167,6 +167,10 @@ try {
     method: body ? 'POST' : 'GET', headers: { authorization: `Bearer synthetic-${id}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
   const decision = '/approvals/' + encodeURIComponent(stillPending.approvals.find(item => item.status === 'pending').id)
+  const scoped = await (await as('reviewer', '/questions')).json()
+  assert.equal(scoped.approvals.find(item => item.status === 'pending').ruleOffer, undefined)
+  assert.equal((await as('reviewer', decision + '/rule-offer')).status, 403)
+  assert.equal((await as('reviewer', decision, { decision: 'approve', rule: { kind: 'command', scope: 'session', duration: 'hour' } })).status, 403)
   assert.equal((await as('reader', decision, { decision: 'reject' })).status, 403)
   assert.equal((await as('reviewer', decision, { decision: 'reject' })).status, 202)
   const answer = '/questions/' + stillPending.questions.find(item => item.status === 'open').id + '/answer'
