@@ -1,19 +1,87 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { compile } from 'vega-lite'
-import { View, parse } from 'vega'
+import { View, ascending, parse } from 'vega'
+// @ts-expect-error Exported by vega, missing from its type declarations.
+import { textMetrics } from 'vega'
 import { expressionInterpreter } from 'vega-interpreter'
 import { validateChartDocument } from '../../../shared/src/artifacts/chart'
 import type { StoredArtifact } from '../../../shared/src/artifacts/types'
 // Keep category hues distinct even when the theme accent matches a series color.
+// The first eight also differ in lightness, so they stay apart with red-green color blindness.
 const categories = {
   light: [
-    '#3974bc', '#dc7731', '#299884', '#bc527b', '#8263bc', '#bb9423', '#53923f', '#a45339', '#319ec5', '#73798a',
+    '#467ec7', '#be5e17', '#a9406a', '#63479d', '#339f8b', '#893c24', '#4a8937', '#b48e1c', '#319ec5', '#73798a',
     '#223f79', '#ed9da0', '#086358', '#803661', '#b89be1', '#875c03', '#96ba55', '#d84237', '#126878', '#454555',
   ],
   dark: [
-    '#73a9ef', '#f2a55f', '#3bc2aa', '#ed80aa', '#b29aef', '#e3ca59', '#89c56b', '#cb7660', '#60cce9', '#a4adbf',
+    '#8cc1ff', '#ce8541', '#fc8db7', '#9982d5', '#0da992', '#b86550', '#8dc96f', '#fce16f', '#60cce9', '#a4adbf',
     '#5170c9', '#ffbea6', '#218b79', '#ba508e', '#e0c5fa', '#b18c35', '#cee98a', '#f65b51', '#308aa9', '#d9dce6',
   ],
+}
+
+const LEGEND_CHANNELS = ['color', 'shape', 'size', 'opacity']
+const PADDING = 5, COLUMN_GAP = 10
+type LegendFit = { bottom: boolean; entries?: { columns: number; labelLimit: number; titleLimit: number }; padding?: { top: number; bottom: number } }
+
+// Fix nominal domains to the full snapshot, in Vega's own order, so Latest changes neither
+// colors nor shapes. Legends list only the visible series; matching domains keep them merged.
+function stabilizeSeries(spec: any, rows: Record<string, any>[], visible: Record<string, any>[]) {
+  const units = [spec, ...(spec.layer || [])]
+  const defs = units.flatMap(unit => LEGEND_CHANNELS.flatMap(channel => {
+    const own = unit.encoding?.[channel]
+    return own?.field ? [{ unit, channel, def: { ...spec.encoding?.[channel], ...own } }] : []
+  }))
+  const nominal = (d: any) => (d.type ? d.type === 'nominal' : !d.scale?.type) && !d.aggregate && !d.bin && !d.timeUnit
+  // A field shown as ordinal elsewhere keeps its data-driven domain, so its legends still merge.
+  const mixed = new Set(defs.filter(d => !nominal(d.def)).map(d => d.def.field))
+  for (const channel of LEGEND_CHANNELS) {
+    const group = defs.filter(d => d.channel === channel)
+    if (group.some(({ def }) => mixed.has(def.field) || def.scale === null || def.scale?.domain)) continue
+    const fields = [...new Set(group.map(d => d.def.field))]
+    const sort = group[0]?.def.sort
+    const series = (data: Record<string, any>[]) => new Set(fields.flatMap(field => data.map(row => row[field] ?? null)))
+    const domain = [...series(rows)]
+    if (sort !== null) domain.sort((a, b) => ascending(a, b) * (sort === 'descending' ? -1 : 1))
+    const shown = series(visible), values = domain.filter(value => shown.has(value))
+    for (const { unit, def } of group) {
+      const legend = def.legend === null ? null : { ...def.legend, values }
+      unit.encoding = { ...unit.encoding, [channel]: { ...def, scale: { ...def.scale, domain }, legend } }
+    }
+  }
+  // The domain holds missing values as null.
+  const fields = [...new Set(defs.map(d => d.def.field))].filter(field => !mixed.has(field))
+  return visible.map(row => fields.some(field => row[field] === undefined)
+    ? { ...Object.fromEntries(fields.map(field => [field, null])), ...row } : row)
+}
+
+// Vega clips legends that overrun a fitted chart. Measure the drawn legends and return a layout
+// that shows them in full, or undefined when they already fit.
+function fitLegends(view: View, svgHeight: number, width: number, pinned: boolean, fit: LegendFit): LegendFit | undefined {
+  const root = (view.scenegraph() as any).root
+  const legends: any[] = root.items[0].items.filter((mark: any) => mark.role === 'legend').map((mark: any) => mark.items[0])
+  if (!legends.length) return
+  const [x, y] = view.origin(), { left, top, right } = view.padding() as { left: number; top: number; right: number }
+  const below = Math.ceil(Math.max(0, ...legends.map(l => top + y + l.bounds.y2 - svgHeight)))
+  const above = Math.ceil(Math.max(0, ...legends.map(l => -(top + y + l.bounds.y1))))
+  if (!pinned && !fit.entries) {
+    const labels: any[] = []
+    const collect = (mark: any) => {
+      if (mark.role === 'legend-label') labels.push(...mark.items)
+      else mark.items?.forEach((item: any) => item.items?.forEach(collect))
+    }
+    legends.filter(l => l.datum.type === 'symbol').forEach(l => l.items.forEach(collect))
+    const widths = labels.map(label => textMetrics.width({ ...label, limit: 0 }, label.text))
+    const available = Math.floor(width - left - x - right)
+    const truncated = labels.some((label, i) => label.limit && widths[i] >= label.limit)
+    const wide = legends.some(l => ['top', 'bottom'].includes(l.orient) && l.bounds.x2 > available)
+    if (below || truncated || wide || fit.bottom && labels.length > 8) {
+      const start = Math.max(0, ...labels.map(label => label.x))
+      const entry = Math.ceil(start + Math.max(0, ...widths)) + 1
+      const columns = Math.max(1, Math.floor((available + COLUMN_GAP) / (entry + COLUMN_GAP)))
+      return { bottom: true, entries: { columns, labelLimit: Math.max(48, available - Math.ceil(start)), titleLimit: available } }
+    }
+  }
+  if (!fit.padding && (below || above)) return { ...fit, padding: { top: above && above + PADDING, bottom: below && below + PADDING } }
 }
 
 export default function ChartRenderer({ artifact }: { artifact: StoredArtifact }) {
@@ -53,23 +121,24 @@ export default function ChartRenderer({ artifact }: { artifact: StoredArtifact }
   }, [])
   useEffect(() => {
     if (!el.current || !width) return
+    const host = el.current
     let view: View | undefined, disposed = false
-    const container = document.createElement('div'); el.current.replaceChildren(container)
+    const fail = () => { if (!disposed) { host.replaceChildren(); setError('Chart could not be rendered') } }
     setError(''); setTip('')
     try {
-      const style = getComputedStyle(el.current)
+      const style = getComputedStyle(host)
       const color = style.color, accent = style.getPropertyValue('--foxwarm-color-accent').trim() || '#8873e6'
       // Bottom legends start after the y-axis labels. Reserve more room for pinned side legends.
       const channels = [doc.spec, ...(layers || [])].flatMap(s => Object.values(s.encoding || {}))
-      const side = channels.some((c: any) => ['left', 'right'].includes(c.legend?.orient))
+      const side = channels.some((c: any) => c.legend?.orient && !['top', 'bottom'].includes(c.legend.orient))
       const labelLimit = Math.max(40, Math.min(220, Math.floor(width / 2), width - (side ? 190 : 150)))
       const legendWidth = Math.max(64, width - labelLimit - 32)
       const columns = width >= 480 && !side ? 2 : 1
       const visible = recent && doc.controls?.recent ? rows.slice(-doc.controls.recent) : rows
-      const spec: any = {
+      const chartSpec = ({ bottom, entries, padding }: LegendFit): any => ({
         ...doc.spec, title: undefined, width, height: doc.spec.height || 300,
         autosize: { type: 'fit-x', contains: 'padding' },
-        data: { values: visible },
+        padding: { left: PADDING, right: PADDING, top: PADDING + (padding?.top || 0), bottom: PADDING + (padding?.bottom || 0) },
         background: 'transparent',
         config: {
           font: 'system-ui',
@@ -77,35 +146,44 @@ export default function ChartRenderer({ artifact }: { artifact: StoredArtifact }
           axisY: { labelLimit, labelSeparation: 3, titleLimit: doc.spec.height || 300 },
           axisX: { titleLimit: Math.max(60, width - labelLimit - 40) },
           legend: {
-            labelColor: color, titleColor: color, rowPadding: 5,
-            ...(width < 640 && {
+            labelColor: color, titleColor: color, rowPadding: 5, columnPadding: COLUMN_GAP, symbolLimit: 200,
+            ...(side && { labelLimit: Math.floor(width / 3) }),
+            ...(bottom && {
               orient: 'bottom', columns, titleLimit: legendWidth,
-              layout: { bottom: { direction: 'vertical' } },
+              layout: { bottom: { direction: 'vertical' }, top: { direction: 'vertical' } },
               labelLimit: Math.max(48, Math.floor(legendWidth / columns) - 24),
+              ...entries,
             }),
           },
           view: { stroke: null },
           mark: { color: accent }, rule: { color: accent },
           range: { category, ...(dark && { ramp: ['#6384b2', '#83e6ed'] }) },
         },
+        ...(layers && { layer: layers.filter((l: any) => !hidden.includes(l.name)).map((l: any) => { const { title: _title, ...layer } = l; return layer }) }),
+      })
+      const draw = async () => {
+        let fit: LegendFit | undefined = { bottom: width < 640 }
+        while (fit) {
+          const spec = chartSpec(fit)
+          if (spec.layer && !spec.layer.length) { host.replaceChildren(); return }
+          spec.data = { values: doc.controls?.recent ? stabilizeSeries(spec, rows, visible) : visible }
+          const container = document.createElement('div')
+          // Compile only our closed subset; evaluate generated expressions without eval/new Function.
+          const runtime = parse(compile(spec).spec, undefined, { ast: true })
+          view?.finalize()
+          view = new View(runtime, { renderer: 'svg', container, hover: true, expr: expressionInterpreter,
+            loader: { load: async () => { throw new Error('External chart resources are disabled') }, sanitize: async () => { throw new Error('External chart links are disabled') } } as any })
+          view.tooltip((_handler, _event, _item, value) => { if (!disposed) setTip(value && typeof value === 'object' ? Object.entries(value).slice(0, 8).map(([k, v]) => `${k}: ${String(v).slice(0, 80)}`).join(' · ') : '') })
+          await view.runAsync()
+          if (disposed) return
+          fit = fitLegends(view, Number(container.querySelector('svg')?.getAttribute('height')), width, side, fit)
+          // The previous chart stays up until its replacement is laid out.
+          if (!fit) host.replaceChildren(container)
+        }
       }
-      if (layers) spec.layer = layers.filter((l: any) => !hidden.includes(l.name)).map((l: any) => { const { title: _title, ...layer } = l; return layer })
-      // Keep the full nominal color domain when Latest removes early series.
-      if (visible !== rows) for (const unit of [spec, ...(spec.layer || [])]) {
-        const c = unit.encoding?.color
-        if (c?.type !== 'nominal' || !c.field || c.aggregate || c.bin || c.timeUnit || c.scale === null || c.scale?.domain) continue
-        const values = [...new Set(rows.map(row => row[c.field]).filter(v => v != null))]
-        unit.encoding = { ...unit.encoding, color: { ...c, scale: { ...c.scale, domain: { unionWith: values } } } }
-      }
-      if (spec.layer && !spec.layer.length) { el.current.replaceChildren(); return }
-      // Compile only our closed subset; evaluate generated expressions without eval/new Function.
-      const runtime = parse(compile(spec).spec, undefined, { ast: true })
-      view = new View(runtime, { renderer: 'svg', container, hover: true, expr: expressionInterpreter,
-        loader: { load: async () => { throw new Error('External chart resources are disabled') }, sanitize: async () => { throw new Error('External chart links are disabled') } } as any })
-      view.tooltip((_handler, _event, _item, value) => { if (!disposed) setTip(value && typeof value === 'object' ? Object.entries(value).slice(0, 8).map(([k, v]) => `${k}: ${String(v).slice(0, 80)}`).join(' · ') : '') })
-      void view.runAsync().catch(() => { if (!disposed) setError('Chart could not be rendered') })
-    } catch { setError('Chart could not be rendered') }
-    return () => { disposed = true; view?.finalize(); container.remove() }
+      void draw().catch(fail)
+    } catch { fail() }
+    return () => { disposed = true; view?.finalize() }
   }, [doc, rows, recent, hidden, width, theme, layers, category, dark])
   const metric = (m: NonNullable<typeof doc.metrics>[number]) => {
     const selected = m.window ? rows.slice(-m.window) : rows
