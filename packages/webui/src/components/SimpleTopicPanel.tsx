@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useApprovalFeedback } from './ApprovalRuleForm'
+import { useApprovalDock } from './ApprovalRuleForm'
 import { QuestionDockView, ownDockItems, type DockItem } from './QuestionCard'
 import ProgressCards, { progressCardName } from './ProgressCards'
 import { useSessionQuestionsContext } from '../sessionQuestionsState'
@@ -57,14 +57,14 @@ export default function SimpleTopicPanel({ subtree, onChanged, onOpenChild, open
 }) {
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
-  const feedback = useApprovalFeedback(questions?.sessionId)
+  const feedback = useApprovalDock(questions?.sessionId)
   const untitled = t('simple.background.untitled')
   const items = useMemo(() => topicDockItems(ownDockItems(questions), subtree, untitled, onChanged), [questions, subtree, untitled, onChanged])
   return (
     <>
       <ProgressCards sessions={subtree?.sessions ?? []} selectedId={openChildId} memory={cardMemory} onOpen={onOpenChild} />
       {feedback.notice}
-      <QuestionDockView onRuleFailure={feedback.failed} items={items} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} simple />
+      <QuestionDockView approvalDock={feedback} items={items} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} simple />
     </>
   )
 }

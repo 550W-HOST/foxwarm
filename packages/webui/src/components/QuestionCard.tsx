@@ -24,7 +24,7 @@ import QuestionContent from './QuestionContent'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
-import { useApprovalFeedback } from './ApprovalRuleForm'
+import { useApprovalDock } from './ApprovalRuleForm'
 import { approvalPlainSummary, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
@@ -517,17 +517,17 @@ export function ownDockItems(questions: SessionQuestionsState | null): DockItem[
  */
 export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { isMobile?: boolean; sendKeyMode?: SendKeyMode }) {
   const questions = useSessionQuestionsContext()
-  const feedback = useApprovalFeedback(questions?.sessionId)
-  return <>{feedback.notice}<QuestionDockView onRuleFailure={feedback.failed} items={ownDockItems(questions)} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} /></>
+  const feedback = useApprovalDock(questions?.sessionId)
+  return <>{feedback.notice}<QuestionDockView approvalDock={feedback} items={ownDockItems(questions)} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} /></>
 }
 
 /**
  * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
  * Session's question state) expands it on that item.
  */
-export function QuestionDockView({ items, onRuleFailure, onRuleOpenChange, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
+export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
   items: DockItem[]
-  onRuleFailure: () => void
+  approvalDock: ReturnType<typeof useApprovalDock>
   onRuleOpenChange?: (open: boolean) => void
   /** Tabs listed until "Show all" (the Session panel); the selected one is always listed. */
   tabLimit?: number
@@ -574,18 +574,6 @@ export function QuestionDockView({ items, onRuleFailure, onRuleOpenChange, reset
   const current = items.find(item => dockItemKey(item) === selectedKey) || items[0]
   const currentKey = current ? dockItemKey(current) : null
   const settled = editingKey !== null && editingKey !== currentKey
-  // Consecutive approvals can put their primary buttons under the very same pointer.
-  const previousApproval = useRef<string | null>(null)
-  const [approvalBlocked, setApprovalBlocked] = useState(false)
-  const approvalKey = settled ? editingKey : current?.kind === 'approval' ? currentKey : null
-  useLayoutEffect(() => {
-    const changed = !!approvalKey && !!previousApproval.current && previousApproval.current !== approvalKey
-    previousApproval.current = approvalKey
-    setApprovalBlocked(changed)
-    if (!changed) return
-    const timer = window.setTimeout(() => setApprovalBlocked(false), 600)
-    return () => window.clearTimeout(timer)
-  }, [approvalKey])
   const isExpanded = expanded ?? waitingAny
   // A user action that shows a question in the dock brings its card into view once the dock has
   // laid out (it shrinks the timeline). Automatic expansion and a card's own click don't.
@@ -656,10 +644,10 @@ export function QuestionDockView({ items, onRuleFailure, onRuleOpenChange, reset
           )}
           {current.kind === 'approval' ? (
             <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus}
-              adding={editingKey === currentKey} approvalBlocked={approvalBlocked}
+              adding={editingKey === currentKey} lastView={approvalDock.lastView}
               setAdding={open => { setSelectedKey(currentKey); setEditingKey(open ? currentKey : null) }}
               onDecide={async body => {
-                if (current.decide && !await current.decide(body)) onRuleFailure()
+                if (current.decide && !await current.decide(body)) approvalDock.failed()
                 setEditingKey(key => key === currentKey ? null : key)
               }}
               batch={approvals > 1 ? { index: approvalItems.indexOf(current) + 1, total: approvals } : undefined} simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />

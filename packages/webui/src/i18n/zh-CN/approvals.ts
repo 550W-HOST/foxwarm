@@ -74,6 +74,7 @@ const zh: Translation<typeof en> = {
   'approvals.rules.commandInfo': '命令运行的是当时的代码和脚本。如果 Agent 能改这些文件，也就能改变命令实际做的事。',
   'approvals.rules.anyInfo': '可以做这台机器上的任何事，包括读写其他文件。',
   'approvals.rules.projectInfo': '项目名只用来匹配。命令可以修改或删除获授权账号里的任何 Worker。',
+  'approvals.rules.editAnyFileInfo': '可以修改这台机器上 Agent 能写的任何文件，包括之后会被运行的脚本。还可以用补丁新建和删除文件。',
   'approvals.rules.anyFileInfo': '可以修改这台机器上 Agent 能写的任何文件，包括之后会被运行的脚本。',
   'approvals.rules.scope': '范围',
   'approvals.rules.duration': '有效期',

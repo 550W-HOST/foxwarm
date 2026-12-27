@@ -16,8 +16,10 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener) }
 }
 
-export function useApprovalFeedback(sessionId?: string, surface = 'chat') {
+export function useApprovalDock(sessionId?: string, surface = 'chat') {
   const { t } = useI18n()
+  // The Session panel unmounts the request section between consecutive calls.
+  const lastView = useRef<string | null>(null)
   const key = `${surface}\n${sessionId}`
   const failed = useSyncExternalStore(subscribe, () => failedSaves.has(key))
   function update(show: boolean) {
@@ -25,6 +27,7 @@ export function useApprovalFeedback(sessionId?: string, surface = 'chat') {
     listeners.forEach(notify => notify())
   }
   return {
+    lastView,
     failed: () => update(true),
     notice: failed && (
       <div role="alert" className="mb-2 flex items-center gap-2 rounded-fw-md border border-fw-border bg-fw-surface px-3 py-2 text-fw-control text-fw-danger">
@@ -106,7 +109,7 @@ export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending
         {pathMissing && <p role="status" className="text-fw-control text-fw-text-muted">{t('approvals.rules.pathMissing')}</p>}
         {choices.map((choice, i) => {
           const info = choice.kind === 'command' ? t('approvals.rules.commandInfo') : choice.kind === 'any' ? t('approvals.rules.anyInfo')
-            : choice.kind === 'project' ? t('approvals.rules.projectInfo') : choice.kind === 'anyFile' ? t('approvals.rules.anyFileInfo') : null
+            : choice.kind === 'project' ? t('approvals.rules.projectInfo') : choice.kind === 'anyFile' ? choice.tool === 'edit' ? t('approvals.rules.editAnyFileInfo') : t('approvals.rules.anyFileInfo') : null
           return <div key={choice.kind} className={`flex items-center gap-1 rounded-fw-control border pr-1 ${i === selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border hover:bg-fw-hover'}`}>
             <label className="foxwarm-touch-target flex min-w-0 flex-1 cursor-pointer items-start gap-2 px-2.5 py-2">
               <input type="radio" name={group} value={choice.kind} checked={selected === i} onChange={() => setIndex(i)} className="mt-0.5 shrink-0 accent-fw-accent" />
@@ -132,8 +135,8 @@ export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending
         </div>
       </div>
     </> : <p role={failed ? 'alert' : 'status'}>{failed ? t('approvals.rules.loadFailed') : t('common.loading')}</p>}
-    <div className="flex items-center justify-between gap-2">
-      <button type="button" className="fw-button foxwarm-touch-target" onClick={back}>{t('common.back')}</button>
+    <div data-approval-actions className="flex items-center justify-between gap-2">
+      <button type="button" disabled={approvalBlocked} className="fw-button foxwarm-touch-target" onClick={back}>{t('common.back')}</button>
       {choices && <button type="button" data-rule-save disabled={approvalBlocked || selected < 0} className="fw-button fw-button-primary foxwarm-touch-target" onClick={() => submit({ kind: choices[selected].kind, scope, duration })}>{pending ? t('approvals.sending') : t('approvals.rules.save')}</button>}
     </div>
   </fieldset>

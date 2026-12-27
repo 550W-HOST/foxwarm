@@ -19,11 +19,16 @@ test('an administrator can add and revoke an approval rule, and sees a failed sa
       localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode }))
     }, locale, mode),
   })
+  let continueSequence
+  const nextCall = new Promise(resolve => { continueSequence = resolve })
   const model = createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk
     const input = JSON.parse(raw).input
     const text = JSON.stringify(input)
-    const id = ['batch', 'child', 'parent', 'again'].find(label => text.includes(`Check ${label}.`)) ?? 'first'
+    const sequential = text.includes('Check sequence.')
+    const id = sequential ? (input.some(row => row.call_id === 'one' && row.type === 'function_call_output') ? 'two' : 'one')
+      : ['batch', 'child', 'parent', 'again'].find(label => text.includes(`Check ${label}.`)) ?? 'first'
+    if (id === 'two') await nextCall
     const done = input.some(row => row.type === 'function_call_output' && row.call_id === id)
     const output = done ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `Done: ${id}` }] }]
       : (id === 'batch' ? ['node --version', 'npm --version', 'git --version'] : ['node --version']).map((command, i) => ({
@@ -53,9 +58,12 @@ test('an administrator can add and revoke an approval rule, and sees a failed sa
       await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
       await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
       assert((await host.api('POST', route + '/message', { text })).status < 300)
-      await page.waitForSelector('[data-rule-add]', { visible: true })
+      await page.waitForSelector('[data-rule-add]:enabled', { visible: true })
       await page.click('[data-rule-add]')
-      await page.waitForSelector('[data-rule-save]', { visible: true })
+      // Opening the form can put Save directly under the pointer that opened it.
+      await page.waitForSelector('[data-rule-save]:disabled', { visible: true })
+      await page.click('[data-rule-save]')
+      await page.waitForSelector('[data-rule-save]:enabled', { visible: true })
     }
     await ask(locale === 'zh-CN' ? '帮我看看构建网站用的 Node.js 是哪个版本。' : 'Check the Node.js version for the website build.')
     assert(await page.$('[data-approval-rule-form] input[value="command"]:checked'))
@@ -115,11 +123,24 @@ test('an administrator can add and revoke an approval rule, and sees a failed sa
     await page.click('[role="alert"] button')
     await rm(path, { recursive: true })
     const api = (id, suffix, body) => host.api(body ? 'POST' : 'GET', `/api/sessions/${encodeURIComponent(id)}/${suffix}`, body)
+    const approve = '[data-approval-decision="approve"]'
+    const sequence = await create('sequence')
+    await go(sequence)
+    await api(sequence, 'message', { text: 'Check sequence.' })
+    await page.waitForSelector(`${approve}:enabled`)
+    await page.click(approve)
+    await page.waitForSelector('[data-approval-form]', { hidden: true })
+    continueSequence()
+    await page.waitForSelector(`${approve}:disabled`, { visible: true })
+    await page.click(approve)
+    await page.waitForSelector(`${approve}:enabled`)
+    assert.deepEqual((await api(sequence, 'questions')).body.approvals.map(a => a.status), ['approved', 'pending'])
+    await page.click(approve)
     await go(batch)
     await api(batch, 'message', { text: 'Check batch.' })
     await page.waitForFunction(() => document.querySelectorAll('[data-dock-item="approval"]').length === 3)
     // A second click where the previous primary button stood must not approve the next call.
-    const approve = '[data-approval-decision="approve"]'
+    await page.waitForSelector(`${approve}:enabled`)
     const first = await page.$eval('[data-approval-form]', el => el.dataset.approvalForm)
     const box = await (await page.$(approve)).boundingBox()
     const click = () => page.mouse.click(box.x + box.width - 15, box.y + box.height / 2)
@@ -138,7 +159,7 @@ test('an administrator can add and revoke an approval rule, and sees a failed sa
     assert.equal(await page.$(approve), null)
     await capture('settled')
     await page.click('[data-approval-settled] button')
-    await page.waitForSelector('[data-approval-decision="reject"]')
+    await page.waitForSelector('[data-approval-decision="reject"]:enabled')
     await page.click('[data-approval-decision="reject"]')
 
     // A topic's own new request sorts ahead of its child's open rule form.

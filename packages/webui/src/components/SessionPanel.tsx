@@ -3,7 +3,7 @@
 // subtree, its brief, its child Sessions, its Tasks and the files it changed or sent.
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BookText, ChevronDown, ChevronRight, FileText, Maximize2, MessageCircleQuestion, Send, Server } from 'lucide-react'
-import { useApprovalFeedback } from './ApprovalRuleForm'
+import { useApprovalDock } from './ApprovalRuleForm'
 import { QuestionDockView, type DockItem } from './QuestionCard'
 import { topicDockItems } from './SimpleTopicPanel'
 import { StateIcon, progressCardName } from './ProgressCards'
@@ -387,7 +387,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
   const sessions = subtree?.sessions
   const nameOf = useCallback((id: string) => sessionName(sessions?.find(session => session.id === id), id), [sessions])
   // The subtree's other Sessions; this Session's own requests stay in its Chat's dock.
-  const feedback = useApprovalFeedback(sessionId, 'panel')
+  const feedback = useApprovalDock(sessionId, 'panel')
   const [ruleOpen, setRuleOpen] = useState(false)
   const items = useMemo<DockItem[]>(() => topicDockItems([], subtree, '', reload).map(item => {
     const group = subtree?.requests.find(entry => entry.sessionId === item.sessionId)
@@ -436,7 +436,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
                     className="shrink-0 rounded-md px-2 py-0.5 font-medium text-fw-accent hover:bg-fw-hover">{t('sessionPanel.showInDock')}</button>
                 </div>
               )}
-              <QuestionDockView onRuleFailure={feedback.failed} onRuleOpenChange={setRuleOpen} items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} tabLimit={SESSION_PANEL_SHOWN} uncapped />
+              <QuestionDockView approvalDock={feedback} onRuleOpenChange={setRuleOpen} items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} tabLimit={SESSION_PANEL_SHOWN} uncapped />
             </div>
           </Section>
         )}

@@ -72,6 +72,7 @@ export default {
   'approvals.rules.commandInfo': 'The command runs whatever code and scripts are there at the time. If the Agent can change those files, it can change what the command does.',
   'approvals.rules.anyInfo': 'Allows anything on this machine, including reading and writing other files.',
   'approvals.rules.projectInfo': 'The project name is only used for matching. The command can change or delete any Worker in the authorized accounts.',
+  'approvals.rules.editAnyFileInfo': 'Can change any file the Agent can write on this machine, including scripts that run later. Patches can also create and delete files.',
   'approvals.rules.anyFileInfo': 'Can change any file the Agent can write on this machine, including scripts that run later.',
   'approvals.rules.scope': 'Applies to',
   'approvals.rules.duration': 'Valid for',

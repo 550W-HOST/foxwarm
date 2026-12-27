@@ -95,7 +95,7 @@ before(async () => {
     else if (location.search === '?rows') root.render(<PlacementRows />)
     else if (location.search === '?ceiling') {
       const rule = { layer: 'ceiling', id: 'operator-exec', reason: 'Operator review of commands', effect: 'ask' }
-      root.render(<><span id="activity-rule">{activityRuleLabel(rule)}</span><ApprovalDecisionForm sessionId="s" onDecide={async () => {}} record={{ id:'a', status:'pending', canDecide:true, tool:{source:'builtin',name:'exec'}, approvers:[], rules:[rule] }} /></>)
+      root.render(<><span id="activity-rule">{activityRuleLabel(rule)}</span><ApprovalDecisionForm sessionId="s" lastView={{current:null}} onDecide={async () => {}} record={{ id:'a', status:'pending', canDecide:true, tool:{source:'builtin',name:'exec'}, approvers:[], rules:[rule] }} /></>)
     } else if (location.search === '?path') {
       const path = 'docs/b.md'
       const msg = {role:'model',parts:[{functionCall:{id:'call',name:'read',args:{filePath:path}}}]}
