@@ -193,7 +193,7 @@ When a Session's foreground drain cannot confirm settlement, hosted `MainHost` p
   - a renewal that runs after its row expired inside its open transaction revives nothing, and an older renewal never moves a newer expiry back (both orderings, with a pause between `BEGIN` and the statement);
   - two releases waiting behind row locks hold both control connections while another tenant's renewal still completes at once; a release gives up at its lock timeout;
   - a retry queued for the lane is dropped when its grant is lost meanwhile;
-  - the statement cap counts physical transactions with a pool no larger than the cap: a lookup from inside a body joins it, a second transaction is refused, work left running after the body takes its own slot, and renewal proceeds while the tenant holds the pool; a lost commit is verified after its slot was handed to a waiting transaction.
+  - the statement cap counts physical transactions with a pool no larger than the cap: a lookup from inside a body joins it, a second transaction is refused, work left running after the body takes its own slot, and renewal proceeds while the tenant holds the pool; a lost commit is verified after its slot was handed to a waiting transaction. The test queues that reader in a separate execution context and observes its query inside the slot, independent of when the awaiting caller resumes.
 - **Supervised fences (P2).** `TenantActivationsTests` fences:
   - a gated start, while another tenant serves;
   - a start whose cancellation callback stalls, ending at the deadline while the other tenant serves;
