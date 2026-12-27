@@ -159,12 +159,14 @@ public sealed class ToolBatchExecutionTests
         Assert.Equal(explicitCwd ? second : first, f.Manager.ExecutionPlacement(f.Owner).Cwd);
     }
 
-    [Fact]
-    public async Task Limited_outer_scripts_leave_capacity_for_a_nested_run()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Limited_outer_scripts_leave_capacity_for_a_nested_run(int limit)
     {
         if (!OperatingSystem.IsLinux())
             return;
-        await using var f = await MainToolScriptTests.Fixture.Create(limits: new());
+        await using var f = await MainToolScriptTests.Fixture.Create(limits: new() { ToolScriptRuns = limit });
         var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(), f.Tools);
         var active = 0;
         var overlap = false;
@@ -175,7 +177,7 @@ public sealed class ToolBatchExecutionTests
         };
         var parts = await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
             Call("first", "run_script", new() { ["code"] = "return call_tool('run_script', {'code':'return 7'})['result']" }),
-            Call("second", "run_script", new() { ["code"] = "return 2" }),
+            Call("second", "run_script", new() { ["code"] = "return call_tool('run_script', {'code':'return 2'})['result']" }),
         ]), default);
         Assert.False(overlap);
         Assert.Equal(7, SessionWait.Number(parts[0]!["functionResponse"]!["response"]!["result"]));

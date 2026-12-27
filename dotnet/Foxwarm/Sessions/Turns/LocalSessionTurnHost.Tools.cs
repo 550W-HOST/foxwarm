@@ -55,10 +55,10 @@ public sealed partial class LocalSessionTurnHost
         var replay = 0;
         var selectionFailed = false;
         const int limit = 8;
-        // Leave room for a script to run a nested script or skill. The tenant's
+        // Leave room for one nested run per outer script or skill. The tenant's
         // normal admission check still applies to every run, nested or otherwise.
         var scriptLimit = executor?.Manager.Capabilities.Limits is { } limits
-            ? Math.Max(1, limits.ToolScriptRuns - 1) : int.MaxValue;
+            ? Math.Max(1, limits.ToolScriptRuns / 2) : int.MaxValue;
 
         async Task<TurnToolExecution> RunAsync(int index)
         {
