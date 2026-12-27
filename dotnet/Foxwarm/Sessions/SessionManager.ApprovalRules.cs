@@ -32,8 +32,8 @@ internal sealed partial class SessionManager
         if (policy is null) return false;
         if ((string?)anchor["revision"] == "ask") return (string?)policy.Value["defaultAction"] == "ask";
         return policy.Value["rules"]!.AsArray().OfType<JsonObject>().Any(candidate =>
-            (string?)candidate["id"] == (string?)anchor["id"]
-            && JsonNode.DeepEquals(anchor, ApprovalRuleOffer.Trigger(name, candidate)));
+            (anchor["id"] is null || (string?)candidate["id"] == (string?)anchor["id"])
+            && JsonNode.DeepEquals(anchor, ApprovalRuleOffer.Trigger(name, policy, candidate)));
     }
 
     internal async Task<JsonObject> ApprovalRuleListAsync(CancellationToken token)
