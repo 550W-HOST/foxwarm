@@ -159,6 +159,7 @@ internal sealed record AuthorizationAssessment(
     // Connection use has its own built-in ask, independent of ordinary command allows.
     // An exception covers just the one trigger identified by ApprovalRuleOffer.For.
     internal string? ApprovalRuleId { get; init; }
+    internal Func<CancellationToken, Task<AuthorizationAssessment>>? ResolveRulePath { get; init; }
 
     // Deny in any layer wins; otherwise any uncovered asking layer requires approval.
     internal ToolAuthorizationEffect Effect =>

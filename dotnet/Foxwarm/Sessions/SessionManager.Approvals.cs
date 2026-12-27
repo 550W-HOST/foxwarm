@@ -196,6 +196,13 @@ internal sealed partial class SessionManager
         if (offer is not null && (!JsonNode.DeepEquals(offer.Match, RedactActivity(offer.Match, owner.Id))
             || offer.Match.ToJsonText().Length > SessionApprovals.MaxArgsBytes))
             offer = null;
+        if (offer is { } basic && required.Checks is [{ Assessment.ResolveRulePath: { } resolve }])
+            offer = basic with { Paths = new(async () =>
+            {
+                var expanded = ApprovalRuleOffer.For(await resolve(default))!;
+                return JsonNode.DeepEquals(expanded.Match, RedactActivity(expanded.Match, owner.Id))
+                    && expanded.Match.ToJsonText().Length <= SessionApprovals.MaxArgsBytes ? expanded : basic;
+            }) };
         var waiter = owner.ApprovalWaiters.Register(
             id,
             (JsonObject)shown.DeepClone(),
@@ -376,7 +383,8 @@ internal sealed partial class SessionManager
         JsonObject decidedBy,
         Action? beforeDecision = null,
         JsonObject? ruleChoice = null,
-        string? accountId = null
+        string? accountId = null,
+        string? displayName = null
     )
     {
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
@@ -398,7 +406,11 @@ internal sealed partial class SessionManager
             if (!approve || (string?)decidedBy["kind"] != "administrator" || decidedBy["channel"] is not null)
                 throw new ToolApprovalNotAllowedException();
             if (owner.ApprovalWaiters.Offer(approvalId) is { } offer)
-                rule = offer.Create(ruleChoice, approvalId, accountId, Clock.Zone);
+            {
+                if (offer.Paths is { IsValueCreated: true } paths && paths.Value.IsCompletedSuccessfully)
+                    offer = await paths.Value;
+                rule = offer.Create(ruleChoice, approvalId, accountId, Clock.Zone, displayName);
+            }
             else if (owner.Entry.WithState(state => SessionApprovals.Find(state.Meta, approvalId)?["status"]?.ToString()) == "pending")
                 throw new InvalidDataException("This approval does not offer a rule.");
         }

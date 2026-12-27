@@ -12,12 +12,14 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
     internal const string ConnectionLayer = "connection";
     internal bool Global => (string?)Anchor["layer"] == "global";
 
-    internal static JsonObject Trigger(string? layer, ToolAuthorizationPolicy policy, JsonObject? rule) =>
+    internal Lazy<Task<ApprovalRuleOffer>>? Paths { get; init; }
+
+    internal static JsonObject Trigger(string? layer, JsonObject? rule) =>
         new()
         {
             ["layer"] = OperatorCeiling.Label(layer),
             ["id"] = (string?)rule?["id"] ?? "defaultAction",
-            ["index"] = rule is null ? -1 : policy.Value["rules"]!.AsArray().IndexOf(rule),
+            ["reason"] = (string?)rule?["reason"],
             ["revision"] = rule is null ? "ask" : ToolAuthorizationAuthority.Revision(Encoding.UTF8.GetBytes(rule.ToJsonText())),
         };
 
@@ -46,7 +48,7 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
             if (assessment.Asking is not [var layer] || layer.Layer == OperatorCeiling.Layer
                 || layer.Decision.AskingRules.ToArray() is not [var rule])
                 return null;
-            anchor = Trigger(layer.Layer, layer.Policy, rule);
+            anchor = Trigger(layer.Layer, rule);
         }
         if (request.Name == "exec")
         {
@@ -57,8 +59,10 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
         else
         {
             if (request.Args.ContainsKey("apply_patch")
-                || request.Paths is not [{ Arg: "filePath", Resolved: { Length: > 0 } file, Tree: false } path])
+                || request.Paths is not [{ Arg: "filePath", Tree: false } path])
                 return null;
+            if (path.Resolved is not { Length: > 0 } file)
+                return new(anchor, match, agent, session);
             match["file"] = file;
             var separator = request.NodePaths?.FirstOrDefault(item => item.Node == path.Node)?.Separator
                 ?? (path.Node == AgentStorePaths.Endpoint ? '/' : Path.DirectorySeparatorChar);
@@ -78,9 +82,11 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
         }
         else
         {
-            yield return "file";
+            if (Match["file"] is not null)
+                yield return "file";
             if (Match["directory"] is not null)
                 yield return "directory";
+            yield return "anyFile";
         }
     }
 
@@ -102,6 +108,7 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
         ["session"] = Session,
         ["choices"] = new JsonArray(Choices().Select(kind => (JsonNode?)Condition(kind)).ToArray()),
         ["allowAll"] = Global,
+        ["resolvePaths"] = Paths is not null,
         ["dayEnd"] = DayEnd(DateTimeOffset.UtcNow, zone),
     };
 
@@ -112,7 +119,7 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
         return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(end, zone)).ToUnixTimeMilliseconds();
     }
 
-    internal JsonObject Create(JsonObject choice, string approvalId, string? accountId, TimeZoneInfo zone)
+    internal JsonObject Create(JsonObject choice, string approvalId, string? accountId, TimeZoneInfo zone, string? displayName = null)
     {
         var kind = SessionWait.Text(choice["kind"]);
         var scope = SessionWait.Text(choice["scope"]);
@@ -132,24 +139,29 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
             ["session"] = Session,
             ["approvalId"] = approvalId,
             ["accountId"] = accountId,
+            ["displayName"] = displayName,
             ["createdAt"] = now.ToUnixTimeMilliseconds(),
             ["expiresAt"] = duration == "always" ? null : duration == "today" ? DayEnd(now, zone) : now.AddHours(1).ToUnixTimeMilliseconds(),
         };
     }
 
-    internal bool Matches(JsonObject rule)
-    {
-        if (!JsonNode.DeepEquals(rule["anchor"], Anchor) || rule["match"] is not JsonObject condition
-            || SessionWait.Text(condition["kind"]) is not { } kind || !Choices().Contains(kind))
-            return false;
-        var inScope = (string?)rule["scope"] switch
+    internal bool AppliesTo(JsonObject rule) =>
+        JsonNode.DeepEquals(rule["anchor"], Anchor)
+        && (string?)rule["match"]?["tool"] == (string?)Match["tool"]
+        && (string?)rule["match"]?["node"] == (string?)Match["node"]
+        && (string?)rule["scope"] switch
         {
             "session" => Session == (string?)rule["session"] && Agent == (string?)rule["agent"],
             "agent" => Agent == (string?)rule["agent"],
             "all" => Global,
             _ => false,
         };
-        if (!inScope) return false;
+
+    internal bool Matches(JsonObject rule)
+    {
+        if (!AppliesTo(rule) || rule["match"] is not JsonObject condition
+            || SessionWait.Text(condition["kind"]) is not { } kind || !Choices().Contains(kind))
+            return false;
         var expected = Condition(kind);
         if (kind == "directory" && SessionWait.Text(condition["directory"]) is { Length: > 0 } root
             && ((string)Match["directory"]!).StartsWith(root, StringComparison.Ordinal))
@@ -184,7 +196,19 @@ internal sealed class ApprovalRules(IConfigDocumentStore documents)
         if (snapshot is { } current) return current;
         await writer.WaitAsync(token);
         try { return await LoadAsync(token); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            MainLog.Diagnostic($"Cannot read approval rules: {error.GetType().Name}. Continuing without rules.", failure: true);
+            return [];
+        }
         finally { writer.Release(); }
+    }
+
+    internal async Task<bool> NeedsPathAsync(ApprovalRuleOffer offer, CancellationToken token)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return (await ReadAsync(token)).Any(rule => Active(rule, now) && offer.AppliesTo(rule)
+            && (string?)rule["match"]?["kind"] is "file" or "directory");
     }
 
     internal async Task<string?> MatchAsync(ApprovalRuleOffer offer, CancellationToken token)
@@ -199,7 +223,13 @@ internal sealed class ApprovalRules(IConfigDocumentStore documents)
         await writer.WaitAsync();
         try
         {
-            var original = await LoadAsync(default);
+            JsonObject[] original;
+            try { original = await LoadAsync(default); }
+            catch (Exception error) when (add is null && error is not OperationCanceledException)
+            {
+                MainLog.Diagnostic($"Cannot remove approval rules: {error.GetType().Name}.", failure: true);
+                return false;
+            }
             var next = original.ToList();
             if (remove is not null && next.RemoveAll(remove) == 0) return false;
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
