@@ -158,6 +158,7 @@ try {
   await reads(summary, line)
   await capture(many, 'many', async () => {})
   await page.click(summary)
+  await page.waitForSelector(`${box} [data-queued-list]`)
   assert.deepEqual(await listed(), ['command', 'taskDone', 'session', 'session', 'session'])
   const labels = await page.$$eval(rows, items => items.map(item => item.innerText.replace(/\s+/g, ' ').trim()))
   assert.match(labels[0], /^Command finished Build the site (now|\d+m ago)$/i)
@@ -255,14 +256,22 @@ try {
   await reads(summary, '23 queued: 20 session messages, 3 more')
   await page.click(summary)
   await reads('[data-queued-omitted]', '3 more not shown')
+  // Releasing the held replies lets Main send the queued input, including a separate
+  // when-idle turn. Finish those requests before cleanup kills the fixture's Main.
+  gate('own').release()
+  gate('full').release()
+  await Promise.all([own, full, worker].map(id => until(async () => {
+    const { session, queueLength } = await history(id)
+    return !session.busy && queueLength === 0
+  }, `${id} finished its queued work`)))
   assert.deepEqual(errors, [])
 } catch (error) {
   console.error(fixture.output?.slice(-3000))
   await fixture.retainDiagnostics()
   throw error
 } finally {
-  for (const value of gates.values()) value.release()
   await fixture.cleanup()
+  for (const value of gates.values()) value.release()
   model.closeAllConnections()
   await new Promise(done => model.close(done))
 }
