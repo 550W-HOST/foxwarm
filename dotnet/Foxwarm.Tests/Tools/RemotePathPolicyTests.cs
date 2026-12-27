@@ -664,6 +664,16 @@ public sealed class RemotePathPolicyTests
     }
 
     [Fact]
+    public async Task A_tool_wide_write_approval_does_not_query_the_Node_for_unused_rules()
+    {
+        await using var f = await Fixture.Create();
+        await f.Policy("version: 1\nrules: [{op: env.write, action: ask}]");
+        f.Sent.Clear();
+        Success(await f.Decide(f.Write(Path.Combine(f.Docs, "page")), true, () => Assert.Empty(f.Sent)));
+        Assert.Single(f.Sent);
+    }
+
+    [Fact]
     public async Task An_approval_does_not_cover_a_directory_replaced_while_it_waited()
     {
         await using var f = await Fixture.Create();

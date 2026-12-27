@@ -30,11 +30,10 @@ internal sealed partial class SessionManager
         var name = layer == "global" ? null : layer["agent:".Length..];
         var policy = name is null ? global : agents.NamedRuleLayers(agent).FirstOrDefault(item => item.Agent == name).Policy;
         if (policy is null) return false;
-        var index = (int)anchor["index"]!;
-        if (index < 0) return (string?)policy.Value["defaultAction"] == "ask";
-        var rules = policy.Value["rules"]!.AsArray();
-        return index < rules.Count && JsonNode.DeepEquals(anchor,
-            ApprovalRuleOffer.Trigger(name, policy, rules[index]!.AsObject()));
+        if ((string?)anchor["revision"] == "ask") return (string?)policy.Value["defaultAction"] == "ask";
+        return policy.Value["rules"]!.AsArray().OfType<JsonObject>().Any(candidate =>
+            (string?)candidate["id"] == (string?)anchor["id"]
+            && JsonNode.DeepEquals(anchor, ApprovalRuleOffer.Trigger(name, candidate)));
     }
 
     internal async Task<JsonObject> ApprovalRuleListAsync(CancellationToken token)
@@ -46,8 +45,15 @@ internal sealed partial class SessionManager
         foreach (var rule in rules)
         {
             var row = rule.DeepClone().AsObject();
-            row["status"] = (long?)rule["expiresAt"] <= now ? "expired"
-                : ApprovalRuleCurrent(rule, global) ? "active" : "inactive";
+            var scope = (string)rule["scope"]!;
+            var session = (string)rule["session"]!;
+            var reason = (long?)rule["expiresAt"] <= now ? "expired"
+                : scope != "all" && !agents.Exists((string)rule["agent"]!) ? "agentMissing"
+                : scope == "session" && !await Catalog.QueryAsync(() => FindCanonical(session) is not null || CatalogMetadata(session) is not null) ? "sessionMissing"
+                : ApprovalRuleCurrent(rule, global) ? null
+                : (string?)rule["anchor"]!["layer"] == ApprovalRuleOffer.ConnectionLayer ? "connectionChanged" : "triggerChanged";
+            row["inactiveReason"] = reason;
+            row["status"] = reason is null ? "active" : reason == "expired" ? "expired" : "inactive";
             rows.Add(row);
         }
         return new() { ["rules"] = rows };

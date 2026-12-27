@@ -15,7 +15,7 @@ public sealed partial class ToolApprovalGateTests
     {
         var pending = Assert.Single(await PendingAsync(f.Owner));
         var result = await f.Manager.DecideToolApprovalAsync(f.Owner, (string)pending["id"]!, true, null,
-            Administrator, ruleChoice: choice);
+            Administrator, ruleChoice: choice, displayName: "Reviewer");
         Assert.True((bool)result["ruleSaved"]!);
         return Assert.Single((await f.Manager.ApprovalRuleListAsync(default))["rules"]!.AsArray())!.AsObject();
     }
@@ -29,6 +29,7 @@ public sealed partial class ToolApprovalGateTests
         var call = Start(f, "first", "write", Write("dist/index.html"));
         var rule = await Remember(f, Choice("directory", "agent", "hour"));
         Assert.Equal("active", (string?)rule["status"]);
+        Assert.Equal("Reviewer", (string?)rule["displayName"]);
         Assert.Equal(3600000, (long)rule["expiresAt"]! - (long)rule["createdAt"]!);
         Assert.Null((await call).Response!["error"]);
         Assert.Null((await Start(f, "again", "write", Write("dist/sub/app.js")).WaitAsync(TimeSpan.FromSeconds(10))).Response!["error"]);
@@ -41,6 +42,46 @@ public sealed partial class ToolApprovalGateTests
         ask = Assert.Single(await PendingAsync(f.Owner));
         await f.Manager.DecideToolApprovalAsync(f.Owner, (string)ask["id"]!, false, null, Administrator);
         await revoked;
+    }
+
+    [Fact]
+    public async Task A_named_ask_survives_unrelated_insertions_but_never_overrides_a_new_first_match()
+    {
+        await using var f = await ScriptFixture.Create();
+        await Policy(f.Manager, AskWrite);
+        var first = Start(f, "first", "write", Write("site"));
+        var rule = await Remember(f, Choice("anyFile"));
+        Assert.Equal("Writes need a decision.", (string?)rule["anchor"]!["reason"]);
+        await first;
+        Task Insert(string item) => Policy(f.Manager, AskWrite.Replace("rules:", $"rules:\n  - {item}"));
+        await Insert("{op: env.read, action: allow}");
+        Assert.Null((await Start(f, "second", "write", Write("another")).WaitAsync(TimeSpan.FromSeconds(10))).Response!["error"]);
+        await Insert("{op: env.write, action: deny}");
+        Assert.NotNull((await Start(f, "denied", "write", Write("site"))).Response!["error"]);
+        await Insert("{op: env.write, action: ask}");
+        var other = Start(f, "third", "write", Write("site"));
+        var ask = Assert.Single(await PendingAsync(f.Owner));
+        await f.Manager.DecideToolApprovalAsync(f.Owner, (string)ask["id"]!, false, null, Administrator);
+        await other;
+    }
+
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("{\"version\":2,\"rules\":[]}")]
+    public async Task An_unreadable_document_preserves_approval_and_deletion_without_overwriting_it(string raw)
+    {
+        await using var f = await ScriptFixture.Create();
+        await Policy(f.Manager, AskWrite);
+        var path = f.Manager.ConfigDocuments.PhysicalPath(ConfigDocumentName.ApprovalRules)!;
+        await File.WriteAllTextAsync(path, raw);
+        var call = Start(f, "first", "write", Write("site"));
+        var pending = Assert.Single(await PendingAsync(f.Owner));
+        var result = await f.Manager.DecideToolApprovalAsync(f.Owner, (string)pending["id"]!, true, null,
+            Administrator, ruleChoice: Choice("file"));
+        Assert.False((bool)result["ruleSaved"]!);
+        Assert.Null((await call).Response!["error"]);
+        await f.Manager.DeleteAsync(f.Owner.Id, recursive: true, source: null);
+        Assert.Equal(raw, await File.ReadAllTextAsync(path));
     }
 
     [Fact]
@@ -150,6 +191,7 @@ public sealed partial class ToolApprovalGateTests
         await other;
         await f.Manager.SetAgentRulesAsync(f.Owner.Agent, new JsonArray());
         await Policy(f.Manager, AskWrite.Replace("Writes need a decision.", "Every change needs a decision."));
+        Assert.Equal("triggerChanged", (string?)(await f.Manager.ApprovalRuleListAsync(default))["rules"]![0]!["inactiveReason"]);
         var changed = Start(f, "changed", "write", Write("site"));
         ask = Assert.Single(await PendingAsync(f.Owner));
         await f.Manager.DecideToolApprovalAsync(f.Owner, (string)ask["id"]!, false, null, Administrator);
@@ -170,7 +212,7 @@ public sealed partial class ToolApprovalGateTests
         await Assert.ThrowsAsync<ToolApprovalNotAllowedException>(() => Decide(new() { ["kind"] = "administrator", ["channel"] = new JsonObject() }));
         var race = new[] { Decide(Administrator), Decide(Administrator) };
         await Assert.ThrowsAsync<ToolApprovalNotPendingException>(() => Task.WhenAll(race));
-        Assert.Single(race.Where(task => task.IsCompletedSuccessfully));
+        _ = Assert.Single(race, task => task.IsCompletedSuccessfully);
         await first;
         var rules = f.Manager.Authorization.ApprovalRules;
         var expired = Assert.Single(await rules.ReadAsync(default)).DeepClone().AsObject();

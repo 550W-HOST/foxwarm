@@ -577,22 +577,33 @@ internal sealed partial class SessionManager
             var facts = ConnectionTools.Approval(connections, resolved.Args, owner.Agent);
             assessment = assessment with { Request = request with { Connection = facts } };
         }
-        if (assessment.Effect == ToolAuthorizationEffect.Ask)
+        if (approvalRules && ApprovalRuleOffer.For(assessment) is { } offer)
         {
-            // A tool-wide ask need not have inspected the remote file yet. Resolve the exact
-            // target before offering a path rule, and again on every retry and dispatch.
-            if (request is { Source: "node", Name: "write" or "edit", NodePaths: null,
-                Paths: [{ Arg: "filePath", Resolved: null } file] } && RemotePaths.IsRemote(file.Node))
+            var rules = authorization.ApprovalRules;
+            if (await rules.MatchAsync(offer, token) is { } id)
+                return assessment with { ApprovalRuleId = id };
+            if (request is { NodePaths: null, Paths: [{ Arg: "filePath", Resolved: null } file] }
+                && RemotePaths.IsRemote(file.Node) && Nodes.ResolvesPaths(file.Node))
             {
-                var answer = await AuthorizationPaths.RemoteAsync(Nodes, file.Node, request.Agent,
-                    file.Node == placement.Node ? placement.Cwd : null, [(false, file.Raw)], [], token);
-                assessment = assessment with { Request = request with
+                var cwd = file.Node == placement.Node ? placement.Cwd : null;
+                async Task<AuthorizationAssessment> Resolve(CancellationToken ct)
                 {
-                    Paths = [file with { Resolved = answer.Paths[0] }], NodePaths = [answer.Facts],
-                } };
+                    var answer = await Nodes.ResolvePathsAsync(file.Node, request.Agent, cwd, [(false, file.Raw)], [], ct);
+                    return assessment with { Request = request with
+                    {
+                        Paths = [file with { Resolved = answer.Paths[0] }], NodePaths = [answer.Facts],
+                    } };
+                }
+                // Only a matching saved path exception adds a dispatch-time path guard. A miss
+                // keeps the original approval fingerprint, including across Node reconnects.
+                if (await rules.NeedsPathAsync(offer, token))
+                {
+                    var resolvedPath = await Resolve(token);
+                    if (await rules.MatchAsync(ApprovalRuleOffer.For(resolvedPath)!, token) is { } matched)
+                        return resolvedPath with { ApprovalRuleId = matched };
+                }
+                return assessment with { ResolveRulePath = Resolve };
             }
-            if (approvalRules && ApprovalRuleOffer.For(assessment) is { } offer)
-                assessment = assessment with { ApprovalRuleId = await authorization.ApprovalRules.MatchAsync(offer, token) };
         }
         return assessment;
     }
