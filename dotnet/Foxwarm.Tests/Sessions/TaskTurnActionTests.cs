@@ -331,7 +331,8 @@ public sealed class TaskTurnActionTests
         // schema is checked by External_runtimes_declare_only_continue.
         const string instruction = "`currentSessionTurnAction=\"end_turn\"` with the completion";
         Assert.Contains(instruction, native);
-        Assert.DoesNotContain(instruction, external);
+        Assert.DoesNotContain("end_turn", external);
+        Assert.DoesNotContain("currentSessionTurnAction", external);
         Assert.DoesNotContain("<foxwarm-if", external);
         Assert.DoesNotContain("<foxwarm-if", native);
     }
