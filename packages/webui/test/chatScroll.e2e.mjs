@@ -22,6 +22,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { activityRow, appendConversationRows, conversationKey, conversationResponse, createConversationStore, detailMessage, imageRow, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const params = new URLSearchParams(location.search)
@@ -36,6 +37,26 @@ before(async () => {
       if (index % 6 === 2 || index % 6 === 4) return { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-' + (seq - 1), name: 'exec', response: { output: ('Result ' + turn + '\\n').repeat(turn % 9 + 1) } } }, ...(images && turn % 3 === 1 ? [{ ...image, toolUseId: 'call-' + (seq - 1) }] : [])], __meta }
       return { role: 'model', parts: [{ text: 'Reply ' + turn + '.\\n\\n' + Array.from({ length: turn * 5 % 14 + 1 }, (_, line) => (line % 4 === 3 ? '\`\`\`js\\nconst value = ' + line + '\\nrun(value)\\n\`\`\`' : 'Paragraph ' + line + ' has some text to read. '.repeat(turn % 5 + 2))).join('\\n\\n') }, ...(images && turn % 2 ? [image] : [])], __meta }
     })
+    const timestamp = seq => 1765000000000 + seq * 7000
+    // Explicit display rows for the same turns: a question, one Activity of two calls and
+    // their receipts, and the answer with its optional image.
+    const displayRows = [], displayDetails = {}
+    for (let turn = 0; turn < LAST / 6; turn++) {
+      const base = turn * 6 + 1, userSeq = base, call1 = base + 1, tool1 = base + 2, call2 = base + 3, tool2 = base + 4, reply = base + 5
+      displayRows.push(userRow(userSeq, timestamp(userSeq), all[userSeq - 1].parts[0].text))
+      displayRows.push(activityRow({ seq: call1, lastSeq: reply, timestamp: timestamp(call1),
+        activity: { called: 2, created: 0, sent: 0, received: 0, detailCount: 4, pendingRequests: 0, missingRequests: 0, usage: null } }))
+      displayDetails[conversationKey(call1, 0, 'activity')] = [
+        detailMessage(call1, timestamp(call1), 'model', all[call1 - 1].parts),
+        detailMessage(tool1, timestamp(tool1), 'tool', all[tool1 - 1].parts),
+        detailMessage(call2, timestamp(call2), 'model', all[call2 - 1].parts),
+        detailMessage(tool2, timestamp(tool2), 'tool', all[tool2 - 1].parts),
+      ]
+      const replyParts = all[reply - 1].parts
+      displayRows.push(textRow(reply, timestamp(reply), 0, replyParts[0]))
+      if (replyParts.length > 1) displayRows.push(imageRow(reply, timestamp(reply), 1, replyParts[1]))
+    }
+    window.conversation = createConversationStore(displayRows, { details: displayDetails, version: 1, latestSeq: LAST })
     const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] ' + 'Summary of the start. '.repeat(20) }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 300, rawStartSeq: 1, rawEndSeq: 300 } } }
     const active = [card, ...all.slice(300)]
     const session = { id, busy: live, runtimeState: { state: live ? 'streaming' : 'idle', busy: live, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
@@ -44,6 +65,10 @@ before(async () => {
     window.fetch = async input => {
       const url = new URL(String(input), location.href)
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
+      if (url.pathname.endsWith('/history/conversation') || url.pathname.endsWith('/history/conversation/details')) {
+        if (url.searchParams.has('before')) { window.pages += 1; await new Promise(resolve => setTimeout(resolve, pageDelay)) }
+        return conversationResponse(url, window.conversation)
+      }
       if (url.pathname.endsWith('/history/continuous')) {
         const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
         if (before) { window.pages += 1; await new Promise(resolve => setTimeout(resolve, pageDelay)) }
@@ -66,13 +91,36 @@ before(async () => {
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
         if (live && !window.streaming) this.stream()
       }) }
-      // An answer in steps: text streams, becomes a message, and a call and its result follow.
+        // An answer in steps: text streams, becomes a message, and a call and its result follow.
       stream() {
         let step = 0, sequence = 0, text = ''
         const commit = message => {
-          const row = { ...message, __meta: { seq: all.length + 1, timestamp: 1765000000000 + (all.length + 1) * 7000 } }
+          const seq = all.length + 1, time = timestamp(seq)
+          const row = { ...message, __meta: { seq, timestamp: time } }
           all.push(row); active.push(row)
           session.messageCount = active.length; session.latestMessageSeq = all.length
+          // Explicit display rows for the committed message: an answer, then its Activity.
+          const textPart = row.parts.findIndex(part => part.text)
+          if (row.role === 'model' && textPart >= 0) {
+            const callIndex = row.parts.findIndex(part => part.functionCall)
+            const added = [textRow(seq, time, textPart, row.parts[textPart])]
+            if (callIndex >= 0) {
+              const activityKey = conversationKey(seq, callIndex, 'activity')
+              added.push(activityRow({ seq, lastSeq: seq, timestamp: time, partIndex: callIndex,
+                activity: { called: 1, created: 0, sent: 0, received: 0, detailCount: 1, pendingRequests: 0, missingRequests: 0, usage: null } }))
+              window.conversation.details[activityKey] = [detailMessage(seq, time, 'model', [row.parts[callIndex]])]
+              window.liveActivityKey = activityKey
+            }
+            appendConversationRows(window.conversation, added)
+          } else if (row.role === 'tool' && window.liveActivityKey) {
+            const activity = window.conversation.rows.find(item => item.key === window.liveActivityKey)
+            if (activity) {
+              activity.lastSeq = seq
+              activity.activity.detailCount = (activity.activity.detailCount || 0) + 1
+              window.conversation.details[window.liveActivityKey].push(detailMessage(seq, time, 'tool', row.parts))
+            }
+            window.conversation.latestSeq = Math.max(window.conversation.latestSeq, seq)
+          }
           this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
           this.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
         }
@@ -201,7 +249,7 @@ for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'
   })
 }
 
-const firstMounted = page => page.evaluate(() => Number(document.querySelector('[data-chat-message-anchor-key^="seq-local-"]').dataset.chatMessageAnchorKey.split('-').at(-1)))
+const firstMounted = page => page.evaluate(() => { const first = document.querySelector('[data-chat-message-anchor-key^="seq-"]'); return first ? Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)) : 0 })
 
 // Reaching the top again right after rows landed above: the position is then nearer to where it
 // was before they did than to where they put it, and no scroll event follows at the top.
@@ -228,7 +276,7 @@ for (const [name, toTop] of [
   for (let step = 1; await page.evaluate(() => window.pages) < (touch ? 2 : 5); step += 1) {
     const before = await firstMounted(page)
     await toTop(page, client)
-    await page.waitForFunction(before => Number(document.querySelector('[data-chat-message-anchor-key^="seq-local-"]').dataset.chatMessageAnchorKey.split('-').at(-1)) < before, { polling: 'raf', timeout: 4000 }, before)
+    await page.waitForFunction(before => { const first = document.querySelector('[data-chat-message-anchor-key^="seq-"]'); return first && Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)) < before }, { polling: 'raf', timeout: 4000 }, before)
       .catch(async () => assert.fail(`step ${step} stopped at message ${before}: ` + JSON.stringify(await page.$eval('.foxwarm-chat-messages', element => [element.scrollTop, window.pages]))))
   }
   await page.close()

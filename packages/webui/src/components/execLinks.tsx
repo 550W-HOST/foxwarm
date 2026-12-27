@@ -34,7 +34,7 @@ export interface ExecLinkIndex {
 export const indexExecLinks = (messages: readonly Message[]): ExecLinkIndex => {
   const receipts = new Set<string>()
   const completions = new Set<string>()
-  for (const message of messages) {
+  for (const message of messages.flatMap(message => message.conversation?.attachments ?? [message])) {
     for (const part of message.parts) {
       const receipt = part.functionResponse ? leadingExecId(receiptText(part.functionResponse.response)) : null
       if (receipt) receipts.add(receipt)
@@ -51,6 +51,7 @@ export const findExecLinkMessageIndex = (messages: readonly Message[], execId: s
   : !!part.system && COMPLETION_FRAME.exec(part.system)?.[1] === execId))
 
 export interface ExecLinkController {
+  reveal?: { row: string; seq: number; execId: string; role: ExecLinkRole; ready: () => void }
   /** Whether the counterpart of this item is in loaded history. */
   hasCounterpart: (execId: string, role: ExecLinkRole) => boolean
   /** Moves to and highlights the counterpart; does nothing when it is not loaded. */

@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHostFixture } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+
+// A silent hour used to open on part of a single disclosure. Every page of older
+// history changed that one counter and the reader never saw where the hour went.
+async function seed(host) {
+  await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'] } } }))
+  await host.start()
+  const { body, status } = await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'work' })
+  assert.equal(status, 200, JSON.stringify(body))
+  const { sessionId } = body
+  await host.stop()
+  const path = join(host.data, 'state/sessions', sessionId + '.json')
+  const session = JSON.parse(await readFile(path, 'utf8'))
+  const start = Date.UTC(2026, 3, 1, 14)
+  const history = []
+  for (let i = 0; i < 240; i++) {
+    const id = `job-${i}`, at = start + i * 15000
+    const llmRequestTiming = { startedAt: at, completedAt: at + 5000, durationMs: 5000 }
+    const executionTiming = { startedAt: at + 5000, completedAt: at + 15000, durationMs: 10000 }
+    history.push({ role: 'model', parts: [{ functionCall: { id, name: 'exec', args: { command: `echo detail-${i}` } } }],
+      __meta: { seq: 2 * i + 1, timestamp: at + 5000, llmRequestTiming, llmRequestId: `request-${i}`, usage: { inputTokens: 105, outputTokens: 16, cachedTokens: 75 } } })
+    history.push({ role: 'tool', parts: [{ functionResponse: { name: 'exec', tool_use_id: id, executionTiming, response: { output: `log-${i}` } } }],
+      __meta: { seq: 2 * i + 2, timestamp: at + 15000 } })
+  }
+  session.history = history
+  session.meta.messageCount = history.length
+  session.nextMessageSeq = history.length + 1
+  await writeFile(path, JSON.stringify(session))
+  await host.start()
+  return sessionId
+}
+
+const row = '[data-timeline-activity]'
+const toggle = '[data-activity-toggle="top"]'
+const details = '[data-activity-details]'
+const scroller = '.foxwarm-chat-messages'
+
+test('a silent hour opens on six complete activities and reads technical pages only while open', async () => {
+  const host = await createHostFixture('conversation-pages')
+  try {
+    const id = await seed(host)
+    const path = `/api/sessions/${encodeURIComponent(id)}/history/conversation`
+    const response = await host.api('GET', path)
+    assert.equal(response.status, 200)
+    assert.equal(response.body.hasEarlier, false)
+    assert.doesNotMatch(JSON.stringify(response.body), /echo detail-|log-\d+/)
+    assert.deepEqual(response.body.rows.map(row => row.activity.called), [40, 40, 40, 40, 40, 40])
+    const page = await host.openApp()
+    const shots = process.env.CONVERSATION_SCREENSHOTS
+    const shot = async name => {
+      if (!shots) return
+      await mkdir(shots, { recursive: true })
+      await page.screenshot({ path: join(shots, name + '.png'), captureBeyondViewport: false })
+    }
+    await page.emulateTimezone('UTC')
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.evaluate(() => {
+      localStorage.setItem('foxwarm_timeline_view_v1', 'conversation')
+      localStorage.setItem('foxwarm_locale_v1', 'zh-CN')
+    })
+    await page.reload({ waitUntil: 'networkidle0' })
+    const requests = [], errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.setRequestInterception(true)
+    let held
+    page.on('request', request => {
+      if (new URL(request.url()).pathname !== path + '/details') { void request.continue(); return }
+      requests.push(request.url())
+      if (requests.length <= 2) held = request
+      else void request.continue()
+    })
+    await page.evaluate(sessionId => window.foxwarmTest.switchToSession(sessionId), id)
+    await page.waitForFunction(selector => document.querySelectorAll(selector).length === 6, {}, row)
+    assert.deepEqual(await page.$$eval(`${row} time`, clocks => clocks.map(clock => clock.textContent)), ['14:00', '14:10', '14:20', '14:30', '14:40', '14:50'])
+    assert.equal(await page.$('[data-continuous-history] button'), null)
+    assert.equal(requests.length, 0)
+    await shot('conversation-desktop')
+    const third = (await page.$$(row))[2]
+    const click = async () => third.$eval(toggle, button => button.click())
+    await click()
+    await page.waitForSelector(`${details} [aria-busy=true]`)
+    await shot('conversation-loading')
+    await held.respond({ status: 503, body: '{}' })
+    await page.waitForSelector(`${details} [role=alert] button`)
+    await page.$eval(`${details} [role=alert] button`, button => button.click())
+    await page.waitForSelector(`${details} [aria-busy=true]`)
+    await click()
+    await page.waitForSelector(details, { hidden: true })
+    await held.continue().catch(() => {})
+    await click()
+    await page.waitForFunction(selector => document.querySelectorAll(selector + ' .foxwarm-tool-card').length === 20, {}, details)
+    await page.waitForFunction(element => !element.style.height, {}, third)
+    assert.ok(await third.evaluate((element, selector) => element.getBoundingClientRect().top >= document.querySelector(selector).getBoundingClientRect().top - 1, scroller))
+    await page.$eval(`${details} > button:last-child`, button => button.click())
+    await page.waitForFunction(selector => document.querySelectorAll(selector + ' .foxwarm-tool-card').length === 40, {}, details)
+    assert.ok(requests.at(-1).includes('after='))
+    await click()
+    await page.waitForSelector(details, { hidden: true })
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.waitForFunction(selector => document.querySelectorAll(selector).length === 6, {}, row)
+    await page.waitForFunction(selector => [...document.querySelectorAll(selector)].every(element => !element.style.height), {}, row)
+    await waitForWebUiReady(page)
+    await shot('conversation-phone')
+    assert.deepEqual(errors, [])
+  } finally { await host.cleanup() }
+})

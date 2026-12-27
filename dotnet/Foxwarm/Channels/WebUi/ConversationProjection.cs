@@ -205,6 +205,7 @@ internal sealed class ConversationProjection(
                 foreach (var field in ConversationUsage.SummarizeActivity(row.Requests))
                     row.Activity[field.Key] = field.Value?.DeepClone();
         }
+        ConversationReasoning.Apply(history, rows);
         Markers();
         if (timing?.Now is not null && ConversationTiming.GetLiveRequestStart(timing) is double live
             && history.Count > 0 && rows.LastOrDefault()?.Messages.Any() != true)
@@ -256,10 +257,6 @@ internal sealed class ConversationProjection(
         double? baseline = null;
         // A clipped page already has preceding units outside the evidence window.
         var showed = clipped;
-        static bool Grouped(JsonObject message) => Retry(message) || Text(message["role"]) == "user"
-            && message["parts"] is JsonArray { Count: 1 } parts && Text(parts[0]?["system"]) is { } system
-            && Foxwarm.Sessions.SessionSequenceProjection.ParseWrapper(system) is { Tag: "foxwarm-system" } tag
-            && tag.Attributes.GetValueOrDefault("kind") is "event" or "goal-reminder" or "task-reminder";
         foreach (var message in history)
         {
             if (Hidden(message)) continue;
@@ -271,6 +268,7 @@ internal sealed class ConversationProjection(
                 if (start is >= 0)
                 {
                     row.PreviousTime = baseline;
+                    row.ClockStart = start;
                     if (!showed || baseline is null || Math.Abs(start.Value - baseline.Value) >= 60_000) row.Marker = start;
                     showed = true;
                 }

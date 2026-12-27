@@ -22,6 +22,8 @@ internal sealed class ConversationRow(JsonObject message, string kind, int? part
     internal double? Marker { get; set; }
     internal double? PreviousTime { get; set; }
     internal double? SplitAt { get; set; }
+    internal JsonArray? ReasoningBadges { get; set; }
+    internal double? ClockStart { get; set; }
     internal double? InlineTime { get; set; }
     internal (JsonObject Message, int Index)? Preview { get; set; }
     internal bool Reply => Kind == "text";
@@ -73,7 +75,9 @@ internal sealed class ConversationRow(JsonObject message, string kind, int? part
         var row = new JsonObject { ["key"] = Key, ["kind"] = Kind, ["seq"] = First, ["lastSeq"] = Last };
         if (PartIndex is int index) row["partIndex"] = index;
         if (Literal) row["literalUserText"] = true;
+        if (ReasoningBadges is not null) row["reasoningBadges"] = ReasoningBadges;
         if (Marker is double marker) row["marker"] = marker;
+        else if (ClockStart is double candidate) row["clockStart"] = candidate;
         if (PreviousTime is double previous) row["previousTime"] = previous;
         if (InlineTime is double inline) row["inlineTime"] = inline;
         if (Communication is not null) row["communication"] = Communication.DeepClone();

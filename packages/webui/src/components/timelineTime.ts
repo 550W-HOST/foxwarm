@@ -3,6 +3,7 @@ import type { Message } from './chatShared'
 
 export interface TimelineTimeMarker {
   timestamp: number
+  dateOnly?: boolean
 }
 
 const validTimestamp = (value: unknown): number | null => (
@@ -61,7 +62,8 @@ export const formatTimelineTimeMarker = (marker: TimelineTimeMarker, now = Date.
     ...(today ? {} : { month: 'short', day: 'numeric', ...(!sameYear ? { year: 'numeric' } : {}) }),
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }
-  const clock = formatDateTime(date, options)
+  const clock = formatDateTime(date, marker.dateOnly
+    ? { month: 'short', day: 'numeric', ...(!sameYear ? { year: 'numeric' } : {}) } : options)
   const title = formatDateTime(date, {
     year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
     hourCycle: 'h23', timeZoneName: 'shortOffset',

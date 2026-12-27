@@ -62,6 +62,11 @@ internal static class ConversationMessage
         && message["modelVisible"]?.GetValue<bool>() == false && message["parts"] is JsonArray { Count: 1 } parts
         && parts[0]?["effortChange"] is not null;
 
+    internal static bool Grouped(JsonObject message) => Retry(message) || Text(message["role"]) == "user"
+        && message["parts"] is JsonArray { Count: 1 } parts && Text(parts[0]?["system"]) is { } system
+        && SessionSequenceProjection.ParseWrapper(system) is { Tag: "foxwarm-system" } tag
+        && tag.Attributes.GetValueOrDefault("kind") is "event" or "goal-reminder" or "task-reminder";
+
     internal static bool Hidden(JsonObject message)
     {
         if (TaskReminder.IsRow(message)) return true;

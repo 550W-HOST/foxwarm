@@ -8,12 +8,12 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed record ConversationQuery(
     int Limit = 40, string? Before = null, string? After = null, long? Around = null,
-    string? Row = null)
+    string? Row = null, bool Plain = false)
 {
     internal static long? Position(string? key) => key is not null && key.Split(':') is [var seq, var part, var kind, var ordinal]
         && long.TryParse(seq, out var value) && value is > 0 and <= 9007199254740991L
         && int.TryParse(part, out var index) && index >= 0 && int.TryParse(ordinal, out var sub) && sub >= 0
-        && kind is "activity" or "user" or "notice" or "text" or "image" or "question" or "communication" or "detail"
+        && kind is "activity" or "user" or "notice" or "text" or "image" or "question" or "communication" or "live" or "detail"
         ? value : null;
 }
 
@@ -22,6 +22,8 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
     private readonly WebUiHistorySource source = new(archive, snapshot);
     private readonly long latest = snapshot.NextMessageSeq - 1;
     private readonly HashSet<long> restoreContent = [];
+    private readonly Dictionary<long, JsonObject> attachments = [];
+    private readonly Dictionary<long, JsonObject> linkBases = [];
 
     // Only restore content selected for this response. Coalesce nearby parts without
     // bridging a large folded activity or reading through holes in effective membership.
@@ -53,6 +55,8 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         {
             token.ThrowIfCancellationRequested();
             var raw = read();
+            if (ConversationAttachments.Read(raw) is { } receipt) attachments[Seq(raw)] = receipt;
+            if (ConversationAttachments.LinkBase(raw) is { } linkBase) linkBases[Seq(raw)] = linkBase;
             var message = ConversationEvidence.Read(raw);
             if (message != raw && Text(message["role"]) == "model" && Parts(message).Any(part =>
                 Body(part) || Image(part) || part["functionCall"] is JsonObject call && Question(call)))
@@ -120,7 +124,7 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         {
             var activity = rows.Find(row => row.Key == query.Row && row.Activity is not null);
             if (activity is null) return null;
-            return Details(page, activity, query, token);
+            return Details(page, activity, query, token, timing);
         }
         var anchor = query.Before ?? query.After;
         var index = anchor is not null ? rows.FindIndex(row => row.Key == anchor) : rows.Count;
@@ -160,6 +164,15 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
             var takeLeft = end == max || start > min && (leftPair || !rightPair && center - start < end - center);
             var i = takeLeft ? --start : end++;
             var data = rows[i].Wire(rows[i].ContentSeq is long seq ? originals.GetValueOrDefault(seq) : null);
+            if (i > 0 && rows[i - 1].First == rows[i].First) data["secondary"] = true;
+            if (rows[i].Activity is not null && linkBases.Count > 0 && rows[i].Messages
+                .Select(message => linkBases.GetValueOrDefault(Seq(message))).LastOrDefault(value => value is not null) is { } linkBase)
+                data["linkBase"] = linkBase.DeepClone();
+            if (rows[i].Activity is not null && attachments.Count > 0)
+            {
+                var items = rows[i].Messages.Select(message => attachments.GetValueOrDefault(Seq(message))).OfType<JsonObject>().ToArray();
+                if (items.Length > 0) data["attachments"] = new JsonArray(items.Select(item => item.DeepClone()).ToArray());
+            }
             size += Encoding.UTF8.GetByteCount(data.ToJsonString());
             wire[i - min] = data;
         }
@@ -168,7 +181,7 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         return page;
     }
 
-    private JsonObject? Details(JsonObject page, ConversationRow row, ConversationQuery query, CancellationToken token)
+    private JsonObject? Details(JsonObject page, ConversationRow row, ConversationQuery query, CancellationToken token, ConversationTimingContext? timing)
     {
         var messages = row.Messages;
         string Key(int i) => $"{Seq(messages[i])}:0:detail:0";
@@ -212,7 +225,9 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         if (backwards) batch.Reverse();
         page["row"] = row.Key;
         page["throughSeq"] = row.Last;
-        page["messages"] = new JsonArray(batch.ToArray());
+        if (query.Plain)
+            page["steps"] = ConversationSteps.Project(batch, timing?.RuntimeState?["busy"]?.GetValue<bool>() == true && row.Last == latest);
+        else page["messages"] = new JsonArray(batch.ToArray());
         Cursors(page, start, end, messages.Count, Key);
         return page;
     }
@@ -234,6 +249,8 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
             foreach (var row in rows.OfType<JsonObject>())
             {
                 if (row["message"] is JsonObject message) Project(message);
+                if (row["attachments"] is JsonArray items)
+                    foreach (var item in items.OfType<JsonObject>()) Project(item);
                 if (row["activity"]?["preview"]?["message"] is JsonObject preview) Project(preview);
             }
         void Project(JsonObject message) => WebUiSessionImages.ProjectMessage(message, id, !source.Active(Seq(message)));

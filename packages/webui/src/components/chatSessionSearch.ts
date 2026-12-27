@@ -80,8 +80,7 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
   for (const row of rows) {
     if (row.activity?.preview) {
       const preview = row.activity.preview
-      const source = row.activity.sources?.find(message => message.__meta === preview.message.__meta)
-      fields.push({ rowKey: row.key, sourceIndex: sourceIndices.get(source || preview.message) ?? sourceIndices.get(row.msg)!, surface: 'model', partIndex: preview.partIndex, text: assistantText(preview.message.parts[preview.partIndex].text || '') })
+      fields.push({ rowKey: row.key, sourceIndex: sourceIndices.get(row.msg)!, surface: 'model', partIndex: preview.partIndex, text: assistantText(preview.message.parts[preview.partIndex].text || '') })
     }
     if (row.activity || timelineView === 'conversation' && getLlmErrorMessageDetails(row.msg) && !getSessionNotice(row.msg)) continue
     const { msg, key: rowKey } = row

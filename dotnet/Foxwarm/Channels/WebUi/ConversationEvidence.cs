@@ -52,9 +52,7 @@ internal static class ConversationEvidence
             if (part.ContainsKey("text")) item["text"] = ConversationMessage.Body(part) ? "…" : "";
             if (part["system"] is not null) item["system"] = "…";
             if (ConversationMessage.Image(part)) item["inlineDataUnavailable"] = true;
-            if (part["thinking"] is not null || part["providerMeta"] is JsonObject provider && provider.Any(field =>
-                    field.Key is "thinkingSummaries" or "encryptedThinking" or "encryptedThinkingLength" or "redactedThinking" or "redactedThinkingLength"))
-                item["thinking"] = "";
+            ConversationReasoning.CopyEvidence(part, item);
             if (ConversationUsage.PartWebSearchOutputItem(part) is JsonObject search)
                 item["providerMeta"] = new JsonObject { ["openaiResponses"] = new JsonObject
                     { ["outputItem"] = Select(search, "type", "id", "tool_use_id", "name", "action", "input") } };

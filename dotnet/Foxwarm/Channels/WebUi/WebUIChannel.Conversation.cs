@@ -9,7 +9,7 @@ internal sealed partial class WebUIChannel
     private async Task<IResult> ConversationAsync(string id, HttpRequest request, bool details)
     {
         if (!TryReadHistoryQuery(request,
-                ["limit", "before", "after", "aroundSeq", "row", "version", "commentary", "communications", "usage", "dividers"],
+                ["limit", "before", "after", "aroundSeq", "row", "version", "commentary", "communications", "usage", "dividers", "plain"],
                 out var values, out var error)
             || !TryParseSafe(values.GetValueOrDefault("limit"), "limit", out var limit, out error)
             || !TryParseSafe(values.GetValueOrDefault("aroundSeq"), "aroundSeq", out var around, out error))
@@ -26,7 +26,7 @@ internal sealed partial class WebUIChannel
             || around is not null && (before is not null || after is not null)
             || values.TryGetValue("version", out var raw) && !long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out version)
             || communications is not ("all" or "none" or "parent")
-            || values.Any(field => field.Key is "usage" or "commentary" or "dividers" && field.Value is not ("0" or "1")))
+            || values.Any(field => field.Key is "usage" or "commentary" or "dividers" or "plain" && field.Value is not ("0" or "1")))
             return Results.BadRequest(new JsonObject { ["error"] = "Invalid conversation query." });
         var hosted = await FindRouteAsync(request, id);
         if (hosted is null) return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
@@ -38,7 +38,7 @@ internal sealed partial class WebUIChannel
             communications == "parent" ? hosted.Metadata().ParentSessionId : null);
         var history = new ConversationHistory(hosted.Archive, snapshot);
         var token = request.HttpContext.RequestAborted;
-        var page = history.Page(new((int)(limit ?? 40), before, after, around, row), options, token,
+        var page = history.Page(new((int)(limit ?? 40), before, after, around, row, values.GetValueOrDefault("plain") == "1"), options, token,
             new ConversationTimingContext { RuntimeState = hosted.RuntimeSnapshot(), BusyStartedAt = snapshot.BusyStartedAt,
                 Now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
         if (page is null) return Changed();

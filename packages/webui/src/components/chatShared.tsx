@@ -369,6 +369,7 @@ export interface MessageCompaction {
 }
 
 export interface Message {
+  conversation?: import('./conversationActivity').DisplayPosition
   compaction?: MessageCompaction
   role: 'user' | 'model' | 'tool'
   modelVisible?: boolean

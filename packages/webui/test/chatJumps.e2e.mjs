@@ -21,6 +21,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { activityRow, conversationKey, conversationResponse, createConversationStore, detailMessage, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     localStorage.setItem('foxwarm.turnRail.range', 'all')
@@ -40,6 +41,41 @@ before(async () => {
     all[64] = { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'call-more', name: 'exec', response: { output: 'More' } } }], __meta: all[64].__meta }
     all[397] = { role: 'user', parts: [{ text: '<quote block="B#1">Summary</quote><quote msg="41">Question 10</quote>What changed?' }], __meta: all[397].__meta }
     all[398] = { role: 'user', parts: [{ system: '<foxwarm-system kind="event" type="background-process-finished">\\n[brave-fox] Finished: exit code 0, 2m 4s\\nCommand: \`check\`\\n</foxwarm-system>' }], __meta: all[398].__meta }
+    const timestamp = seq => 1765000000000 + seq * 7000
+    const displayRows = [], displayDetails = {}
+    const normalTurn = userSeq => {
+      const callSeq = userSeq + 1, toolSeq = userSeq + 2, replySeq = userSeq + 3
+      const key = conversationKey(callSeq, 0, 'activity')
+      displayDetails[key] = [
+        detailMessage(callSeq, timestamp(callSeq), 'model', all[callSeq - 1].parts),
+        detailMessage(toolSeq, timestamp(toolSeq), 'tool', all[toolSeq - 1].parts),
+      ]
+      displayRows.push(activityRow({ seq: callSeq, lastSeq: replySeq, timestamp: timestamp(callSeq),
+        activity: { called: 1, created: 0, sent: 0, received: 0, detailCount: 2, pendingRequests: 0, missingRequests: 0, usage: null } }))
+      displayRows.push(textRow(replySeq, timestamp(replySeq), 0, all[replySeq - 1].parts[0]))
+    }
+    const userMessages = all.filter(message => message.role === 'user' && message.parts[0].text !== undefined)
+    for (const message of userMessages) {
+      const seq = message.__meta.seq
+      displayRows.push(userRow(seq, timestamp(seq), message.parts[0].text))
+      if (seq === 61) {
+        // Background call, another call in the group, and turn 16's call share one Activity.
+        const key = conversationKey(62, 0, 'activity')
+        displayDetails[key] = all.slice(61, 67).map(item => detailMessage(item.__meta.seq, item.__meta.timestamp, item.role, item.parts))
+        displayRows.push(activityRow({ seq: 62, lastSeq: 68, timestamp: timestamp(62),
+          activity: { called: 3, created: 0, sent: 0, received: 0, detailCount: 6, pendingRequests: 0, missingRequests: 0, usage: null } }))
+        displayRows.push(textRow(68, timestamp(68), 0, all[67].parts[0]))
+      } else if (seq !== 397 && seq !== 398) {
+        normalTurn(seq)
+      }
+    }
+    // The completion event folds into an Activity; the reply after it is its own text row.
+    const eventKey = conversationKey(399, 0, 'activity')
+    displayDetails[eventKey] = [detailMessage(399, timestamp(399), 'user', all[398].parts)]
+    displayRows.push(activityRow({ seq: 399, lastSeq: 400, timestamp: timestamp(399), role: 'user',
+      activity: { called: 0, created: 0, sent: 0, received: 0, detailCount: 1, pendingRequests: 0, missingRequests: 0, usage: null } }))
+    displayRows.push(textRow(400, timestamp(400), 0, all[399].parts[0]))
+    window.conversation = createConversationStore(displayRows, { details: displayDetails, version: 1, latestSeq: LAST })
     const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 20, rawStartSeq: 1, rawEndSeq: 20 } } }
     const active = [card, ...all.slice(20)]
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
@@ -49,6 +85,13 @@ before(async () => {
     window.fetch = async input => {
       const url = new URL(String(input), location.href)
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
+      if (url.pathname.endsWith('/history/conversation/details')) return conversationResponse(url, window.conversation)
+      if (url.pathname.endsWith('/history/conversation')) {
+        if (url.searchParams.has('aroundSeq')) window.pages.push(Number(url.searchParams.get('aroundSeq')))
+        const response = conversationResponse(url, window.conversation)
+        if (window.hold) await new Promise(resolve => window.held.push(resolve))
+        return response
+      }
       if (url.pathname.endsWith('/history/continuous')) {
         const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
         if (before) window.pages.push(before)
@@ -207,15 +250,16 @@ const railTo = async (page, key, steps = 0) => {
 
 test('the turn scrollbar reaches a loaded turn and one it has to load', async () => {
   const page = await open('conversation')
-  // Messages from 301 on are loaded. Message 65 is no question, so turn 79 starts at 321.
-  await railTo(page, 'Home', 79)
-  await page.waitForSelector(row(321))
-  await staysAt(page, row(321), 8)
+  // The newest 40 display rows start at turn 87 (message 349). Message 65 is no question, so
+  // Home + 86 down reaches a loaded turn without a page read.
+  await railTo(page, 'Home', 86)
+  await page.waitForSelector(row(349))
+  await staysAt(page, row(349), 8)
   assert.deepEqual(await page.evaluate(() => window.pages), [], 'a loaded turn needs no page')
   await railTo(page, 'Home', 5)
   await page.waitForSelector(row(21))
   await staysAt(page, row(21), 8)
-  assert.deepEqual(await page.evaluate(() => window.pages), [22])
+  assert.deepEqual(await page.evaluate(() => window.pages), [21])
   assert.equal(await page.$('.fw-exec-link-flash'), null, 'a turn is not highlighted')
   await page.close()
 })
@@ -224,14 +268,14 @@ test('a new jump replaces one still loading, whichever way it starts', async () 
   const page = await open('conversation')
   await page.evaluate(() => { window.hold = true })
   await railTo(page, 'Home', 5)
-  await page.waitForFunction(() => window.held.length === 2)
+  await page.waitForFunction(() => window.held.length === 1)
   // A loaded turn lands at once, and the page for the first turn is dropped when it arrives.
-  await railTo(page, 'Home', 79)
-  await page.waitForSelector(row(321))
+  await railTo(page, 'Home', 86)
+  await page.waitForSelector(row(349))
   await page.evaluate(() => window.release())
   await frames(page, 20)
   assert.equal(await page.$(row(21)), null)
-  const loaded = await top(page, row(321))
+  const loaded = await top(page, row(349))
   assert.ok(Math.abs(loaded - 8) <= 45, `the later turn stays (${loaded})`)
   // A quote replaces a turn that is loading.
   await page.click('button[aria-label="Scroll to bottom"]')
@@ -239,9 +283,9 @@ test('a new jump replaces one still loading, whichever way it starts', async () 
   await atBottom(page)
   await page.evaluate(() => { window.hold = true })
   await railTo(page, 'Home', 40)
-  await page.waitForFunction(() => window.held.length === 2)
+  await page.waitForFunction(() => window.held.length === 1)
   await openQuote(page, 41)
-  await page.waitForFunction(() => window.held.length === 4)
+  await page.waitForFunction(() => window.held.length === 2)
   await page.evaluate(() => window.release())
   await page.waitForSelector(row(41) + '.fw-exec-link-flash')
   await frames(page, 20)

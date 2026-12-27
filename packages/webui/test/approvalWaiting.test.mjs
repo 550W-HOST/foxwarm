@@ -20,7 +20,7 @@ const { SessionIdleNotificationTracker } = await load('../src/sessionIdleNotific
 const { sequenceColumnState } = await load('../src/sessionSequence.ts')
 const { buildWaterfallModel, buildTimeScale, waterfallItems, waterfallTotals, busyIntervals, intervalsMs } = await load('../src/sessionWaterfall.ts')
 const { OverviewStore, sessionGroups } = await load('../src/overview.ts')
-const { buildTimelineRows } = await load('../src/components/timelineRows.ts')
+const { activityLabel } = await load('../src/components/conversationActivity.ts')
 
 const SECOND = 1000
 const held = (since, waits = [{ start: since }]) => ({ state: 'running-tool', busy: true, queueLength: 0, since, awaitingApproval: true, approvalWaits: waits, tool: { id: 'c1', name: 'exec', argsPreview: 'Deploy 0.9.2', startedAt: since, approval: { id: 'a-1', status: 'pending' } } })
@@ -113,36 +113,22 @@ test('a running script leaves out the approvals it waited for, as its record wil
   assert.equal(call.end - call.start, 40 * SECOND)
 })
 
-const T = 1_700_000_000_000
-const message = (role, seconds, parts, meta = {}) => ({ role, parts, __meta: { seq: seconds + 1, timestamp: T + seconds * SECOND, ...meta } })
-const timing = (from, to) => ({ startedAt: T + from * SECOND, completedAt: T + to * SECOND, durationMs: (to - from) * SECOND })
-const summary = (messages, runtimeState, seconds) => buildTimelineRows({
-  messages, timelineView: 'conversation', showUsageBadge: false, showTimeDividers: false, nestedDepth: 0, expandedGroupKeys: new Set(),
-  timing: { runtimeState, busyStartedAt: runtimeState.busy ? T : null, now: T + seconds * SECOND },
-}, null).rows.find(row => row.activity)?.activity.summary
-const opening = [
-  message('user', 0, [{ text: 'Deploy it.' }]),
-  message('model', 10, [{ functionCall: { id: 'c1', name: 'exec', args: { command: 'deploy' } } }], { llmRequestId: 'r1', llmRequestTiming: timing(0, 10) }),
-]
+// Timing facts are asserted in dotnet/Foxwarm.Tests/Channels/ConversationActivityTests.cs.
+const turn = (facts) => ({
+  detailCount: 1, called: 1, created: 0, sent: 0, received: 0, requestFailed: false,
+  complete: true, dynamic: true, workedShown: true, runningField: 'worked', ...facts,
+})
 
 test('a running turn lists its approval wait apart from its work, during and after the wait', () => {
-  const pending = held(T + 10 * SECOND)
-  assert.match(summary(opening, pending, 250), /^Worked for 10s · Waited 4m( 0s)?\b/)
+  assert.match(activityLabel(turn({ workedMs: 10 * SECOND, waitedMs: 240 * SECOND, elapsedMs: 250 * SECOND }), false), /^Worked for 10s · Waited 4m( 0s)?\b/)
   // Decided: the call runs, then the next request. The wait stays a wait.
-  const calls = { ...running(T + 250 * SECOND), approvalWaits: [{ start: T + 10 * SECOND, end: T + 250 * SECOND }] }
-  assert.match(summary(opening, calls, 280), /^Worked for 40s · Waited 4m( 0s)?\b/)
-  const next = [...opening, message('tool', 280, [{ functionResponse: { tool_use_id: 'c1', name: 'exec', response: { output: 'ok' }, executionTiming: timing(250, 280) } }])]
-  const requesting = { state: 'requesting-model', busy: true, queueLength: 0, since: T + 280 * SECOND, active: { phase: 'normal-turn' }, approvalWaits: calls.approvalWaits }
-  assert.match(summary(next, requesting, 290), /^Worked for 50s · Waited 4m( 0s)?\b/)
+  assert.match(activityLabel(turn({ workedMs: 40 * SECOND, waitedMs: 240 * SECOND, elapsedMs: 280 * SECOND }), false), /^Worked for 40s · Waited 4m( 0s)?\b/)
+  assert.match(activityLabel(turn({ workedMs: 50 * SECOND, waitedMs: 240 * SECOND, elapsedMs: 290 * SECOND }), false), /^Worked for 50s · Waited 4m( 0s)?\b/)
 })
 
 test('a call turned down or timed out lists its approval wait too', () => {
   for (const status of ['rejected', 'expired']) {
-    const approval = { id: 'a-1', status, requestedAt: T + 10 * SECOND, decidedAt: T + 250 * SECOND }
-    const ended = [...opening,
-      message('tool', 250, [{ functionResponse: { tool_use_id: 'c1', name: 'exec', response: { error: status }, __meta: { approval } } }]),
-      message('model', 260, [{ text: 'Not deployed.' }], { llmRequestId: 'r2', llmRequestTiming: timing(250, 260) }),
-    ]
-    assert.match(summary(ended, idle, 300), /^Worked for 20s · Waited 4m( 0s)?\b/, status)
+    const ended = turn({ dynamic: false, runningField: undefined, workedMs: 20 * SECOND, waitedMs: 240 * SECOND, elapsedMs: 260 * SECOND })
+    assert.match(activityLabel(ended, false), /^Worked for 20s · Waited 4m( 0s)?\b/, status)
   }
 })

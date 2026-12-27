@@ -43,6 +43,13 @@ before(async () => {
     })
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation')) return Response.json({ historyVersion: 1, latestSeq: seq, rows: messages.map(message => {
+        const { seq, timestamp } = message.__meta
+        const turn = turns.find(turn => turn.seq === seq)
+        const kind = !turn ? 'text' : turn.kind === 'incoming' ? 'communication' : 'user'
+        return { key: seq + ':0:' + kind + ':0', seq, lastSeq: seq, kind, partIndex: !turn ? 0 : undefined, role: message.role, timestamp,
+          ...(kind === 'communication' ? { communication: { key: String(seq), direction: 'received', peerSessionId: 'other-session', message: turn.preview } } : { message }) }
+      }) })
       if (url.includes('/history/turns')) return Response.json({ turns, latestSeq: messages.at(-1).__meta.seq, hasEarlier: false })
       if (url.includes('/history')) return Response.json({ session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: messages.at(-1).__meta.seq, hasMore: false })
       if (url.includes('/models')) return Response.json({ models: [] })

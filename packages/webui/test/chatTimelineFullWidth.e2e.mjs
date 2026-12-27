@@ -97,9 +97,36 @@ before(async () => {
       }
       window.searchText = () => projectSessionSearchFields(messages, params.get('view')).map(field => field.text).join('\\n')
     }
+    // Static prepared Conversation rows. Activity facts, usage and attribution are declared explicitly.
+    const simpleUsers = params.has('media') || params.has('sources')
+    const conversationRows = simpleUsers
+      ? messages.map(message => ({ key: message.__meta.seq + ':0:user:0', kind: 'user', seq: message.__meta.seq, lastSeq: message.__meta.seq, literalUserText: true, message }))
+      : [
+          { key: '1:0:user:0', kind: 'user', seq: 1, lastSeq: 1, literalUserText: true, message: messages[0] },
+          { key: '2:0:activity:0', kind: 'activity', seq: 2, lastSeq: 6, partIndex: 0, role: 'model', timestamp: messages[1].__meta.timestamp,
+            activity: { detailCount: 4, called: 2, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0,
+              usage: { usage: { cachedTokens: 243000, inputTokens: 1900, outputTokens: 160 }, callCount: 3,
+                attribution: { models: ['local/wire (high)', 'local/wire (high)', 'local/wire (high)'],
+                  timestamps: [messages[1].__meta.timestamp, messages[3].__meta.timestamp, messages[5].__meta.timestamp],
+                  apiDurationsMs: [4000, 4000, 4000], messageSeqs: [2, 4, 6], textRedaction: [null, null, null] } },
+              complete: true, workedShown: true, workedMs: 12000, waitedMs: 0, elapsedMs: 14000, dynamic: false } },
+          { key: '6:0:text:0', kind: 'text', seq: 6, lastSeq: 6, partIndex: 0,
+            message: { role: 'model', __meta: { seq: 6, timestamp: messages[5].__meta.timestamp, modelId: 'local/wire', effort: 'high' }, parts: [{ text: messages[5].parts[0].text }] } },
+          { key: '7:0:communication:0', kind: 'communication', seq: 7, lastSeq: 7, role: 'user', timestamp: messages[6].__meta.timestamp,
+            communication: { key: 'received', direction: 'received', peerSessionId: 'fixture/worker', message: 'SYSTEM-CARD: the worker finished its part.' } },
+          { key: '8:0:user:0', kind: 'user', seq: 8, lastSeq: 8, literalUserText: true, message: messages[7] },
+          { key: '9:0:question:0', kind: 'question', seq: 9, lastSeq: 9, partIndex: 0,
+            message: { role: 'model', __meta: { seq: 9, timestamp: messages[8].__meta.timestamp, modelId: 'local/wire', effort: 'high' }, parts: [{ functionCall: messages[8].parts[0].functionCall }] } },
+          { key: '10:0:activity:0', kind: 'activity', seq: 10, lastSeq: 10, partIndex: 0, role: 'tool', timestamp: messages[9].__meta.timestamp,
+            activity: { detailCount: 1, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+          { key: '11:0:text:0', kind: 'text', seq: 11, lastSeq: 11, partIndex: 0,
+            message: { role: 'model', __meta: { seq: 11, timestamp: messages[10].__meta.timestamp }, parts: [{ text: messages[10].parts[0].text }] } },
+        ]
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation/details')) return Response.json({ error: 'Missing activity' }, { status: 404 })
+      if (url.includes('/history/conversation')) return Response.json({ historyVersion: 1, latestSeq: messages.at(-1).__meta.seq, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -115,7 +142,7 @@ before(async () => {
       }) }
     }
     window.WebSocket = Socket
-    setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} fullWidth={params.get('fullWidth') !== 'false'} />))
+    setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(<Chat sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} fullWidth={params.get('fullWidth') !== 'false'} />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-full-width-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {

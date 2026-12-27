@@ -19,7 +19,8 @@ import { useI18n } from '../i18n/react'
 import { useChildView, usePlainPresentation } from '../plainPresentation'
 import { isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import PlainActivitySteps from './PlainActivitySteps'
-import { plainActivitySteps } from './plainActivity'
+import { useConversationDetails } from './useConversationDetails'
+import { plainActivityStepText } from './plainActivity'
 import { t } from '../i18n/core'
 import { formatCompactCount, formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
@@ -72,7 +73,7 @@ import {
 } from './ToolTimelineItems'
 import { CodeLinkBaseProvider, useCodeLinkBase, useHasCodeLinkBases } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
-import { withLeadingExecLink } from './execLinks'
+import { ExecLinkContext, withLeadingExecLink } from './execLinks'
 import ThreadLineButton from './ThreadLineButton'
 import PastedTextBlock from './PastedTextBlock'
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from '../pastedText'
@@ -80,7 +81,7 @@ import { parseUserTextSegments, type UserTextSegment } from '../messageQuote'
 import { MessageQuoteBlock, QuoteMessageButton, quoteSource } from './MessageQuote'
 import { formatTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { formatUsdCost } from '../usageCost'
-import type { SessionSearchMatch } from './chatSessionSearch'
+import { projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { splitGeneratedAttachmentName } from '../attachmentRefs'
 import {
   formatCompactDuration,
@@ -1363,10 +1364,16 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const plain = usePlainPresentation()
   const childView = useChildView()
   const activity = row.activity!
-  const live = !!rowProps.activityLive && !activity.closedAt
-  const plainSteps = useMemo(() => plain ? plainActivitySteps(activity.messages, live) : null, [plain, activity.messages, live])
-  // Simple mode opens an Activity only onto plain steps; without any, its line and preview are all there is.
-  const expandable = !activity.runtimeOnly && plainSteps?.length !== 0
+  const position = row.msg.conversation
+  const expandable = plain ? (activity.stepCount ?? activity.called) > 0 : !!activity.draft || activity.detailCount > 0
+  const exec = useContext(ExecLinkContext)?.reveal
+  const target = exec?.row === position?.key ? exec : undefined
+  const [reveal, setReveal] = useState<typeof target>()
+  useEffect(() => {
+    if (!target) return
+    setReveal(target)
+    onToggle(identityKey, true)
+  }, [target, identityKey, onToggle])
   const expanded = requested && expandable
   // Simple mode doesn't name Nodes.
   const switchedNode = plain ? null : activity.switchedNode
@@ -1375,22 +1382,40 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
     {approvals.approved ? <span data-activity-approval="approved" className="inline-flex shrink-0 items-center gap-1"><ShieldCheck size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />{t('timeline.activity.approved', { count: approvals.approved })}</span> : null}
     {approvals.rejected ? <span data-activity-approval="rejected" className="inline-flex shrink-0 items-center gap-1 text-fw-danger"><ShieldX size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />{t('timeline.activity.rejected', { count: approvals.rejected })}</span> : null}
   </> : null
-  const { ref, prepare } = useThreadCardHeightTransition(expanded)
+  const [revision, setRevision] = useState(0)
+  const { ref, prepare } = useThreadCardHeightTransition(`${expanded}:${revision}`)
+  const prepareDetails = useCallback(() => { prepare(); setRevision(previous => previous + 1) }, [prepare])
+  const { page, loading, failed, load } = useConversationDetails(rowProps.sessionId, position, expanded && activity.detailCount > 0, prepareDetails, reveal?.seq)
+  const execSearch = useMemo(() => {
+    if (!reveal || !page.messages.some(message => message.__meta?.seq === reveal.seq)) return null
+    const query = `[${reveal.execId}]`
+    const field = projectSessionSearchFields(page.messages, 'detailed').find(item =>
+      item.surface === (reveal.role === 'receipt' ? 'response' : 'system') && item.text.includes(query))
+    return field ? { ...field, query, id: query, offset: field.text.indexOf(query), ordinal: 0 } : null
+  }, [page.messages, reveal])
+  const landed = useRef<typeof target>()
+  useLayoutEffect(() => {
+    if (target && target === reveal && execSearch && landed.current !== target) {
+      landed.current = target
+      target.ready()
+    }
+  }, [target, reveal, execSearch])
+  const plainSteps = useMemo(() => plain ? page.steps.map(step => ({ ...step, text: plainActivityStepText(step) })) : null, [plain, page.steps])
   const detailsId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const preview = activity.preview
+  const clock = position?.inlineTime !== undefined ? <time className="mr-2 tabular-nums" dateTime={new Date(position.inlineTime).toISOString()}>{formatDateTime(new Date(position.inlineTime), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time> : null
   const showPreview = preview && !expanded
-  const previewIndex = preview ? activity.messages.indexOf(preview.message) : -1
-  const previewKey = previewIndex >= 0 ? getMessageStableKey(preview!.message, previewIndex) : undefined
+  const previewKey = preview ? getMessageStableKey(preview.message, 0) : undefined
   const previewSearch = previewKey && rowProps.searchTarget?.rowKey === row.key
     ? { ...rowProps.searchTarget, rowKey: previewKey } : null
   // A background-work view leaves out an Activity with neither steps nor text (its start notice).
-  if (childView && rowProps.nestedDepth === 0 && plainSteps?.length === 0 && !preview) return null
+  if (childView && rowProps.nestedDepth === 0 && !expandable && !preview) return null
   return (
     <div ref={ref} data-timeline-activity data-activity-expanded={expanded}
       data-chat-message-anchor-key={row.anchorKey} data-context-scrollbar-anchor-key={row.scrollbarAnchorKey}
       data-chat-history-start-key={rowProps.nestedDepth === 0 ? getMessageViewportAnchorKey(row.msg) || undefined : undefined}
-      data-chat-history-end-key={getMessageViewportAnchorKey(activity.sources?.at(-1) || activity.messages.at(-1) || row.msg)}
+      data-activity-target={position?.targetSeq} data-activity-key={position?.key}
       className={`min-w-0 ${row.widthClass} ${row.marginClass}`}>
       {activity.timer ? <button type="button" data-activity-timer aria-expanded={expandable ? expanded : undefined} aria-controls={expandable ? detailsId : undefined} disabled={!expandable}
         title={activity.timer} onClick={() => { prepare(); onToggle(identityKey, !expanded) }}
@@ -1398,24 +1423,28 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
         <TimerIcon size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 truncate">{t('timeline.activity.timer', { message: activity.timer })}</span>
       </button> : null}
       <ConversationUsage badge={plain ? null : activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
-        {!expandable ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-xs text-fw-text-muted"><span>{activity.summary}</span>{approvalMarks}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
+        {!expandable ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-xs text-fw-text-muted"><span>{clock}{activity.summary}</span>{approvalMarks}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
           className="flex min-w-0 flex-1 items-start gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
           onClick={() => { prepare(); onToggle(identityKey, !expanded) }}>
           {/* The arrow stays on the first line; what wraps lines up with the summary's start. */}
           <ChevronRight size={13} aria-hidden="true" className={`mt-[1.5px] shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} />
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0">{activity.summary}</span>{approvalMarks}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0">{clock}{activity.summary}</span>{approvalMarks}
           {switchedNode ? <span data-activity-node-switch={switchedNode} className="inline-flex min-w-0 items-center gap-1 font-medium text-fw-accent"><Server size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 break-words">{t('timeline.activity.nodeSwitched', { node: switchedNode })}</span></span> : null}
           </span>
         </button>}
       </ConversationUsage>
       {expanded && <div id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
+        {page.prev && <button type="button" className="px-2 py-1 text-xs text-fw-accent hover:underline" disabled={loading} onClick={() => void load('earlier')}>{t('timeline.activity.earlier')}</button>}
         {plainSteps
           ? <PlainActivitySteps steps={plainSteps} />
-          : rowProps.renderNestedMessages(activity.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', previewSearch)}
+          : rowProps.renderNestedMessages(activity.draft && !page.next ? [...page.messages, activity.draft] : page.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', execSearch ?? previewSearch)}
+        {loading && <div aria-busy="true" className="px-2 py-1 text-xs text-fw-text-muted">{t('timeline.activity.loading')}</div>}
+        {failed && <div role="alert" className="px-2 py-1 text-xs text-fw-warning">{t('timeline.activity.failed')} <button type="button" className="text-fw-accent hover:underline" onClick={() => void load(failed)}>{t('common.retry')}</button></div>}
+        {page.next && <button type="button" className="px-2 py-1 text-xs text-fw-accent hover:underline" disabled={loading} onClick={() => void load('later')}>{t('timeline.activity.later')}</button>}
       </div>}
       {expanded && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label={t('timeline.activity.collapse')}
         className="mt-1 inline-flex items-center gap-2 rounded px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
-        onClick={() => { prepare(); onToggle(identityKey,false); requestAnimationFrame(() => toggleRef.current?.focus({preventScroll:true})) }}>
+        onClick={() => { prepare(); onToggle(identityKey, false); requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true })) }}>
         <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
       </button>}
       {showPreview && <div data-conversation-preview data-search-row={row.key} data-quote-source={quoteSource(preview.message)} className="min-w-0">
@@ -1515,7 +1544,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   groupedRows.forEach((item, slot) => {
     for (const row of item.rows) {
       if (row.communication || row.question) continue
-      if (row.activity) for (const message of row.activity.sources || row.activity.messages) addMessage(message)
+      if (row.activity) { for (const source of row.msg.conversation?.attachments || []) addMessage(source) }
       else {
         addMessage(row.msg, row.msg.role === 'user' ? undefined : row.conversationPartIndex)
         if (row.pairedToolResponse && row.conversationPartIndex === undefined) addMessage(row.pairedToolResponse)
@@ -1545,7 +1574,6 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
   const rowsCacheRef = useRef<TimelineRowsCache | null>(null)
-  const activityMembersRef = useRef(new Map<object | string, string>())
   const [clockTick, setClockTick] = useState(0)
   const hasLinkBases = useHasCodeLinkBases()
   const loadedHistory = contextMessages ?? historyMessages ?? messages
@@ -1558,8 +1586,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     return extra.length ? [...historyMessages, ...extra] : historyMessages
   }, [contextMessages, historyMessages, messages])
 
-  const openBatchMeta = nestedDepth === 0 ? findOpenToolBatchMeta(messages) : inheritedToolBatch?.meta
-  const openBatchBusy = nestedDepth === 0 ? !!runtimeState?.busy : !!inheritedToolBatch?.busy
+  const openBatchMeta = nestedDepth === 0 || activityDetails ? findOpenToolBatchMeta(messages) : inheritedToolBatch?.meta
+  const openBatchBusy = nestedDepth === 0 || activityDetails ? !!runtimeState?.busy : !!inheritedToolBatch?.busy
   const openToolBatch = useMemo(() => openBatchMeta ? { meta: openBatchMeta, busy: openBatchBusy } : null, [openBatchMeta, openBatchBusy])
 
   const renderNestedMessages = useCallback((nestedMessages: Message[], keyPrefix: string, nextNestedDepth: number, overrideView?: TimelineView, nestedSearchTarget?: SessionSearchMatch | null) => (
@@ -1568,7 +1596,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       sessionId={sessionId}
       messages={nestedMessages}
       historyMessages={overrideView ? historyMessages || messages : undefined}
-      reasoningPresentation={overrideView ? rowsCacheRef.current?.reasoningPresentation : undefined}
+      runtimeState={overrideView ? runtimeState : undefined}
       isMobile={isMobile}
       timelineView={overrideView || timelineView}
       showInterAgentMessages={showInterAgentMessages}
@@ -1585,10 +1613,10 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       nestedDepth={nextNestedDepth}
       openToolBatch={openToolBatch}
     />
-  ), [openToolBatch, timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
+  ), [runtimeState, openToolBatch, timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, openToolBatch, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, openToolBatch, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, liveTiming: !!runtimeState && liveTiming, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1604,27 +1632,6 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     rowsCacheRef.current = result.cache
     return result.rows
   }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, openToolBatch, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
-
-
-  // A loaded predecessor can change the projected first row without changing the process being read.
-  // Retain its mounted identity (and nested disclosures), while Search keeps canonical row keys.
-  const activityKeys = useMemo(() => {
-    const keys = new Map<string, string>()
-    const members = new Map([...activityMembersRef.current].filter(([key, identity]) => typeof key === 'string' && expandedToolGroups.has(identity)))
-    const used = new Set<string>()
-    for (const row of rows) {
-      if (!row.activity) continue
-      const parts = row.activity.messages.flatMap(message => message.parts.map(part => part.functionCall || part.functionResponse || part))
-      const candidates = new Set([activityMembersRef.current.get(row.key), ...parts.map(part => activityMembersRef.current.get(part))].filter((key): key is string => !!key && !used.has(key)))
-      const identity = [...candidates].find(key => expandedToolGroups.has(key)) || candidates.values().next().value || row.key
-      used.add(identity)
-      keys.set(row.key, identity)
-      members.set(row.key, identity)
-      for (const part of parts) members.set(part, identity)
-    }
-    activityMembersRef.current = members
-    return keys
-  }, [rows, expandedToolGroups])
 
 
   const dynamicTiming = rows.some(row => row.activity?.dynamic)
@@ -1673,41 +1680,43 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   }, [handleGroupToggle])
 
   // The last source message of each item, for what follows a turn: files, artifacts, the connection card.
+  const slotMessages = useMemo(() => messages.some(message => message.conversation?.attachments)
+    ? messages.flatMap(message => message.conversation?.attachments ?? [message]) : messages, [messages])
   const itemEnds = useMemo(() => {
     if (nestedDepth > 0 || activityDetails) return []
-    const indices = new Map(messages.map((message, index) => [message, index]))
+    const indices = new Map(slotMessages.map((message, index) => [message, index]))
     return groupedRows.map(item => {
-      const owned = item.rows.flatMap(row => row.activity?.sources || [row.msg]).map(message => indices.get(message)).filter((value): value is number => value !== undefined)
+      const owned = item.rows.map(row => indices.get(row.msg.conversation?.attachments?.at(-1) ?? row.msg)).filter((value): value is number => value !== undefined)
       return owned.length ? Math.max(...owned) : Infinity
     })
-  }, [messages, groupedRows, nestedDepth, activityDetails])
+  }, [slotMessages, groupedRows, nestedDepth, activityDetails])
   const replyFileSlots = useMemo(() => {
     const slots = new Map<number, ReturnType<typeof buildReplyFileGroups>>()
     if (nestedDepth > 0 || activityDetails) return slots
     let slot = -1
-    for (const group of buildReplyFileGroups(messages, sessionId)) {
+    for (const group of buildReplyFileGroups(slotMessages, sessionId)) {
       while (slot + 1 < itemEnds.length && itemEnds[slot + 1] <= group.endIndex) slot++
       slots.set(slot, [...slots.get(slot) || [], group])
     }
     return slots
-  }, [messages, itemEnds, sessionId, nestedDepth, activityDetails])
+  }, [slotMessages, itemEnds, sessionId, nestedDepth, activityDetails])
   const renderReplyFiles = (slot: number) => (replyFileSlots.get(slot) || []).map(group => <ReplyFileGrid key={group.key} files={group.files} />)
 
   const artifactSlots = useMemo(() => {
     const slots = new Map<number, ReturnType<typeof buildArtifactGroups>>()
     if (nestedDepth > 0 || activityDetails) return slots
     let slot = -1
-    for (const group of buildArtifactGroups(messages, sessionId)) {
+    for (const group of buildArtifactGroups(slotMessages, sessionId)) {
       while (slot + 1 < itemEnds.length && itemEnds[slot + 1] <= group.endIndex) slot++
       slots.set(slot, [...slots.get(slot) || [], group])
     }
     return slots
-  }, [messages, itemEnds, sessionId, nestedDepth, activityDetails])
+  }, [slotMessages, itemEnds, sessionId, nestedDepth, activityDetails])
   const renderArtifacts = (slot: number) => (artifactSlots.get(slot) || []).flatMap(group => group.artifacts.map(receipt => <ArtifactView key={`artifact:${receipt.artifactId}:${receipt.revision}`} receipt={receipt} />))
 
   const connectionHost = useContext(ConnectionCardContext)
   const connectionAtLatest = connectionHost && nestedDepth === 0 && !activityDetails ? connectionHost.atLatest : null
-  const connectionNeed = useMemo(() => connectionAtLatest === null ? null : findConnectionNeed(messages, connectionAtLatest), [connectionAtLatest, messages])
+  const connectionNeed = useMemo(() => connectionAtLatest === null ? null : findConnectionNeed(slotMessages, connectionAtLatest), [connectionAtLatest, slotMessages])
   const connectionSlot = connectionNeed ? itemEnds.findLastIndex(end => end <= connectionNeed.endIndex) : null
 
   // The top-level timeline owns the Session's image sequence; nested timelines open into it.
@@ -1737,7 +1746,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       let first = Infinity
       let last = -1
       for (const row of item.rows) {
-        for (const message of [row.msg, ...(row.activity?.sources || []), ...(row.pairedToolResponse ? [row.pairedToolResponse] : [])]) {
+        for (const message of [row.msg, ...(row.pairedToolResponse ? [row.pairedToolResponse] : [])]) {
           const index = indices.get(message)
           if (index === undefined) continue
           first = Math.min(first, index)
@@ -1788,7 +1797,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       {groupedRows.flatMap((item, index) => index < windowStart || index > windowEnd ? [] : [
         ...(item.rows[0].timeMarker ? [<TimelineTimeSeparator key={`${item.key}-time`} marker={item.rows[0].timeMarker} />] : []),
         item.rows[0].activity
-          ? <TimelineActivity key={activityKeys.get(item.key) || item.key} identityKey={activityKeys.get(item.key) || item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(activityKeys.get(item.key) || item.key) : expandedToolGroups.has(activityKeys.get(item.key) || item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
+          ? <TimelineActivity key={item.key} identityKey={item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(item.key) : expandedToolGroups.has(item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
           : item.group
           ? <TimelineGroup key={item.key} group={item.group} rows={item.rows} rowProps={rowProps} onToggle={handleGroupToggle} />
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,

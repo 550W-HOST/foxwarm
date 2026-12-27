@@ -49,9 +49,37 @@ before(async () => {
       row('user', [{ system: '<foxwarm-message type="task" taskId="task_0001" event="completed" recipient="creator" sourceSessionId="' + target + '">\\nTask completed: task_0001 — ' + title + '\\nStatus: completed\\n已修复并附上截图。\\n</foxwarm-message>' }]),
       row('model', [{ text: '已完成。' }]),
     ]
+    // Static prepared Conversation rows, as Main projects them from the history above.
+    const conversationRows = [
+      { key: '1:0:user:0', kind: 'user', seq: 1, lastSeq: 1, literalUserText: true, message: messages[0] },
+      { key: '2:0:activity:0', kind: 'activity', seq: 2, lastSeq: 3, partIndex: 0, role: 'model', timestamp: messages[1].__meta.timestamp,
+        activity: { detailCount: 2, called: 1, created: 0, sent: 1, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+      { key: '3:0:communication:0', kind: 'communication', seq: 3, lastSeq: 3, role: 'tool', timestamp: messages[2].__meta.timestamp,
+        communication: { key: 'delivery-task', direction: 'sent', peerSessionId: target, message: assignment, task: { taskId: 'task_0001', event: 'assigned', recipient: 'owner', title } } },
+      { key: '4:0:activity:0', kind: 'activity', seq: 4, lastSeq: 5, partIndex: 0, role: 'model', timestamp: messages[3].__meta.timestamp,
+        activity: { detailCount: 2, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+      { key: '5:0:communication:0', kind: 'communication', seq: 5, lastSeq: 5, role: 'tool', timestamp: messages[4].__meta.timestamp,
+        communication: { key: 'call-send', direction: 'sent', peerSessionId: target, message: '补充一点：会话面板的行也检查一下。' } },
+      { key: '6:0:communication:0', kind: 'communication', seq: 6, lastSeq: 6, role: 'user', timestamp: messages[5].__meta.timestamp,
+        communication: { key: 'received', direction: 'received', peerSessionId: target, message: '已经开始处理，稍后汇报。' } },
+      { key: '7:0:communication:0', kind: 'communication', seq: 7, lastSeq: 7, role: 'user', timestamp: messages[6].__meta.timestamp,
+        communication: { key: 'received', direction: 'received', peerSessionId: target, message: 'Task completed: task_0001 — ' + title + '\\nStatus: completed\\n已修复并附上截图。', task: { taskId: 'task_0001', event: 'completed', recipient: 'creator' } } },
+      { key: '8:0:text:0', kind: 'text', seq: 8, lastSeq: 8, partIndex: 0, message: messages[7] },
+    ]
+    const conversationDetails = {
+      '2:0:activity:0': { historyVersion: 1, latestSeq: 8, row: '2:0:activity:0', throughSeq: 3, hasEarlier: false, hasLater: false,
+        messages: [{ ...messages[1], parts: [messages[1].parts[0]] }, messages[2]] },
+      '4:0:activity:0': { historyVersion: 1, latestSeq: 8, row: '4:0:activity:0', throughSeq: 5, hasEarlier: false, hasLater: false,
+        messages: [{ ...messages[3], parts: [messages[3].parts[0]] }, messages[4]] },
+    }
     const session = { id: 'fixture/labels', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation/details')) {
+        const row = new URL(url, location.href).searchParams.get('row')
+        return conversationDetails[row] ? Response.json(conversationDetails[row]) : Response.json({ error: 'Missing activity' }, { status: 404 })
+      }
+      if (url.includes('/history/conversation')) return Response.json({ historyVersion: 1, latestSeq: 8, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -71,7 +99,7 @@ before(async () => {
     const names = { [target]: '会话面板与任务列表的布局修复和窄面板样式检查' }
     setLocalePreference('zh-CN').then(() => createRoot(document.getElementById('root')).render(
       <SessionMessageNamesContext.Provider value={names}><TaskLinkContext.Provider value={() => {}}>
-        <Chat historyMode="active" sessionId="fixture/labels" canonicalSessionId="fixture/labels" sessionDisplayName="标签换行" timelineView={params.get('view') || 'conversation'} />
+        <Chat sessionId="fixture/labels" canonicalSessionId="fixture/labels" sessionDisplayName="标签换行" timelineView={params.get('view') || 'conversation'} />
       </TaskLinkContext.Provider></SessionMessageNamesContext.Provider>))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-card-label-wrap-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })

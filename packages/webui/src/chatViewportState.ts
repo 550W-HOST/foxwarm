@@ -62,6 +62,7 @@ const hasStableMetaValue = (value: unknown): boolean => (
 )
 
 export function getMessageStableKey(message: Message, fallbackIndex: number): string {
+  if (message.conversation) return message.conversation.key
   const meta = message.__meta || {}
   const contextBlockId = meta.contextBlock?.id
   if (hasStableMetaValue(contextBlockId)) {
@@ -87,6 +88,8 @@ export function getMessageStableKey(message: Message, fallbackIndex: number): st
 }
 
 export function getMessageViewportAnchorKey(message: Message): string | null {
+  const row = message.conversation
+  if (row?.secondary) return `seq-${row.key}-${row.seq}`
   const meta = message.__meta || {}
   const contextBlockId = meta.contextBlock?.id
   if (meta.temporary || hasStableMetaValue(meta.synthetic)) return null

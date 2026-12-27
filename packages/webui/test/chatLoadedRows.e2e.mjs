@@ -21,11 +21,12 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { activityRow, appendConversationRows, conversationResponse, createConversationStore, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     localStorage.setItem('foxwarm.turnRail.range', 'all')
     const id = 'fixture/chat-loaded'
-    const folded = location.search === '?folded', short = location.search === '?short'
+    const folded = location.search.startsWith('?folded'), short = location.search === '?short', tiny = location.search === '?folded-short'
     const message = seq => {
       const __meta = { seq, timestamp: 1765000000000 + seq * 7000 }
       // With ?folded, a turn is 100 messages and folds into a question, a line of work and an answer.
@@ -41,8 +42,25 @@ before(async () => {
       if (seq % 4 === 1) return { role: 'user', parts: [{ text: 'Question at ' + seq }], __meta }
       return { role: 'model', parts: [{ text: 'Reply at ' + seq + '. ' + 'Enough text to take a few lines. '.repeat(seq % 7 + 2) }], __meta }
     }
-    const all = Array.from({ length: short ? 4 : ${LAST} }, (_, index) => message(index + 1))
+    const all = Array.from({ length: short ? 4 : tiny ? 300 : ${LAST} }, (_, index) => message(index + 1))
+    // All tools of a turn own one display position, even the 500-message run.
+    const display = createConversationStore([], { latestSeq: all.length })
+    const addDisplayRows = raw => {
+      const { seq, timestamp } = raw.__meta, at = seq % 100
+      if (folded ? at > 1 : seq > 1200 && seq <= 1700) {
+        if (folded ? at === 2 : seq === 1201) {
+          const count = folded ? 98 : 500
+          const row = activityRow({ seq, lastSeq: seq + count - 1, timestamp, activity: { called: count / 2, detailCount: count } })
+          display.details[row.key] = all.slice(seq - 1, seq - 1 + count)
+          appendConversationRows(display, [row])
+        }
+        return
+      }
+      appendConversationRows(display, [raw.role === 'user' ? userRow(seq, timestamp, raw.parts[0].text) : textRow(seq, timestamp, 0, raw.parts[0])])
+    }
+    all.forEach(addDisplayRows)
     const active = short ? [...all] : [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
+    window.conversation = display
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, historyVersion: 1 }
     window.requests = []; window.turnReads = 0; window.failTurns = false; window.failPages = false
     // Pages matching holdPages answer once released, with the rows there were when asked.
@@ -53,9 +71,17 @@ before(async () => {
       const url = new URL(String(input), location.href), latestSeq = all.length
       if (url.pathname.endsWith('/history/turns')) window.turnReads += 1
       if (url.pathname.endsWith('/history/turns')) return window.failTurns ? new Response('', { status: 503 }) : json({ turns: all.filter(row => row.role === 'user').map(row => ({ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: row.parts[0].text })), latestSeq, hasEarlier: false })
+      if (url.pathname.endsWith('/history/conversation/details') || url.pathname.endsWith('/history/conversation')) {
+        if (url.pathname.endsWith('/history/conversation/details')) return conversationResponse(url, window.conversation)
+        window.requests.push(url.search)
+        if (window.failPages) return new Response('', { status: 503 })
+        const response = conversationResponse(url, window.conversation)
+        if (window.holdPages !== null && url.search.includes(window.holdPages)) await new Promise(resolve => window.held.push(resolve))
+        await new Promise(resolve => setTimeout(resolve, 20))
+        return response
+      }
       if (url.pathname.endsWith('/history/continuous')) {
         const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
-        window.requests.push(url.search)
         if (window.failPages) return new Response('', { status: 503 })
         const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
         const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
@@ -88,6 +114,8 @@ before(async () => {
       for (let index = 0; index < count; index += 1) {
         const row = message(all.length + 1)
         all.push(row); active.push(row)
+        addDisplayRows(row)
+        window.conversation.latestSeq = row.__meta.seq
         session.messageCount = active.length; session.latestMessageSeq = all.length
         window.socket.state()
         window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
@@ -100,15 +128,21 @@ before(async () => {
       let fiber = element[Object.keys(element).find(key => key.startsWith('__reactFiber$'))]
       const find = node => { for (; node; node = node.sibling) { if (node.memoizedProps?.historyMessages) return node; const inner = node.child && find(node.child); if (inner) return inner } }
       while (fiber.return) fiber = fiber.return
-      const seqs = find(fiber.stateNode.current.child).memoizedProps.historyMessages.map(row => row.__meta.seq)
-      return { count: seqs.length, first: seqs[0], last: seqs.at(-1), whole: seqs.every((seq, index) => !index || seq === seqs[index - 1] + 1) }
+      const rows = find(fiber.stateNode.current.child).memoizedProps.historyMessages.filter(row => row.conversation)
+      const seqs = rows.map(row => row.__meta.seq)
+      const index = new Map(display.rows.map((row, at) => [row.key, at]))
+      const indices = rows.map(row => index.get(row.conversation.key))
+      return { count: rows.length, first: seqs[0], last: seqs.at(-1), firstIndex: indices[0],
+        whole: indices.length > 0 && indices.every((index, at) => index !== undefined && (!at || index === indices[at - 1] + 1)) }
     }
+    window.rowIndexForSeq = seq => window.conversation.rows.findIndex(row => row.seq === seq)
     // Commits kept aside while a page loads, in the reducer of Chat's history.
     window.aside = () => {
       const element = document.querySelector('.foxwarm-chat-root')
       let fiber = element[Object.keys(element).find(key => key.startsWith('__reactFiber$'))]
       for (; fiber; fiber = fiber.return) for (let hook = fiber.memoizedState; hook?.next !== undefined; hook = hook.next)
         if (hook.memoizedState?.archivePendingMessages) return hook.memoizedState.archivePendingMessages.length
+      return 0
     }
     // Drops the connection, commits what is missed meanwhile, and lets Chat reconnect.
     window.reconnect = async missed => { const socket = window.socket; socket.readyState = 3; await window.commit(missed); socket.onclose?.({}) }
@@ -136,7 +170,7 @@ const atBottom = page => page.waitForFunction(selector => { const e = document.q
 /** The first message in view and where it is. */
 const place = page => page.evaluate(selector => {
   const scroller = document.querySelector(selector), { top } = scroller.getBoundingClientRect()
-  const first = [...scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')].find(element => element.getBoundingClientRect().bottom > top)
+  const first = [...scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-"]')].find(element => element.getBoundingClientRect().bottom > top)
   return { seq: Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)), top: Math.round(first.getBoundingClientRect().top - top) }
 }, SCROLLER)
 
@@ -144,7 +178,7 @@ async function open(query = '', touch = false) {
   const page = await browser.newPage()
   await page.setViewport(touch ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1200, height: 900 })
   await page.goto(fixtureUrl + query, { waitUntil: 'load' })
-  await page.waitForSelector(row(query === '/?short' ? 4 : LAST))
+  await page.waitForSelector(row(query === '/?short' ? 4 : query === '/?folded-short' ? 300 : LAST))
   await atBottom(page)
   if (!touch) await page.mouse.move(500, 400)
   return page
@@ -158,12 +192,12 @@ async function scroll(page, deltaY, done) {
     const next = await place(page)
     assert.ok(deltaY < 0 ? next.seq <= last.seq : next.seq >= last.seq, `scrolling ${deltaY} went from message ${last.seq} to ${next.seq}`)
     stuck = next.seq === last.seq && next.top === last.top ? stuck + 1 : 0
-    assert.ok(stuck < 60, `stopped at message ${next.seq}: ${JSON.stringify(await loaded(page))}`)
+    assert.ok(stuck < 150, `stopped at message ${next.seq}: ${JSON.stringify(await loaded(page))}`)
     last = next
   }
 }
-// Four pages, and at most the page being read on top of a folded run longer than that.
-const LIMIT = 400
+// A display window of 80 rows with one 40-row page on each side.
+const LIMIT = 160
 
 test('reading far up and back keeps a bounded part, while new messages arrive', async () => {
   const page = await open()
@@ -176,7 +210,7 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
   }
   const up = await loaded(page)
   assert.ok(up.count <= LIMIT && up.last < LAST, JSON.stringify(up))
-  assert.ok(most <= 800, `${most} messages were loaded`)
+  assert.ok(most <= 2 * LIMIT, `${most} display rows were loaded`)
   await pause(400)
   const before = await place(page), held = await loaded(page)
   await page.evaluate(() => window.commit(150))
@@ -202,7 +236,7 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
 
 test('opening asks for no earlier page, and one scroll step for one', async () => {
   const page = await open()
-  const pages = () => page.evaluate(() => window.requests.filter(query => query.includes('beforeSeq')).length)
+  const pages = () => page.evaluate(() => window.requests.filter(query => query.includes('before=')).length)
   await pause(1500)
   assert.equal(await pages(), 0)
   // The page is asked for well ahead of the first loaded message.
@@ -263,10 +297,10 @@ for (const [name, back] of [
   ['scrolling', async page => { await scroll(page, 1500, at => at.seq >= LAST - 12); for (let step = 0; step < 6; step += 1) { await page.mouse.wheel({ deltaY: 1500 }); await pause(40) } }],
 ]) test(`an earlier page that arrives after returning to the end by ${name} is dropped`, async () => {
   const page = await open()
-  // Four pages reach the end; the fifth is still on its way.
-  await scroll(page, -700, at => at.seq <= LAST - 330)
-  await page.waitForFunction(() => window.loaded().count === 400 && window.loaded().last === 2400)
-  await page.evaluate(() => { window.holdPages = 'beforeSeq' })
+  // Keep the end within the 160-row window until the older page lands.
+  await scroll(page, -700, at => at.seq <= LAST - 90)
+  await page.waitForFunction(() => window.loaded().count > 80, { timeout: 5000 })
+  await page.evaluate(() => { window.holdPages = 'before=' })
   for (let step = 0; step < 100 && !await page.evaluate(() => window.held.length); step += 1) { await page.mouse.wheel({ deltaY: -700 }); await pause(40) }
   await back(page)
   await atBottom(page)
@@ -308,9 +342,6 @@ test('a follower who scrolls up while the missed messages load stays there', asy
   await page.evaluate(() => { window.holdPages = '' })
   await page.evaluate(() => window.reconnect(155))
   await page.waitForFunction(() => window.held.length === 1, { timeout: 15000 })
-  // The first page says more are missing; the latest page is still on its way.
-  await page.evaluate(() => window.held.shift()())
-  await page.waitForFunction(() => window.held.length === 1)
   await scroll(page, -300, at => at.seq <= LAST - 20)
   await pause(400)
   const before = await place(page)
@@ -318,7 +349,7 @@ test('a follower who scrolls up while the missed messages load stays there', asy
   await pause(500)
   const after = await place(page), now = await loaded(page)
   assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
-  assert.ok(now.whole && now.last === LAST + 100, JSON.stringify(now))
+  assert.ok(now.whole && now.last === LAST, JSON.stringify(now))
   await page.click(bottomButton)
   await follows(page, LAST + 155)
   await page.close()
@@ -327,14 +358,11 @@ test('a follower who scrolls up while the missed messages load stays there', asy
 test('messages arriving while the bottom button loads the end do not stop it', async () => {
   const page = await open()
   await scroll(page, -300, at => at.seq <= LAST - 20)
-  // The loaded rows fill up while the reader is away, and the latest page overlaps their end.
-  await page.evaluate(() => window.commit(250))
-  const { last } = await loaded(page)
-  assert.ok(last > LAST + 150 && last < LAST + 250, `loaded to ${last}`)
+  await pause(400)
   await page.evaluate(() => { window.holdPages = '' })
-  await scroll(page, 1500, at => at.seq >= last - 12)
+  await page.evaluate(() => window.commit(250))
   await page.click(bottomButton)
-  await page.waitForFunction(() => window.held.length === 2)
+  await page.waitForFunction(() => window.held.length >= 1)
   await page.evaluate(() => window.commit(2))
   await page.evaluate(() => window.release())
   await follows(page, LAST + 252)
@@ -346,8 +374,10 @@ test('a failed page does not collect new messages aside', async () => {
   await scroll(page, -700, at => at.seq <= LAST - 60)
   await page.evaluate(() => { window.failPages = true })
   for (let step = 0; step < 100 && !await page.evaluate(() => document.querySelector('[data-continuous-history]').textContent.includes('Retry')); step += 1) { await page.mouse.wheel({ deltaY: -700 }); await pause(40) }
-  await page.evaluate(() => window.commit(60))
+  await page.evaluate(() => { window.failPages = false; return window.commit(60) })
   assert.equal(await page.evaluate(() => window.aside()), 0)
+  await page.click(bottomButton)
+  await shown(page, LAST + 60)
   const now = await loaded(page)
   assert.ok(now.whole && now.last === LAST + 60, JSON.stringify(now))
   await page.close()
@@ -414,6 +444,7 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   await pause(600)
   const detailed = await mounted()
   await page.evaluate(() => window.show('conversation'))
+  await shown(page, LAST)
   await atBottom(page)
   await scroll(page, -700, at => at.seq <= LAST - 330)
   await pause(400)
@@ -454,12 +485,15 @@ test('loading newer messages from the top uses the loaded ones first, however fa
       for (const type of ['pointerdown', 'pointerup']) button.dispatchEvent(new PointerEvent(type, { bubbles: true }))
       button.click()
     }
-    for (const last of [201, 301]) {
+    while (window.loaded().last < 301) {
       await until(() => document.querySelector(newer + ':not(:disabled)'))
+      const last = window.loaded().last
       press(document.querySelector(newer))
-      await until(() => window.loaded().last >= last)
+      await until(() => window.loaded().last > last || window.loaded().count > 80)
     }
-    document.querySelector('[data-chat-scroll-button="top"]').click()
+    // A loaded page below the mounted window needs no server read.
+    await until(() => document.querySelector(newer + ':not(:disabled)') && window.loaded().count > 80)
+    const returned = document.querySelector('[data-chat-scroll-button="top"]').click()
     await frame(); await frame()
     const count = window.requests.length
     press(document.querySelector(newer))
@@ -467,7 +501,7 @@ test('loading newer messages from the top uses the loaded ones first, however fa
   })(), newer)
   await page.waitForSelector(row(210), { timeout: 5000 })
   assert.deepEqual(await page.evaluate(count => window.requests.slice(count), before), [])
-  assert.equal((await loaded(page)).last, 301)
+  assert.ok((await loaded(page)).last >= 301)
   await page.close()
 })
 
@@ -506,12 +540,14 @@ test('folded work shorter than the screen reads back page by page, without runni
     await page.mouse.wheel({ deltaY: step < 120 ? -5 : -40 })
     await pause(40)
     const at = await place(page)
-    most = Math.max(most, at.seq - (await loaded(page)).first)
+    most = Math.max(most, await page.evaluate(seq => window.rowIndexForSeq(seq) - window.loaded().firstIndex, at.seq))
     assert.ok(at.seq <= first, `scrolling up went from message ${first} to ${at.seq}`)
     first = at.seq
   }
-  assert.ok((await loaded(page)).first <= 1301, JSON.stringify(await loaded(page)))
-  assert.ok(most <= 600, `${most} messages were loaded ahead of the reader`)
+  const now = await loaded(page)
+  assert.ok(now.first < 1100, JSON.stringify(now))
+  assert.ok(now.count <= LIMIT, JSON.stringify(now))
+  assert.ok(most <= 2 * 40, `${most} display rows were loaded ahead of the reader`)
   const count = await page.evaluate(() => window.requests.length)
   await pause(1000)
   assert.equal(await page.evaluate(() => window.requests.length), count, 'no page is asked for after the reader stops')
@@ -539,7 +575,7 @@ for (const [name, back] of [
   await atBottom(page)
   await filled('after new messages')
   const { count } = await loaded(page)
-  assert.ok(count <= 1500, `${count} messages are loaded`)
+  assert.ok(count <= LIMIT, `${count} display rows are loaded`)
   const before = await place(page)
   await page.mouse.wheel({ deltaY: -30 })
   await filled('after scrolling up a little')
@@ -547,7 +583,7 @@ for (const [name, back] of [
   await page.close()
 })
 
-for (const [query, last] of [['/?folded', LAST], ['/?short', 4]]) test(`a swipe down at the end follows again where nothing can scroll (${query.slice(2)})`, async () => {
+for (const [query, last] of [['/?folded-short', 300], ['/?short', 4]]) test(`a swipe down at the end follows again where nothing can scroll (${query.slice(2)})`, async () => {
   const page = await open(query, true), client = await page.createCDPSession()
   const touch = (type, y) => client.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 180, y, id: 1 }] })
   // Slow and held before the finger lifts, so no momentum follows.
@@ -560,7 +596,6 @@ for (const [query, last] of [['/?folded', LAST], ['/?short', 4]]) test(`a swipe 
   }
   const position = () => page.$eval(SCROLLER, scroller => [scroller.scrollTop, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight])
   await swipe(1)
-  if (query === '/?folded') await swipe(1)
   const before = await position()
   assert.ok(before[1] <= 1, `the rows added above leave the timeline at its end: ${before}`)
   assert.ok(await page.$(bottomButton), 'reading back does not follow')

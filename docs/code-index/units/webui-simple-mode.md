@@ -58,7 +58,7 @@ A presentation mode for non-technical users: one conversation, with longer work 
 | `subtreeWatchKey` | simpleTopic.ts | The subscribed Session IDs, sorted, so reordering descendants doesn't resubscribe |
 | `partitionProgressCards` / `loadCardMemory` / `storeCardMemory` | simpleTopic.ts | Strip versus collapsed finished cards, and the browser-local memory behind it |
 | `PlainPresentationContext` / `usePlainPresentation` | plainPresentation.ts | Plain progress for Simple mode's Chat, timeline and status |
-| `plainActivitySteps` / `plainCallText` / `PlainActivitySteps` | components/plainActivity.ts, components/PlainActivitySteps.tsx | An Activity as plain steps with their outcome |
+| `plainActivityStepText` / `PlainActivitySteps` | components/plainActivity.ts, components/PlainActivitySteps.tsx | An Activity as plain steps with their outcome |
 | `useTopicActivity` / `topicMark` / `nextSeen` / `topicNotices` | topicActivity.ts | Other topics' marks, browser-local seen positions shared by tabs, finish and waiting notices |
 | `approvalPlainSummary` / `approvalActionKind` / `approvalModelSummary` | sessionApprovals.ts | A request in plain words for the simple approval presentation |
 | `topicDockItems` / `SimpleTopicPanel` | components/SimpleTopicPanel.tsx | Merges the topic's own dock items with its descendants' groups; approvals first |

@@ -640,7 +640,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
               const session = resultSessions.get(result.sessionId)
               const anchor = result.anchorSeq
               return <SearchResultCard key={`${result.key}:${index}`} result={result} session={session} agentName={session?.agent ? agentNames.get(session.agent) : undefined}
-                isMobile={isMobile} timelineView={timelineView} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
+                isMobile={isMobile} timelineView={timelineView} query={submittedQuery.current} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
                 onLoad={direction => void load(result.key, direction)} onOpenSession={onOpenSession}
                 onOpenMessage={anchor && onOpenMessage ? () => onOpenMessage(session?.sessionId || result.sessionId, anchor, result.kind === 'block' && result.blockId ? `B#${result.blockId}` : undefined) : undefined} />
             })}

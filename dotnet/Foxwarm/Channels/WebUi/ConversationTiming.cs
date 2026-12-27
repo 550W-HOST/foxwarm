@@ -152,7 +152,7 @@ internal static partial class ConversationTiming
         return low < starts.Length && starts[low] < next;
     }
 
-    private static (double Busy, double Waiting) Measure(
+    private static (double Busy, double Waiting, double TailGap) Measure(
         List<ConversationWorkInterval> merged,
         ConversationWorkInterval? live,
         IReadOnlyList<ConversationWorkInterval> waits,
@@ -161,7 +161,7 @@ internal static partial class ConversationTiming
         double? waitingStart = null
     )
     {
-        if (end <= start) return (0, 0);
+        if (end <= start) return (0, 0, 0);
         var intervals = new List<ConversationWorkInterval>();
         var low = 0;
         var high = merged.Count;
@@ -209,7 +209,7 @@ internal static partial class ConversationTiming
         }
         var tailGap = end - Math.Max(previousEnd, floor);
         if (tailGap >= MinWaitingGapMs) waiting += tailGap;
-        return (busy, waiting);
+        return (busy, waiting, tailGap);
     }
 
     internal static double? GetActivityStart(
@@ -482,13 +482,23 @@ internal static partial class ConversationTiming
                 if (live is ConversationWorkInterval heldSpan && runtime?["approvalWaits"] is JsonArray waits)
                     foreach (var item in waits.OfType<JsonObject>())
                         held.Add(new(Number(item["start"]) ?? double.NaN, Number(item["end"]) ?? heldSpan.End));
-                var (busy, waiting) = Measure(info.Merged, live, held, startValue, endValue, waitingStart);
+                var (busy, waiting, tailGap) = Measure(info.Merged, live, held, startValue, endValue, waitingStart);
                 var activity = row.Activity!;
                 activity["workedMs"] = JsonValue.Create(busy);
                 activity["waitedMs"] = JsonValue.Create(waiting);
                 activity["elapsedMs"] = JsonValue.Create(endValue - startValue);
                 activity["complete"] = JsonValue.Create(complete);
                 activity["dynamic"] = JsonValue.Create(isDynamic);
+                if (isDynamic)
+                {
+                    var waitingNow = live is null || held.Any(wait => wait.Start <= endValue && wait.End >= endValue);
+                    activity["runningField"] = !complete ? "elapsed" : waitingNow ? "waited" : "worked";
+                    if (complete && waitingNow && tailGap < MinWaitingGapMs)
+                    {
+                        activity["waitThresholdMs"] = MinWaitingGapMs - tailGap;
+                        activity["pendingWaitMs"] = tailGap;
+                    }
+                }
                 activity["workedShown"] = JsonValue.Create(complete && (busy > 0 || isDynamic && liveRequestStart is not null));
             }
             pending.Clear();

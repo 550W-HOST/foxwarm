@@ -1,5 +1,5 @@
 import { t } from '../i18n/core'
-import { projectSessionCommunications, type SessionCommunication } from './sessionCommunications'
+import { projectSessionCommunications, receivedSessionCommunication, type SessionCommunication } from './sessionCommunications'
 import { getConversationInputKind } from './conversationInput'
 import { getSessionNotice } from '../sessionNotices'
 import type { TimelineView } from '../chatPreferences'
@@ -15,19 +15,15 @@ import {
   type Message,
   type ToolTagItem,
 } from './chatShared'
-import { readPersistedRequestTiming, deriveRequestTimings, type DerivedRequestTiming, type DurationSample } from '../usageTiming'
+import { deriveRequestTimings, type DerivedRequestTiming, type DurationSample } from '../usageTiming'
 import { readTextRedaction, sameTextRedaction, type TextRedactionTurn } from '../textRedaction'
 import { getContextScrollbarAnchorKey, getMessageStableKey, getMessageViewportAnchorKey } from '../chatViewportState'
 import { parseUserTextSegments } from '../messageQuote'
-import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
+import { deriveTimelineTimeMarkers, type TimelineTimeMarker } from './timelineTime'
 import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
-import { activityApprovalOutcomes, activityNodeSwitch, activityTimerTrigger, buildConversationActivitySummary, sameApprovalOutcomes, type ActivityApprovalOutcomes } from './conversationActivity'
-import { applyConversationTiming, readConversationWorkInterval, getConversationActivityStart, getConversationLiveRequestStart, type ConversationTimingContext } from './conversationTiming'
-import { isCompactCompletionMaintenanceMessage } from '../../../shared/src/sessionContinuation'
-import { isStreamingAssistantDraftMeta } from '../../../shared/src/webuiToolRendering'
-import { getPartWebSearchAction } from '../webSearchAction'
+import { activityLabel, conversationMarker, type ConversationActivity } from './conversationActivity'
 import { askUserArgs, isAskUserCall } from '../sessionQuestions'
 import { ctlConcrete } from '../ctlCall'
 
@@ -61,7 +57,7 @@ export type NormalizedTokenUsage = {
 }
 
 export type UsageAttribution = {
-  models: string[]
+  models: (string | null)[]
   timestamps: Array<number | null | 'invalid'>
   apiDurationsMs: DurationSample[]
   /** One persisted model-message sequence per usage-bearing model message, in source order. */
@@ -88,23 +84,9 @@ export interface TimelineUsageBadgeView {
   readonly attribution: UsageAttribution
 }
 
-export interface ConversationActivityView {
-  readonly messages: Message[]
-  readonly closedAt?: Message
-  readonly sources?: Message[]
-  readonly preview?: { message: Message; partIndex: number }
-  readonly usage?: TimelineUsageBadgeView | null
-  readonly missingRequests?: number
-  readonly pendingRequests?: number
+export interface ConversationActivityView extends ConversationActivity {
   readonly summary: string
-  /** The Node this Activity's own Node selections moved the Session to (`activityNodeSwitch`). */
-  readonly switchedNode?: string | null
-  /** Approved and rejected tool approvals among its calls (`activityApprovalOutcomes`). */
-  readonly approvals?: ActivityApprovalOutcomes | null
-  /** The message of the timer that started it (`activityTimerTrigger`), shown as its source line. */
-  readonly timer?: string | null
-  readonly dynamic?: boolean
-  readonly runtimeOnly?: boolean
+  readonly draft?: Message
 }
 
 export interface TimelineRowView {
@@ -173,7 +155,7 @@ export interface TimelineRowsInput {
   readonly showTimeDividers: boolean
   readonly nestedDepth: number
   readonly activityDetails?: boolean
-  readonly timing?: ConversationTimingContext
+  readonly liveTiming?: boolean
   readonly currentHistoryMessages?: readonly Message[]
   readonly historyMessages?: readonly Message[]
   readonly expandedGroupKeys: ReadonlySet<string>
@@ -227,7 +209,9 @@ export const formatUsageModel = (msg: Message): string => {
 }
 
 /** A group lists each distinct model attribution once, in first-seen order. */
-export const formatUsageModels = (models: string[]): string => [...new Set(models)].join(' • ')
+export const formatUsageModels = (models: UsageAttribution['models']): string => (
+  [...new Set(models.map(model => model ?? t('timeline.usage.unavailable')))].join(' • ')
+)
 
 const getUsageTimestamp = (msg: Message): number | null | 'invalid' => {
   const timestamp = msg.__meta?.timestamp
@@ -300,29 +284,6 @@ const hasConversationImage = (part: Message['parts'][number]): boolean => (
   !!(part.inlineData || part.inlineDataRef || part.inlineDataUnavailable) && !part.toolUseId && !part.functionResponse
 )
 
-type ConversationRequest = { messages: Message[]; tools: boolean; complete: boolean }
-
-/** Link only loaded segments within one CTX scope; never infer a work ID or change history. */
-const conversationRequests = (history: readonly Message[], visible: readonly Message[]) => {
-  const byMessage = new Map<Message, ConversationRequest>()
-  let requests = new Map<string, ConversationRequest>()
-  const loaded = new Set(history)
-  for (const message of [...history, ...visible.filter(message => !loaded.has(message))]) {
-    if (getContextBlockMetaFromMessage(message)) { requests = new Map(); continue }
-    if (message.role !== 'model' || getLlmErrorMessageDetails(message)) continue
-    const id = message.__meta?.llmRequestId
-    const request = id ? requests.get(id) || { messages: [], tools: false, complete: false } : { messages: [], tools: false, complete: false }
-    if (id) requests.set(id, request)
-    request.messages.push(message)
-    request.tools ||= message.parts.some(part => !!part.functionCall || !!getPartWebSearchAction(part, message.parts))
-    request.complete ||= !message.__meta?.streaming && isCommittedHistoryMessage(message) && message.__meta?.llmSegment?.complete !== false
-    byMessage.set(message, request)
-  }
-  return byMessage
-}
-
-/** Ordinary model output breaks a tool run; tool-linked images stay with their tool response. */
-/** An `ask_user` call that asks (not one that closes): its question card is content, not a tool. */
 const isQuestionCall = (call: FunctionCall | undefined): boolean => !!call && isAskUserCall(call) && typeof askUserArgs(call)?.close !== 'string'
 
 export const getGroupContentPartIndex = (msg: Message): number => msg.parts.findIndex((part) => (
@@ -336,7 +297,7 @@ const hasToolCalls = (msg: Message): boolean => msg.parts.some((part) => part.fu
 const hasToolResponses = (msg: Message): boolean => msg.parts.some((part) => part.functionResponse)
 
 /** Whole system event/reminder rows may sit between a call and result without changing pairing. */
-const nextPairedToolResponse = (messages: Message[], index: number): Message | null => {
+export const nextPairedToolResponse = (messages: readonly Message[], index: number): Message | null => {
   if (messages[index].role !== 'model' || !hasToolCalls(messages[index])) return null
   let nextIndex = index + 1
   while (nextIndex < messages.length && isGroupableSystemMessage(messages[nextIndex])) nextIndex++
@@ -564,7 +525,7 @@ const sameSampleList = (a: DurationSample[], b: DurationSample[]): boolean => (
   a === b || (a.length === b.length && a.every((sample, index) => sample === b[index]))
 )
 
-const sameStringList = (a: string[], b: string[]): boolean => (
+const sameStringList = (a: UsageAttribution['models'], b: UsageAttribution['models']): boolean => (
   a === b || (a.length === b.length && a.every((value, index) => value === b[index]))
 )
 
@@ -636,96 +597,6 @@ const reuseWhenEqual = <T,>(previous: T | undefined, next: T, isEqual: (a: T, b:
   previous !== undefined && isEqual(previous, next) ? previous : next
 )
 
-/** Conversation disclosures and their immediately following ordinary text share one clock surface. */
-const applyConversationTimeMarkers = (
-  rows: readonly TimelineRowView[], messages: readonly Message[], history: readonly Message[],
-  boundary: (message: Message) => 'visible' | 'context' | undefined,
-  timing?: ConversationTimingContext,
-): TimelineRowView[] => {
-  const isBody = (row: TimelineRowView | undefined) => row?.msg.role === 'model'
-    && !getContextBlockMetaFromMessage(row.msg) && row.conversationPartIndex !== undefined
-    && hasConversationText(row.msg.parts[row.conversationPartIndex])
-  const sources = new Set<Message>()
-  const starts = new Set<TimelineRowView>()
-  rows.forEach((row, index) => {
-    if (rows[index - 1]?.activity && isBody(row)) return
-    const pairedActivity = row.activity && isBody(rows[index + 1])
-    if (!row.activity && !pairedActivity && (row.msg.role === 'tool' || isGroupableSystemMessage(row.msg))) return
-    if (!sources.has(row.msg)) starts.add(row)
-    sources.add(row.msg)
-  })
-  const activities = new Map(rows.filter(row => row.activity && !row.activity.runtimeOnly).map(row => [row.msg.__meta, row]))
-  // Resolve each logical origin within its CTX scope, then date later units from their visible cut.
-  const unitStarts = new Map<Message['__meta'], number | null>()
-  let scope: Message[] = []
-  let contextFloor: number | undefined
-  let hasContext = false
-  const finishScope = () => {
-    const requestOrigins = new Map<string, number>()
-    for (const message of scope) {
-      if (message.role !== 'model' || !message.__meta?.llmRequestId) continue
-      const timing = readPersistedRequestTiming(message.__meta.llmRequestTiming)
-      if (timing && timing !== 'invalid') requestOrigins.set(message.__meta.llmRequestId, timing.startedAt)
-    }
-    const firstBoundary = scope.findIndex(message => !!boundary(message))
-    const leading = scope.slice(0, firstBoundary < 0 ? undefined : firstBoundary + (scope[firstBoundary].role === 'model' ? 1 : 0))
-    const liveStart = getConversationLiveRequestStart(timing)
-    const scopedLiveStart = hasContext ? contextFloor !== undefined && liveStart !== undefined ? Math.max(contextFloor, liveStart) : undefined : liveStart
-    const leadingStart = getConversationActivityStart(leading, scope, scopedLiveStart)
-    let previousVisible: Message | undefined
-    const seenRequests = new Set<string>()
-    for (const message of scope) {
-      const id = message.role === 'model' ? message.__meta?.llmRequestId : undefined
-      if (id) {
-        if (previousVisible && (previousVisible.role === 'model' && previousVisible.__meta?.llmRequestId === id
-          || previousVisible.role !== 'model' && seenRequests.has(id))) {
-          unitStarts.set(message.__meta, previousVisible.__meta?.timestamp ?? null)
-        } else if (message.__meta?.llmSegment && (!requestOrigins.has(id) || message.__meta.llmSegment.outputStart > 0 && !seenRequests.has(id))) {
-          unitStarts.set(message.__meta, null) // A missing prefix/origin cannot date this display segment.
-        } else if (requestOrigins.has(id)) unitStarts.set(message.__meta, requestOrigins.get(id)!)
-        seenRequests.add(id)
-      }
-      const row = activities.get(message.__meta)
-      if (row) {
-        const maintenanceOnly = row.activity!.messages.every(isCompactCompletionMaintenanceMessage)
-        if (maintenanceOnly) unitStarts.set(message.__meta, null)
-        else if (!previousVisible && (unitStarts.get(message.__meta) !== null || message.__meta?.llmSegment?.outputStart === 0 && scopedLiveStart !== undefined)) unitStarts.set(message.__meta, leadingStart ?? null)
-        else if (!unitStarts.has(message.__meta) && (message.role === 'tool' || isGroupableSystemMessage(message))) {
-          const executions = message.parts.map(part => readConversationWorkInterval(part.functionResponse?.executionTiming)).filter((value): value is NonNullable<typeof value> => !!value)
-          const start = message.role === 'tool'
-            ? executions.length ? Math.min(...executions.map(value => value.start)) : undefined
-            : getConversationActivityStart([message], scope)
-          const cut = previousVisible?.__meta?.timestamp
-          const crossesCut = cut !== undefined && executions.some(value => value.start <= cut && value.end >= cut)
-          if (start !== undefined) unitStarts.set(message.__meta, crossesCut ? Math.max(start, cut!) : start)
-          else if (!isBody(rows[rows.indexOf(row) + 1])) unitStarts.set(message.__meta, null)
-        }
-      }
-      if (boundary(message) === 'visible' || message.role === 'model' && message.parts.some(hasConversationImage)) previousVisible = message
-    }
-    scope = []
-  }
-  for (const message of history) {
-    if (boundary(message) === 'context') {
-      finishScope()
-      hasContext = true
-      contextFloor = typeof message.__meta?.timestamp === 'number' && Number.isFinite(message.__meta.timestamp) && message.__meta.timestamp > 0 ? message.__meta.timestamp : undefined
-      continue
-    }
-    if (isCommittedHistoryMessage(message) && !message.__meta?.synthetic && !message.__meta?.queuedPreview) scope.push(message)
-  }
-  finishScope()
-  // Keep every raw persisted baseline, but only visible unit starts can own a clock.
-  const markers = deriveTimelineTimeMarkers(messages, isGroupableSystemMessage, message => sources.has(message),
-    (message, fallback) => unitStarts.has(message.__meta) ? unitStarts.get(message.__meta)! : fallback)
-  const byMessage = new Map(messages.map((message, index) => [message, markers[index]]))
-  return rows.map(row => {
-    if (row.activity?.runtimeOnly) return row
-    const marker = starts.has(row) ? byMessage.get(row.msg) ?? null : null
-    return row.timeMarker?.timestamp === marker?.timestamp ? row : { ...row, timeMarker: marker }
-  })
-}
-
 export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRowsCache | null): TimelineRowsResult => {
   // Planner transcripts remain diagnostics; never render them as ordinary replies or inflate foreground usage.
   const preview = (message: Message) => message.__meta?.compactPreview === true && message.__meta?.temporary === true
@@ -787,7 +658,8 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     const next: TimelineRowView = {
       key,
       msg,
-      reasoningPresentation: msg.parts.map(part => reasoningPresentation.get(part)),
+      reasoningPresentation: msg.parts.map((part, index) => msg.conversation?.reasoningBadges && msg.conversation.partIndex === index
+        ? { target: 'text', badges: msg.conversation.reasoningBadges } : reasoningPresentation.get(part)),
       ...(conversation ? { conversationPartIndex: conversation.partIndex, conversationImageOnly: conversation.imageOnly, literalUserText: conversation.literalUserText, activity: conversation.activity } : {}),
       prevMsg,
       nextMsg,
@@ -809,7 +681,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       // from hiding its own cards.
       suppressWebSearchCards: collapsedGroup,
       usageBadge,
-      timeMarker: ownsAnchor ? timeMarkers[index] ?? null : null,
+      timeMarker: showTimeDividers && msg.conversation ? conversationMarker(msg.conversation) : ownsAnchor ? timeMarkers[index] ?? null : null,
       systemLikeMessage,
       interleavedToolGroup: pairedToolResponse !== null,
       marginClass: activityDetails ? '' : nestedDepth > 0 ? 'mt-2' : (shouldSkipMargin ? '' : 'mt-4'),
@@ -827,221 +699,46 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
   }
 
   if (timelineView === 'conversation') {
-    const authoritativeHistory = input.currentHistoryMessages ?? historyMessages
-    const historyTailLlmError = authoritativeHistory ? getHistoryTailLlmError(authoritativeHistory) : undefined
-    const requests = conversationRequests(historyMessages || messages, messages)
-    const summaryForActivity = buildConversationActivitySummary(messages, historyMessages, plainActivity)
-    const communications = projectSessionCommunications([...new Set([...(historyMessages || messages), ...messages])])
-    const shownDeliveries = (list: readonly SessionCommunication[] | undefined) => !list ? [] : showInterAgentMessages ? list : communicationPeer ? list.filter(item => item.peerSessionId === communicationPeer) : []
-    // Retry cards use the active-history tail rule, not the general event escape hatch.
-    const isStandaloneNotice = (msg: Message): boolean => !!getSessionNotice(msg) && !getLlmErrorMessageDetails(msg)
-    // Explicit phase wins; otherwise only this loaded logical request's actual tools justify folding.
-    const visibleText = (msg: Message, part: Message['parts'][number]) => hasConversationText(part)
-      && (showCommentary || (part.phase ? part.phase !== 'commentary' : !requests.get(msg)?.tools))
-    const boundary = (msg: Message, partIndex?: number): 'visible' | 'context' | undefined => {
-      if (communications.has(msg)) return shownDeliveries(communications.get(msg)).length ? 'visible' : undefined
-      if (isStandaloneNotice(msg)) return 'visible'
-      if (getContextBlockMetaFromMessage(msg)) return 'context'
-      if (msg.role === 'user' && getConversationInputKind(msg) !== 'activity') return 'visible'
-      if (msg.role === 'model' && !getLlmErrorMessageDetails(msg) && (partIndex === undefined ? msg.parts.some(part => visibleText(msg, part)) : visibleText(msg, msg.parts[partIndex]))) return 'visible'
-      return undefined
-    }
-    let activityStart = -1
-    let activityKey = ''
-    let activityMessages: Message[] = []
-    let activitySources = new Set<Message>()
-    let lastActivitySource = -1
-    const requestOwners = new Map<ConversationRequest, string>()
-    const flushActivity = (hasReply = false, closedAt?: Message) => {
-      if (activityStart < 0) return
-      const summary = summaryForActivity(activityMessages)
-      const switchedNode = activityNodeSwitch(activityMessages)
-      const approvals = activityApprovalOutcomes(activityMessages)
-      const timer = activityTimerTrigger(activityMessages)
-      const sources = [...activitySources]
-      const old = previous?.rows.get(activityKey)?.activity
-      // Reuse unchanged fragments as well as rows; a clock tick must not remount their disclosures.
-      activityMessages = activityMessages.map((message, index) => {
-        const prior = old?.messages[index]
-        return prior && prior.__meta === message.__meta && prior.role === message.role && prior.parts.length === message.parts.length
-          && prior.parts.every((part, partIndex) => part === message.parts[partIndex]) ? prior : message
-      })
-      let preview: ConversationActivityView['preview']
-      if (!hasReply) {
-        for (const message of activityMessages) {
-          message.parts.forEach((part, partIndex) => { if (message.role === 'model' && !getLlmErrorMessageDetails(message) && hasConversationText(part)) preview = { message, partIndex } })
-        }
-      }
-      for (const source of sources) {
-        const request = requests.get(source)
-        if (request && !requestOwners.has(request)) requestOwners.set(request, activityKey)
-      }
-      // A reused Activity keeps the usage totals added under the badge preference; drop them once it is off.
-      const activity = old && (showUsageBadge || !('usage' in old)) && old.summary === summary && (old.switchedNode ?? null) === switchedNode && sameApprovalOutcomes(old.approvals, approvals) && (old.timer ?? null) === timer && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
-        && old.messages.length === activityMessages.length && old.messages.every((msg, i) => msg === activityMessages[i])
-        && old.sources?.length === sources.length && old.sources.every((msg, i) => msg === sources[i])
-        ? old : { messages: activityMessages, sources, preview, summary, switchedNode, approvals, timer, closedAt }
-      emitRow(activityStart, null, false, null, { key: activityKey, activity })
-      activityStart = -1
-      activityMessages = []
-      activitySources = new Set()
-      lastActivitySource = -1
-    }
-    const beginActivity = (index: number, partIndex = 0) => {
-      if (activityStart < 0) {
-        activityStart = index
-        activityKey = `${messageKeys[index]}-activity-${partIndex}`
-      }
-      activitySources.add(messages[index])
-    }
-    const addActivity = (index: number, fragment: Message, partIndex = 0) => {
-      if (messages[index].__meta?.queuedPreview) return
-      const previousRow = rows.at(-1)
-      if (activityStart < 0 && isCompactCompletionMaintenanceMessage(fragment) && previousRow?.activity?.closedAt) {
-        const members = [...previousRow.activity.messages, fragment]
-        rows[rows.length - 1] = { ...previousRow, activity: { ...previousRow.activity, messages: members, sources: [...previousRow.activity.sources || [], messages[index]] } }
-        return
-      }
-      beginActivity(index, partIndex)
-      if (lastActivitySource === index) {
-        const last = activityMessages[activityMessages.length - 1]
-        activityMessages[activityMessages.length - 1] = { ...last, parts: [...last.parts, ...fragment.parts] }
-      } else activityMessages.push(fragment)
-      lastActivitySource = index
-    }
     messages.forEach((msg, index) => {
-      const contextBlock = msg.role === 'model' && getContextBlockMetaFromMessage(msg)
-      if (isStandaloneNotice(msg) || contextBlock || nestedDepth === 0 && (msg === historyTailLlmError || historyTailLlmError?.__meta?.seq !== undefined && msg.__meta?.seq === historyTailLlmError.__meta.seq)) {
-        flushActivity()
-        emitRow(index, null, false, null, { key: messageKeys[index] })
+      const row = msg.conversation
+      if (row) {
+        const activity = row.activity && { ...row.activity,
+          summary: activityLabel(row.activity, plainActivity, input.liveTiming ? row.receivedAt : undefined) }
+        emitRow(index, null, false, null, { key: row.key, activity, communication: row.communication,
+          literalUserText: row.kind === 'user' ? !!row.literalUserText : undefined,
+          partIndex: activity ? undefined : row.partIndex, imageOnly: row.kind === 'image',
+          question: row.kind === 'question' ? msg.parts[row.partIndex!].functionCall : undefined })
         return
       }
-      const deliveries = communications.get(msg)
-      if (deliveries?.[0]?.direction === 'received') {
-        if (!shownDeliveries(deliveries).length) { addActivity(index, msg); return }
-        flushActivity()
-        emitRow(index, null, false, null, { key: messageKeys[index], communication: deliveries[0] })
-        return
-      }
+      // Queue previews, local notices, optimistic sends and the streaming draft have no committed row yet.
+      const key = messageKeys[index]
       if (msg.role === 'user') {
-        const inputKind = getConversationInputKind(msg)
-        // A background run's finish event carries what the run delivered after its hand-off.
-        if (inputKind === 'activity' && deliveries?.length) {
-          addActivity(index, msg)
-          if (shownDeliveries(deliveries).length) {
-            flushActivity()
-            for (const communication of shownDeliveries(deliveries)) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
-          }
-        } else if (inputKind === 'activity') addActivity(index, msg)
-        else {
-          flushActivity()
-          emitRow(index, null, false, null, { key: messageKeys[index], literalUserText: inputKind === 'user' })
+        const communication = receivedSessionCommunication(msg)
+        if (communication) {
+          if (showInterAgentMessages || communication.peerSessionId === communicationPeer) emitRow(index, null, false, null, { key, communication })
+        } else if (getConversationInputKind(msg) !== 'activity' || getSessionNotice(msg)) {
+          emitRow(index, null, false, null, { key, literalUserText: getConversationInputKind(msg) === 'user' })
         }
-        return
+      } else if (msg.__meta?.isCommandResponse || getSessionNotice(msg) || getContextBlockMetaFromMessage(msg)) emitRow(index, null, false, null, { key })
+      else if (msg.role === 'model') {
+        const visible = (part: Message['parts'][number]) => hasConversationText(part) && (showCommentary || part.phase !== 'commentary')
+        const technical = msg.parts.filter(part => !visible(part) && !hasConversationImage(part))
+        if (technical.length && msg.__meta?.streaming) {
+          const draft = { ...msg, parts: technical }
+          const last = rows.at(-1)
+          const previewIndex = msg.parts.findLastIndex(part => hasConversationText(part) && !visible(part))
+          const preview = previewIndex >= 0 ? { message: msg, partIndex: previewIndex } : last?.activity?.preview
+          if (last?.activity) rows[rows.length - 1] = { ...last, activity: { ...last.activity, preview, draft } }
+          else emitRow(index, null, false, null, { key: `${key}-draft`, activity: { draft, preview, runtimeOnly: true,
+            summary: t('timeline.activity.label'), detailCount: 0, called: 0, sent: 0, received: 0, created: 0, requestFailed: false } })
+        }
+        msg.parts.forEach((part, partIndex) => {
+          const text = visible(part)
+          if (text || hasConversationImage(part)) emitRow(index, null, false, null, { key: `${key}-part-${partIndex}`, partIndex, imageOnly: !text })
+        })
       }
-      if (msg.role === 'tool' || getLlmErrorMessageDetails(msg)) {
-        addActivity(index, msg)
-        if (shownDeliveries(deliveries).length) {
-          flushActivity()
-          for (const communication of shownDeliveries(deliveries)) emitRow(index, null, false, null, { key: `${messageKeys[index]}-communication-${communication.key}`, communication })
-        }
-        if (msg.__meta?.retry?.final === true) flushActivity()
-        return
-      }
-      const request = requests.get(msg)
-      // A metadata-only completion contributes usage to its prefix's process, not an empty second process.
-      if (!msg.parts.length && request && (requestOwners.has(request) || request.messages.some(message => message.parts.some(hasConversationText)))) return
-      if (activityStart >= 0) activitySources.add(msg)
-      let visiblePartCount = 0
-      msg.parts.forEach((part, partIndex) => {
-        const textBody = visibleText(msg, part)
-        const foldedText = hasConversationText(part) && !textBody
-        const image = hasConversationImage(part)
-        const call = part.functionCall
-        // A question still being generated stays in the activity as an ordinary draft card.
-        if (call && isQuestionCall(call) && !msg.__meta?.queuedPreview && !isStreamingAssistantDraftMeta(msg.__meta)) {
-          flushActivity()
-          emitRow(index, null, false, null, { key: `${messageKeys[index]}-question-${call.id || partIndex}`, partIndex, question: call })
-          return
-        }
-        const technical = foldedText || part.system || part.functionCall || part.functionResponse || part.toolUseId || isReasoningPart(part) || getPartWebSearchAction(part, msg.parts) || !hasConversationText(part) && !image && part.text === undefined && Object.keys(part).length > 0
-        if (technical) {
-          const fragment = textBody || image ? { ...part, text: foldedText ? part.text : undefined, inlineData: undefined, inlineDataRef: undefined, inlineDataUnavailable: undefined } : part
-          // Mixed-field technical fragments keep the original part's presentation ownership.
-          if (fragment !== part && reasoningPresentation.has(part)) {
-            const info = reasoningPresentation.get(part)!
-            reasoningPresentation.set(fragment, info.target === 'text' ? { hidden: info.hidden } : info)
-          }
-          addActivity(index, { ...msg, parts: [fragment] }, partIndex)
-        }
-        if (textBody || image) {
-          // Include the final request before its reply, even when the final message has no technical parts.
-          if (textBody && (activityStart >= 0 || !requestOwners.has(request!) && showUsageBadge && request?.messages.some(message => getModelMessageUsage(message)))) beginActivity(index, partIndex)
-          if (textBody) flushActivity(true)
-          else flushActivity()
-          emitRow(index, null, false, null, {
-            key: visiblePartCount++ === 0 ? messageKeys[index] : `${messageKeys[index]}-part-${partIndex}`,
-            partIndex, imageOnly: image && !textBody,
-          })
-        }
-      })
-      if (!msg.parts.length && activityStart >= 0) activitySources.add(msg)
-      if (!visiblePartCount && getModelMessageUsage(msg) && !requestOwners.has(request!)) beginActivity(index)
     })
-    flushActivity()
-    if (showUsageBadge) {
-      for (let index = 0; index < rows.length; index++) {
-        const row = rows[index]
-        if (!row.activity) continue
-        const owned = [...requestOwners].filter(([, key]) => key === row.key).map(([request]) => request)
-        const total: NormalizedTokenUsage = { cachedTokens: 0, inputTokens: 0, outputTokens: 0 }
-        const attribution: UsageAttribution = { models: [], timestamps: [], apiDurationsMs: [], messageSeqs: [], textRedaction: [] }
-        let callCount = 0
-        let pendingRequests = 0
-        let missingRequests = 0
-        for (const request of owned) {
-          const candidates = request.messages.filter(message => !isCompactCompletionMaintenanceMessage(message) && !message.__meta?.synthetic)
-          const sample = candidates.findLast(message => getModelMessageUsage(message))
-          if (!candidates.length && request.complete) continue
-          if (!sample) { if (request.complete) missingRequests++; else pendingRequests++; continue }
-          const usage = getModelMessageUsage(sample)!
-          total.cachedTokens += usage.cachedTokens
-          total.inputTokens += usage.inputTokens
-          total.outputTokens += usage.outputTokens
-          if (usage.cost !== undefined) total.cost = (total.cost ?? 0) + usage.cost
-          callCount++
-          const details = getMessageUsageAttribution(sample, deriveRequestTimings([sample])[0])
-          attribution.models.push(...details.models)
-          attribution.timestamps.push(...details.timestamps)
-          attribution.apiDurationsMs.push(...details.apiDurationsMs)
-          attribution.messageSeqs.push(...details.messageSeqs)
-          attribution.textRedaction.push(...details.textRedaction)
-        }
-        const usage = callCount ? { usage: total, callCount, attribution } : null
-        const old = previous?.rows.get(row.key)?.activity
-        const activity = old && old.messages === row.activity.messages && old.summary === row.activity.summary && old.switchedNode === row.activity.switchedNode && old.approvals === row.activity.approvals && old.timer === row.activity.timer
-          && old.pendingRequests === pendingRequests && old.missingRequests === missingRequests && sameUsageBadge(old.usage || null, usage) ? old : { ...row.activity, usage, pendingRequests, missingRequests }
-        rows[index] = { ...row, activity }
-      }
-    }
-    const liveStart = getConversationLiveRequestStart(input.timing)
-    if (nestedDepth === 0 && historyMessages && input.timing?.now !== undefined && liveStart !== undefined && messages.length
-      && !rows.at(-1)?.activity?.messages.some(message => !isCompactCompletionMaintenanceMessage(message))) {
-      emitRow(messages.length - 1, null, false, null, { key: 'conversation-live-request', activity: { messages: [], summary: t('timeline.activity.label'), runtimeOnly: true } })
-      const row = rows.at(-1)!
-      const last = historyMessages.findLast(message => isCommittedHistoryMessage(message) && !isCompactCompletionMaintenanceMessage(message))
-      const lastBoundary = historyMessages.findLast(message => isCommittedHistoryMessage(message) && !!boundary(message))
-      const baseline = last?.__meta?.contextBlock ? last.__meta.contextBlock.rawStartTimestamp : last?.__meta?.timestamp
-      const boundaryTime = lastBoundary?.__meta?.timestamp
-      const start = typeof boundaryTime === 'number' && Number.isFinite(boundaryTime) && boundaryTime > 0 ? Math.max(liveStart, boundaryTime) : liveStart
-      rows[rows.length - 1] = { ...row, anchorKey: undefined, scrollbarAnchorKey: undefined, timeMarker: showTimeDividers ? selectTimelineTimeMarker(start, typeof baseline === 'number' && Number.isFinite(baseline) ? baseline : null) : null }
-    }
-    const markedRows = showTimeDividers && nestedDepth === 0 ? applyConversationTimeMarkers(rows, messages, historyMessages || messages, boundary, input.timing).map(row => {
-      const cached = reuseWhenEqual(previous?.rows.get(row.key), row, sameRowView)
-      rowCache.set(row.key, cached)
-      return cached
-    }) : rows
-    return { rows: applyConversationTiming(markedRows, historyMessages || messages, boundary, input.timing), cache: { rows: rowCache, groups: groupCache, reasoningPresentation } }
+    return { rows, cache: { rows: rowCache, groups: groupCache, reasoningPresentation } }
   }
 
   // Activity reuses the native technical timeline while retaining delivery bodies absent from tool stdout.
