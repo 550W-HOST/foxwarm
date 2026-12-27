@@ -278,6 +278,19 @@ const zh: Translation<typeof en> = {
   'timeline.artifact.renderFailed': '无法显示这个预览，仍可下载源文件。',
   'timeline.artifact.unsupported': '这里不支持这种预览。可以下载源文件，在其他应用中打开。',
   'timeline.artifact.downloadFailed': '无法下载',
+  'timeline.artifact.run': '运行',
+  'timeline.artifact.stop': '停止',
+  'timeline.artifact.reset': '重置',
+  'timeline.artifact.starting': '正在启动…',
+  'timeline.artifact.runPreview': '运行交互预览',
+  'timeline.artifact.notStarted': '预览没有启动，请试试「重置」。',
+  'timeline.artifact.content': '交互内容',
+  'timeline.artifact.scriptFailed': '未处理的错误',
+  'timeline.artifact.chartFailed': '无法显示图表',
+  'timeline.artifact.latest': '最近 {count} 条',
+  'timeline.artifact.smoothing': '平滑',
+  'timeline.artifact.smoothingWindow': '平滑窗口',
+  'timeline.artifact.imageDownloadFailed': '无法下载图片',
 }
 
 export default zh

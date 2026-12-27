@@ -6,6 +6,7 @@ import { textMetrics } from 'vega'
 import { expressionInterpreter } from 'vega-interpreter'
 import { validateChartDocument } from '../../../shared/src/artifacts/chart'
 import type { StoredArtifact } from '../../../shared/src/artifacts/types'
+import { useI18n } from '../i18n/react'
 // Keep category hues distinct even when the theme accent matches a series color.
 // The first eight also differ in lightness, so they stay apart with red-green color blindness.
 const categories = {
@@ -91,10 +92,11 @@ function fitLegends(view: View, svgHeight: number, width: number, pinned: boolea
 }
 
 export default function ChartRenderer({ artifact }: { artifact: StoredArtifact }) {
+  const { t } = useI18n()
   const doc = useMemo(() => validateChartDocument(artifact.document), [artifact.document])
   const [windowSize, setWindowSize] = useState(doc.controls?.smoothing?.window || 20)
   const [recent, setRecent] = useState(true), [hidden, setHidden] = useState<string[]>([])
-  const [error, setError] = useState(''), [tip, setTip] = useState('')
+  const [failed, setFailed] = useState(false), [tip, setTip] = useState('')
   const el = useRef<HTMLDivElement>(null), [width, setWidth] = useState(0), [theme, setTheme] = useState(0)
   const dark = document.documentElement.classList.contains('dark')
   const category = dark ? categories.dark : categories.light
@@ -129,8 +131,8 @@ export default function ChartRenderer({ artifact }: { artifact: StoredArtifact }
     if (!el.current || !width) return
     const host = el.current
     let view: View | undefined, disposed = false
-    const fail = () => { if (!disposed) { host.replaceChildren(); setError('Chart could not be rendered') } }
-    setError(''); setTip('')
+    const fail = () => { if (!disposed) { host.replaceChildren(); setFailed(true) } }
+    setFailed(false); setTip('')
     try {
       const style = getComputedStyle(host)
       const color = style.color, accent = style.getPropertyValue('--foxwarm-color-accent').trim() || '#8873e6'
@@ -202,12 +204,12 @@ export default function ChartRenderer({ artifact }: { artifact: StoredArtifact }
     {!!doc.metrics?.length && <div className="artifact-metrics">{doc.metrics.map((m, i) => <div key={i}><strong>{metric(m)}</strong><span>{m.label}</span></div>)}</div>}
     {doc.spec.title && <div className="artifact-chart-title">{doc.spec.title}</div>}
     <div ref={el} className="artifact-chart-plot" role="img" aria-label={doc.title} />
-    {error && <p role="alert">{error}</p>}
+    {failed && <p role="alert">{t('timeline.artifact.chartFailed')}</p>}
     <div className="artifact-chart-tooltip" aria-live="off">{tip}</div>
     <div className="artifact-chart-controls">
-      {doc.controls?.recent && <label><input type="checkbox" checked={recent} onChange={e => setRecent(e.target.checked)} /> Latest {doc.controls.recent}</label>}
+      {doc.controls?.recent && <label><input type="checkbox" checked={recent} onChange={e => setRecent(e.target.checked)} /> {t('timeline.artifact.latest', { count: doc.controls.recent })}</label>}
       {layers?.filter((l: any) => l.name).map((l: any) => <label key={l.name}><input type="checkbox" checked={!hidden.includes(l.name)} onChange={e => setHidden(a => e.target.checked ? a.filter(x => x !== l.name) : [...a, l.name])} /><span className="artifact-series-swatch" aria-hidden="true" style={{ background: l.mark?.color || 'var(--foxwarm-color-accent)' }} />{l.title || l.name}</label>)}
-      {doc.controls?.smoothing && <label className="artifact-range">Smoothing <output>{windowSize}</output><input aria-label="Smoothing window" type="range" min="1" max="200" value={windowSize} onChange={e => setWindowSize(Number(e.target.value))} /></label>}
+      {doc.controls?.smoothing && <label className="artifact-range">{t('timeline.artifact.smoothing')} <output>{windowSize}</output><input aria-label={t('timeline.artifact.smoothingWindow')} type="range" min="1" max="200" value={windowSize} onChange={e => setWindowSize(Number(e.target.value))} /></label>}
     </div>
 
   </div>

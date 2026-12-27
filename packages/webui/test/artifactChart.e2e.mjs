@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
@@ -326,4 +328,65 @@ test('the legend drops series that only a hidden layer shows', async () => {
     await settle(page)
     assert.deepEqual((await read(page)).labels, ['y', 'z'])
   })
+})
+
+test('controls, errors and the sandbox follow the UI language; authored text and a running preview stay', async () => {
+  const chart = { ...runs(2), controls: { recent: 4, smoothing: { field: 'loss', as: 'smooth', window: 5 } } }
+  const bundle = await build({
+    stdin: { contents: `import { createRoot } from 'react-dom/client'
+      import Chart from './src/artifacts/ChartRenderer'
+      import Preview from './src/artifacts/ReactRenderer'
+      import Picture from './src/artifacts/ImageRenderer'
+      import { setLocalePreference } from './src/i18n'
+      window.setLanguage = setLocalePreference
+      const receipt = { sessionId: 's', artifactId: 'a', revision: 1, title: 'Preview title' }
+      const preview = code => ({ receipt, document: {}, compiled: code })
+      createRoot(document.querySelector('main')).render(<>
+        <Chart artifact={{ document: ${JSON.stringify(chart)} }} />
+        <section id="ok"><Preview artifact={preview("document.getElementById('root').textContent = 'Authored text'")} /></section>
+        <section id="bad"><Preview artifact={preview('Promise.reject()')} /></section>
+        <section id="image"><Picture artifact={{ receipt, document: { type: 'image', schemaVersion: 1, title: 'Photo', mimeType: 'image/png', width: 10, height: 10 } }} /></section>
+      </>)`,
+    loader: 'tsx', resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
+    bundle: true, jsx: 'automatic', write: false, define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  // The preview needs a secure context, which about:blank isn't. The image request gets a 404.
+  const server = createServer((request, response) => {
+    response.writeHead(request.url === '/' ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' })
+    response.end('<!doctype html><main style="width:900px"></main>')
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] })
+  try {
+    const page = await browser.newPage()
+    await page.goto(`http://127.0.0.1:${server.address().port}/`)
+    await page.addStyleTag({ content: await readFile(new URL('../src/artifacts/artifacts.css', import.meta.url), 'utf8') })
+    await page.addScriptTag({ content: bundle.outputFiles[0].text })
+    await page.waitForSelector('.artifact-chart-plot .role-mark path')
+    const text = selector => page.$eval(selector, element => (element.innerText ?? element.textContent).replace(/\s+/g, ' ').trim())
+    assert.equal(await text('.artifact-chart-controls'), 'Latest 4 Smoothing 5')
+    await page.evaluate(() => window.setLanguage('zh-CN'))
+    assert.equal(await text('.artifact-chart-controls'), '最近 4 条 平滑 5')
+    assert.equal(await page.$eval('input[type=range]', input => input.getAttribute('aria-label')), '平滑窗口')
+    assert.equal(await text('.role-legend-title'), 'Run')
+    assert.equal(await text('#ok'), '运行 重置 运行交互预览')
+    await page.waitForFunction(() => document.querySelector('#image')?.innerText.trim() === '图片不可用')
+
+    await page.click('#bad .artifact-run-placeholder')
+    await page.waitForSelector('#bad [role=alert]')
+    assert.equal(await text('#bad [role=alert]'), '未处理的错误')
+
+    await page.click('#ok .artifact-run-placeholder')
+    await page.waitForSelector('#ok iframe[data-ready]')
+    assert.equal(await text('#ok .artifact-run-controls'), '停止 重置')
+    const outer = await (await page.$('#ok iframe')).contentFrame()
+    assert.equal(await outer.$eval('iframe', frame => frame.title), '交互内容')
+    const inner = await (await outer.$('iframe')).contentFrame()
+    assert.equal(await inner.$eval('#root', root => root.textContent), 'Authored text')
+    // A language switch relabels the controls without restarting the preview.
+    await inner.evaluate(() => { document.body.dataset.kept = 'yes' })
+    await page.evaluate(() => window.setLanguage('en'))
+    assert.equal(await text('#ok .artifact-run-controls'), 'Stop Reset')
+    assert.equal(await inner.$eval('body', body => body.dataset.kept), 'yes')
+  } finally { await browser.close(); server.close() }
 })

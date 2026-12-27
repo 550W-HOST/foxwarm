@@ -267,7 +267,7 @@ export default {
   'timeline.markdown.taskDone': 'Done',
   'timeline.markdown.taskOpen': 'Not done',
 
-  // Charts and interactive previews (ArtifactView.tsx).
+  // Charts and interactive previews (src/artifacts).
   'timeline.artifact.expand': 'Expand',
   'timeline.artifact.collapse': 'Collapse',
   'timeline.artifact.preview': 'Preview',
@@ -277,4 +277,17 @@ export default {
   'timeline.artifact.renderFailed': 'This preview could not be displayed. You can still download its source.',
   'timeline.artifact.unsupported': 'This preview is not supported here. Download the source to open it elsewhere.',
   'timeline.artifact.downloadFailed': 'Download unavailable',
+  'timeline.artifact.run': 'Run',
+  'timeline.artifact.stop': 'Stop',
+  'timeline.artifact.reset': 'Reset',
+  'timeline.artifact.starting': 'Starting…',
+  'timeline.artifact.runPreview': 'Run interactive preview',
+  'timeline.artifact.notStarted': 'Preview did not start. Try Reset.',
+  'timeline.artifact.content': 'Interactive content',
+  'timeline.artifact.scriptFailed': 'Unhandled error',
+  'timeline.artifact.chartFailed': 'Chart could not be rendered',
+  'timeline.artifact.latest': 'Latest {count}',
+  'timeline.artifact.smoothing': 'Smoothing',
+  'timeline.artifact.smoothingWindow': 'Smoothing window',
+  'timeline.artifact.imageDownloadFailed': 'Image download unavailable',
 } as const

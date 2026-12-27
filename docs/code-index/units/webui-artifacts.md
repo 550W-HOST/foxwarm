@@ -17,7 +17,7 @@ Renders published content outside technical disclosure, using one common host an
 - `stabilizeSeries`: with `controls.recent`, nominal color, shape, size and opacity channels get an explicit domain from the full snapshot in Vega's sort order, so toggling Latest changes neither colors nor shapes. Legend `values` list only series in the visible rows and layers. Vega-Lite merges legends with equal domains, so channels on one field share a domain, and a repeated value keeps different fields with the same categories apart. Authored domains are untouched. Ordinal fields keep the domain of the visible rows.
 - `ImageRenderer`, `artifactResourceUrl`, `downloadImageArtifact`: scoped raster resources, existing full-screen image viewer and original-byte download.
 - `ReactRenderer`: explicit start, ready/error state, Stop/Reset, source/channel validation, theme relay and browser-background teardown.
-- `sandboxDocument`: nested opaque-origin frame documents. The trusted outer CSP limits inner navigation; the inner CSP limits execution/resources. No host capability bridge.
+- `sandboxDocument`: nested opaque-origin frame documents. The trusted outer CSP limits inner navigation; the inner CSP limits execution/resources. No host capability bridge. The frames' own text (the inner frame's title, the fallback error) comes from the WebUI catalog and is written into the documents when a preview starts.
 
 ## Integration and verification
 
