@@ -66,6 +66,9 @@ before(async () => {
       { key: '18:1:text:0', kind: 'text', seq: 18, lastSeq: 18, partIndex: 1,
         message: { role: 'model', __meta: { seq: 18, timestamp: messages[17].__meta.timestamp, modelId: 'local/wire', effort: 'high' },
           parts: [{ text: messages[17].parts[1].text }] }, reasoningBadges: [{ reasoningTokens: 321 }] },
+      // The unsaved local row has no message sequence and therefore no reference.
+      { key: '0:0:user:0', kind: 'user', seq: 0, lastSeq: 0, literalUserText: true,
+        message: { role: 'user', parts: [{ text: 'UNSAVED-ROW' }], __meta: { timestamp: messages.at(-1).__meta.timestamp } } },
     ]
     const conversationDetails = {
       '12:0:activity:0': { historyVersion: 1, latestSeq: 18, row: '12:0:activity:0', throughSeq: 14, hasEarlier: false, hasLater: false,
@@ -74,13 +77,17 @@ before(async () => {
         messages: [messages[15], messages[16], { ...messages[17], parts: [messages[17].parts[0]] }] },
     }
     const session = { id: 'fixture/timeline', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 1 }, queueLength: 1, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 1, queuedMessages,
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user' && message.__meta?.seq)?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
       if (url.includes('/history/conversation/details')) {
         const row = new URL(url, location.href).searchParams.get('row')
         return conversationDetails[row] ? Response.json(conversationDetails[row]) : Response.json({ error: 'Missing activity' }, { status: 404 })
       }
-      if (url.includes('/history/conversation')) return Response.json({ historyVersion: 1, latestSeq: 18, hasEarlier: false, hasLater: false, rows: conversationRows })
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: 18, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages, queueLength: 1, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})

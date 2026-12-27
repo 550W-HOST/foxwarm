@@ -21,7 +21,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, appendConversationRows, conversationKey, conversationResponse, createConversationStore, detailMessage, imageRow, previewMessage, questionRow, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, appendConversationRows, conversationKey, conversationResponse, conversationTail, createConversationStore, detailMessage, imageRow, previewMessage, questionRow, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const merged = new URLSearchParams(location.search).has('merged')
@@ -131,9 +131,10 @@ before(async () => {
     }
     window.conversation = createConversationStore(displayRows, { details: displayDetails, version: 1, latestSeq: LAST })
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1, ...(gap ? { questions: { open: 1, revision: 1 } } : {}) }
+    const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(message => message.role === 'user')?.__meta.timestamp ?? null })
     const turns = all.filter(message => message.role === 'user').map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
     // A held read waits here until the test releases it.
-    window.held = {}; window.hold = {}; window.fallbacks = []
+    window.held = {}; window.hold = {}; window.fallbacks = []; window.rawReads = 0; window.tailReads = 0; window.conversationQueries = []
     const gate = name => window.hold[name] ? new Promise(resolve => { (window.held[name] ??= []).push(resolve) }) : null
     window.release = name => { window.hold[name] = false; for (const resolve of window.held[name] ?? []) resolve(); window.held[name] = [] }
     window.finds = []
@@ -154,27 +155,22 @@ before(async () => {
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
       if (url.pathname.endsWith('/history/conversation/details')) return conversationResponse(url, window.conversation)
       if (url.pathname.endsWith('/history/conversation')) {
-        const response = conversationResponse(url, window.conversation)
+        window.conversationQueries.push(url.search)
+        if (url.searchParams.get('tail') === '1') window.tailReads += 1
+        const response = conversationResponse(url, window.conversation, tail)
         await gate('page')
         if (window.failPages && url.searchParams.has('aroundSeq')) return new Response('{}', { status: 500 })
         return response
-      }
-      if (url.pathname.endsWith('/history/continuous')) {
-        const before = Number(url.searchParams.get('beforeSeq')), after = Number(url.searchParams.get('afterSeq'))
-        if (before && after === 0) {
-          await gate('page')
-          if (window.failPages) return new Response('{}', { status: 500 })
-        }
-        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after ? all.slice(after, after + 100) : all.slice(-100)
-        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
-        return Response.json({ messages, firstSeq, lastSeq, latestSeq: all.length, historyVersion: 1, hasMore: after ? lastSeq < all.length : firstSeq > 1 })
       }
       if (url.pathname.endsWith('/questions')) return Response.json({ questions: gap ? [{ id: 'q-1', status: 'open', toolCallId: 'call-ask', callSeq: 42, context: 'What to weigh.', questions: [question] }] : [] })
       if (url.pathname.includes('/context-blocks/')) {
         await gate('block')
         return window.failBlocks ? new Response('{}', { status: 500 }) : Response.json({ messages: leaves })
       }
-      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, prefixLength: 0, historyComplete: true })
+      if (url.pathname.endsWith('/history')) {
+        window.rawReads += 1
+        return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, historyComplete: true })
+      }
       if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
       if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
       return Response.json({})
@@ -198,7 +194,7 @@ before(async () => {
       window.conversation.latestSeq = row.__meta.seq
       session.messageCount = active.length; session.latestMessageSeq = all.length
       window.socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
-      window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+      window.socket.emit({ type: 'message', sessionId: id, message: row })
     }
     createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView={view} showCommentary={!work} onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
   `
@@ -229,6 +225,13 @@ async function openAtLatest(search, viewport) {
   await page.waitForSelector('[data-message-quote-block="5"] [data-message-quote-open]')
   await page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight <= 1 }, {}, SCROLLER)
   await frames(page, 5)
+  const view = new URLSearchParams(search.replace(/^\?/, '')).get('view') || 'conversation'
+  if (view === 'conversation') {
+    assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation does not read raw history')
+    assert.ok((await page.evaluate(() => window.conversationQueries))[0]?.includes('tail=1'), 'the first Conversation page asks for its tail')
+  } else {
+    assert.ok(await page.evaluate(() => window.rawReads) > 0, 'a technical view reads raw history')
+  }
   return page
 }
 const openQuote = (page, seq) => page.$eval(`[data-message-quote-block="${seq}"] [data-message-quote-open]`, button => button.click())

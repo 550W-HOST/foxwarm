@@ -4,6 +4,7 @@ import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '.
 import { sessionAgent, useAgentFrozen } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
 import { getClientMessageId } from '../chatHistoryState'
+import { conversationQuery } from '../preparedChatHistory'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
 import { CONVERSATION_PAGE, CONVERSATION_WINDOW, useConversationPages } from './useConversationPages'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Following, type HistoryMode, type ReaderRange } from '../continuousHistory'
@@ -371,15 +372,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         : getStoredChatViewportState(viewportSessionId, 'continuous')?.kind !== 'anchor') && tailRowCountRef.current
     },
   }), [viewportSessionId])
-  const sync = useChatConversationSync(sessionId, webUiIdentityMode, conversation ? 'active' : sourceMode, conversation ? undefined : initialContinuousAnchorSeq, historyFollowing)
+  const sync = useChatConversationSync(sessionId, webUiIdentityMode, conversation, conversation ? undefined : initialContinuousAnchorSeq, historyFollowing)
   const runtime = sync.sessionRecord?.runtimeState
   const readerSeq = useRef<() => number | undefined>(() => undefined)
-  const display = useConversationPages(sessionId, conversation ? new URLSearchParams({
-    commentary: showCommentary ? '1' : '0', communications: showInterAgentMessages ? 'all' : childView ? 'parent' : 'none',
-    usage: showUsageBadge ? '1' : '0', ...(plainPresentation ? { plain: '1' } : {}),
-  }).toString() : null, initialContinuousAnchorSeq, historyFollowing, sync.messages, sync.sessionRecord?.historyVersion,
-    !runtime || isRuntimeStateInactiveName(runtime.state) ? '' : `${runtime.state}:${runtime.since}:${sync.sessionRecord?.busyStartedAt}`,
-    readerSeq, sync.connectionState === 'connected')
+  const display = useConversationPages(sessionId, conversation ? conversationQuery(showCommentary, showInterAgentMessages,
+    showUsageBadge, plainPresentation, !!childView) : null, initialContinuousAnchorSeq, historyFollowing, sync,
+    !runtime || isRuntimeStateInactiveName(runtime.state) ? '' : `${runtime.state}:${runtime.since}:${sync.sessionRecord?.busyStartedAt}`, readerSeq, sync.connectionState === 'connected')
+  const tail = conversation ? display.tail : undefined
   const { continuousMessages, continuousHistoryReady, archivePage, loadArchivePage } = conversation ? display : sync
   const {
     messages: activeMessages, windowedHistory, queuedMessages, queueFooterCount, queuedOmitted, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
@@ -401,6 +400,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const nodeProblemSeqRef = useRef(0)
   useEffect(() => {
     if (!watchesNode) return
+    if (tail) {
+      const seq = tail.controls.nodeUnavailableSeq ?? 0
+      if (seq > nodeProblemSeqRef.current) { nodeProblemSeqRef.current = seq; requestNodeDirectoryRefresh() }
+      return
+    }
     for (const message of activeMessages.slice(-6)) {
       const seq = Number(message.__meta?.seq) || 0
       if (message.role !== 'tool' || seq <= nodeProblemSeqRef.current) continue
@@ -408,7 +412,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       nodeProblemSeqRef.current = seq
       requestNodeDirectoryRefresh()
     }
-  }, [activeMessages, watchesNode])
+  }, [activeMessages, watchesNode, tail])
   // Plain presentation: after an interruption, one action asks for what is done so far, as an ordinary message.
   const askForResults = useCallback(() => { void handleSend({ text: t('status.plain.askForResultsMessage'), attachments: [] }) }, [handleSend, t])
   // `/session new` and other commands that attach the conversation to a Session open it.
@@ -423,14 +427,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
   useEffect(() => {
     if (!onLatestUserInput) return
-    let latest = 0
+    let latest = tail?.controls.latestUserInputAt ?? 0
     for (const message of activeMessages) {
       const meta = message.__meta
       // Input someone typed or answered, not runtime notices delivered as user rows.
       if (message.role === 'user' && (meta?.sender || meta?.clientMessageId || meta?.questionAnswer) && typeof meta?.timestamp === 'number') latest = Math.max(latest, meta.timestamp)
     }
     if (latest) onLatestUserInput(latest)
-  }, [activeMessages, onLatestUserInput])
+  }, [activeMessages, onLatestUserInput, tail])
   const [continuousWindowKey, setContinuousWindowKey] = useState<string | null>(null)
   // Rows mounted from `continuousWindowKey` on while the reader scrolls down, beyond the usual window.
   const [continuousWindowHold, setContinuousWindowHold] = useState<{ sessionId: string; key: string; count: number } | null>(null)
@@ -555,7 +559,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const turnRailEnabled = timelineView === 'conversation' && turnRailSetting
   // New turns are in the model's context, or among the loaded rows once compacted out of it.
   const recentMessages = useMemo(() => windowedHistory ? activeMessages : [...activeMessages, ...messages], [activeMessages, messages, windowedHistory])
-  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', recentMessages, windowedHistory ? sessionRecord?.historyVersion : undefined)
+  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', recentMessages, windowedHistory || tail?.windowedHistory ? sessionRecord?.historyVersion : undefined)
   const railTurns = conversationTurns.turns
   const showTurnRail = turnRailEnabled && historyMode === 'continuous' && !conversationTurns.failed && (railTurns === null || railTurns.length > 0)
   const showScrollbar = timelineView === 'conversation' ? !showTurnRail : contextScrollbarSettings.showScrollbar
@@ -1738,7 +1742,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     setContinuousWindowKey(previous => previous ?? (messages.length ? getMessageStableKey(messages[continuousWindowStart], 0) : null))
   }, [archivePage.hasLater, continuousWindowStart, historyMode, loadingLatest, messages, setBottomFollow])
 
-  const searchFields = useMemo(() => searchOpen ? projectSessionSearchFields(messages, timelineView, activeMessages, { showInterAgentMessages, showCommentary }) : [], [activeMessages, timelineView, messages, searchOpen, showInterAgentMessages, showCommentary])
+  const searchFields = useMemo(() => searchOpen ? projectSessionSearchFields(messages, timelineView, { showInterAgentMessages, showCommentary }) : [], [timelineView, messages, searchOpen, showInterAgentMessages, showCommentary])
   const localSearchQuery = findWholeSession ? searchQuery.trim() : searchQuery
   const searchMatches = useMemo(() => findSessionSearchMatches(searchFields, localSearchQuery), [searchFields, localSearchQuery])
   const currentSearchIndex = searchMatches.findIndex(match => match.id === searchMatchId)
@@ -1960,7 +1964,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         jump({ index, place: 'context', find: timeline => timeline.querySelector(`[data-activity-key="${CSS.escape(row.key)}"]`) })
         return
       }
-      field = projectSessionSearchFields(messages, timelineView, activeMessages, { showInterAgentMessages, showCommentary })
+      field = projectSessionSearchFields(messages, timelineView, { showInterAgentMessages, showCommentary })
         .find(candidate => candidate.surface === (target === 'receipt' ? 'response' : 'system') && candidate.text.includes(query + ' '))
       setExecTarget(field ? { ...field, id: `exec:${execId}:${target}`, offset: field.text.indexOf(query), ordinal: 0, query } : null)
     }
@@ -1968,7 +1972,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       index: field ? fieldMountIndex(field) : findExecLinkMessageIndex(messages, execId, target), rows: field ? undefined : 'timeline',
       direct: true, place: 'context', flash: true, find: timeline => findExecLink(timeline, execId, target),
     })
-  }, [activeMessages, execLinkIndex, jump, messages, showCommentary, showInterAgentMessages, timelineView])
+  }, [execLinkIndex, jump, messages, showCommentary, showInterAgentMessages, timelineView])
   useLayoutEffect(() => { setExecTarget(null); setExecReveal(undefined) }, [sessionId, searchOpen, timelineView])
   const execLinkController = useMemo<ExecLinkController>(() => ({
     hasCounterpart: (execId, role) => (counterpartRole(role) === 'receipt' ? execLinkIndex.receipts : execLinkIndex.completions).has(execId),
@@ -2518,7 +2522,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     onDebug: (message: string) => void
   }): Promise<StreamingAsrSession> => {
     if (signal.aborted) throw new DOMException('Recording cancelled', 'AbortError')
-    const context = buildAsrContext(activeMessages, draftText)
+    let recent = activeMessages
+    if (conversation) {
+      const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/history/conversation?asr=1`, { signal })
+      if (response.ok) recent = (await response.json()).messages
+    }
+    const context = buildAsrContext(recent, draftText)
 
     return await new Promise<StreamingAsrSession>((resolve, reject) => {
       const socket = new WebSocket(getAsrStreamUrl())
@@ -2648,7 +2657,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         }
       }
     })
-  }, [activeMessages, t])
+  }, [activeMessages, conversation, sessionId, t])
 
   // Conversation draws the context usage label below the turn scrollbar, in the column the
   // rail reserves on desktop (the rail leaves its slot free), once active history is complete.
@@ -2684,19 +2693,20 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // rows (active history, the queue or loaded pages of continuous history), it is confirmed.
   const { unconfirmedId } = useSessionSendState(sessionId)
   const unsentArrived = useMemo(() => !!unconfirmedId
-    && [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === unconfirmedId)),
-  [activeMessages, continuousMessages, queuedMessages, unconfirmedId])
+    && (tail?.confirmedIds.includes(unconfirmedId) || [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === unconfirmedId))),
+  [activeMessages, continuousMessages, queuedMessages, unconfirmedId, tail])
   useEffect(() => { if (unsentArrived && unconfirmedId) confirmDelivered(sessionId, unconfirmedId) }, [sessionId, unconfirmedId, unsentArrived])
   // A send that was in flight when the page went away is settled once history has loaded.
   useEffect(() => {
     if (!historyLoaded) return
-    recoverPendingSend(sessionId, id => [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === id)))
-  }, [activeMessages, continuousMessages, historyLoaded, queuedMessages, sessionId])
-  const turnIncomplete = useMemo(() => !catchingUp && (isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages)), [catchingUp, activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
+    if (conversation && !tail) return
+    recoverPendingSend(sessionId, id => !!tail?.confirmedIds.includes(id) || [activeMessages, queuedMessages, continuousMessages].some(rows => rows.some(message => !message.__meta?.optimistic && getClientMessageId(message) === id)))
+  }, [activeMessages, continuousMessages, historyLoaded, queuedMessages, sessionId, conversation, tail])
+  const turnIncomplete = useMemo(() => !catchingUp && (isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : tail?.controls.turnIncomplete ?? isSessionTurnIncomplete(activeMessages)), [catchingUp, activeMessages, tail, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
   // A request failure reads as one card: its own card carries Retry (Continue), and the status row
   // stays quiet while that card is rendered (it may be folded into a collapsed tool run).
-  const lastFailure = getLastSessionFailure(conversation || archivePage.hasLater ? activeMessages : messages)
+  const lastFailure = getLastSessionFailure(tail ? (tail.controls.lastFailure ? [tail.controls.lastFailure] : []) : archivePage.hasLater ? activeMessages : messages)
   const [failureCardShown, setFailureCardShown] = useState<string | null>(null)
   const showFailureCard = useCallback((noticeId: string) => {
     setFailureCardShown(noticeId)
@@ -2938,7 +2948,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
       <div className="foxwarm-chat-message-region relative min-h-0 flex-1">
         {/* A new Session's starting hint, a little above the middle of the space over the composer. */}
-        {workbench && !noControls && historyLoaded && !sessionMissing && !sessionBusy && !pendingSend && activeMessages.length === 0 && messages.length === 0 && queuedMessages.length === 0 && (
+        {workbench && !noControls && historyLoaded && !sessionMissing && !sessionBusy && !pendingSend && (tail?.controls.isEmpty ?? activeMessages.length === 0) && messages.length === 0 && queuedMessages.length === 0 && (
           <div data-chat-empty className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center px-6 pb-[10%] text-center text-fw-ui text-fw-text-muted" style={{ bottom: 'var(--chat-composer-offset, 224px)' }}>
             {isMobile ? t('chat.empty.mobile') : t('chat.empty.desktop')}
           </div>
@@ -2967,7 +2977,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               />}
               {showConversationUsage && (
                 <div className="foxwarm-context-usage-slot">
-                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} compactThreshold={compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={webUiIdentityMode ? null : memorySize} />
+                  <ActiveContextUsageLabel context={tail?.context} compactThreshold={compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={webUiIdentityMode ? null : memorySize} />
                 </div>
               )}
             </div>
@@ -3038,7 +3048,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 <ToolCallActivityContext.Provider value={!displayingLatest ? NO_RUNNING_TOOL_CALLS : toolCallActivity ?? (sessionRecord?.runtimeState?.perCallToolActivity ? NO_RUNNING_TOOL_CALLS : undefined)}>
                 <ToolScriptProgressContext.Provider value={toolScriptProgress}>
                 <SentVersionContext.Provider value={sentVersion}>
-                  <ConnectionCardContext.Provider value={connectionCard}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} historyMessages={messages} contextMessages={contextMessages} currentHistoryMessages={activeMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execTarget} beforeQueue={insideQueue ? processing : undefined} renderMessageFooter={displayingLatest && queueFooterCount > 0 && (conversation ? !queuedEvents.length : !queuedMessages.length) ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></QueuedMessageActionsContext.Provider></ExecLinkContext.Provider></ConnectionCardContext.Provider>
+                  <ConnectionCardContext.Provider value={connectionCard}><ExecLinkContext.Provider value={execLinkController}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} historyMessages={messages} contextMessages={contextMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execTarget} beforeQueue={insideQueue ? processing : undefined} renderMessageFooter={displayingLatest && queueFooterCount > 0 && (conversation ? !queuedEvents.length : !queuedMessages.length) ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></QueuedMessageActionsContext.Provider></ExecLinkContext.Provider></ConnectionCardContext.Provider>
                 </SentVersionContext.Provider>
                 </ToolScriptProgressContext.Provider>
                 </ToolCallActivityContext.Provider>

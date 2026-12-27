@@ -118,6 +118,14 @@ try {
   const scoped = await fetch(host.origin + route + '/history', { headers: { authorization: 'Bearer ' + viewer } })
   assert.equal(scoped.status, 200)
   assert.equal((await scoped.json()).session.effectiveCompactThresholdTokens, 102000)
+  const display = await fetch(host.origin + route + '/history/conversation?tail=1', { headers: { authorization: 'Bearer ' + viewer } })
+  assert.equal(display.status, 200)
+  const { tail } = await display.json()
+  assert.equal(tail.session.effectiveCompactThresholdTokens, 102000)
+  assert.equal(tail.memorySize, undefined)
+  assert.equal(tail.persistentMemorySnapshot, undefined)
+  assert.equal(tail.context.legendStats.find(item => item.category === 'snapshot').estimatedTokens, 0)
+  assert.ok(tail.context.usedTokens >= 51000 && tail.context.usedTokens < 52000)
 
   if (process.env.FOXWARM_SCREENSHOT_DIR) {
     await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))

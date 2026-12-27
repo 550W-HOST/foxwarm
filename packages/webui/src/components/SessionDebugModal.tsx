@@ -59,14 +59,7 @@ function buildSessionDebugSnapshotText(
     sessionDisplayName: source.sessionDisplayName || null,
     sessionRecord: source.sessionRecord,
     resolvedSessionFilePath: fileData.resolvedPath,
-    sessionPayload: fileData.payload
-      ? {
-          ...fileData.payload,
-          history: source.messages,
-        }
-      : {
-          history: source.messages,
-        },
+    sessionPayload: source.timelineView === 'conversation' ? fileData.payload : { ...fileData.payload, history: source.messages },
     clientState: {
       connectionState: source.connectionState,
       reconnectCountdown: source.reconnectCountdown,
@@ -122,6 +115,10 @@ export default function SessionDebugModal({ source, onClose }: SessionDebugModal
       const fileData = await fetchSessionFilePayload(sourceAtCapture.sessionId, controller.signal)
       if (controller.signal.aborted || requestRef.current.generation !== generation) return
 
+      if (sourceAtCapture.timelineView === 'conversation' && !fileData.payload?.history) {
+        setError(t('chat.debug.refreshFailed'))
+        return
+      }
       const text = buildSessionDebugSnapshotText(sourceAtCapture, fileData)
       setSnapshotText(text)
       setSnapshotVersion(version => version + 1)

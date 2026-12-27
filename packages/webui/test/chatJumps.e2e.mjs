@@ -21,7 +21,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, conversationKey, conversationResponse, createConversationStore, detailMessage, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, conversationKey, conversationResponse, conversationTail, createConversationStore, detailMessage, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     localStorage.setItem('foxwarm.turnRail.range', 'all')
@@ -79,28 +79,25 @@ before(async () => {
     const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 20, rawStartSeq: 1, rawEndSeq: 20 } } }
     const active = [card, ...all.slice(20)]
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
+    const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(message => message.role === 'user')?.__meta.timestamp ?? null })
     const turns = all.filter(message => message.role === 'user' && message.parts[0].text).map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
-    window.fallbacks = []; window.pages = []; window.hold = false; window.held = []
+    window.fallbacks = []; window.pages = []; window.hold = false; window.held = []; window.rawReads = 0; window.conversationQueries = []; window.aroundQueries = []
     window.release = () => { window.hold = false; for (const resolve of window.held.splice(0)) resolve() }
     window.fetch = async input => {
       const url = new URL(String(input), location.href)
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
       if (url.pathname.endsWith('/history/conversation/details')) return conversationResponse(url, window.conversation)
       if (url.pathname.endsWith('/history/conversation')) {
-        if (url.searchParams.has('aroundSeq')) window.pages.push(Number(url.searchParams.get('aroundSeq')))
-        const response = conversationResponse(url, window.conversation)
+        window.conversationQueries.push(url.search)
+        if (url.searchParams.has('aroundSeq')) { window.pages.push(Number(url.searchParams.get('aroundSeq'))); window.aroundQueries.push(url.search) }
+        const response = conversationResponse(url, window.conversation, tail)
         if (window.hold) await new Promise(resolve => window.held.push(resolve))
         return response
       }
-      if (url.pathname.endsWith('/history/continuous')) {
-        const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
-        if (before) window.pages.push(before)
-        if (window.hold) await new Promise(resolve => window.held.push(resolve))
-        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
-        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
-        return Response.json({ messages, firstSeq, lastSeq, latestSeq: LAST, historyVersion: 1, hasMore: after !== null ? lastSeq < LAST : firstSeq > 1 })
+      if (url.pathname.endsWith('/history')) {
+        window.rawReads += 1
+        return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: LAST, nextMessageSeq: LAST + 1, historyComplete: true })
       }
-      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: LAST, nextMessageSeq: LAST + 1, prefixLength: 0, historyComplete: true })
       if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
       if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
       return Response.json({})
@@ -160,6 +157,12 @@ async function open(view) {
   await page.waitForSelector('[data-message-quote-block="41"] [data-message-quote-open]')
   await atBottom(page)
   await frames(page, 5)
+  if (view === 'conversation') {
+    assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation does not read raw history')
+    assert.ok((await page.evaluate(() => window.conversationQueries))[0]?.includes('tail=1'), 'the first Conversation page asks for its tail')
+  } else {
+    assert.ok(await page.evaluate(() => window.rawReads) > 0, 'a technical view reads raw history')
+  }
   return page
 }
 const openQuote = (page, reference) => page.$eval(`[data-message-quote-block="${reference}"] [data-message-quote-open]`, button => button.click())
@@ -260,6 +263,9 @@ test('the turn scrollbar reaches a loaded turn and one it has to load', async ()
   await page.waitForSelector(row(21))
   await staysAt(page, row(21), 8)
   assert.deepEqual(await page.evaluate(() => window.pages), [21])
+  const around = await page.evaluate(() => window.aroundQueries.at(-1))
+  assert.ok(around?.includes('aroundSeq=21') && around.includes('tail=1'), 'an around page asks for its tail')
+  assert.equal(await page.evaluate(() => window.rawReads), 0)
   assert.equal(await page.$('.fw-exec-link-flash'), null, 'a turn is not highlighted')
   await page.close()
 })
@@ -291,5 +297,8 @@ test('a new jump replaces one still loading, whichever way it starts', async () 
   await frames(page, 20)
   const quoted = await top(page, row(41))
   assert.ok(quoted >= 0 && quoted < 160, `the quoted message is shown (${quoted})`)
+  const around = await page.evaluate(() => window.aroundQueries.at(-1))
+  assert.ok(around?.includes('aroundSeq=41') && around.includes('tail=1'), 'the quote jump asks for its tail')
+  assert.equal(await page.evaluate(() => window.rawReads), 0)
   await page.close()
 })

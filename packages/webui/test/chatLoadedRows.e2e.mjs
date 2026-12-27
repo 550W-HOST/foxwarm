@@ -21,7 +21,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, appendConversationRows, conversationResponse, createConversationStore, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, appendConversationRows, conversationResponse, conversationTail, createConversationStore, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     localStorage.setItem('foxwarm.turnRail.range', 'all')
@@ -62,7 +62,8 @@ before(async () => {
     const active = short ? [...all] : [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
     window.conversation = display
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, get historyVersion() { return display.version } }
-    window.requests = []; window.disclosures = []; window.turnReads = 0; window.failTurns = false; window.failPages = false
+    const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(row => row.role === 'user')?.__meta.timestamp ?? null })
+    window.requests = []; window.disclosures = []; window.tailReads = 0; window.rawReads = 0; window.turnReads = 0; window.failTurns = false; window.failPages = false
     // Pages matching holdPages answer once released, with the rows there were when asked.
     window.holdPages = null; window.held = []
     window.release = () => { window.holdPages = null; for (const resolve of window.held.splice(0)) resolve() }
@@ -78,21 +79,16 @@ before(async () => {
           return conversationResponse(url, window.conversation)
         }
         window.requests.push(url.search)
+        if (url.searchParams.get('tail') === '1') window.tailReads += 1
         if (window.failPages) return new Response('', { status: 503 })
-        const response = conversationResponse(url, window.conversation)
+        const response = conversationResponse(url, window.conversation, tail)
         if (window.holdPages !== null && url.search.includes(window.holdPages)) await new Promise(resolve => window.held.push(resolve))
         await new Promise(resolve => setTimeout(resolve, 20))
         return response
       }
-      if (url.pathname.endsWith('/history/continuous')) {
-        const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
-        if (window.failPages) return new Response('', { status: 503 })
-        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
-        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
-        if (window.holdPages !== null && url.search.includes(window.holdPages)) await new Promise(resolve => window.held.push(resolve))
-        return json({ messages, firstSeq, lastSeq, latestSeq, historyVersion: display.version, hasMore: after !== null ? (lastSeq ?? after) < latestSeq : firstSeq > 1 })
-      }
+
       if (url.pathname.endsWith('/history')) {
+        window.rawReads += 1
         const after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
         const messages = after === null ? active : active.filter(row => row.__meta.seq > after)
         return json({ session: { ...session }, messages, queuedMessages: [], queueLength: 0, historyVersion: display.version, latestSeq, nextMessageSeq: latestSeq + 1, prefixLength: active.length - messages.length, historyComplete: after === null })
@@ -176,6 +172,8 @@ async function open(query = '', touch = false) {
   await page.goto(fixtureUrl + query, { waitUntil: 'load' })
   await page.waitForSelector(row(query === '/?short' ? 4 : query === '/?folded-short' ? 300 : LAST))
   await atBottom(page)
+  assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation reads display pages, not raw history')
+  assert.ok((await page.evaluate(() => window.requests))[0]?.includes('tail=1'), 'the first Conversation page asks for its tail')
   if (!touch) await page.mouse.move(500, 400)
   return page
 }
@@ -238,6 +236,8 @@ test('opening asks for no earlier page, and one scroll step for one', async () =
   // The page is asked for well ahead of the first loaded message.
   for (let step = 0; step < 40 && !await pages(); step += 1) { await page.mouse.wheel({ deltaY: -200 }); await pause(60) }
   assert.equal(await pages(), 1)
+  const older = await page.evaluate(() => window.requests.filter(query => query.includes('before=')))
+  assert.ok(older[0] && !older[0].includes('tail='), 'an older page does not ask for the tail')
   await pause(1500)
   assert.equal(await pages(), 1, 'a page that arrives does not ask for the next')
   await page.close()
@@ -247,9 +247,11 @@ test('following a long run of new messages drops the oldest rows and keeps every
   const page = await open()
   const turns = () => page.$eval('.foxwarm-turn-rail-focus', element => element.getAttribute('aria-label')).then(label => Number(/of (\d+)/.exec(label)[1]))
   const start = await turns()
+  const reads = await page.evaluate(() => window.tailReads)
   await page.evaluate(() => window.commit(600))
   await page.waitForSelector(row(LAST + 600))
   await atBottom(page)
+  assert.ok(await page.evaluate(() => window.tailReads) > reads, 'a committed message refreshes the display tail')
   const now = await loaded(page)
   assert.ok(now.whole && now.count <= LIMIT && now.last === LAST + 600, JSON.stringify(now))
   await pause(300)
@@ -311,13 +313,19 @@ test('Conversation keeps its reading position while Detailed follows new message
   const page = await open()
   await scroll(page, -300, at => at.seq <= LAST - 20)
   await pause(400)
+  assert.equal(await page.evaluate(() => window.rawReads), 0, 'scrolling Conversation never reads raw history')
   const before = await place(page)
   await page.evaluate(() => window.show('detailed'))
   await pause(300)
+  await atBottom(page)
+  const rawReads = await page.evaluate(() => window.rawReads)
+  assert.ok(rawReads > 0, 'Detailed reads the raw messages when entered')
   await page.evaluate(() => window.commit(470))
   await atBottom(page)
+  assert.equal(await page.evaluate(() => window.rawReads), rawReads, 'commits reach Detailed without another raw snapshot')
   await page.evaluate(() => window.show('conversation'))
   await pause(500)
+  assert.equal(await page.evaluate(() => window.rawReads), rawReads, 'returning to Conversation does not read raw history')
   const after = await place(page)
   assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
   await page.click(bottomButton)
@@ -532,10 +540,13 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   await atBottom(page)
   await pause(600)
   const detailed = await mounted()
+  const rawReads = await page.evaluate(() => window.rawReads)
+  assert.ok(rawReads > 0, 'Detailed reads raw messages')
   await page.evaluate(() => window.show('conversation'))
   await shown(page, LAST)
   await atBottom(page)
   await scroll(page, -700, at => at.seq <= LAST - 330)
+  assert.equal(await page.evaluate(() => window.rawReads), rawReads, 'Conversation reuses display pages without reading raw history')
   await pause(400)
   // Scrolls down without a pause and switches in the frame after, before the rows above can leave.
   const { before, rows } = await page.evaluate(selector => window.kept = (async () => {
@@ -553,8 +564,11 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   })(), SCROLLER)
   await pause(800)
   assert.equal(await mounted(), detailed)
+  assert.ok(await page.evaluate(() => window.rawReads) > rawReads, 'switching to Detailed reads raw history')
+  const detailedRaw = await page.evaluate(() => window.rawReads)
   await page.evaluate(() => window.show('conversation'))
   await pause(800)
+  assert.equal(await page.evaluate(() => window.rawReads), detailedRaw, 'returning to Conversation reads only display pages')
   const after = await place(page)
   assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
   assert.ok(await mounted() < rows, 'the rows above left')

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { build } from 'esbuild'
 import { createHostFixture } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -38,6 +39,18 @@ async function seed(host) {
 const row = '[data-timeline-activity]'
 const toggle = '[data-activity-toggle="top"]'
 const details = '[data-activity-details]'
+
+// Compare the same real Session against the independent minimap used by Detailed and Grouped.
+async function contextFromTechnicalView({ messages, persistentMemorySnapshot }) {
+  const result = await build({ entryPoints: [new URL('../src/components/contextScrollbarModel.ts', import.meta.url).pathname],
+    bundle: true, platform: 'node', format: 'esm', write: false })
+  const model = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
+  const memory = persistentMemorySnapshot?.trim() ? { role: 'tool', parts: [{ text: persistentMemorySnapshot }], __meta: { synthetic: 'persistentMemorySnapshot' } } : null
+  return {
+    weights: model.getContextScrollbarLegendStats(model.buildContextScrollbarSegments(messages, memory)).map(stat => [stat.category, stat.estimatedTokens]),
+    usedTokens: model.getContextScrollbarContextUsage(messages, 1000000)?.usedTokens,
+  }
+}
 const scroller = '.foxwarm-chat-messages'
 
 test('a silent hour opens on six complete activities and reads technical pages only while open', async () => {
@@ -45,11 +58,21 @@ test('a silent hour opens on six complete activities and reads technical pages o
   try {
     const id = await seed(host)
     const path = `/api/sessions/${encodeURIComponent(id)}/history/conversation`
-    const response = await host.api('GET', path)
+    const response = await host.api('GET', path + '?tail=1')
     assert.equal(response.status, 200)
     assert.equal(response.body.hasEarlier, false)
     assert.doesNotMatch(JSON.stringify(response.body), /echo detail-|log-\d+/)
     assert.deepEqual(response.body.rows.map(row => row.activity.called), [40, 40, 40, 40, 40, 40])
+    const summary = response.body.tail.context
+    const { body: active } = await host.api('GET', path.slice(0, -'/conversation'.length))
+    const expected = await contextFromTechnicalView(active)
+    assert.deepEqual(summary.legendStats.map(stat => [stat.category, stat.estimatedTokens]), expected.weights)
+    assert.equal(summary.usedTokens, expected.usedTokens)
+    const recording = await host.api('GET', path + '?asr=1')
+    assert.deepEqual(recording.body, { messages: [] }, 'ASR never uses a tool payload as dictation context')
+    const debugFile = await host.api('GET', path.slice(0, -'/history/conversation'.length) + '/debug-file')
+    assert.equal(debugFile.body.payload.history.length, 480)
+    assert.equal(debugFile.body.payload.history[0].parts[0].functionCall.args.command, 'echo detail-0')
     const page = await host.openApp()
     const shots = process.env.CONVERSATION_SCREENSHOTS
     const shot = async name => {
@@ -64,12 +87,14 @@ test('a silent hour opens on six complete activities and reads technical pages o
       localStorage.setItem('foxwarm_locale_v1', 'zh-CN')
     })
     await page.reload({ waitUntil: 'networkidle0' })
-    const requests = [], errors = []
+    const requests = [], errors = [], opening = []
     page.on('pageerror', error => errors.push(error.message))
     await page.setRequestInterception(true)
     let held
     page.on('request', request => {
-      if (new URL(request.url()).pathname !== path + '/details') { void request.continue(); return }
+      const url = new URL(request.url())
+      if (url.pathname.startsWith(path.slice(0, -'/conversation'.length)) || url.pathname.includes('/context-blocks/')) opening.push(url)
+      if (url.pathname !== path + '/details') { void request.continue(); return }
       requests.push(request.url())
       if (requests.length <= 2) held = request
       else void request.continue()
@@ -79,6 +104,8 @@ test('a silent hour opens on six complete activities and reads technical pages o
     assert.deepEqual(await page.$$eval(`${row} time`, clocks => clocks.map(clock => clock.textContent)), ['14:00', '14:10', '14:20', '14:30', '14:40', '14:50'])
     assert.equal(await page.$('[data-continuous-history] button'), null)
     assert.equal(requests.length, 0)
+    assert.equal(opening.filter(url => url.pathname === path && url.searchParams.has('tail')).length, 1)
+    assert.ok(opening.every(url => url.pathname === path || url.pathname.endsWith('/turns')), opening.join('\n'))
     await shot('conversation-desktop')
     const third = (await page.$$(row))[2]
     const click = async () => third.$eval(toggle, button => button.click())

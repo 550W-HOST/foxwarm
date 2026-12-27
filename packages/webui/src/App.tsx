@@ -2,7 +2,7 @@ import { isMember, canWork, workAgents, memberAgents, personalKey } from './memb
 import { t } from './i18n'
 import { LiveCallPanel } from './components/LiveCalls'
 import { useI18n } from './i18n/react'
-import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
+import { conversationQuery, prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
 import type { TaskFocusRequest } from './components/TasksView'
@@ -1152,7 +1152,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     setPendingChatNavigation({sessionId,paneId,title:sessionTitle(sessionId),showLoader:false})
     const loader = window.setTimeout(() => { if (pendingChatRef.current === request) setPendingChatNavigation(value => value ? {...value,showLoader:true} : value) },120)
     const deadline = window.setTimeout(() => controller.abort(new DOMException('History deadline', 'TimeoutError')), 8000)
-    await prepareChatHistory(sessionId, controller.signal)
+    await prepareChatHistory(sessionId, controller.signal, timelineView === 'conversation'
+      ? conversationQuery(showCommentary, showInterAgentMessages, showUsageBadge) : undefined)
     window.clearTimeout(loader);window.clearTimeout(deadline)
     if (pendingChatRef.current !== request) return
     pendingChatRef.current = null

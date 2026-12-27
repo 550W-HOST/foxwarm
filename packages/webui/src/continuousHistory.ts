@@ -67,18 +67,6 @@ export function pageChatHistory(previous: ChatHistoryWindow | undefined, page: C
   }
 }
 
-/** Adds new commits after the originals of an ordinary Session. A reader following the end drops
- * the oldest rows, a page at a time; any other reader keeps the loaded rows and pages to the rest. */
-export function extendArchiveHistory(window: ChatHistoryWindow, incoming: Message[], following: Following): ChatHistoryWindow {
-  if (window.hasLater) return window
-  const rows = appendContinuousCommits(window.rows, incoming)
-  if (rows === window.rows) return window
-  const kept = Math.max(CACHE_SIZE - CONTINUOUS_HISTORY_PAGE_SIZE, Number(following))
-  if (rows.length <= (following ? kept + CONTINUOUS_HISTORY_PAGE_SIZE : CACHE_SIZE)) return { ...window, rows }
-  return following ? { ...window, rows: rows.slice(-kept), hasEarlier: true }
-    : { ...window, rows: rows.slice(0, Math.max(CACHE_SIZE, window.rows.length)), hasLater: true }
-}
-
 export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[], following: Following): ChatHistoryWindow {
   if (window.hasLater) return window
   // Deleting the tail leaves a deliberate gap before the next allocated sequence.
@@ -89,60 +77,6 @@ export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[]
   if (!following && window.rows.length) return { ...window, hasLater: true }
   const kept = Math.max(CACHE_SIZE, Number(following))
   return { rows: rows.slice(-kept), hasEarlier: window.hasEarlier || rows.length > kept, hasLater: false, latestSeq: rows.at(-1)!.__meta!.seq! }
-}
-
-export type ContinuousContextRange = { start: number; end: number }
-export type ContinuousContextDemand = { message: Message; sequences: number[] }
-
-/** Only loaded originals lacking an active payload can need non-leaf membership. */
-export function getContinuousContextDemand(active: Message[], loaded: Message[]): ContinuousContextDemand[] {
-  const activeSeqs = new Set(active.filter(isRawHistoryMessage).map(message => message.__meta!.seq!))
-  const candidates = loaded.filter(message => !activeSeqs.has(message.__meta!.seq!)).map(message => message.__meta!.seq!)
-  return active.flatMap(message => {
-    const block = message.__meta?.contextBlock
-    if (block?.sourceKind !== 'block') return []
-    const sequences = candidates.filter(seq => seq >= block.rawStartSeq! && seq <= block.rawEndSeq!)
-    return sequences.length ? [{ message, sequences }] : []
-  })
-}
-
-export function getContinuousContextDemandKey(demand: ContinuousContextDemand[]): string {
-  return demand.map(({ message, sequences }) => `${message.__meta!.contextBlock!.id}:${sequences.join(',')}`).join(';')
-}
-
-/** Only message-backed leaves prove membership; higher-level envelopes can contain gaps. */
-export async function resolveContinuousContextRanges(messages: Message[], sequences: number[], expandBlock: (id: number) => Promise<Message[]>): Promise<ContinuousContextRange[]> {
-  const ranges = await Promise.all(messages.map(async message => {
-    const block = message.__meta?.contextBlock
-    if (!block) return []
-    const candidates = sequences.filter(seq => seq >= block.rawStartSeq! && seq <= block.rawEndSeq!)
-    if (!candidates.length) return []
-    if (block.sourceKind === 'block') return resolveContinuousContextRanges(await expandBlock(block.id), candidates, expandBlock)
-    return Number.isSafeInteger(block.rawStartSeq) && Number.isSafeInteger(block.rawEndSeq)
-      && block.rawStartSeq! > 0 && block.rawEndSeq! >= block.rawStartSeq!
-      ? [{ start: block.rawStartSeq!, end: block.rawEndSeq! }] : []
-  }))
-  return ranges.flat()
-}
-
-/** Active rows own their payload and absence; surviving CTX members supply older originals. */
-export function projectContinuousHistory(loaded: Message[], active: Message[], resolvedBlocks: ReadonlyMap<number, ContinuousContextRange[]> = new Map()): Message[] {
-  const activeBySeq = new Map(active.filter(isRawHistoryMessage).map(message => [message.__meta!.seq!, message]))
-  const compactedRanges = active.flatMap(message => {
-    const block = message.__meta?.contextBlock
-    if (block?.sourceKind === 'block') return resolvedBlocks.get(block.id) || []
-    return block && Number.isSafeInteger(block.rawStartSeq) && Number.isSafeInteger(block.rawEndSeq)
-      && block.rawStartSeq! > 0 && block.rawEndSeq! >= block.rawStartSeq!
-      ? [{ start: block.rawStartSeq!, end: block.rawEndSeq! }] : []
-  }).sort((left, right) => left.start - right.start)
-  let rangeIndex = 0
-  return loaded.flatMap(original => {
-    const seq = original.__meta!.seq!
-    const current = activeBySeq.get(seq)
-    if (current) return [current]
-    while (rangeIndex < compactedRanges.length && compactedRanges[rangeIndex].end < seq) rangeIndex += 1
-    return rangeIndex < compactedRanges.length && compactedRanges[rangeIndex].start <= seq ? [original] : []
-  })
 }
 
 /** Published canonical deltas cannot replace originals or bridge an unloaded gap. */

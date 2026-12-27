@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import { modelReplyId } from '../chatViewportState'
+import { conversationOpening, takePreparedConversation } from '../preparedChatHistory'
+import type { useChatConversationSync } from './useChatConversationSync'
 import { getClientMessageId } from '../chatHistoryState'
 import type { Following, ReaderRange } from '../continuousHistory'
 import type { Message } from './chatShared'
@@ -46,21 +48,24 @@ export function conversationUrl(sessionId: string, query: string, details = fals
 }
 
 export function useConversationPages(sessionId: string, query: string | null, initialSeq: number | undefined,
-  following: { readonly current: Following }, active: Message[], version: number | undefined, runtimeKey: string,
+  following: { readonly current: Following }, sync: ReturnType<typeof useChatConversationSync>, runtimeKey: string,
   readerSeq: { readonly current: () => number | undefined }, connected: boolean) {
+  const { messages: active, acceptConversation, historyStateEventVersionRef, conversationRevision, sessionRecord, sessionMissing } = sync
+  const version = sessionRecord?.historyVersion
+  const [tail, setTail] = useState<ConversationPage['tail']>()
   const owner = useMemo(() => ({ page: empty, request: null as AbortController | null, around: undefined as number | undefined,
-    runtime: runtimeKey, query, failedAt: 0, lastAttempt: 0, connected }), [sessionId, query === null])
+    revision: conversationRevision, runtime: runtimeKey, query, failedAt: 0, lastAttempt: 0, connected }), [sessionId, query === null, sessionMissing])
   const [published, setPublished] = useState({ owner, page: empty, status: idle })
   const { page, status } = published.owner === owner ? published : { page: empty, status: idle }
   const initial = useRef(initialSeq)
   initial.current = initialSeq
-  const latest = active.findLast(message => message.__meta?.seq)?.__meta?.seq ?? 0
+  const latest = sessionRecord?.latestMessageSeq ?? 0
   const latestRef = useRef(latest)
   latestRef.current = latest
   const versionRef = useRef(version)
   versionRef.current = version
   const loadArchivePage = useCallback(async (direction: Direction = 'initial', beforePublish?: (rows: Message[]) => ReaderRange | null | false | void, aroundSeq?: number): Promise<Message[]> => {
-    if (query === null) return []
+    if (query === null || sessionMissing) return []
     if (owner.request) {
       if (direction === 'earlier' || direction === 'later') return []
       owner.request.abort()
@@ -71,14 +76,15 @@ export function useConversationPages(sessionId: string, query: string | null, in
     const readerAnchor = () => following.current ? undefined : readerSeq.current()
     const reproject = previous !== empty && (owner.query !== query || versionRef.current !== undefined && versionRef.current > previous.version)
     let anchor = direction === 'initial' && previous === empty ? initial.current : direction === 'around' ? owner.around : reproject ? readerAnchor() : undefined
-    const params = new URLSearchParams(query)
+    const started = historyStateEventVersionRef.current
+    if (reproject && (direction === 'earlier' || direction === 'later')) direction = 'initial'
+    const params = direction === 'earlier' || direction === 'later' ? new URLSearchParams(query) : conversationOpening(sessionId, query, anchor)
     if (direction === 'latest' && !beforePublish && !following.current) {
       // A burst may have added more than a page. Leave room for overlap while
       // staying within one bounded read; never bridge a gap by guessing.
       const gap = latestRef.current - previous.latestSeq
       if (gap >= CONVERSATION_PAGE) params.set('limit', String(Math.min(100, gap + CONVERSATION_PAGE)))
     }
-    if (reproject && (direction === 'earlier' || direction === 'later')) direction = 'initial'
     const cursor = direction === 'earlier' ? previous.rows[0] : direction === 'later' ? previous.rows.at(-1) : undefined
     if (cursor) {
       params.set(direction === 'earlier' ? 'before' : 'after', cursor.conversation!.key)
@@ -92,22 +98,31 @@ export function useConversationPages(sessionId: string, query: string | null, in
     publish(previous, true)
     try {
       const read = (params: URLSearchParams) => fetch(conversationUrl(sessionId, params.toString()), { signal: controller.signal })
-      let response = await read(params)
-      if (response.status === 409) {
-        if (cursor) {
-          anchor = readerAnchor()
-          direction = 'initial'
+      let data = direction === 'initial' ? takePreparedConversation(sessionId, params.toString()) : undefined
+      const prepared = !!data
+      if (!data) {
+        let response = await read(params)
+        if (response.status === 409) {
+          if (cursor) {
+            anchor = readerAnchor()
+            direction = 'initial'
+          }
+          response = await read(conversationOpening(sessionId, query, anchor))
         }
-        const retry = new URLSearchParams(query)
-        if (anchor) retry.set('aroundSeq', String(anchor))
-        response = await read(retry)
+        if (!response.ok) {
+          if (response.status === 403 || response.status === 404) {
+            if (!controller.signal.aborted) { publish(empty, false, true); acceptConversation(null, started) }
+            return []
+          }
+          throw new Error('Conversation unavailable')
+        }
+        data = await response.json() as ConversationPage
       }
-      if (!response.ok) {
-        if (response.status === 403 || response.status === 404) { if (!controller.signal.aborted) publish(empty, false, true); return [] }
-        throw new Error('Conversation unavailable')
-      }
-      const data: ConversationPage = await response.json()
       if (controller.signal.aborted) return []
+      if (data.tail) {
+        setTail(data.tail)
+        acceptConversation(data, prepared ? 0 : started)
+      }
       const rows = displayMessages(data, query, anchor)
       const current = direction === 'latest' && !following.current ? readerSeq.current() : undefined
       const reader = direction === 'initial' ? null : beforePublish?.(rows) ?? (current && { start: current, end: current })
@@ -115,7 +130,8 @@ export function useConversationPages(sessionId: string, query: string | null, in
       const next = { rows, version: data.historyVersion, latestSeq: data.latestSeq, hasEarlier: data.hasEarlier, hasLater: data.hasLater }
       owner.query = query
       owner.failedAt = 0
-      publish(reproject || direction === 'latest' && beforePublish ? next : combine(previous, next, direction, reader || null, following.current), false)
+      if (!reproject && direction === 'latest' && !beforePublish && previous.hasLater && previous.version === next.version) publish(previous, false)
+      else publish(reproject || direction === 'latest' && beforePublish ? next : combine(previous, next, direction, reader || null, following.current), false)
       return rows
     } catch {
       if (!controller.signal.aborted) {
@@ -126,28 +142,30 @@ export function useConversationPages(sessionId: string, query: string | null, in
     } finally {
       if (owner.request === controller) owner.request = null
     }
-  }, [owner, query, sessionId, following, readerSeq])
+  }, [owner, query, sessionId, following, readerSeq, acceptConversation, historyStateEventVersionRef, sessionMissing])
 
   useEffect(() => {
+    if (query === null || sessionMissing) setTail(undefined)
     if (query !== null) void loadArchivePage()
     return () => { owner.request?.abort(); owner.request = null }
-  }, [loadArchivePage, owner, query])
+  }, [loadArchivePage, owner, query, sessionMissing])
 
   useEffect(() => {
     const reconnected = connected && !owner.connected
     owner.connected = connected
-    if (query === null || status.loading || owner.request) return
+    if (query === null || sessionMissing || status.loading || owner.request) return
     const retry = status.error && (status.direction === 'latest' || status.direction === 'initial') && owner.failedAt > 0
     const rewritten = version !== undefined && version > page.version
-    if (!retry && (!status.loaded || !rewritten && (page.hasLater || latest <= page.latestSeq && owner.runtime === runtimeKey))) return
+    if (!retry && (!status.loaded || !rewritten && owner.revision === conversationRevision && (page.hasLater || latest <= page.latestSeq && owner.runtime === runtimeKey))) return
     const delay = retry && !reconnected && latest <= owner.lastAttempt ? 1000 : 40
     const timer = setTimeout(() => {
+      owner.revision = conversationRevision
       owner.runtime = runtimeKey
       owner.lastAttempt = latest
       void loadArchivePage(rewritten || retry && status.direction === 'initial' ? 'initial' : 'latest')
     }, delay)
     return () => clearTimeout(timer)
-  }, [connected, latest, loadArchivePage, owner, page, query, runtimeKey, status, version])
+  }, [connected, latest, loadArchivePage, owner, page, query, runtimeKey, status, version, conversationRevision])
 
   const continuousMessages = useMemo(() => {
     const ids = new Set(page.rows.map(getClientMessageId).filter(Boolean))
@@ -165,6 +183,7 @@ export function useConversationPages(sessionId: string, query: string | null, in
     })
     return pending.length ? [...page.rows, ...pending] : page.rows
   }, [page, active, latest])
-  return { latestSeq: Math.max(page.latestSeq, latest), continuousMessages, continuousHistoryReady: status.loaded || status.error, loadArchivePage,
+  const covered = active.findLast(message => message.__meta?.seq)?.__meta?.seq ?? 0
+  return { tail, latestSeq: Math.max(page.latestSeq, covered), continuousMessages, continuousHistoryReady: status.loaded || status.error, loadArchivePage,
     archivePage: { ...status, hasEarlier: page.hasEarlier, hasLater: page.hasLater || status.loading && status.direction === 'around' } }
 }

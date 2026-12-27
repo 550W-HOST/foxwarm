@@ -40,7 +40,7 @@ internal static class ConversationMessage
         return source == "builtin" && name == "ask_user" && Text(args?["close"]) is null;
     }
 
-    private static bool Lightweight(string system) => system.StartsWith("FROM:", StringComparison.Ordinal)
+    internal static bool Lightweight(string system) => system.StartsWith("FROM:", StringComparison.Ordinal)
         || system.StartsWith("The following message is a direct user message via channel;", StringComparison.Ordinal)
         || system.StartsWith("current time =", StringComparison.Ordinal)
         || system.StartsWith("current session ID =", StringComparison.Ordinal)

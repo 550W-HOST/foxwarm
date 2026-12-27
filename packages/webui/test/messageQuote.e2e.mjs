@@ -31,7 +31,7 @@ before(async () => {
     import InlineComposerEditor from './src/components/InlineComposerEditor'
     import { setLocalePreference } from './src/i18n'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, conversationKey, conversationResponse, createConversationStore, detailMessage, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, conversationKey, conversationResponse, conversationTail, createConversationStore, detailMessage, textRow, userRow } from './test/conversationFixture.mjs'
     const params = new URLSearchParams(location.search)
     const zh = params.get('locale') === 'zh-CN'
     initializeThemeRuntime()
@@ -82,7 +82,7 @@ before(async () => {
       const url = String(input)
       if (init?.method === 'POST' && url.includes('/messages')) { window.__sent.push({ url, body: init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(init.body) }); return window.__fail ? new Response('{}', { status: 500 }) : Response.json({ ok: true, accepted: true }) }
       if (init?.method === 'POST') { window.__sent.push({ url, body: typeof init.body === 'string' ? JSON.parse(init.body) : null }); return window.__fail ? new Response('{}', { status: 500 }) : Response.json({ ok: true, success: true }) }
-      if (url.includes('/history/conversation')) return conversationResponse(url, conversation)
+      if (url.includes('/history/conversation')) return conversationResponse(url, conversation, conversationTail(session, {}, { queuedMessages }))
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages, queueLength: queuedMessages.length, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})

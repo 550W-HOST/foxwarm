@@ -23,6 +23,7 @@ before(async () => {
     import SessionRowContent from './src/components/SessionRowContent'
     import { refreshNodeDirectory, useNodeDirectory, useNodeDirectoryState } from './src/useNodeDirectory'
     import { setMasterNodeOffered, useMasterNodeOffered } from './src/masterNode'
+    import { conversationResponse, conversationTail, createConversationStore, userRow } from './test/conversationFixture.mjs'
     function Directory() {
       React.useState(() => { setMasterNodeOffered(null); return null })
       const { reload, error, loaded, nodes } = useNodeDirectory()
@@ -48,8 +49,10 @@ before(async () => {
       return <NodePicker sessionId="s" currentNode={node} disabled={false} onChangeNode={async id => setNode(id)} />
     }
     const messages = [{ role: 'user', parts: [{ text: 'Ready' }], __meta: { seq: 1, timestamp: 1 } }]
+    const conversation = createConversationStore([userRow(1, 1, 'Ready')], { latestSeq: 1 })
     let processing = false, stopping = false
-    const session = () => ({ id: 'fixture/status', busy: false, messageCount: 1, historyVersion: 1, runtimeState: { state: 'idle', processing, stopping } })
+    const session = () => ({ id: 'fixture/status', busy: false, messageCount: 1, latestMessageSeq: 1, historyVersion: 1, runtimeState: { state: 'idle', processing, stopping } })
+    const tail = () => conversationTail({ ...session() }, { latestUserInputAt: 1 })
     window.commands = []
     window.directoryFails = false
     window.fetch = async (url, init) => {
@@ -65,6 +68,7 @@ before(async () => {
         return Response.json({accepted:true})
       }
       if (url.endsWith('/nodes') && window.directoryFails) return Response.json({ error: 'unavailable' }, { status: 503 })
+      if (url.includes('/history/conversation')) return conversationResponse(url, conversation, tail)
       return Response.json(url.includes('/history') ? { session: session(), messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.endsWith('/nodes') ? { nodes: options, masterNode: false } : url.includes('/models') ? { models: [] } : {})
     }
@@ -101,7 +105,7 @@ before(async () => {
       const msg = {role:'model',parts:[{functionCall:{id:'call',name:'read',args:{filePath:path}}}]}
       const nextMsg = {role:'tool',parts:[{functionResponse:{tool_use_id:'call',name:'read',response:{output:'ok'},__meta:{resolvedPaths:[{raw:path,resolved:'$fw_agentdir/docs/b.md',nodeId:'@agent'}]}}}]}
       root.render(<InterleavedToolGroup msg={msg} nextMsg={nextMsg} messageKeyPrefix="read" onOpenCodeFile={() => {throw new Error('Unexpected Code target')}} />)
-    } else root.render(<Chat historyMode="active" sessionId="fixture/status" canonicalSessionId="fixture/status" sessionDisplayName="Session" />)
+    } else root.render(<Chat sessionId="fixture/status" canonicalSessionId="fixture/status" sessionDisplayName="Session" />)
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'hosted-session-controls.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {

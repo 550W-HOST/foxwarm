@@ -55,7 +55,19 @@ export interface ConversationRow {
   activity?: ConversationActivity
 }
 
+export interface ConversationTail {
+  session: NonNullable<import('./useChatConversationSync').HistoryResponse['session']>
+  queueLength: number
+  queuedMessages: Message[]
+  confirmedIds: string[]
+  memorySize?: import('./useChatConversationSync').MemorySize
+  windowedHistory?: boolean
+  controls: { isEmpty: boolean; turnIncomplete: boolean; latestUserInputAt?: number; nodeUnavailableSeq?: number; lastFailure?: Message }
+  context?: { legendStats: import('./contextScrollbarModel').ContextScrollbarLegendStat[]; usedTokens?: number | null; estimated?: boolean }
+}
+
 export interface ConversationPage {
+  tail?: ConversationTail
   rows: ConversationRow[]
   target?: string
   historyVersion: number

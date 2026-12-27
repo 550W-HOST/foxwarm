@@ -17,7 +17,7 @@ async function recordConversation(fetchApi, id) {
   const projections = {}
   for (const commentary of [0, 1]) for (const communications of ['none', 'all']) for (const usage of [0, 1]) {
     const query = `commentary=${commentary}&communications=${communications}&usage=${usage}`
-    const page = await read(`${path}?${query}`)
+    const page = await read(`${path}?${query}&tail=1`)
     const details = {}
     for (const row of page.rows) if (row.activity?.detailCount) {
       details[row.key] = await read(`${path}/details?${query}&version=${page.historyVersion}&row=${enc(row.key)}`)

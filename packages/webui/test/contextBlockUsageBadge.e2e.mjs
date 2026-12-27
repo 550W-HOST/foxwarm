@@ -62,9 +62,13 @@ before(async () => {
       totalItems: archived.length,
     }
     const session = { id: 'fixture/ctx', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
-      if (url.includes('/history/conversation')) return Response.json({ historyVersion: 1, latestSeq: 7, rows: [
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: 7, rows: [
         { key: '1:0:user:0', kind: 'user', seq: 1, lastSeq: 1, message: messages[0] },
         { key: '2:0:text:0', kind: 'text', partIndex: 0, seq: 2, lastSeq: 2, message: messages[1] },
         { key: '4:0:user:0', kind: 'user', seq: 4, lastSeq: 4, message: archived[0] },

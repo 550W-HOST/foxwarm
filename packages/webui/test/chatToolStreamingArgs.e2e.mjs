@@ -88,13 +88,17 @@ before(async () => {
       '6:0:activity:0': { historyVersion: 1, latestSeq: 8, row: '6:0:activity:0', throughSeq: 7, hasEarlier: false, hasLater: false, messages: [messages[5], messages[6]] },
     }
     const session = { id: 'fixture/stream', busy: true, runtimeState: { state: 'requesting-model', busy: true, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
       if (url.includes('/history/conversation/details')) {
         const row = new URL(url, location.href).searchParams.get('row')
         return conversationDetails[row] ? Response.json(conversationDetails[row]) : Response.json({ error: 'Missing activity' }, { status: 404 })
       }
-      if (url.includes('/history/conversation')) return Response.json({ historyVersion: 1, latestSeq: 8, hasEarlier: false, hasLater: false, rows: conversationRows })
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: 8, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})

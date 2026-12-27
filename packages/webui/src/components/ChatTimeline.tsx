@@ -112,8 +112,6 @@ interface ChatTimelineProps {
   isRunningTool?: boolean
   /** Passed to an Activity's nested timeline; the outermost one finds it itself. */
   openToolBatch?: OpenToolBatch | null
-  /** Supplied by Chat from full committed history, never inferred from a viewport or nested slice. */
-  currentHistoryMessages?: readonly Message[]
   historyMessages?: readonly Message[]
   /** Loaded and queued rows together: what sender names, and a queued timeline's file links, come from. */
   contextMessages?: readonly Message[]
@@ -1562,7 +1560,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   return { entries, keys }
 }
 
-const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, contextMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, beforeQueue, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
+const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, contextMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, beforeQueue, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
   const { locale } = useI18n()
   const plainActivity = usePlainPresentation()
   const childView = useChildView()
@@ -1623,7 +1621,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   ), [runtimeState, openToolBatch, timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, openToolBatch, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, liveTiming: !!runtimeState && liveTiming, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, openToolBatch, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, liveTiming: !!runtimeState && liveTiming, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1638,7 +1636,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
     rowsCacheRef.current = result.cache
     return result.rows
-  }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, openToolBatch, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
+  }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, openToolBatch, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
   const dynamicTiming = rows.some(row => row.activity?.dynamic)

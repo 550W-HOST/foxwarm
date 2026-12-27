@@ -58,7 +58,16 @@ export function appendConversationRows(state, rows) {
   return state
 }
 
-const changed = () => Response.json({ error: 'Conversation changed.' }, { status: 409 })
+/** Tail side read returned with an initial, around or refreshed Conversation page. */
+export function conversationTail(session, controls = {}, extra = {}) {
+  return {
+    session, queueLength: session.queueLength ?? 0, queuedMessages: [], ...extra,
+    controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: null, ...controls },
+    confirmedIds: [],
+  }
+}
+
+const changed = () => ({ error: 'Conversation changed.', status: 409 })
 const detailKey = message => `${message.__meta?.seq}:0:detail:0`
 const keyKinds = new Set(['activity', 'user', 'notice', 'text', 'image', 'question', 'communication', 'live', 'detail'])
 /** Sequence of a key in the shape accepted by ConversationQuery.Position. */
@@ -116,7 +125,7 @@ function conversationPage(state, url) {
     if (start > 0) page.prev = rows[start].key
     if (end < rows.length) page.next = rows[end - 1].key
   }
-  return Response.json(page)
+  return page
 }
 
 function detailsPage(state, url) {
@@ -164,13 +173,21 @@ function detailsPage(state, url) {
     if (start > 0) page.prev = detailKey(messages[start])
     if (end < messages.length) page.next = detailKey(messages[end - 1])
   }
-  return Response.json(page)
+  return page
 }
 
 /** Handle the two Conversation read routes from an explicit store. */
-export function conversationResponse(input, state) {
+export function conversationResponse(input, state, tail) {
   const url = input instanceof URL ? input : new URL(String(input), 'http://fixture.local')
-  if (url.pathname.endsWith('/history/conversation/details')) return detailsPage(state, url)
-  if (url.pathname.endsWith('/history/conversation')) return conversationPage(state, url)
-  return null
+  const isDetails = url.pathname.endsWith('/history/conversation/details')
+  if (!isDetails && !url.pathname.endsWith('/history/conversation')) return null
+  const page = isDetails ? detailsPage(state, url) : conversationPage(state, url)
+  if (page.status) {
+    const { status, ...body } = page
+    return Response.json(body, { status })
+  }
+  if (!isDetails && url.searchParams.get('tail') === '1' && tail != null) {
+    page.tail = typeof tail === 'function' ? tail() : tail
+  }
+  return Response.json(page)
 }

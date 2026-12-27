@@ -22,7 +22,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, appendConversationRows, conversationKey, conversationResponse, createConversationStore, detailMessage, imageRow, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, appendConversationRows, conversationKey, conversationResponse, conversationTail, createConversationStore, detailMessage, imageRow, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const params = new URLSearchParams(location.search)
@@ -60,23 +60,23 @@ before(async () => {
     const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] ' + 'Summary of the start. '.repeat(20) }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 300, rawStartSeq: 1, rawEndSeq: 300 } } }
     const active = [card, ...all.slice(300)]
     const session = { id, busy: live, runtimeState: { state: live ? 'streaming' : 'idle', busy: live, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
+    const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(message => message.role === 'user')?.__meta.timestamp ?? null })
     const turns = all.filter(message => message.role === 'user').map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
-    window.pages = 0
+    window.pages = 0; window.rawReads = 0; window.tailReads = 0; window.conversationQueries = []
     window.fetch = async input => {
       const url = new URL(String(input), location.href)
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
-      if (url.pathname.endsWith('/history/conversation') || url.pathname.endsWith('/history/conversation/details')) {
+      if (url.pathname.endsWith('/history/conversation/details')) return conversationResponse(url, window.conversation)
+      if (url.pathname.endsWith('/history/conversation')) {
+        window.conversationQueries.push(url.search)
+        if (url.searchParams.get('tail') === '1') window.tailReads += 1
         if (url.searchParams.has('before')) { window.pages += 1; await new Promise(resolve => setTimeout(resolve, pageDelay)) }
-        return conversationResponse(url, window.conversation)
+        return conversationResponse(url, window.conversation, tail)
       }
-      if (url.pathname.endsWith('/history/continuous')) {
-        const before = Number(url.searchParams.get('beforeSeq')), after = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : null
-        if (before) { window.pages += 1; await new Promise(resolve => setTimeout(resolve, pageDelay)) }
-        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after !== null ? all.slice(after, after + 100) : all.slice(-100)
-        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
-        return Response.json({ messages, firstSeq, lastSeq, latestSeq: all.length, historyVersion: 1, hasMore: after !== null ? lastSeq < all.length : firstSeq > 1 })
+      if (url.pathname.endsWith('/history')) {
+        window.rawReads += 1
+        return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, historyComplete: true })
       }
-      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, prefixLength: 0, historyComplete: true })
       if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
       if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
       return Response.json({})
@@ -122,7 +122,7 @@ before(async () => {
             window.conversation.latestSeq = Math.max(window.conversation.latestSeq, seq)
           }
           this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
-          this.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+          this.emit({ type: 'message', sessionId: id, message: row })
         }
         window.streaming = setInterval(() => {
           sequence += 1
@@ -244,7 +244,13 @@ for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'
       assert.deepEqual(jumps, [], `scrolling ${distance}`)
       if (!touch) assert.ok(Math.abs(travel - distance) <= 4, `the wheel asked for ${distance} and the text moved ${travel}`)
     }
-    if (view === 'conversation' && !touch) assert.ok(await page.evaluate(() => window.pages) > 0, 'older pages arrived meanwhile')
+    if (view === 'conversation') {
+      assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation does not read raw history')
+      assert.ok(await page.evaluate(() => window.tailReads) > 1, 'committed messages refreshed the display tail')
+      if (!touch) assert.ok(await page.evaluate(() => window.pages) > 0, 'older pages arrived meanwhile')
+    } else {
+      assert.ok(await page.evaluate(() => window.rawReads) > 0, 'a technical view reads raw history')
+    }
     await page.close()
   })
 }
@@ -270,6 +276,8 @@ for (const [name, toTop] of [
   await page.setViewport(touch ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1200, height: 900 })
   await page.goto(`${fixtureUrl}/?images=none&page=50`, { waitUntil: 'load' })
   await page.evaluate(() => window.ready())
+  assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation does not read raw history')
+  assert.ok((await page.evaluate(() => window.conversationQueries))[0]?.includes('tail=1'), 'the first page asks for its tail')
   const client = await page.createCDPSession()
   // Scroll keys go to the part of the page last clicked.
   if (!touch) await page.mouse.click(700, 400)

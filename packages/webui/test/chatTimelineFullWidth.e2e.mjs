@@ -123,10 +123,14 @@ before(async () => {
             message: { role: 'model', __meta: { seq: 11, timestamp: messages[10].__meta.timestamp }, parts: [{ text: messages[10].parts[0].text }] } },
         ]
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
       if (url.includes('/history/conversation/details')) return Response.json({ error: 'Missing activity' }, { status: 404 })
-      if (url.includes('/history/conversation')) return Response.json({ historyVersion: 1, latestSeq: messages.at(-1).__meta.seq, hasEarlier: false, hasLater: false, rows: conversationRows })
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: messages.at(-1).__meta.seq, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})

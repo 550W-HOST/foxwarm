@@ -152,6 +152,10 @@ function savePending(sessionId: string, clientMessageId: string, draft: Composer
   }
 }
 
+export function pendingConfirmationId(sessionId: string) {
+  return sessions.get(sessionId)?.failed?.clientMessageId ?? loadPending(sessionId)?.clientMessageId
+}
+
 function loadPending(sessionId: string): { clientMessageId: string; draft: ComposerDraft } | null {
   try {
     const value = JSON.parse(localStorage.getItem(PENDING_PREFIX + sessionId) || 'null')

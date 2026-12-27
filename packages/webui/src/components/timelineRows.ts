@@ -7,7 +7,6 @@ import {
   formatToolLabel,
   getLlmErrorMessageDetails,
   getToolResponseStatus,
-  isEffortChangeMessage,
   isHeavySystemTextLine,
   isLightweightStructuredSystem,
   parseFoxwarmMetadataLine,
@@ -22,7 +21,6 @@ import { parseUserTextSegments } from '../messageQuote'
 import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
-import { isCommittedHistoryMessage } from '../chatHistoryState'
 import { activityLabel, conversationMarker, type ConversationActivity } from './conversationActivity'
 import { askUserArgs, isAskUserCall } from '../sessionQuestions'
 import { ctlConcrete } from '../ctlCall'
@@ -156,7 +154,6 @@ export interface TimelineRowsInput {
   readonly nestedDepth: number
   readonly activityDetails?: boolean
   readonly liveTiming?: boolean
-  readonly currentHistoryMessages?: readonly Message[]
   readonly historyMessages?: readonly Message[]
   readonly expandedGroupKeys: ReadonlySet<string>
 }
@@ -269,12 +266,6 @@ const isHeavySystemLikeMessage = (message: Message): boolean => {
         : part.text.split('\n').some(isHeavySystemTextLine)
     ))
   )
-}
-
-/** Select a retry/error from complete active history, never a viewport or nested slice. */
-export function getHistoryTailLlmError(messages: readonly Message[]): Message | undefined {
-  const tail = messages.findLast(message => isCommittedHistoryMessage(message) && !message.__meta?.queuedPreview && !isEffortChangeMessage(message))
-  return tail && getLlmErrorMessageDetails(tail) ? tail : undefined
 }
 
 const hasConversationText = (part: Message['parts'][number]): boolean => (

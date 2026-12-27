@@ -117,6 +117,7 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
         assert.equal(await page.$('[data-system-message-kind="snapshot"]'), null)
       }
       if (view === 'conversation') {
+        assert.deepEqual(requests, [], 'Conversation never reads the active transcript')
         // Activate the same button repeatedly, without the driver's implicit scroll on every click.
         await page.$eval('.foxwarm-chat-messages', scroller => { scroller.scrollTop = scroller.scrollHeight })
         for (let after = 60; after < 1260; after += 40) {
@@ -159,7 +160,7 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
         await atTail()
       }
     }
-    assert.ok(requests.filter(query => query === '?tail=100').length >= 3)
+    assert.ok(requests.filter(query => query === '?tail=100').length >= 2)
     assert.ok(requests.every(query => query.includes('tail=') || query.includes('afterSeq=')), JSON.stringify(requests))
     await page.close()
     await host.stop()
