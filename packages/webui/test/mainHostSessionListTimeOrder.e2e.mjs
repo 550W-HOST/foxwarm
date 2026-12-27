@@ -100,25 +100,31 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     // Hold a replay with exactly the same children as its preview. The next row must stay put.
     await page.evaluate(() => {
       const fetch = window.fetch
+      const held = new Promise(resolve => { window.releaseNotes = resolve })
+      window.restoreFetch = () => { window.fetch = fetch }
       window.fetch = async (...args) => {
         const response = await fetch(...args)
         if (!response.url.endsWith('/session-list/children')) return response
-        window.fetch = fetch
         const body = await response.json()
-        body.children.find(group => group.parentSessionId === 'notes').sessions[0].displayName = 'Updated minutes'
-        await new Promise(resolve => { window.releaseNotes = resolve })
+        const notes = body.children.find(group => group.parentSessionId === 'notes')
+        if (notes) {
+          notes.sessions[0].displayName = 'Updated minutes'
+          window.notesHeld = true
+          await held
+        }
         return Response.json(body)
       }
     })
     const notesToggle = `${LIST} [data-session-id="notes"] button[aria-expanded]`
     await page.click(notesToggle)
-    await page.waitForFunction(() => window.releaseNotes && document.querySelector('[data-session-id="notes-draft"]'))
+    await page.waitForFunction(() => window.notesHeld && document.querySelector('[data-session-id="notes-draft"]'))
     const triageTop = () => page.$eval(`${LIST} [data-session-id="triage"]`, row => row.getBoundingClientRect().top)
     const top = await triageTop()
     assert.equal(await page.$('[data-session-branch-loading="notes"]'), null)
     await page.evaluate(() => window.releaseNotes())
     await page.waitForFunction(() => document.querySelector('[data-session-id="notes-draft"]')?.textContent.includes('Updated minutes'))
     assert.equal(await triageTop(), top)
+    await page.evaluate(() => window.restoreFetch())
     await page.click(notesToggle)
 
     // Opening the pinned parent by hand shows the active children first, then the newest old one.
