@@ -159,25 +159,29 @@ internal sealed partial class SessionManager
             var catalog = models.Capture();
             var selected = catalog.Select(snapshot.AuthorityEnvelope);
             var result = await request.RequestAsync(
-                snapshot.Id,
-                request.Capture(
-                    catalog,
-                    selected.RawModel ?? catalog.DefaultKey,
-                    selected.RequestedEffort
-                ),
-                cacheKey,
-                turnId,
-                RequestHistory.FromSnapshot(snapshot.History).WithContext(context),
-                Prompt,
-                null,
-                null,
-                null,
-                owner.Entry.RecordBestEffortFailure,
-                token,
-                ModelRequestScope.Review,
-                leaf => ModelDefinitions(visibleTools, leaf),
-                journalPurpose: job.JournalPurpose,
-                journalIteration: round
+                new(
+                    snapshot.Id,
+                    request.Capture(
+                        catalog,
+                        selected.RawModel ?? catalog.DefaultKey,
+                        selected.RequestedEffort
+                    ),
+                    cacheKey,
+                    turnId,
+                    RequestHistory.FromSnapshot(snapshot.History).WithContext(context),
+                    Prompt,
+                    ModelRequestScope.Review,
+                    job.JournalPurpose
+                )
+                {
+                    Definitions = leaf => ModelDefinitions(visibleTools, leaf),
+                    Iteration = round,
+                },
+                new()
+                {
+                    Warning = owner.Entry.RecordBestEffortFailure,
+                },
+                token
             );
             var assistant = result.AssistantMessage;
             try

@@ -364,9 +364,23 @@ public sealed class PlatformModelTests
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting(),
             delay: (_, _) => Task.CompletedTask);
         var retries = new List<ModelRetryEvent>();
-        Task<ChatResult> Request() => owner.RequestAsync("a", catalog, "pool", null, "a", "turn", [],
-            (_, _) => Task.FromResult(""), value => { retries.Add(value); return Task.FromResult(true); },
-            null, null, null, default);
+        Task<ChatResult> Request() => owner.RequestAsync(
+            new(
+                "a",
+                owner.Capture(catalog, "pool", null),
+                "a",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult(""),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new()
+            {
+                Retry = value => { retries.Add(value); return Task.FromResult(true); },
+            },
+            default
+        );
         await Request();
         Assert.Equal(["chat", "private"], sent);
         Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
@@ -398,9 +412,20 @@ public sealed class PlatformModelTests
         catalog.PlatformBudget = new(now, 1m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
         using var http = new HttpClient(new PricingUpstream([]));
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting());
-        var result = await owner.RequestAsync("s", catalog, "shared/chat", null, "cache", "turn", [],
-            (_, _) => Task.FromResult(""), null, null, null, null, default,
-            scope: ModelRequestScope.CompactPrewarm, journalPurpose: "compact-prewarm");
+        var result = await owner.RequestAsync(
+            new(
+                "s",
+                owner.Capture(catalog, "shared/chat", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult(""),
+                ModelRequestScope.CompactPrewarm,
+                "compact-prewarm"
+            ),
+            new(),
+            default
+        );
         Assert.Null(result.AssistantMessage);
         Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
@@ -420,9 +445,19 @@ public sealed class PlatformModelTests
         using var http = new HttpClient(new PricingUpstream(sent, stop));
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owner.RequestAsync(
-            "s", catalog, "shared/chat", null, "cache", "turn", [],
-            (_, _) => Task.FromResult(""), null, null, null, null, stop.Token,
-            scope: ModelRequestScope.CompactPrewarm, journalPurpose: "compact-prewarm"));
+            new(
+                "s",
+                owner.Capture(catalog, "shared/chat", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult(""),
+                ModelRequestScope.CompactPrewarm,
+                "compact-prewarm"
+            ),
+            new(),
+            stop.Token
+        ));
         Assert.True(stop.IsCancellationRequested);
         Assert.Equal(["chat"], sent);
         Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);

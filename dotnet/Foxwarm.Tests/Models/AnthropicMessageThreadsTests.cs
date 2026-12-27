@@ -101,30 +101,35 @@ public sealed partial class AnthropicMessageThreadsTests
         {
             var captured = owner.Capture(Catalog(ProviderSettings), Destination, Effort);
             var result = await owner.RequestAsync(
-                "session",
-                captured,
-                CacheKey,
-                "turn",
-                History,
-                (_, _) => Task.FromResult(Prompt),
-                notice =>
+                new(
+                    "session",
+                    captured,
+                    CacheKey,
+                    "turn",
+                    RequestHistory.FromMutable(History),
+                    (_, _) => Task.FromResult(Prompt),
+                    scope,
+                    scope == ModelRequestScope.Canonical ? "normal-turn" : "auxiliary"
+                )
                 {
-                    Notices.Add(notice);
-                    return Task.FromResult(true);
-                },
-                () => Attempts++,
-                null,
-                null,
-                token,
-                scope,
-                _ =>
+                    Definitions = _ =>
                     new JsonArray(
                         Obj(
                             """{"name":"read","description":"Read","parameters":{"type":"object"}}"""
                         )
                     ),
-                journalPurpose: scope == ModelRequestScope.Canonical ? "normal-turn" : "auxiliary",
-                maxAttempts: 1
+                    MaxAttempts = 1,
+                },
+                new()
+                {
+                    Retry = notice =>
+                    {
+                        Notices.Add(notice);
+                        return Task.FromResult(true);
+                    },
+                    BeginAttempt = () => Attempts++,
+                },
+                token
             );
             if (
                 scope == ModelRequestScope.Canonical

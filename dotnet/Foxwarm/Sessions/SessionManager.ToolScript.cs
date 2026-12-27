@@ -252,28 +252,30 @@ internal sealed partial class SessionManager
         var captured = requests.Capture(catalog, model, effort) with { RequireWebSearch = call.WebSearch };
         var cache = await owner.Entry.SaveLane.EnsurePromptCacheKeyAsync();
         var result = await requests.RequestAsync(
-            owner.Id,
-            captured,
-            cache,
-            owner.LogicalTurnId,
-            [
-                new JsonObject
-                {
-                    ["role"] = "user",
-                    ["parts"] = new JsonArray(new JsonObject { ["text"] = call.Prompt }),
-                },
-            ],
-            (_, _) => Task.FromResult(""),
-            null,
-            () => { },
-            null,
-            owner.Entry.RecordBestEffortFailure,
-            token,
-            ModelRequestScope.LowLevel,
-            _ => new JsonArray(),
-            null,
-            "toolscript-one-shot",
-            0
+            new(
+                owner.Id,
+                captured,
+                cache,
+                owner.LogicalTurnId,
+                RequestHistory.FromMutable([
+                    new JsonObject
+                    {
+                        ["role"] = "user",
+                        ["parts"] = new JsonArray(new JsonObject { ["text"] = call.Prompt }),
+                    },
+                ]),
+                (_, _) => Task.FromResult(""),
+                ModelRequestScope.LowLevel,
+                "toolscript-one-shot"
+            )
+            {
+                Definitions = _ => new JsonArray(),
+            },
+            new()
+            {
+                Warning = owner.Entry.RecordBestEffortFailure,
+            },
+            token
         );
         if (result.AssistantMessage is not null)
             budget.JsonValue(result.AssistantMessage);
@@ -323,22 +325,24 @@ internal sealed partial class SessionManager
         var captured = requests.Capture(catalog, model, conversation.Effort);
         var cache = await owner.Entry.SaveLane.EnsurePromptCacheKeyAsync();
         var result = await requests.RequestAsync(
-            owner.Id,
-            captured,
-            cache,
-            owner.LogicalTurnId,
-            conversation.Messages,
-            (_, _) => Task.FromResult(conversation.System),
-            null,
-            () => { },
-            null,
-            owner.Entry.RecordBestEffortFailure,
-            token,
-            ModelRequestScope.LowLevel,
-            _ => (JsonArray)conversation.Tools.DeepClone(),
-            null,
-            ToolScriptRequestPurpose,
-            0
+            new(
+                owner.Id,
+                captured,
+                cache,
+                owner.LogicalTurnId,
+                RequestHistory.FromMutable(conversation.Messages),
+                (_, _) => Task.FromResult(conversation.System),
+                ModelRequestScope.LowLevel,
+                ToolScriptRequestPurpose
+            )
+            {
+                Definitions = _ => (JsonArray)conversation.Tools.DeepClone(),
+            },
+            new()
+            {
+                Warning = owner.Entry.RecordBestEffortFailure,
+            },
+            token
         );
         if (result.AssistantMessage is not null)
             budget.JsonValue(result.AssistantMessage);

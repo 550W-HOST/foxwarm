@@ -146,30 +146,41 @@ internal sealed partial class SessionCompactor
                     effortHistory = effortHistory.AppendJson([change.ToRow()]);
             }
             var result = await requests.RequestAsync(
-                snapshot.Id,
-                requests.Capture(catalog, selected.RawModel ?? catalog.DefaultKey, selected.RequestedEffort),
-                cacheKey,
-                pending is null ? Guid.NewGuid().ToString() : hosted.LogicalTurnId,
-                RequestHistory.FromSnapshot(history),
-                async (target, cancellation) =>
+                new(
+                    snapshot.Id,
+                    requests.Capture(catalog, selected.RawModel ?? catalog.DefaultKey, selected.RequestedEffort),
+                    cacheKey,
+                    pending is null ? Guid.NewGuid().ToString() : hosted.LogicalTurnId,
+                    RequestHistory.FromSnapshot(history),
+                    async (target, cancellation) =>
+                    {
+                        // A concurrent failover may have changed the destination since admission.
+                        if (target.Key != leaf.Key)
+                            throw new OperationCanceledException();
+                        var envelope = snapshot.AuthorityEnvelope;
+                        var value = pending is null && memory.SnapshotCurrent(envelope, target)
+                            ? SessionWait.Text(envelope["persistentMemorySnapshot"]) ?? ""
+                            : await memory.BuildAsync(
+                                hosted.Agent, snapshot.Id, target.Key, cancellation,
+                                AgentMemory.Selection(envelope), topLevel: AgentMemory.TopLevel(envelope),
+                                webSearch: AgentMemory.WebSearch(target)
+                            );
+                        return baseOptions.Instructions.Length == 0
+                            ? value : baseOptions.Instructions + "\n\n" + value;
+                    },
+                    ModelRequestScope.CompactPrewarm,
+                    "compact-prewarm"
+                )
                 {
-                    // A concurrent failover may have changed the destination since admission.
-                    if (target.Key != leaf.Key)
-                        throw new OperationCanceledException();
-                    var envelope = snapshot.AuthorityEnvelope;
-                    var value = pending is null && memory.SnapshotCurrent(envelope, target)
-                        ? SessionWait.Text(envelope["persistentMemorySnapshot"]) ?? ""
-                        : await memory.BuildAsync(
-                            hosted.Agent, snapshot.Id, target.Key, cancellation,
-                            AgentMemory.Selection(envelope), topLevel: AgentMemory.TopLevel(envelope),
-                            webSearch: AgentMemory.WebSearch(target)
-                        );
-                    return baseOptions.Instructions.Length == 0
-                        ? value : baseOptions.Instructions + "\n\n" + value;
+                    Definitions = definitions,
+                    MaxAttempts = 1,
+                    FullActiveHistory = effortHistory,
                 },
-                null, null, null, Report, token,
-                ModelRequestScope.CompactPrewarm, definitions,
-                journalPurpose: "compact-prewarm", maxAttempts: 1, fullActiveHistory: effortHistory
+                new()
+                {
+                    Warning = Report,
+                },
+                token
             );
             result.FinalizeHistory(null, Report);
         }

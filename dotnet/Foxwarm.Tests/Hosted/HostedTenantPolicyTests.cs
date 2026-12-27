@@ -83,9 +83,24 @@ public sealed class HostedTenantPolicyTests
         var ids = new List<string>();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await owner.RequestAsync(
-            "s", owner.Capture(HostModels.ForTest(defaults), defaults.ConcreteModelId, null), "cache", "turn",
-            plan.ForRequest(), (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
-            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", journalRequestStarted: ids.Add, plannerHistory: plan
+            new(
+                "s",
+                owner.Capture(HostModels.ForTest(defaults), defaults.ConcreteModelId, null),
+                "cache",
+                "turn",
+                plan.ForRequest(),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.CompactPlan,
+                "compact-plan"
+            )
+            {
+                PlannerHistory = plan,
+            },
+            new()
+            {
+                JournalRequestStarted = ids.Add,
+            },
+            stop.Token
         );
         Assert.False(plan.IncludesTail);
         Assert.Equal(2, ids.Distinct().Count());

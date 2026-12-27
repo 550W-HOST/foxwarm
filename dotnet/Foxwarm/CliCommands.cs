@@ -122,27 +122,27 @@ internal static class CliCommands
             secrets: configuration.Secrets
         );
         var result = await owner.RequestAsync(
-            "",
-            catalog,
-            key ?? catalog.DefaultKey,
-            null,
-            Guid.NewGuid().ToString(),
-            Guid.NewGuid().ToString(),
-            [
-                new JsonObject
-                {
-                    ["role"] = "user",
-                    ["parts"] = new JsonArray(new JsonObject { ["text"] = prompt }),
-                },
-            ],
-            (_, _) => Task.FromResult(SessionWait.Text(input["system"]) ?? ""),
-            null,
-            null,
-            null,
-            error => Console.Error.WriteLine("Warning: " + error.Message),
-            CancellationToken.None,
-            journalPurpose: "cli",
-            journalIteration: 0
+            new(
+                "",
+                owner.Capture(catalog, key ?? catalog.DefaultKey, null),
+                Guid.NewGuid().ToString(),
+                Guid.NewGuid().ToString(),
+                RequestHistory.FromMutable([
+                    new JsonObject
+                    {
+                        ["role"] = "user",
+                        ["parts"] = new JsonArray(new JsonObject { ["text"] = prompt }),
+                    },
+                ]),
+                (_, _) => Task.FromResult(SessionWait.Text(input["system"]) ?? ""),
+                ModelRequestScope.LowLevel,
+                "cli"
+            ),
+            new()
+            {
+                Warning = error => Console.Error.WriteLine("Warning: " + error.Message),
+            },
+            CancellationToken.None
         );
         // Low-level one-shot calls must not retain a reusable WS history chain.
         result.FinalizeHistory(null);

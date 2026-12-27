@@ -167,28 +167,30 @@ public abstract class TextRedactionStoreContractTests
         HostModels catalog,
         InstanceSecrets secrets,
         params JsonObject[] history
-    ) =>
-        TestModelOwners.Create(
+    )
+    {
+        var owner = TestModelOwners.Create(
             http,
             new(provider, "m", "p/m", "", "", 100),
             new(),
             (_, _) => Task.CompletedTask,
             secrets: secrets
-        ).RequestAsync(
-            "s",
-            catalog,
-            "p/m",
-            null,
-            "cache",
-            "turn",
-            history,
-            (_, _) => Task.FromResult("Instructions for Alice"),
-            null,
-            null,
-            null,
-            null,
+        );
+        return owner.RequestAsync(
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable(history),
+                (_, _) => Task.FromResult("Instructions for Alice"),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new(),
             default
         );
+    }
 
     private static string LastText(string body)
     {

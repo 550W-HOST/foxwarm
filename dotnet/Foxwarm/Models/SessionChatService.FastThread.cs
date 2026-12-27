@@ -116,26 +116,30 @@ internal sealed partial class SessionChatService
             return baseOptions.Instructions.Length == 0 ? text : baseOptions.Instructions + "\n\n" + text;
         }
         return requests.RequestAsync(
-            snapshot.Id,
-            requests.Capture(catalog, key, effort),
-            SessionWait.Text(envelope["promptCacheKey"]) ?? snapshot.Id,
-            hosted.LogicalTurnId,
-            RequestHistory.FromSnapshot(snapshot.History),
-            Prompt,
-            null,
-            null,
-            null,
-            hosted.Entry.RecordBestEffortFailure,
-            token,
-            ModelRequestScope.Canonical,
-            definitions,
-            journalPurpose: "fast-thread",
-            journalIteration: iteration,
-            // Compare concrete leaves on each attempt, including failover.
-            fastThreadEffort: leaf => (
-                effort ?? LowestEffort(leaf),
-                ordinary?.ModelId == leaf.Key ? ordinary.Effort : null
+            new(
+                snapshot.Id,
+                requests.Capture(catalog, key, effort),
+                SessionWait.Text(envelope["promptCacheKey"]) ?? snapshot.Id,
+                hosted.LogicalTurnId,
+                RequestHistory.FromSnapshot(snapshot.History),
+                Prompt,
+                ModelRequestScope.Canonical,
+                "fast-thread"
             )
+            {
+                Definitions = definitions,
+                Iteration = iteration,
+                // Compare concrete leaves on each attempt, including failover.
+                FastThreadEffort = leaf => (
+                    effort ?? LowestEffort(leaf),
+                    ordinary?.ModelId == leaf.Key ? ordinary.Effort : null
+                ),
+            },
+            new()
+            {
+                Warning = hosted.Entry.RecordBestEffortFailure,
+            },
+            token
         );
     }
 }

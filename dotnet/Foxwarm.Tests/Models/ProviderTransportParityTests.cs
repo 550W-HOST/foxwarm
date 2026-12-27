@@ -43,18 +43,17 @@ public sealed class ProviderTransportParityTests
         string key
     ) =>
         owner.RequestAsync(
-            "s",
-            models,
-            key,
-            null,
-            "cache",
-            "turn",
-            [],
-            (_, _) => Task.FromResult("prompt"),
-            null,
-            null,
-            null,
-            null,
+            new(
+                "s",
+                owner.Capture(models, key, null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new(),
             default
         );
 

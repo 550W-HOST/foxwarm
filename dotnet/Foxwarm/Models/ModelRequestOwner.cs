@@ -88,130 +88,65 @@ internal sealed class ModelRequestOwner(
         return catalog.Resolve(selection.TargetKey);
     }
 
-    internal Task<ChatResult> RequestAsync(
+    internal sealed class RequestSpec(
         string sessionId,
-        HostModels catalog,
-        string routeKey,
-        string? rawEffort,
-        string cacheKey,
-        string turnId,
-        IReadOnlyList<JsonObject> history,
-        Func<ConcreteHostModel, CancellationToken, Task<string>> prompt,
-        Func<ModelRetryEvent, Task<bool>>? retry,
-        Action? beginAttempt,
-        Action<string, ResponsesStreamProgress>? progress,
-        Action<Exception>? warning,
-        CancellationToken cancellationToken,
-        ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<ConcreteHostModel, JsonArray>? definitions = null,
-        Func<CancellationToken, Task<IReadOnlyList<JsonObject>?>>? prepareRetry = null,
-        string journalPurpose = "low-level",
-        int journalIteration = 0,
-        Action<string>? journalRequestStarted = null
-    ) =>
-        RequestAsync(
-            sessionId,
-            Capture(catalog, routeKey, rawEffort),
-            cacheKey,
-            turnId,
-            history,
-            prompt,
-            retry,
-            beginAttempt,
-            progress,
-            warning,
-            cancellationToken,
-            scope,
-            definitions,
-            prepareRetry,
-            journalPurpose,
-            journalIteration,
-            journalRequestStarted
-        );
-
-    internal Task<ChatResult> RequestAsync(
-        string sessionId,
-        CapturedRequest captured,
-        string cacheKey,
-        string turnId,
-        IReadOnlyList<JsonObject> history,
-        Func<ConcreteHostModel, CancellationToken, Task<string>> prompt,
-        Func<ModelRetryEvent, Task<bool>>? retry,
-        Action? beginAttempt,
-        Action<string, ResponsesStreamProgress>? progress,
-        Action<Exception>? warning,
-        CancellationToken cancellationToken,
-        ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<ConcreteHostModel, JsonArray>? definitions = null,
-        Func<CancellationToken, Task<IReadOnlyList<JsonObject>?>>? prepareRetry = null,
-        string journalPurpose = "low-level",
-        int journalIteration = 0,
-        Action<string>? journalRequestStarted = null,
-        int maxAttempts = DefaultMaxAttempts
-    ) =>
-        RequestAsync(
-            sessionId,
-            captured,
-            cacheKey,
-            turnId,
-            RequestHistory.FromMutable(history),
-            prompt,
-            retry,
-            beginAttempt,
-            progress,
-            warning,
-            cancellationToken,
-            scope,
-            definitions,
-            prepareRetry is null
-                ? null
-                : async token =>
-                    await prepareRetry(token) is { } updated
-                        ? RequestHistory.FromMutable(updated)
-                        : null,
-            journalPurpose,
-            journalIteration,
-            journalRequestStarted,
-            maxAttempts: maxAttempts
-        );
-
-    internal async Task<ChatResult> RequestAsync(
-        string sessionId,
-        CapturedRequest captured,
+        CapturedRequest selection,
         string cacheKey,
         string turnId,
         RequestHistory history,
         Func<ConcreteHostModel, CancellationToken, Task<string>> prompt,
-        Func<ModelRetryEvent, Task<bool>>? retry,
-        Action? beginAttempt,
-        Action<string, ResponsesStreamProgress>? progress,
-        Action<Exception>? warning,
-        CancellationToken cancellationToken,
-        ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<ConcreteHostModel, JsonArray>? definitions = null,
-        Func<CancellationToken, Task<RequestHistory?>>? prepareRetry = null,
-        string journalPurpose = "low-level",
-        int journalIteration = 0,
-        Action<string>? journalRequestStarted = null,
-        Func<CapturedRequest?>? recaptureSelection = null,
-        Func<
-            ConcreteHostModel,
-            string,
-            bool,
-            CancellationToken,
-            Task<RequestHistory?>
-        >? adoptSelection = null,
-        Func<JsonObject, bool, Task<JsonObject>>? commitAssistantSegment = null,
-        int maxAttempts = DefaultMaxAttempts,
-        SessionHistory? fullActiveHistory = null,
-        CompactPlannerHistory? plannerHistory = null,
-        SessionSteering? steering = null,
-        Func<bool>? steeringSettingsUnchanged = null,
-        Func<ChatResult, bool>? steeringNeedsSafePoint = null,
-        RetryBackoffWake? retryWake = null,
-        Func<ConcreteHostModel, (string Effort, string? Baseline)>? fastThreadEffort = null
+        ModelRequestScope scope,
+        string purpose
     )
     {
+        internal string SessionId { get; } = sessionId;
+        internal CapturedRequest Selection { get; } = selection;
+        internal string CacheKey { get; } = cacheKey;
+        internal string TurnId { get; } = turnId;
+        internal RequestHistory History { get; } = history;
+        internal Func<ConcreteHostModel, CancellationToken, Task<string>> Prompt { get; } = prompt;
+        internal ModelRequestScope Scope { get; } = scope;
+        internal string Purpose { get; } = purpose;
+        internal int Iteration { get; init; }
+        internal int MaxAttempts { get; init; } = DefaultMaxAttempts;
+        internal Func<ConcreteHostModel, JsonArray>? Definitions { get; init; }
+        internal SessionHistory? FullActiveHistory { get; init; }
+        internal CompactPlannerHistory? PlannerHistory { get; init; }
+        internal Func<ConcreteHostModel, (string Effort, string? Baseline)>? FastThreadEffort { get; init; }
+    }
+
+    internal sealed class RequestHooks
+    {
+        internal Func<ModelRetryEvent, Task<bool>>? Retry { get; init; }
+        internal Action? BeginAttempt { get; init; }
+        internal Action<string, ResponsesStreamProgress>? Progress { get; init; }
+        internal Action<Exception>? Warning { get; init; }
+        internal Action<string>? JournalRequestStarted { get; init; }
+        internal RetryBackoffWake? RetryWake { get; init; }
+        internal TurnHooks? Turn { get; init; }
+    }
+
+    internal sealed class TurnHooks
+    {
+        internal Func<CancellationToken, Task<RequestHistory?>>? PrepareRetry { get; init; }
+        internal Func<CapturedRequest?>? RecaptureSelection { get; init; }
+        internal Func<ConcreteHostModel, string, bool, CancellationToken, Task<RequestHistory?>>? AdoptSelection { get; init; }
+        internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
+        internal SessionSteering? Steering { get; init; }
+        internal Func<bool>? SteeringSettingsUnchanged { get; init; }
+        internal Func<ChatResult, bool>? SteeringNeedsSafePoint { get; init; }
+    }
+
+    internal async Task<ChatResult> RequestAsync(
+        RequestSpec spec,
+        RequestHooks hooks,
+        CancellationToken cancellationToken
+    )
+    {
+        var captured = spec.Selection;
+        var history = spec.History;
+        var journalIteration = spec.Iteration;
+        var maxAttempts = spec.MaxAttempts;
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
         var catalog = captured.Catalog;
         var route = captured.Route;
@@ -256,8 +191,8 @@ internal sealed class ModelRequestOwner(
                 var explicitSelectionChanged = false;
                 if (
                     attempt > 1
-                    && scope == ModelRequestScope.Canonical
-                    && recaptureSelection?.Invoke() is { } next
+                    && spec.Scope == ModelRequestScope.Canonical
+                    && hooks.Turn?.RecaptureSelection?.Invoke() is { } next
                 )
                 {
                     captured = next;
@@ -297,7 +232,7 @@ internal sealed class ModelRequestOwner(
                         : target => !refused.Contains(target) && redacting?.Invoke(target) != false;
                 var selection = request is null
                     ? null
-                    : routing.Select(request, cacheKey, eligible);
+                    : routing.Select(request, spec.CacheKey, eligible);
                 var leaf =
                     selection is null ? route
                     : catalog.Contains(selection.TargetKey) ? catalog.Resolve(selection.TargetKey)
@@ -320,27 +255,27 @@ internal sealed class ModelRequestOwner(
                             ? ended.Reason
                             : $"API request failed after {ended.Attempt} attempts: {ended.Reason}",
                         ended with { NextAttempt = null, DelayMs = null, Final = true },
-                        scope
+                        spec.Scope
                     );
                 if (redactionRequired == true && !Redacts(catalog, leaf.Key))
                     throw new ModelPreparationException(
                         string.Format(RedactionFailoverRefused, leaf.Key)
                     );
                 var thread =
-                    scope == ModelRequestScope.Canonical && journalPurpose == "normal-turn"
-                        ? threads.Begin(leaf, sessionId, cacheKey)
+                    spec.Scope == ModelRequestScope.Canonical && spec.Purpose == "normal-turn"
+                        ? threads.Begin(leaf, spec.SessionId, spec.CacheKey)
                         : null;
                 leaf.RequireSecrets();
-                var fast = fastThreadEffort?.Invoke(leaf);
+                var fast = spec.FastThreadEffort?.Invoke(leaf);
                 var fastEffort = fast?.Effort;
                 var baseline = fast?.Baseline ?? rawEffort;
                 var effort =
                     baseline is not null && leaf.AllowedEfforts.Contains(baseline)
                         ? baseline
                         : fastEffort ?? leaf.DefaultEffort!;
-                if (scope == ModelRequestScope.Canonical && adoptSelection is not null)
+                if (spec.Scope == ModelRequestScope.Canonical && hooks.Turn?.AdoptSelection is not null)
                 {
-                    var updated = await adoptSelection(
+                    var updated = await hooks.Turn.AdoptSelection(
                         leaf,
                         effort,
                         attempt > 1 && !explicitSelectionChanged && request is not null,
@@ -360,26 +295,26 @@ internal sealed class ModelRequestOwner(
                     }
                 }
                 // Local canonical/snapshot/cache/plan preparation is deliberately outside provider retry handling.
-                var instructions = await prompt(leaf, cancellationToken);
+                var instructions = await spec.Prompt(leaf, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 var providerCache = ProviderPromptCache.Resolve(
                     leaf.ProviderType,
-                    sessionId,
-                    cacheKey,
-                    scope
+                    spec.SessionId,
+                    spec.CacheKey,
+                    spec.Scope
                 );
-                var requestDefaults = definitions is null
+                var requestDefaults = spec.Definitions is null
                     ? defaults
                     : defaults with
                     {
-                        Tools = definitions(leaf),
+                        Tools = spec.Definitions(leaf),
                     };
                 if (
-                    plannerHistory?.NeedsShorterInput(leaf, instructions, requestDefaults.Tools)
+                    spec.PlannerHistory?.NeedsShorterInput(leaf, instructions, requestDefaults.Tools)
                     == true
                 )
                 {
-                    history = plannerHistory.OmitTail();
+                    history = spec.PlannerHistory.OmitTail();
                     // This attempt may have selected a smaller failover leaf.
                     EndJournalRequest(journal, journalRequestId);
                     journalRequestId = null;
@@ -393,7 +328,7 @@ internal sealed class ModelRequestOwner(
                         instructions,
                         requestDefaults.Tools,
                         history,
-                        sessionId.Length == 0 ? null : sessionId
+                        spec.SessionId.Length == 0 ? null : spec.SessionId
                     );
                     instructions = masked.Instructions;
                     history = masked.History;
@@ -423,14 +358,14 @@ internal sealed class ModelRequestOwner(
                     effort,
                     instructions,
                     providerCache,
-                    turnId,
-                    journalPurpose
+                    spec.TurnId,
+                    spec.Purpose
                 );
                 if (MessageEffort.Applies(options))
                 {
-                    var records = fullActiveHistory is null
+                    var records = spec.FullActiveHistory is null
                         ? history.Messages.Select(EffortChangeRecord.Read)
-                        : fullActiveHistory.Select(EffortChangeRecord.Read);
+                        : spec.FullActiveHistory.Select(EffortChangeRecord.Read);
                     options = options with
                     {
                         HistoryBaseEffort = MessageEffort.BaseEffort(records, leaf.Key) ?? effort,
@@ -479,14 +414,14 @@ internal sealed class ModelRequestOwner(
                     // Accepted manifests must remain available to a later prepared start/abort,
                     // even when Stop arrives before this early write reaches the writer.
                     var admission = await journal.EnqueueRequestAsync(
-                        sessionId.Length == 0 ? null : sessionId,
-                        journalPurpose,
+                        spec.SessionId.Length == 0 ? null : spec.SessionId,
+                        spec.Purpose,
                         journalIteration,
                         instructions,
                         requestDefaults.Tools ?? new JsonArray(),
                         RequestHistoryRepair.SelectAndRepair(history),
                         captured.RouteKey,
-                        cacheKey
+                        spec.CacheKey
                     );
                     journalRequestId = admission.RequestId;
                     manifestCompletion = admission.Completion;
@@ -498,7 +433,7 @@ internal sealed class ModelRequestOwner(
                 // leaf except for an Images API request.
                 var (attributedModel, attributedType) = ImageGenerationRequests.Attribution(
                     leaf,
-                    journalPurpose
+                    spec.Purpose
                 );
                 // Counts only, for the usage overview; never originals or placeholders.
                 LlmRedactionRecord? Redaction(string? failureKind) =>
@@ -506,8 +441,8 @@ internal sealed class ModelRequestOwner(
                         ? null
                         : LlmRedactionRecord.From(
                             redactionStats,
-                            sessionId.Length == 0 ? null : sessionId,
-                            journalPurpose,
+                            spec.SessionId.Length == 0 ? null : spec.SessionId,
+                            spec.Purpose,
                             attributedModel,
                             leaf.ProviderKey,
                             attributedType,
@@ -534,20 +469,20 @@ internal sealed class ModelRequestOwner(
                     }
                     catch (Exception journalError)
                     {
-                        warning?.Invoke(journalError);
+                        hooks.Warning?.Invoke(journalError);
                     }
                 }
                 if (journal is not null && currentJournalRequestId is not null)
-                    journalRequestStarted?.Invoke(currentJournalRequestId);
+                    hooks.JournalRequestStarted?.Invoke(currentJournalRequestId);
                 var attemptPrepared = false;
                 Activity? attemptSpan = null;
                 Activity? StartAttemptSpan(JsonNode payload, int number) =>
                     traces?.StartModel(
-                        sessionId,
+                        spec.SessionId,
                         leaf,
                         attributedType,
                         route.Key,
-                        journalPurpose,
+                        spec.Purpose,
                         number,
                         payload,
                         currentJournalRequestId,
@@ -572,7 +507,7 @@ internal sealed class ModelRequestOwner(
                         }
                         catch (Exception journalError)
                         {
-                            warning?.Invoke(journalError);
+                            hooks.Warning?.Invoke(journalError);
                         }
                     if (redactionStats is { Completed: true })
                         await RecordRedactionAsync(null).ConfigureAwait(false);
@@ -580,7 +515,7 @@ internal sealed class ModelRequestOwner(
                 options = options with
                 {
                     CommitAssistantSegment =
-                        scope == ModelRequestScope.Canonical && commitAssistantSegment is not null
+                        spec.Scope == ModelRequestScope.Canonical && hooks.Turn?.CommitAssistantSegment is not null
                             ? async (message, deliver) =>
                             {
                                 var meta = message["__meta"]!.AsObject();
@@ -594,7 +529,7 @@ internal sealed class ModelRequestOwner(
                                     meta["effort"] = responseEffort;
                                 if (request is not null)
                                     meta["virtualModelKey"] = route.Key;
-                                return await commitAssistantSegment(message, deliver)
+                                return await hooks.Turn.CommitAssistantSegment(message, deliver)
                                     .ConfigureAwait(false);
                             }
                             : null,
@@ -610,13 +545,13 @@ internal sealed class ModelRequestOwner(
                         // Serializers call this only after the complete semantic body exists.
                         // A cancelled plan still records its durable start/abort, without a new notice.
                         if (!cancellationToken.IsCancellationRequested)
-                            beginAttempt?.Invoke();
+                            hooks.BeginAttempt?.Invoke();
                         if (!overviewOpen && Overview is { } overview)
                         {
                             overviewOpen = true;
                             overviewFlight = overview.ModelAttemptStarted(
-                                sessionId,
-                                journalPurpose,
+                                spec.SessionId,
+                                spec.Purpose,
                                 captured.RouteKey,
                                 request is null ? null : route.Key,
                                 leaf.Key,
@@ -710,7 +645,7 @@ internal sealed class ModelRequestOwner(
                         }
                         catch (Exception journalError)
                         {
-                            warning?.Invoke(journalError);
+                            hooks.Warning?.Invoke(journalError);
                         }
                     }
                     traces?.CompleteModel(attemptSpan, result);
@@ -720,11 +655,11 @@ internal sealed class ModelRequestOwner(
                     return result;
                 }
                 if (
-                    steering is { CanSteer: true }
-                    && steeringSettingsUnchanged is not null
-                    && steeringNeedsSafePoint is not null
-                    && scope == ModelRequestScope.Canonical
-                    && journalPurpose == "normal-turn"
+                    hooks.Turn?.Steering is { CanSteer: true }
+                    && hooks.Turn?.SteeringSettingsUnchanged is not null
+                    && hooks.Turn?.SteeringNeedsSafePoint is not null
+                    && spec.Scope == ModelRequestScope.Canonical
+                    && spec.Purpose == "normal-turn"
                     && leaf.ProviderType == "openai-ws"
                     && leaf.WsSettings.Steering
                     && journal is not null
@@ -754,15 +689,15 @@ internal sealed class ModelRequestOwner(
                                     "",
                                     null,
                                     rows,
-                                    sessionId
+                                    spec.SessionId
                                 )
                                 .History;
                     options = options with
                     {
                         Steering = new(
-                            steering,
-                            steeringSettingsUnchanged,
-                            steeringNeedsSafePoint,
+                            hooks.Turn.Steering,
+                            hooks.Turn.SteeringSettingsUnchanged,
+                            hooks.Turn.SteeringNeedsSafePoint,
                             messages =>
                                 ConcreteRequestHistory.Prepare(
                                     Mask(RequestHistory.FromMutable(messages)).Messages,
@@ -780,7 +715,7 @@ internal sealed class ModelRequestOwner(
                                 attemptPrepared = false;
                                 try
                                 {
-                                    await steering.CommitAsync(parent, batch, leaf.Key);
+                                    await hooks.Turn.Steering.CommitAsync(parent, batch, leaf.Key);
                                     var added = parent.CommittedSegments.ToList();
                                     if (parent.AssistantMessage is not null)
                                         added.Add(parent.AssistantMessage);
@@ -789,14 +724,14 @@ internal sealed class ModelRequestOwner(
                                         Mask(RequestHistory.FromMutable(added)).Messages
                                     );
                                     var child = await journal.EnqueueRequestAsync(
-                                        sessionId,
-                                        journalPurpose,
+                                        spec.SessionId,
+                                        spec.Purpose,
                                         ++journalIteration,
                                         instructions,
                                         requestDefaults.Tools ?? new JsonArray(),
                                         RequestHistoryRepair.SelectAndRepair(history),
                                         captured.RouteKey,
-                                        cacheKey
+                                        spec.CacheKey
                                     );
                                     EndJournalRequest(journal, parentId);
                                     currentJournalRequestId = journalRequestId = child.RequestId;
@@ -817,7 +752,7 @@ internal sealed class ModelRequestOwner(
                                     attemptPrepared = true;
                                     attemptSpan = StartAttemptSpan(semanticContext, 1);
                                     requestStarted = Stopwatch.GetTimestamp();
-                                    journalRequestStarted?.Invoke(child.RequestId);
+                                    hooks.JournalRequestStarted?.Invoke(child.RequestId);
                                 }
                                 catch (Exception error)
                                     when (error is not OperationCanceledException
@@ -839,7 +774,7 @@ internal sealed class ModelRequestOwner(
                     options.HistoryCompatibility,
                     websocket: leaf.ProviderType == "openai-ws"
                 );
-                var sizeAware = scope != ModelRequestScope.LowLevel && leaf.ProviderType != "anthropic";
+                var sizeAware = spec.Scope != ModelRequestScope.LowLevel && leaf.ProviderType != "anthropic";
                 if (sizeAware)
                     options = options with { WireSize = new() };
                 var historyOverridden = sizeAware && options.ExtraFields?.ContainsKey(
@@ -849,7 +784,7 @@ internal sealed class ModelRequestOwner(
                     ? new Foxwarm.Images.ImageRequestBudget(
                         leaf.MaxRequestImageBytes,
                         leaf.MaxRequestImages,
-                        plannerHistory?.OmitImages == true
+                        spec.PlannerHistory?.OmitImages == true
                     )
                     : null;
                 if (images is not null)
@@ -869,7 +804,7 @@ internal sealed class ModelRequestOwner(
                             imageInput: leaf.ImageInput,
                             audioInput: leaf.AudioInput,
                             imageBudget: imageBudget,
-                            compactPlan: plannerHistory is not null
+                            compactPlan: spec.PlannerHistory is not null
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)
@@ -886,8 +821,8 @@ internal sealed class ModelRequestOwner(
                     egress,
                     // Only a watched attempt reports its first output: the first text, reasoning
                     // or tool call, not an empty output item.
-                    Observe(progress is null || Overview is not { Active: true } feed
-                        ? progress
+                    Observe(hooks.Progress is null || Overview is not { Active: true } feed
+                        ? hooks.Progress
                         : (id, value) =>
                         {
                             if (
@@ -903,10 +838,10 @@ internal sealed class ModelRequestOwner(
                                 firstOutput = true;
                                 feed.ModelFirstToken(overviewFlight);
                             }
-                            progress(id, value);
+                            hooks.Progress(id, value);
                         }),
                     websockets,
-                    scope
+                    spec.Scope
                 );
                 cancellationToken.ThrowIfCancellationRequested();
                 Action<string, ResponsesStreamProgress>? Observe(
@@ -938,7 +873,7 @@ internal sealed class ModelRequestOwner(
                     requestStarted ??= Stopwatch.GetTimestamp();
                     try
                     {
-                        result = await service.ChatAsync(sessionId, prepared, cancellationToken);
+                        result = await service.ChatAsync(spec.SessionId, prepared, cancellationToken);
                     }
                     catch (OpenAiResponsesTerminalException error) when (
                         options.CompactPrewarm && error.TerminalKind == "response.incomplete"
@@ -1060,7 +995,7 @@ internal sealed class ModelRequestOwner(
                             failure.Message, failure.Kind, false, false, failure.Status
                         );
                     if (
-                        journalPurpose == "compact-plan"
+                        spec.Purpose == "compact-plan"
                         || limitCode is not null
                         || RequestSizeDiagnostics.IsSizeFailure(failure)
                     )
@@ -1074,7 +1009,7 @@ internal sealed class ModelRequestOwner(
                         );
                         if (options.WireSize is { } wire)
                             sizeDiagnostic += RequestSizeDiagnostics.Details(
-                                wire, imageBudget, plannerHistory, failure.Status, limitCode
+                                wire, imageBudget, spec.PlannerHistory, failure.Status, limitCode
                             );
                     }
                     await RecordFailedAttemptAsync(
@@ -1093,16 +1028,16 @@ internal sealed class ModelRequestOwner(
                 {
                     attemptSpan?.Dispose();
                     if (!succeeded)
-                        result?.FinalizeHistory(null, warning);
+                        result?.FinalizeHistory(null, hooks.Warning);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (
-                    plannerHistory is not null
+                    spec.PlannerHistory is not null
                     && !historyOverridden
                     && failure.Cause is null
                     && failure.Kind != "text-redaction"
                     && (
-                        plannerHistory.IncludesTail
+                        spec.PlannerHistory.IncludesTail
                             && (bodyLimit || RequestSizeDiagnostics.IsSizeFailure(failure))
                         || bodyLimit && imageBudget is { LabelsOnly: false, HasImages: true }
                     )
@@ -1110,7 +1045,7 @@ internal sealed class ModelRequestOwner(
                 {
                     // Preserve the route and redaction requirement. The rejected input is already
                     // journaled. Dropping the tail alone could bring older images back into view.
-                    history = plannerHistory.OmitTail(omitImages: bodyLimit);
+                    history = spec.PlannerHistory.OmitTail(omitImages: bodyLimit);
                     EndJournalRequest(journal, journalRequestId);
                     journalRequestId = null;
                     journalAttempt = 0;
@@ -1163,7 +1098,7 @@ internal sealed class ModelRequestOwner(
                     routed is { Terminal: false, EnteredCooldown: true }
                     && (
                         eligible is null
-                        || routing.Select(request!, cacheKey, eligible).TargetKey
+                        || routing.Select(request!, spec.CacheKey, eligible).TargetKey
                             != selection!.TargetKey
                     );
                 // A refused target is final for this request; a failover route moves on to
@@ -1181,7 +1116,7 @@ internal sealed class ModelRequestOwner(
                         !refused.Contains(target) && (!requireRedaction || Redacts(refusalCatalog, target));
                     failsOver =
                         request is not null
-                        && routing.Select(request, cacheKey, Admissible) is { } alternative
+                        && routing.Select(request, spec.CacheKey, Admissible) is { } alternative
                         && Admissible(alternative.TargetKey);
                 }
                 var final =
@@ -1212,7 +1147,7 @@ internal sealed class ModelRequestOwner(
                         retryIntervals?.Invoke(captured.RouteKey) ?? route.RetryIntervalsMs
                     );
                 // Armed before the notice, so Retry now also ends a wait that hasn't started yet.
-                using var backoff = final ? null : retryWake?.Arm(cancellationToken);
+                using var backoff = final ? null : hooks.RetryWake?.Arm(cancellationToken);
                 var value = new ModelRetryEvent(
                     attempt,
                     maxAttempts,
@@ -1235,17 +1170,17 @@ internal sealed class ModelRequestOwner(
                 if (failure.PolicyRefusal)
                     lastRefusal = value;
                 var delivered = false;
-                if (retry is not null)
+                if (hooks.Retry is not null)
                 {
                     try
                     {
-                        delivered = await retry(value);
+                        delivered = await hooks.Retry(value);
                     }
                     catch (Exception error)
                     {
                         try
                         {
-                            warning?.Invoke(error);
+                            hooks.Warning?.Invoke(error);
                         }
                         catch { }
                     }
@@ -1257,7 +1192,7 @@ internal sealed class ModelRequestOwner(
                         value.UserMessage()
                             ?? $"API request failed after {attempt} attempts: {reason}",
                         value,
-                        scope
+                        spec.Scope
                     )
                     {
                         TerminalNoticeDelivered = delivered,
@@ -1276,9 +1211,9 @@ internal sealed class ModelRequestOwner(
                 backoff?.Dispose();
                 cancellationToken.ThrowIfCancellationRequested();
                 // Semantic owner preparation is awaited outside provider failure/health handling.
-                if (scope == ModelRequestScope.Canonical && prepareRetry is not null)
+                if (spec.Scope == ModelRequestScope.Canonical && hooks.Turn?.PrepareRetry is not null)
                 {
-                    var updated = await prepareRetry(cancellationToken);
+                    var updated = await hooks.Turn.PrepareRetry(cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (updated is not null)
                     {

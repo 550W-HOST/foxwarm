@@ -68,34 +68,42 @@ public sealed class ChatGptRequestTests
                 secrets: Configuration.Secrets
             );
             var result = await owner.RequestAsync(
-                "main/test",
-                owner.Capture(Configuration.Models.Capture(), "chatgpt/gpt-6.3-astra", null),
-                "cache-key",
-                "turn",
-                texts
+                new(
+                    "main/test",
+                    owner.Capture(Configuration.Models.Capture(), "chatgpt/gpt-6.3-astra", null),
+                    "cache-key",
+                    "turn",
+                    RequestHistory.FromMutable(texts
                     .Select(text => new JsonObject
                     {
                         ["role"] = "user",
                         ["parts"] = new JsonArray(new JsonObject { ["text"] = text }),
                     })
-                    .ToArray(),
-                (_, _) => Task.FromResult("Synthetic instructions."),
-                notice =>
+                    .ToArray()),
+                    (_, _) => Task.FromResult("Synthetic instructions."),
+                    ModelRequestScope.Canonical,
+                    "low-level"
+                )
                 {
-                    Notices.Add(notice);
-                    return Task.FromResult(false);
+                    MaxAttempts = MaxAttempts,
                 },
-                null,
-                null,
-                null,
-                CancellationToken.None,
-                ModelRequestScope.Canonical,
-                prepareRetry: _ =>
+                new()
                 {
-                    Prepared++;
-                    return Task.FromResult<IReadOnlyList<JsonObject>?>(null);
+                    Retry = notice =>
+                    {
+                        Notices.Add(notice);
+                        return Task.FromResult(false);
+                    },
+                    Turn = new()
+                    {
+                        PrepareRetry = _ =>
+                        {
+                            Prepared++;
+                            return Task.FromResult<RequestHistory?>(null);
+                        },
+                    },
                 },
-                maxAttempts: MaxAttempts
+                CancellationToken.None
             );
             result.FinalizeHistory(null);
             Assert.Null(result.Usage?["cost"]);

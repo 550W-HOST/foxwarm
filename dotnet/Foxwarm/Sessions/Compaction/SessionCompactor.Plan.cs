@@ -96,40 +96,45 @@ internal sealed partial class SessionCompactor
                     Progress(round, requestStep);
                     requestStep = "waiting-for-model";
                     result = await requests.RequestAsync(
-                        hosted.Id,
-                        requests.Capture(catalog, routeKey, requestedEffort),
-                        cacheKey,
-                        turnId,
-                        history.ForRequest(),
-                        ResolvePrompt,
-                        value =>
+                        new(
+                            hosted.Id,
+                            requests.Capture(catalog, routeKey, requestedEffort),
+                            cacheKey,
+                            turnId,
+                            history.ForRequest(),
+                            ResolvePrompt,
+                            scope,
+                            "compact-plan"
+                        )
                         {
-                            lock (gate)
-                            {
-                                run.Retry = SessionOwner.RetryProjection(value);
-                                PublishRuntime(run);
-                            }
-                            return Task.FromResult(false);
+                            Definitions = definitions,
+                            Iteration = round,
+                            FullActiveHistory = snapshot.History,
+                            PlannerHistory = history,
                         },
-                        () =>
+                        new()
                         {
-                            lock (gate)
+                            Retry = value =>
                             {
-                                run.Retry = null;
-                                PublishRuntime(run);
-                            }
+                                lock (gate)
+                                {
+                                    run.Retry = SessionOwner.RetryProjection(value);
+                                    PublishRuntime(run);
+                                }
+                                return Task.FromResult(false);
+                            },
+                            BeginAttempt = () =>
+                            {
+                                lock (gate)
+                                {
+                                    run.Retry = null;
+                                    PublishRuntime(run);
+                                }
+                            },
+                            Warning = hosted.Entry.RecordBestEffortFailure,
+                            RetryWake = hosted.RetryWake,
                         },
-                        null,
-                        hosted.Entry.RecordBestEffortFailure,
-                        cancellationToken,
-                        scope,
-                        definitions,
-                        null,
-                        "compact-plan",
-                        round,
-                        fullActiveHistory: snapshot.History,
-                        plannerHistory: history,
-                        retryWake: hosted.RetryWake
+                        cancellationToken
                     );
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

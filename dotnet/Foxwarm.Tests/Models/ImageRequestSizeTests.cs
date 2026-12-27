@@ -70,9 +70,21 @@ public sealed class ImageRequestSizeTests
         var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.BaseUri), new(), images: store);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await owner.RequestAsync(
-            "s", owner.Capture(Catalog(peer.BaseUri, "openai-responses"), "p/m", null), "cache", "turn",
-            plan.ForRequest(), (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
-            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", plannerHistory: plan
+            new(
+                "s",
+                owner.Capture(Catalog(peer.BaseUri, "openai-responses"), "p/m", null),
+                "cache",
+                "turn",
+                plan.ForRequest(),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.CompactPlan,
+                "compact-plan"
+            )
+            {
+                PlannerHistory = plan,
+            },
+            new(),
+            stop.Token
         );
         var input = JsonNode.Parse((await peer.RequestAt(0)).Body)!["input"]!.ToJsonString();
         Assert.Contains("omitted=missing", input);
@@ -160,13 +172,26 @@ public sealed class ImageRequestSizeTests
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var notices = new List<ModelRetryEvent>();
         Task<ChatResult> Send(CompactPlannerHistory? planner) => owner.RequestAsync(
-            "s", owner.Capture(catalog, "p/m", null), "cache", "turn",
-            planner?.ForRequest() ?? RequestHistory.FromMutable(rows), (_, _) => Task.FromResult("prompt"),
-            value => { notices.Add(value); return Task.FromResult(false); }, null, null, null, stop.Token,
-            planner is null ? ModelRequestScope.Canonical
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                planner?.ForRequest() ?? RequestHistory.FromMutable(rows),
+                (_, _) => Task.FromResult("prompt"),
+                planner is null ? ModelRequestScope.Canonical
                 : background ? ModelRequestScope.BackgroundCompactPlan : ModelRequestScope.CompactPlan,
-            journalPurpose: planner is null ? "normal-turn" : "compact-plan",
-            maxAttempts: 1, plannerHistory: planner
+                planner is null ? "normal-turn" : "compact-plan"
+            )
+            {
+                MaxAttempts = 1,
+                PlannerHistory = planner,
+            },
+            new()
+            {
+                Retry = value => { notices.Add(value); return Task.FromResult(false); },
+            },
+            stop.Token
         );
         await Send(plan);
         plan.PlannerMessages.Add(ResponsesWsTests.Message("user", "repair-feedback"));
@@ -221,9 +246,21 @@ public sealed class ImageRequestSizeTests
         var catalog = Catalog(peer.BaseUri, "openai-completions");
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
-            "s", owner.Capture(catalog, "p/m", null), "cache", "turn", plan.ForRequest(),
-            (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
-            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", plannerHistory: plan
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                plan.ForRequest(),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.CompactPlan,
+                "compact-plan"
+            )
+            {
+                PlannerHistory = plan,
+            },
+            new(),
+            stop.Token
         ));
         Assert.Equal(expectedAttempts, peer.RequestCount);
         var last = (await peer.RequestAt(expectedAttempts - 1)).Body;
@@ -249,8 +286,18 @@ public sealed class ImageRequestSizeTests
         var catalog = Catalog(peer.BaseUri, "openai-responses", count: 1);
         var rows = new[] { await Picture(store, 1), await Picture(store, 2) };
         var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
-            "s", catalog, "p/m", null, "cache", "turn", rows, (_, _) => Task.FromResult("prompt"),
-            null, null, null, null, default, Enum.Parse<ModelRequestScope>(name)
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable(rows),
+                (_, _) => Task.FromResult("prompt"),
+                Enum.Parse<ModelRequestScope>(name),
+                "low-level"
+            ),
+            new(),
+            default
         ));
         Assert.Equal(1, peer.RequestCount);
         var request = (await peer.RequestAt(0)).Body;
@@ -272,8 +319,18 @@ public sealed class ImageRequestSizeTests
         var tiny = new JsonObject { ["maxRequestImageBytes"] = 1 };
         foreach (var catalog in new[] { Catalog(peer.BaseUri, "anthropic"), Catalog(peer.BaseUri, "anthropic", 1, tiny) })
             await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
-                "s", catalog, "p/m", null, "cache", "turn", rows, (_, _) => Task.FromResult("prompt"),
-                null, null, null, null, default, ModelRequestScope.Canonical
+                new(
+                    "s",
+                    owner.Capture(catalog, "p/m", null),
+                    "cache",
+                    "turn",
+                    RequestHistory.FromMutable(rows),
+                    (_, _) => Task.FromResult("prompt"),
+                    ModelRequestScope.Canonical,
+                    "low-level"
+                ),
+                new(),
+                default
             ));
         var before = JsonNode.Parse((await peer.RequestAt(0)).Body)!["messages"]!;
         var after = JsonNode.Parse((await peer.RequestAt(1)).Body)!["messages"]!;
@@ -302,9 +359,21 @@ public sealed class ImageRequestSizeTests
         var plan = new CompactPlannerHistory(new CompactCandidates(rows, 1, [], [], 0, 0, []));
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
-            "s", owner.Capture(catalog, "p/m", null), "cache", "turn", plan.ForRequest(),
-            (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
-            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", plannerHistory: plan
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                plan.ForRequest(),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.CompactPlan,
+                "compact-plan"
+            )
+            {
+                PlannerHistory = plan,
+            },
+            new(),
+            stop.Token
         ));
         Assert.Equal(1, peer.RequestCount);
         Assert.True(plan.IncludesTail);
@@ -335,9 +404,21 @@ public sealed class ImageRequestSizeTests
         var plan = new CompactPlannerHistory(new CompactCandidates([await Picture(store, 1)], 1, [], [], 0, 0, []));
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var result = await owner.RequestAsync(
-            "s", owner.Capture(catalog, "p/m", null), "cache", "turn", plan.ForRequest(),
-            (_, _) => Task.FromResult("prompt"), null, null, null, null, stop.Token,
-            ModelRequestScope.CompactPlan, journalPurpose: "compact-plan", plannerHistory: plan
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                plan.ForRequest(),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.CompactPlan,
+                "compact-plan"
+            )
+            {
+                PlannerHistory = plan,
+            },
+            new(),
+            stop.Token
         );
         result.FinalizeHistory(null);
         Assert.Equal(2, peer.Connections);
@@ -360,8 +441,18 @@ public sealed class ImageRequestSizeTests
         var picture = await Picture(store, 1);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
-            "s", catalog, "p/m", null, "cache", "turn", [picture], (_, _) => Task.FromResult("prompt"),
-            null, null, null, null, stop.Token, ModelRequestScope.Canonical
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([picture]),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.Canonical,
+                "low-level"
+            ),
+            new(),
+            stop.Token
         ));
         Assert.Single(peer.Requests);
         Assert.Contains("1009", failure.Final.Reason);
@@ -383,8 +474,18 @@ public sealed class ImageRequestSizeTests
         {
             history.Add(await Picture(store, i));
             var result = await owner.RequestAsync(
-                "s", catalog, "p/m", null, "cache", "turn", history, (_, _) => Task.FromResult("prompt"),
-                null, null, null, null, stop.Token, ModelRequestScope.Canonical
+                new(
+                    "s",
+                    owner.Capture(catalog, "p/m", null),
+                    "cache",
+                    "turn",
+                    RequestHistory.FromMutable(history),
+                    (_, _) => Task.FromResult("prompt"),
+                    ModelRequestScope.Canonical,
+                    "low-level"
+                ),
+                new(),
+                stop.Token
             );
             var reply = Assert.IsType<JsonObject>(result.AssistantMessage);
             history.Add(reply);

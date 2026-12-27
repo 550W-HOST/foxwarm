@@ -61,26 +61,45 @@ public sealed class RequestLifecycleTests
         var manifests = new List<string>();
         RequestHistory Input(string text) => RequestHistory.FromMutable([ResponsesWsTests.Message("user", text)]);
         var answer = await owner.RequestAsync(
-            "s", owner.Capture(Route(peer.BaseUri), "route", null), "cache", "turn", Input("initial"),
-            (_, _) => Task.FromResult("prompt"),
-            retry =>
+            new(
+                "s",
+                owner.Capture(Route(peer.BaseUri), "route", null),
+                "cache",
+                "turn",
+                Input("initial"),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.Canonical,
+                "normal-turn"
+            )
             {
-                events.Add($"retry:{retry.Attempt}/{retry.MaxRetries}");
-                return Task.FromResult(false);
+                MaxAttempts = 2,
             },
-            () => events.Add("prepared"), null, null, default, ModelRequestScope.Canonical,
-            prepareRetry: _ =>
+            new()
             {
-                waitEnded = Stopwatch.GetTimestamp();
-                events.Add("safe point");
-                return Task.FromResult<RequestHistory?>(consumed ? Input("consumed") : null);
+                Retry = retry =>
+                {
+                    events.Add($"retry:{retry.Attempt}/{retry.MaxRetries}");
+                    return Task.FromResult(false);
+                },
+                BeginAttempt = () => events.Add("prepared"),
+                JournalRequestStarted = manifests.Add,
+                Turn = new()
+                {
+                    PrepareRetry = _ =>
+                    {
+                        waitEnded = Stopwatch.GetTimestamp();
+                        events.Add("safe point");
+                        return Task.FromResult<RequestHistory?>(consumed ? Input("consumed") : null);
+                    },
+                    AdoptSelection = (leaf, _, failover, _) =>
+                    {
+                        events.Add($"{leaf.Key}:{failover}");
+                        return Task.FromResult<RequestHistory?>(failover && !consumed ? Input("adopted") : null);
+                    },
+                },
             },
-            journalPurpose: "normal-turn", journalRequestStarted: manifests.Add,
-            adoptSelection: (leaf, _, failover, _) =>
-            {
-                events.Add($"{leaf.Key}:{failover}");
-                return Task.FromResult<RequestHistory?>(failover && !consumed ? Input("adopted") : null);
-            }, maxAttempts: 2);
+            default
+        );
         Assert.Equal(["a/first:False", "prepared", "retry:1/2", "wait", "safe point", "b/second:True", "prepared"], events);
         Assert.Equal(2, manifests.Distinct().Count());
         Assert.Equal(manifests[1], answer.JournalRequestId);
@@ -118,12 +137,28 @@ public sealed class RequestLifecycleTests
         var starts = 0;
         var ids = new List<string>();
         var result = await owner.RequestAsync(
-            "s", owner.Capture(catalog, "route", null), "cache", "turn",
-            RequestHistory.FromMutable([ResponsesWsTests.Message("user", secret)]),
-            (_, _) => Task.FromResult(""),
-            retry => { retries.Add(retry); return Task.FromResult(false); },
-            () => starts++, null, null, default, definitions: _ => [],
-            journalRequestStarted: ids.Add, maxAttempts: 2);
+            new(
+                "s",
+                owner.Capture(catalog, "route", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([ResponsesWsTests.Message("user", secret)]),
+                (_, _) => Task.FromResult(""),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            )
+            {
+                Definitions = _ => [],
+                MaxAttempts = 2,
+            },
+            new()
+            {
+                Retry = retry => { retries.Add(retry); return Task.FromResult(false); },
+                BeginAttempt = () => starts++,
+                JournalRequestStarted = ids.Add,
+            },
+            default
+        );
         Assert.Equal("text-redaction", Assert.Single(retries).Kind);
         Assert.True(checks >= 2);
         Assert.Equal(1, starts);

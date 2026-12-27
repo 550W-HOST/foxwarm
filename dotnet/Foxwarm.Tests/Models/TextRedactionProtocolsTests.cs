@@ -235,18 +235,24 @@ public sealed class TextRedactionProtocolsTests
         );
         var updates = new List<ResponsesStreamProgress>();
         var pending = owner.RequestAsync(
-            "s",
-            owner.Capture(catalog, "p/m", null),
-            "cache",
-            "turn",
-            historyRows,
-            (_, _) => Task.FromResult(secret),
-            null,
-            null,
-            (_, value) => updates.Add(value),
-            null,
-            default,
-            maxAttempts: 1
+            new(
+                "s",
+                owner.Capture(catalog, "p/m", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable(historyRows),
+                (_, _) => Task.FromResult(secret),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            )
+            {
+                MaxAttempts = 1,
+            },
+            new()
+            {
+                Progress = (_, value) => updates.Add(value),
+            },
+            default
         );
         ChatResult result;
         try

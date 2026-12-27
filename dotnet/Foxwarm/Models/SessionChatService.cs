@@ -142,120 +142,130 @@ internal sealed partial class SessionChatService(
             if (prepareRetry is not null && await AppendTaskReminderAsync(cancellationToken))
                 history = RefreshHistory(force: true)!;
             return await requests.RequestAsync(
-                sessionId,
-                captured,
-                cacheKey,
-                turnId,
-                history,
-                Prompt,
-                notice.NotifyAsync,
-                () =>
+                new(
+                    sessionId,
+                    captured,
+                    cacheKey,
+                    turnId,
+                    history,
+                    Prompt,
+                    ModelRequestScope.Canonical,
+                    "normal-turn"
+                )
                 {
-                    hosted.BeginModelAttempt();
-                    if (++attempts > 1 && prepareRetry is null)
-                        hosted.RestartDraft();
+                    Definitions = definitions,
+                    Iteration = iteration,
                 },
-                progress,
-                hosted.Entry.RecordBestEffortFailure,
-                cancellationToken,
-                ModelRequestScope.Canonical,
-                definitions,
-                prepareRetry is null
-                    ? null
-                    : async token =>
+                new()
+                {
+                    Retry = notice.NotifyAsync,
+                    BeginAttempt = () =>
                     {
-                        var changed = await prepareRetry(token);
-                        var updated = RefreshHistory(changed || committedPrefix);
+                        hosted.BeginModelAttempt();
+                        if (++attempts > 1 && prepareRetry is null)
+                            hosted.RestartDraft();
+                    },
+                    Progress = progress,
+                    Warning = hosted.Entry.RecordBestEffortFailure,
+                    JournalRequestStarted = id =>
+                    {
+                        // A new manifest already incorporates all segments committed before this
+                        // response. Only a later commit or newly consumed input changes its retry.
                         committedPrefix = false;
-                        return updated;
+                        hosted.BeginDraft(id);
                     },
-                "normal-turn",
-                iteration,
-                id =>
-                {
-                    // A new manifest already incorporates all segments committed before this
-                    // response. Only a later commit or newly consumed input changes its retry.
-                    committedPrefix = false;
-                    hosted.BeginDraft(id);
-                },
-                () =>
-                {
-                    var raw = hosted.Entry.WithState(state =>
-                        SessionWait.Text(state.AuthorityEnvelope["model"])
-                    );
-                    if (raw == selectedRawModel)
-                        return null;
-                    var nextCatalog = models.Capture();
-                    var next = hosted.Entry.WithState(state =>
-                        nextCatalog.Select(state.AuthorityEnvelope)
-                    );
-                    selectedRawModel = next.RawModel;
-                    selectionRecaptured = true;
-                    captured = requests.Capture(
-                        nextCatalog,
-                        next.RawModel ?? nextCatalog.DefaultKey,
-                        next.RequestedEffort
-                    );
-                    return captured;
-                },
-                async (leaf, effort, failover, token) =>
-                {
-                    token.ThrowIfCancellationRequested();
-                    // Dispatch tools against the same concrete leaf used for this attempt's declarations.
-                    hosted.ToolModel = new(captured.Catalog, leaf, selectedRawModel);
-                    var (node, cwd) = hosted.Entry.WithState(state =>
-                        (
-                            hosted.ExecutionNode(state.AuthorityEnvelope),
-                            SessionWait.Text(state.AuthorityEnvelope["cwd"]) ?? ""
-                        )
-                    );
-                    var current = new EffectiveRequestSelection(
-                        leaf.Key,
-                        node,
-                        effort,
-                        selectedRawModel is not null && !captured.Catalog.Contains(selectedRawModel)
-                            ? selectedRawModel
-                            : null,
-                        cwd,
-                        editorDirectories?.Invoke(node)
-                    );
-                    var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
-                        current,
-                        failover,
-                        MessageEffort.Records(leaf)
-                    );
-                    var rebuild = changed || selectionRecaptured;
-                    selectionRecaptured = false;
-                    return RefreshHistory(rebuild);
-                },
-                commitAssistantSegment is null
-                    ? null
-                    : async (message, deliver) =>
+                    RetryWake = hosted.RetryWake,
+                    Turn = new()
                     {
-                        var committed = await commitAssistantSegment(message, deliver)
-                            .ConfigureAwait(false);
-                        committedPrefix = true;
-                        return committed;
+                        PrepareRetry = prepareRetry is null
+                            ? null
+                            : async token =>
+                            {
+                                var changed = await prepareRetry(token);
+                                var updated = RefreshHistory(changed || committedPrefix);
+                                committedPrefix = false;
+                                return updated;
+                            },
+                        RecaptureSelection = () =>
+                        {
+                            var raw = hosted.Entry.WithState(state =>
+                                SessionWait.Text(state.AuthorityEnvelope["model"])
+                            );
+                            if (raw == selectedRawModel)
+                                return null;
+                            var nextCatalog = models.Capture();
+                            var next = hosted.Entry.WithState(state =>
+                                nextCatalog.Select(state.AuthorityEnvelope)
+                            );
+                            selectedRawModel = next.RawModel;
+                            selectionRecaptured = true;
+                            captured = requests.Capture(
+                                nextCatalog,
+                                next.RawModel ?? nextCatalog.DefaultKey,
+                                next.RequestedEffort
+                            );
+                            return captured;
+                        },
+                        AdoptSelection = async (leaf, effort, failover, token) =>
+                        {
+                            token.ThrowIfCancellationRequested();
+                            // Dispatch tools against the same concrete leaf used for this attempt's declarations.
+                            hosted.ToolModel = new(captured.Catalog, leaf, selectedRawModel);
+                            var (node, cwd) = hosted.Entry.WithState(state =>
+                                (
+                                    hosted.ExecutionNode(state.AuthorityEnvelope),
+                                    SessionWait.Text(state.AuthorityEnvelope["cwd"]) ?? ""
+                                )
+                            );
+                            var current = new EffectiveRequestSelection(
+                                leaf.Key,
+                                node,
+                                effort,
+                                selectedRawModel is not null && !captured.Catalog.Contains(selectedRawModel)
+                                    ? selectedRawModel
+                                    : null,
+                                cwd,
+                                editorDirectories?.Invoke(node)
+                            );
+                            var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
+                                current,
+                                failover,
+                                MessageEffort.Records(leaf)
+                            );
+                            var rebuild = changed || selectionRecaptured;
+                            selectionRecaptured = false;
+                            return RefreshHistory(rebuild);
+                        },
+                        CommitAssistantSegment = commitAssistantSegment is null
+                            ? null
+                            : async (message, deliver) =>
+                            {
+                                var committed = await commitAssistantSegment(message, deliver)
+                                    .ConfigureAwait(false);
+                                committedPrefix = true;
+                                return committed;
+                            },
+                        Steering = hosted.Entry.Steering,
+                        SteeringSettingsUnchanged = () =>
+                            hosted.Compactor?.Active != true
+                            && hosted.Entry.WithState(state =>
+                            {
+                                var now = catalog.Select(state.AuthorityEnvelope);
+                                return state.HistoryVersion == historyVersion
+                                    && now.RawModel == selectedRawModel
+                                    && now.RequestedEffort == requestedEffort
+                                    && !state.Queue.Any(item => item.Type == QueueItemType.CompactCommit)
+                                    && (
+                                        SessionWait.Text(
+                                            state.AuthorityEnvelope["persistentMemorySnapshot"]
+                                        ) ?? ""
+                                    ) == capturedSnapshot;
+                            }),
+                        SteeringNeedsSafePoint = parent =>
+                            hosted.Compactor.NeedsThresholdMaintenance(parent),
                     },
-                steering: hosted.Entry.Steering,
-                steeringSettingsUnchanged: () =>
-                    hosted.Compactor?.Active != true
-                    && hosted.Entry.WithState(state =>
-                    {
-                        var now = catalog.Select(state.AuthorityEnvelope);
-                        return state.HistoryVersion == historyVersion
-                            && now.RawModel == selectedRawModel
-                            && now.RequestedEffort == requestedEffort
-                            && !state.Queue.Any(item => item.Type == QueueItemType.CompactCommit)
-                            && (
-                                SessionWait.Text(
-                                    state.AuthorityEnvelope["persistentMemorySnapshot"]
-                                ) ?? ""
-                            ) == capturedSnapshot;
-                    }),
-                steeringNeedsSafePoint: parent =>
-                    hosted.Compactor.NeedsThresholdMaintenance(parent),
-                retryWake: hosted.RetryWake
+                },
+                cancellationToken
             );
         }
         catch (SessionTurnShutdownException)
