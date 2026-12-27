@@ -55,6 +55,10 @@ public sealed partial class LocalSessionTurnHost
         var replay = 0;
         var selectionFailed = false;
         const int limit = 8;
+        // Leave room for a script to run a nested script or skill. The tenant's
+        // normal admission check still applies to every run, nested or otherwise.
+        var scriptLimit = executor?.Manager.Capabilities.Limits is { } limits
+            ? Math.Max(1, limits.ToolScriptRuns - 1) : int.MaxValue;
 
         async Task<TurnToolExecution> RunAsync(int index)
         {
@@ -62,24 +66,30 @@ public sealed partial class LocalSessionTurnHost
             return await ExecutePlannedToolAsync(planned[index], token, preparation[index], index, planned.Count);
         }
 
-        while (pending.Count + queue.Count + running.Count > 0)
+        async Task DispatchReadyAsync()
         {
             if (selectionFailed)
             {
                 foreach (var index in pending)
                     results[index] = TraceUnstarted(planned[index].Call, new(ToolFailure.Result(
                         "Tool call was not started because Node selection failed.", "tool_call_skipped")));
-                break;
+                pending.Clear();
+                return;
             }
             if (queue.Count == 0 && running.Count < limit && pending.Count > 0)
             {
                 var placement = executor?.CapturePlacement();
+                var scripts = running.Keys.Count(i => order[i].Kind == ToolBatchKind.Script);
                 bool Ready(int index)
                 {
                     for (var i = 0; i < index; i++)
-                        if (results[i] is null && order[index].WaitsFor(order[i], placement?.Cwd))
+                    {
+                        // A settled command may still be waiting to publish its cwd.
+                        var awaitingReplay = executor is not null && i >= replay && order[i].Moves;
+                        if ((results[i] is null || awaitingReplay) && order[index].WaitsFor(order[i], placement?.Cwd))
                             return false;
-                    return true;
+                    }
+                    return order[index].Kind != ToolBatchKind.Script || ++scripts <= scriptLimit;
                 }
                 var ready = pending.Where(Ready).ToArray();
                 var parallel = ready.Length + running.Count > 1;
@@ -125,11 +135,13 @@ public sealed partial class LocalSessionTurnHost
                 if (IsNodeSelection(planned[index].Call) && !SelectionSucceeded(results[index]!.Response))
                     selectionFailed = true;
             }
-            // Publish placement in call order. An unrelated slow query doesn't hold up a
-            // later command's cwd or any file read waiting for that command.
+            // An earlier call must have captured its placement before a later one
+            // publishes changes. A running query already has its own snapshot.
             while (executor is not null && replay < planned.Count)
             {
                 var index = replay;
+                if (results[index] is null && !running.ContainsKey(index))
+                    break;
                 if (order[index].Moves || order[index].Kind == ToolBatchKind.Barrier)
                 {
                     if (results[index] is not { } result)
@@ -137,7 +149,7 @@ public sealed partial class LocalSessionTurnHost
                     if (snapshots[index]?.Script is { } script)
                     {
                         nodesBefore[index] = (executor.SessionPlacement.Node, true);
-                        try { await script.PublishAsync(executor.Manager); }
+                        try { await executor.PublishScriptPlacementAsync(script); }
                         catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException)
                         {
                             results[index] = result with { Response = ToolFailure.Result(error.Message) };
@@ -149,6 +161,20 @@ public sealed partial class LocalSessionTurnHost
                 placements[index] = executor.SessionPlacement;
                 replay++;
             }
+        }
+        try
+        {
+            while (pending.Count + queue.Count + running.Count > 0)
+                await DispatchReadyAsync();
+        }
+        catch
+        {
+            // An unexpected host failure aborts admission and replay. Detached
+            // subcalls must not be left waiting on a publication that cannot run.
+            foreach (var snapshot in snapshots)
+                snapshot?.Script?.AbandonPublication();
+            await Task.WhenAll(running.Values);
+            throw;
         }
         var parts = new JsonArray();
         for (var index = 0; index < planned.Count; index++)

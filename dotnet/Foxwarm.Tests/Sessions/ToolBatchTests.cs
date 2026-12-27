@@ -21,6 +21,8 @@ public sealed class ToolBatchTests
         {
             var id = SessionWait.Text(call["id"])!;
             Starts.Add(id);
+            if (id == "fault")
+                throw new HttpRequestException("unexpected host error");
             if (id != "second")
                 await Release.Task.WaitAsync(Deadline);
             return new JsonObject { [id == "failure" ? "error" : "output"] = id };
@@ -46,6 +48,11 @@ public sealed class ToolBatchTests
     [InlineData("edit", "a", "edit", "./a")]
     [InlineData("read", "dir/../a", "write", "a")]
     [InlineData("ctl", "node copy master a master b", "exec", null)]
+    [InlineData("exec", null, "ctl", "node copy master a master b")]
+    [InlineData("send_to_session", null, "ctl", "session archive sample")]
+    [InlineData("exec", null, "send_to_session", null)]
+    [InlineData("exec", null, "task", null)]
+    [InlineData("run_script", null, "create_child_session", null)]
     [InlineData("read", "a", "ctl", "node select master")]
     [InlineData("ctl", "node select master", "read", "a")]
     [InlineData("send_to_session", null, "task", null)]
@@ -105,6 +112,29 @@ public sealed class ToolBatchTests
         gate.Release.SetResult();
         await work.WaitAsync(Deadline);
         Assert.Equal("second", gate.Starts.Last());
+    }
+
+    [Fact]
+    public async Task A_command_can_pass_a_message_and_Task_queries_can_pass_both()
+    {
+        var gate = new Gate();
+        var work = gate.Run(default, Tool("message", "send_to_session"), Tool("command", "exec"),
+            Call("get", "task", new() { ["action"] = "get" }), Call("list", "task", new() { ["action"] = "list" }));
+        Assert.Equal(["message", "command", "get", "list"], gate.Starts);
+        gate.Release.SetResult();
+        await work.WaitAsync(Deadline);
+    }
+
+    [Fact]
+    public async Task Unexpected_failure_drains_started_siblings_before_leaving_the_batch()
+    {
+        var gate = new Gate();
+        var work = gate.Run(default, Tool("fault", "exec"), Tool("sibling", "run_script"), Tool("later", "wait"));
+        Assert.Equal(["fault", "sibling"], gate.Starts);
+        Assert.False(work.IsCompleted);
+        gate.Release.SetResult();
+        await Assert.ThrowsAsync<HttpRequestException>(() => work.WaitAsync(Deadline));
+        Assert.DoesNotContain("later", gate.Starts);
     }
 
     [Fact]

@@ -46,6 +46,32 @@ public sealed partial class ToolApprovalGateTests
 public sealed partial class ProviderFileConsumerTests
 {
     [Fact]
+    public async Task A_pending_read_keeps_the_Node_before_a_later_script_selection()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        Directory.CreateDirectory(f.Work);
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "same"), "original");
+        await f.Seed("same", "other"u8.ToArray());
+        f.Owner.Entry.ToolProgress = (call, start) =>
+        {
+            if (!start && SessionWait.Text(call["id"]) == "select")
+                File.WriteAllText(Path.Combine(f.Work, "release"), "");
+        };
+        var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(), f.Tools);
+        var parts = await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
+            Call("command", "exec", new() { ["command"] = "for i in $(seq 1 500); do test -f release && break; sleep .02; done" }),
+            Call("before", "read", new() { ["filePath"] = "same" }),
+            Call("select", "run_script", new() { ["code"] = $"return call_tool('builtin:node', {{'action':'select','nodeId':'{f.Node}'}})" }),
+            Call("after", "read", new() { ["filePath"] = "same" }),
+        ]), default).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.All(parts, p => Assert.Null(p!["functionResponse"]!["response"]!["error"]));
+        Assert.StartsWith("original", SessionWait.Text(parts[1]!["functionResponse"]!["response"]!["output"]));
+        Assert.StartsWith("other", SessionWait.Text(parts[3]!["functionResponse"]!["response"]!["output"]));
+    }
+
+    [Fact]
     public async Task Parallel_script_selects_privately_and_the_old_Node_command_cannot_move_its_cwd()
     {
         if (!OperatingSystem.IsLinux())
@@ -78,6 +104,104 @@ public sealed partial class ProviderFileConsumerTests
 
 public sealed class ToolBatchExecutionTests
 {
+    [Fact]
+    public async Task Copy_uses_the_newly_built_file()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "artifact"), "old");
+        var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(),
+            f.Owner.Registry.HostFor(f.Owner.Id).RuntimeTools);
+        var parts = await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
+            Call("build", "exec", new() { ["command"] = "printf new > artifact" }),
+            Call("copy", "ctl", new() { ["command"] = "node copy master artifact master copied" }),
+        ]), default);
+        Assert.All(parts, p => Assert.Null(p!["functionResponse"]!["response"]!["error"]));
+        Assert.Equal("new", await File.ReadAllTextAsync(Path.Combine(f.Work, "copied")));
+    }
+
+    [Fact]
+    public async Task First_command_records_the_default_directory_but_does_not_revert_a_script_change()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(), f.Tools);
+        var command = Call("unchanged", "exec", new() { ["command"] = "true" });
+        await host.ExecuteToolBatchAsync(ToolCallControls.Plan([command]), default);
+        Assert.Equal(f.Work, f.Manager.ExecutionPlacement(f.Owner).Cwd);
+        await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
+            Call("script", "run_script", new() { ["code"] = "return call_tool('exec', {'command':'mkdir sub && cd sub'})" }),
+            command,
+        ]), default);
+        Assert.Equal(Path.Combine(f.Work, "sub"), f.Manager.ExecutionPlacement(f.Owner).Cwd);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_an_actual_directory_change_overrides_a_sibling(bool explicitCwd)
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        var first = Directory.CreateDirectory(Path.Combine(f.Work, "first")).FullName;
+        var second = Directory.CreateDirectory(Path.Combine(f.Work, "second")).FullName;
+        var args = new JsonObject { ["command"] = "true" };
+        if (explicitCwd)
+            args["cwd"] = second;
+        var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(), f.Tools);
+        var parts = await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
+            Call("first", "exec", new() { ["command"] = "cd first" }), Call("second", "exec", args),
+        ]), default);
+        Assert.All(parts, p => Assert.Null(p!["functionResponse"]!["response"]!["error"]));
+        Assert.Equal(explicitCwd ? second : first, f.Manager.ExecutionPlacement(f.Owner).Cwd);
+    }
+
+    [Fact]
+    public async Task Limited_outer_scripts_leave_capacity_for_a_nested_run()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await MainToolScriptTests.Fixture.Create(limits: new());
+        var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(), f.Tools);
+        var active = 0;
+        var overlap = false;
+        f.Owner.Entry.ToolProgress = (call, start) =>
+        {
+            if (Interlocked.Add(ref active, start ? 1 : -1) > 1)
+                overlap = true;
+        };
+        var parts = await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
+            Call("first", "run_script", new() { ["code"] = "return call_tool('run_script', {'code':'return 7'})['result']" }),
+            Call("second", "run_script", new() { ["code"] = "return 2" }),
+        ]), default);
+        Assert.False(overlap);
+        Assert.Equal(7, SessionWait.Number(parts[0]!["functionResponse"]!["response"]!["result"]));
+        Assert.Equal(2, SessionWait.Number(parts[1]!["functionResponse"]!["response"]!["result"]));
+    }
+
+    [Fact]
+    public async Task Fast_script_uses_its_own_directory_before_publishing_to_the_fast_thread_only()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        var sub = Directory.CreateDirectory(Path.Combine(f.Work, "sub")).FullName;
+        var version = f.Owner.Entry.WithState(state => state.HumanInputVersion);
+        var run = new FastThreadRun(f.Owner.Entry, null!, null, null, 1, version, ("master", f.Work));
+        var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(), f.Tools.ForFastThread(run));
+        var parts = await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
+            Call("script", "run_script", new() { ["code"] = "call_tool('exec', {'command':'cd sub'})\nreturn call_tool('exec', {'command':'pwd'})['output']" }),
+            Call("sibling", "exec", new() { ["command"] = "pwd" }),
+        ]), default);
+        Assert.StartsWith(sub + "\n", SessionWait.Text(parts[0]!["functionResponse"]!["response"]!["result"]));
+        Assert.StartsWith(f.Work + "\n", SessionWait.Text(parts[1]!["functionResponse"]!["response"]!["output"]));
+        Assert.Equal(sub, run.Placement.Cwd);
+        Assert.Null(f.Manager.ExecutionPlacement(f.Owner).Cwd);
+    }
+
     [Fact]
     public async Task Ordered_edits_feed_a_command_and_its_output_and_directory_feed_the_next_read()
     {
@@ -115,7 +239,7 @@ public sealed class ToolBatchExecutionTests
         await host.ChatAsync("batch").WaitAsync(TimeSpan.FromSeconds(30));
         await host.ReleaseBusyAsync();
         var history = owner.History();
-        var parts = Assert.Single(history.Where(row => SessionWait.Text(row["role"]) == "tool"))["parts"]!.AsArray();
+        var parts = Assert.Single(history, row => SessionWait.Text(row["role"]) == "tool")["parts"]!.AsArray();
         Assert.Equal(2, parts.Count);
         Assert.NotNull(parts[0]!["functionResponse"]!["response"]!["error"]);
         Assert.Null(parts[1]!["functionResponse"]!["response"]!["error"]);

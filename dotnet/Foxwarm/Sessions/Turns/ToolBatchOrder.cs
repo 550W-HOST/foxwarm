@@ -17,11 +17,9 @@ internal sealed record ToolBatchOrder(
     {
         if (Kind == ToolBatchKind.Barrier || earlier.Kind == ToolBatchKind.Barrier)
             return true;
-        if (earlier.Kind == ToolBatchKind.Mutation)
-            return true;
         if (Series is not null && Series == earlier.Series)
             return true;
-        if (Kind is ToolBatchKind.Write or ToolBatchKind.Read && earlier.Moves)
+        if (Kind is ToolBatchKind.Write or ToolBatchKind.Read or ToolBatchKind.Message && earlier.Moves)
             return true;
         if (Kind == ToolBatchKind.Write && earlier.Paths is not null)
         {
@@ -68,7 +66,7 @@ internal sealed record ToolBatchOrder(
                     {
                         return new(ToolBatchKind.Write, Paths: WorkspacePatch.Parse(patch).Select(op => op.Path).ToArray());
                     }
-                    catch (InvalidDataException) { return new(ToolBatchKind.Mutation); }
+                    catch (InvalidDataException) { return new(ToolBatchKind.Barrier); }
                 }
                 if (SessionWait.Text(args["filePath"]) is { } path)
                     return new(name == "read" ? ToolBatchKind.Read : ToolBatchKind.Write, Paths: [path.Trim()]);
@@ -87,12 +85,14 @@ internal sealed record ToolBatchOrder(
                 return new(ToolBatchKind.Script);
             if (name == "create_child_session" && args.ContainsKey("newAgent"))
                 return new(ToolBatchKind.Barrier); // creates and authorizes an Agent before the child
+            if (name == "task" && !OperationDeclarations.NeedsConfirmation(name, args))
+                return new(ToolBatchKind.Query);
             if (name is "send_to_session" or "task" or "create_child_session" or "create_session")
-                return new(ToolBatchKind.Query, "session");
+                return new(ToolBatchKind.Message, "session");
         }
         return new(OperationDeclarations.NeedsConfirmation(OperationDeclarations.Find(source, name), args)
-            ? ToolBatchKind.Mutation : ToolBatchKind.Query);
+            ? ToolBatchKind.Barrier : ToolBatchKind.Query);
     }
 }
 
-internal enum ToolBatchKind { Query, Command, Script, Read, Write, Mutation, Barrier }
+internal enum ToolBatchKind { Query, Command, Script, Read, Write, Message, Barrier }

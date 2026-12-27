@@ -785,7 +785,8 @@ internal sealed partial class SessionToolExecutor(
                     current.DeferredCwdNode,
                     current.ExecPlacement,
                     current.Approval,
-                    current.Target
+                    current.Target,
+                    current.InitializesCwd
                 );
                 if (current.Resolved is { Source: "node", Name: "write" or "edit" }
                     && result.ResolvedPaths is { Count: > 0 } written)
@@ -1384,8 +1385,9 @@ internal sealed partial class SessionToolExecutor(
             return response;
         if (!Programmatic && batchPlacement.Value is not null)
         {
-            if (invocation.Value is { } current)
-                current.DeferredCwd = observed;
+            // Explicit cwd can move the Session even when the shell itself never cd'd.
+            var before = args.ContainsKey("cwd") ? ExecFiles.Paths.ExecCwd(null) : initial;
+            DeferCwd(observed, before);
             return response;
         }
         return observed == initial ? response : await ApplyCwdAsync(response, observed);
@@ -1401,12 +1403,14 @@ internal sealed partial class SessionToolExecutor(
             token,
             environment: resolved.Args.ContainsKey("secretEnv") || resolved.Args.ContainsKey("connection")
         );
+        var sessionCwd = ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null;
+        string? initial = null;
         string? observed = null;
         var response = await hosted.Executor.ExecuteAsync(
             hosted.Id,
             resolved.Args,
             token,
-            observeCwd: (_, end) => observed = end,
+            observeCwd: (start, end) => (initial, observed) = (start, end),
             programmatic: ScriptBudget,
             cancellationSource: () => hosted.Entry.ToolCancellationSource,
             observePlacement: ObservePlacement,
@@ -1414,7 +1418,7 @@ internal sealed partial class SessionToolExecutor(
             connectionEnvironment: resolved.Args.ContainsKey("connection")
                 ? (cwd, ct) => ConnectionTools.EnvironmentAsync(sessions, hosted, resolved, cwd, ct)
                 : null,
-            providerCwd: ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null,
+            providerCwd: sessionCwd,
             beforeLaunch: () =>
             {
                 hosted.Entry.RequireIdentityAuthority();
@@ -1427,14 +1431,21 @@ internal sealed partial class SessionToolExecutor(
             return response;
         if (!Programmatic && batchPlacement.Value is not null)
         {
-            if (invocation.Value is { } current)
-            {
-                current.DeferredCwd = observed;
-                current.DeferredCwdNode = resolved.ExecutionNode;
-            }
+            var before = resolved.Args.ContainsKey("cwd")
+                ? sessionCwd ?? registry.Providers.DefaultCwd(resolved.ExecutionNode) : initial;
+            DeferCwd(observed, before, resolved.ExecutionNode);
             return response;
         }
         return await ApplyCwdAsync(response, observed, resolved.ExecutionNode);
+    }
+
+    private void DeferCwd(string observed, string? before, string? providerNode = null)
+    {
+        if (invocation.Value is not { } current || observed == before && current.Cwd is not null)
+            return;
+        current.DeferredCwd = observed;
+        current.DeferredCwdNode = providerNode;
+        current.InitializesCwd = observed == before;
     }
 
     private void ObservePlacement(JsonObject placement)
@@ -1443,9 +1454,13 @@ internal sealed partial class SessionToolExecutor(
             current.ExecPlacement = placement;
     }
 
+    internal Task PublishScriptPlacementAsync(ParallelScriptPlacement script) => script.PublishAsync(sessions, FastRun);
+
     internal async Task<TurnToolExecution> ReplayCwdAsync(TurnToolExecution execution)
     {
-        if (execution.DeferredCwd is not string cwd)
+        // The first command can establish the Node default, but an unchanged
+        // directory must never undo a directory selected by an earlier sibling.
+        if (execution.DeferredCwd is not string cwd || execution.InitializesCwd && Placement.Cwd is not null)
             return execution;
         try
         {
@@ -1480,16 +1495,16 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         string? previous;
-        if (FastRun is { } fast)
-        {
-            previous = fast.ChangeDirectory(providerNode ?? "master", cwd);
-            if (previous == cwd)
-                return response;
-        }
-        else if (ParallelScriptPlacement.For(hosted) is { } script
+        if (ParallelScriptPlacement.For(hosted) is { } script
             && await script.ChangeDirectoryAsync(providerNode ?? "master", cwd) is { Local: true } local)
         {
             previous = local.Previous;
+            if (previous == cwd)
+                return response;
+        }
+        else if (FastRun is { } fast)
+        {
+            previous = fast.ChangeDirectory(providerNode ?? "master", cwd);
             if (previous == cwd)
                 return response;
         }
@@ -1994,7 +2009,8 @@ internal sealed record TurnToolExecution(
     string? DeferredCwdNode = null,
     JsonObject? ExecPlacement = null,
     JsonObject? Approval = null,
-    JsonObject? Target = null
+    JsonObject? Target = null,
+    bool InitializesCwd = false
 );
 
 internal sealed record TurnToolReceipt(
@@ -2057,6 +2073,7 @@ internal sealed class TurnToolInvocation(string callId)
     internal JsonArray? ResolvedPaths { get; set; }
     internal string? DeferredCwd { get; set; }
     internal string? DeferredCwdNode { get; set; }
+    internal bool InitializesCwd { get; set; }
     internal JsonArray? ToolScriptSubCalls { get; set; }
     internal TurnToolReceipt? Receipt { get; set; }
     internal JsonArray? SessionMessages { get; set; }

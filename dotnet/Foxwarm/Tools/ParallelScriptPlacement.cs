@@ -29,6 +29,7 @@ internal sealed class ParallelScriptPlacement(SessionOwner owner, string node, s
     }
 
     internal Task Published => published.Task;
+    internal void AbandonPublication() => published.TrySetResult();
 
     internal async Task<bool> SelectAsync(string? value)
     {
@@ -61,11 +62,17 @@ internal sealed class ParallelScriptPlacement(SessionOwner owner, string node, s
         return (false, null);
     }
 
-    internal async Task PublishAsync(SessionManager sessions)
+    internal async Task PublishAsync(SessionManager sessions, FastThreadRun? fast)
     {
         try
         {
-            if (selected)
+            if (fast is not null)
+            {
+                // Fast threads cannot select a Node, and own their cwd independently.
+                if (changedCwd)
+                    fast.ChangeDirectory(node, cwd!);
+            }
+            else if (selected)
                 await owner.Entry.SaveLane.CommitNodeAsync(selection, own: true, initialCwd: cwd);
             else if (changedCwd)
                 await sessions.UpdateProviderExecCwdAsync(owner, node, cwd!, own: true);
