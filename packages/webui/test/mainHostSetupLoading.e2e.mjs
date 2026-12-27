@@ -25,10 +25,11 @@ const fromSetupView = request => {
   return frames.some(frame => /\/SetupView[-.][^/]*\.js/.test(frame.url))
 }
 async function interceptSetupLoads(page) {
-  const control = { mode: 'pass', setupViewOnly: false, held: [] }
+  const control = { mode: 'pass', setupViewOnly: false, held: [], holdPreview: false }
   await page.setRequestInterception(true)
   page.on('request', request => {
     const path = new URL(request.url()).pathname
+    if (control.holdPreview && path.endsWith('/api/setup/models/effective')) return void control.held.push(request)
     const status = path.endsWith('/api/setup/status')
     if (request.method() !== 'GET' || !(status || path.endsWith('/api/setup/authorization'))) return void request.continue()
     if (control.setupViewOnly && !fromSetupView(request)) return void request.continue()
@@ -103,10 +104,18 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     await openSection(page, 'models')
     await capture(page, 'setup-loading')
 
-    // The responses arrive: the saved files appear.
+    // The YAML is available before the first model tables. Don't put provider controls under
+    // the pointer until the preview has filled the space above them.
     loads.mode = 'pass'
+    loads.holdPreview = true
     await loads.release()
     await page.waitForSelector('[data-management-actions] [data-models-view]')
+    await until(() => loads.held.some(req => req.url().endsWith('/api/setup/models/effective')), 'initial preview held')
+    assert.equal((await panelState(page, 'models')).loading, true)
+    assert.equal(await page.$('[data-provider-row]'), null)
+    loads.holdPreview = false
+    await loads.release()
+    await page.waitForSelector('[data-provider-settings="loadprobe"]', { visible: true })
     let models = await panelState(page, 'models')
     assert.equal(models.loading, false)
     assert(models.text.includes('loadprobe'), 'the saved provider is in the overview')
@@ -149,7 +158,7 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     // Retry loads the real content.
     loads.mode = 'pass'
     await page.click('[data-setup-section="models"] [data-setup-load-retry]')
-    await page.waitForSelector('[data-management-actions] [data-models-view]')
+    await page.waitForSelector('[data-provider-row="loadprobe"]', { visible: true })
     assert((await panelState(page, 'models')).text.includes('loadprobe'))
     await openSection(page, 'authorization')
     await page.click('[data-setup-section="authorization"] [data-setup-load-retry]')

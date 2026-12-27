@@ -461,7 +461,10 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const focusTarget = typeof focus === 'string' ? focus : null
   const focusSection = !focusTarget ? null : MODELS_FOCUS_TARGETS.has(focusTarget) ? 'models' : 'appearance'
   const focusSectionActive = focusSection === 'models' ? modelsActive : focusSection === 'appearance' && appearanceActive
-  const modelsShown = !!status && (platform !== undefined || !!platformFailed)
+  // The first preview fills the tables above provider actions. Don't offer moving click targets.
+  const awaitingOverview = showOwnModels && modelsView === 'overview' && modelsOutline.ok
+    && modelsOutline.providerOrder.length > 0 && !effectiveState && effectiveError === null
+  const modelsShown = !!status && (platform !== undefined || !!platformFailed) && !awaitingOverview
   useEffect(() => {
     if (!focusTarget || !focusSectionActive) return
     const selector = {
@@ -933,6 +936,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           />
           {keysCard && <div className="mt-4">{keysCard}</div>}
         </div>
+      ) : awaitingOverview ? (
+        <SetupLoadState error={null} onRetry={() => void loadStatus()} />
       ) : (
         modelsView === 'overview' && (
           <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
