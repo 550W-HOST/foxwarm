@@ -50,6 +50,11 @@ public sealed partial class AcpRuntimeTests
             before = Seq(messages[0]);
         }
         Assert.Equal(result.Count, examined);
+        var source = new WebUiHistorySource(fixture.Owner.Archive, snapshot);
+        Assert.Equal(result.Select(Seq), source.Rows(1, snapshot.NextMessageSeq - 1, false, default).Select(item => item.Seq));
+        var pageRows = new ConversationHistory(fixture.Owner.Archive, snapshot).Page(new(), new())!["rows"]!.AsArray();
+        var visible = result.Select(Seq).ToHashSet();
+        Assert.All(pageRows, row => Assert.Contains(row!["seq"]!.GetValue<long>(), visible));
         return result.ToArray();
     }
 

@@ -206,6 +206,8 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                     or "/api/sessions/{id}/brief"
                     or "/api/sessions/{id}/history"
                     or "/api/sessions/{id}/history/continuous"
+                    or "/api/sessions/{id}/history/conversation"
+                    or "/api/sessions/{id}/history/conversation/details"
                     or "/api/sessions/{id}/history/find"
                     or "/api/sessions/{id}/history/turns"
                     or "/api/sessions/{id}/stream"

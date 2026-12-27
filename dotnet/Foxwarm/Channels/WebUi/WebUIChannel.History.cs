@@ -239,6 +239,10 @@ internal sealed partial class WebUIChannel
                 return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(result)));
             }
         );
+        app.MapGet("/api/sessions/{id}/history/conversation",
+            (string id, HttpRequest request) => ConversationAsync(id, request, details: false));
+        app.MapGet("/api/sessions/{id}/history/conversation/details",
+            (string id, HttpRequest request) => ConversationAsync(id, request, details: true));
         app.MapGet(
             "/api/sessions/{id}/history/continuous",
             async (string id, HttpRequest request) =>

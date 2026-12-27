@@ -83,6 +83,21 @@ public sealed class WebUiAccessTests
             Assert.Equal(HttpStatusCode.Forbidden, history.StatusCode);
             using var findOutside = await http.GetAsync("/api/sessions/outside/history/find?query=ordinary");
             Assert.Equal(HttpStatusCode.Forbidden, findOutside.StatusCode);
+            foreach (var path in new[] { "conversation", "conversation/details?row=1:0:activity:0" })
+            {
+                using var deniedPage = await http.GetAsync("/api/sessions/outside/history/" + path);
+                Assert.Equal(HttpStatusCode.Forbidden, deniedPage.StatusCode);
+            }
+            const string conversation = "/api/sessions/chat/history/conversation";
+            var page = await http.GetFromJsonAsync<JsonObject>(conversation);
+            Assert.NotNull(page!["rows"]);
+            using var stale = await http.GetAsync(conversation + "?version=" + (chat.Entry.Snapshot().HistoryVersion + 1));
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            foreach (var invalid in new[] { "?limit=0", "?limit=101", "?usage=2", "?before=1", "?after=1:0:user:0&aroundSeq=1", "/details", "?row=1:0:activity:0" })
+            {
+                using var refused = await http.GetAsync(conversation + invalid);
+                Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            }
             var found = await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/history/find?query=ordinary&view=detailed");
             Assert.Equal(["examined", "matches", "nextBeforeSeq"], found!.Select(pair => pair.Key).Order());
             foreach (var invalid in new[] { "query=", "query=x&view=other", "query=x&beforeSeq=0", "query=" + new string('x', 501) })

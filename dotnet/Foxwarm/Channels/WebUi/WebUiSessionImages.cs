@@ -112,10 +112,14 @@ internal static class WebUiSessionImages
     internal static void Project(JsonObject page, string sessionId, bool archive)
     {
         var messages = (page["messages"] as JsonArray ?? []).Concat(page["queuedMessages"] as JsonArray ?? []);
-        foreach (var message in messages.OfType<JsonObject>().ToArray())
-        {
+        foreach (var message in messages.OfType<JsonObject>())
+            ProjectMessage(message, sessionId, archive);
+    }
+
+    internal static void ProjectMessage(JsonObject message, string sessionId, bool archive)
+    {
             if (message["parts"] is not JsonArray parts)
-                continue;
+                return;
             foreach (var part in parts.OfType<JsonObject>())
                 if (
                     (part["inlineDataRef"] ?? part["audioRef"]) is JsonObject reference
@@ -134,6 +138,5 @@ internal static class WebUiSessionImages
                                     )
                                 : ""
                         );
-        }
     }
 }
