@@ -105,8 +105,11 @@ test('a rejected call still lists its wait apart from the work', async () => {
   assert((await host.api('POST', `${route}/approvals/${encodeURIComponent(pending.id)}`, { decision: 'reject' })).status < 300)
   await until(async () => !(await host.api('GET', route + '/history')).body.session?.busy, 'the turn ends')
   await page.waitForFunction(() => document.body.innerText.includes('Not deployed.'))
-  // The first call waited too: both finished turns say so.
-  const summaries = () => page.evaluate(() => document.body.innerText.split('\n').filter(line => /^(Worked|工作) .*(Waited|等待) [345]/.test(line)))
-  await until(async () => (await summaries()).length === 2, 'both waits listed')
+  // Both approvals were held for at least three seconds. Opening Management can take longer.
+  const waits = await until(async () => {
+    const seconds = await page.evaluate(() => [...document.body.innerText.matchAll(/^(?:Worked|工作) .*(?:Waited|等待) (\d+)(?:s| 秒)/gm)].map(match => Number(match[1])))
+    return seconds.length === 2 && seconds
+  }, 'both waits listed')
+  assert.ok(waits.every(seconds => seconds >= 3), `approval waits in seconds: ${waits}`)
   assert.deepEqual(errors, [])
 })
