@@ -935,7 +935,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
             <ModelsOverview
               outline={modelsOutline}
-              effective={currentPreview}
+              effective={effectivePreview}
+              effectiveMatchesYaml={effectiveMatchesYaml}
               effectiveCurrent={isEffectiveCurrent}
               effectiveLoading={effectiveLoading}
               effectiveError={effectiveError}

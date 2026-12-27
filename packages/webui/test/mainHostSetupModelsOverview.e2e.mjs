@@ -891,6 +891,13 @@ providers:
     await cancel()
 
     // Applying an unrelated change writes no service and keeps the explicit connection.
+    // Observe every DOM update through debounce and refresh, including the interval before Save.
+    await page.evaluate(() => {
+      const count = () => document.querySelectorAll('[data-provider-row="direct"] [data-model-row]').length
+      window.rowCounts = new Set([count()])
+      window.rowObserver = new MutationObserver(() => window.rowCounts.add(count()))
+      window.rowObserver.observe(document.body, { childList: true, subtree: true })
+    })
     await page.click('[data-provider-settings="direct"]')
     await page.waitForSelector(`${dialog} [data-service-mark="openai"]`, { visible: true })
     await page.$eval(`${dialog} input[type="number"]`, (input) => {
@@ -914,6 +921,10 @@ providers:
 
     // The same provider key now points at a relay. A failed preview cannot identify it as OpenAI.
     await page.waitForSelector('[data-provider-row="direct"] [data-service-mark="openai"]')
+    assert.deepEqual(await page.evaluate(() => {
+      window.rowObserver.disconnect()
+      return [...window.rowCounts]
+    }), [1])
     await page.click('[data-models-view="yaml"]')
     const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
     await page.waitForSelector(editor, { visible: true })
@@ -929,6 +940,7 @@ providers:
     await page.click('[data-models-view="overview"]')
     await page.waitForSelector('[data-effective-error]', { visible: true })
     assert.ok(await page.$('[data-provider-row="direct"] [data-service-mark="generic"]'))
+    assert.equal((await page.$$('[data-provider-row="direct"] [data-model-row]')).length, 1)
     await page.click('[data-provider-settings="direct"]')
     await page.waitForSelector(dialog, { visible: true })
     assert.ok(await page.$(`${dialog} [data-service-mark="generic"]`))

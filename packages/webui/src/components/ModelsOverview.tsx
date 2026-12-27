@@ -60,6 +60,7 @@ type ConnectionCheck = {
 interface ModelsOverviewProps {
   outline: ModelsYamlOutline
   effective: EffectivePreview | null
+  effectiveMatchesYaml: boolean
   effectiveCurrent: boolean
   effectiveLoading: boolean
   effectiveError: string | null
@@ -87,6 +88,7 @@ const MODEL_TABLE_MIN_WIDTH = 620
 export default function ModelsOverview({
   outline,
   effective,
+  effectiveMatchesYaml,
   effectiveCurrent,
   effectiveLoading,
   effectiveError,
@@ -585,12 +587,13 @@ export default function ModelsOverview({
               const raw = outline.providers[pKey]
               const effProvider: EffectiveProvider | undefined = effective?.providers[pKey]
               const concrete = effProvider?.kind === 'concrete' ? effProvider : null
-              const svcId = concrete?.service || raw.service || null
+              const identity = effectiveMatchesYaml ? concrete : null
+              const svcId = identity?.service || raw.service || null
               const svc = svcId ? servicesById.get(svcId) : null
               const displayTitle =
                 svc && pKey.toLowerCase() === svc.id.toLowerCase() ? svc.name : pKey
-              const hostDisplay = extractHostDisplay(concrete?.baseUrl || raw.baseUrl || svc?.baseUrl)
-              const proto = protocolLabel(concrete?.providerType || raw.providerType || svc?.providerType)
+              const hostDisplay = extractHostDisplay(identity?.baseUrl || raw.baseUrl || svc?.baseUrl)
+              const proto = protocolLabel(identity?.providerType || raw.providerType || svc?.providerType)
               const leaves = leavesByProvider.get(pKey) ?? []
               const modelCount = leaves.length || raw.modelIds.length
               const expanded = isExpanded(pKey, idx)
