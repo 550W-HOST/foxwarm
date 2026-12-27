@@ -9,10 +9,10 @@ const raw = (seq, text = `Original ${seq}`) => ({ role: 'user', parts: [{ text }
 
 test('a newly committed live image remains readable after its active reference is compacted away', () => {
   const liveImage = { role: 'model', parts: [{ inlineDataRef: { blobId: 'synthetic.png', apiPath: '/blobs/synthetic.png' } }], __meta: { seq: 12 } }
-  const archive = appendContinuousCommits([raw(11)], [raw(11), liveImage])
+  const archive = appendContinuousCommits([raw(11)], [raw(11), liveImage], 11)
   assert.equal(archive[1].parts[0].inlineDataRef.apiPath, '/blobs/synthetic.png?archiveSeq=12')
   assert.equal(liveImage.parts[0].inlineDataRef.apiPath, '/blobs/synthetic.png', 'the model-context array is not rewritten')
-  assert.equal(appendContinuousCommits(archive, [])[1], archive[1])
+  assert.equal(appendContinuousCommits(archive, [], 12)[1], archive[1])
   assert.equal(mergeContinuousHistory(archive, [archive[1]])[1].parts[0].inlineDataRef.apiPath, '/blobs/synthetic.png?archiveSeq=12')
 })
 
@@ -63,6 +63,6 @@ test('a deleted tail does not drop the next live message or re-admit a delayed d
 
 test('active snapshots cannot silently bridge an unloaded Archive gap', () => {
   const loaded = [raw(10), raw(11)]
-  assert.equal(appendContinuousCommits(loaded, [raw(20), raw(21)]), loaded)
-  assert.deepEqual(appendContinuousCommits(loaded, [raw(12), raw(14)]).map(message => message.__meta.seq), [10, 11, 12])
+  assert.equal(appendContinuousCommits(loaded, [raw(20), raw(21)], 11), loaded)
+  assert.deepEqual(appendContinuousCommits(loaded, [raw(12), raw(14)], 11).map(message => message.__meta.seq), [10, 11, 12])
 })

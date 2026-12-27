@@ -130,7 +130,7 @@ export function useConversationPages(sessionId: string, query: string | null, in
       const next = { rows, version: data.historyVersion, latestSeq: data.latestSeq, hasEarlier: data.hasEarlier, hasLater: data.hasLater }
       owner.query = query
       owner.failedAt = 0
-      if (!reproject && direction === 'latest' && !beforePublish && previous.hasLater && previous.version === next.version) publish(previous, false)
+      if (!reproject && direction === 'latest' && !beforePublish && previous.hasLater && previous.version === next.version) publish({ ...previous, latestSeq: next.latestSeq }, false)
       else publish(reproject || direction === 'latest' && beforePublish ? next : combine(previous, next, direction, reader || null, following.current), false)
       return rows
     } catch {

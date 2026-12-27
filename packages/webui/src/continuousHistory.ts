@@ -80,9 +80,7 @@ export function extendChatHistory(window: ChatHistoryWindow, incoming: Message[]
 }
 
 /** Published canonical deltas cannot replace originals or bridge an unloaded gap. */
-export function appendContinuousCommits(loaded: Message[], committed: Message[], through?: number): Message[] {
-  if (!loaded.length && through === undefined) return committed.filter(isRawHistoryMessage).map(withArchiveImageProof)
-  const lastSeq = through ?? loaded.at(-1)?.__meta?.seq ?? 0
+export function appendContinuousCommits(loaded: Message[], committed: Message[], lastSeq: number): Message[] {
   const newer = committed.filter(message => isRawHistoryMessage(message) && (message.__meta?.seq || 0) > lastSeq)
     .sort((left, right) => left.__meta!.seq! - right.__meta!.seq!)
   const contiguous: Message[] = []

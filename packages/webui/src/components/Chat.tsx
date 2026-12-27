@@ -559,7 +559,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const turnRailEnabled = timelineView === 'conversation' && turnRailSetting
   // New turns are in the model's context, or among the loaded rows once compacted out of it.
   const recentMessages = useMemo(() => windowedHistory ? activeMessages : [...activeMessages, ...messages], [activeMessages, messages, windowedHistory])
-  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', recentMessages, windowedHistory || tail?.windowedHistory ? sessionRecord?.historyVersion : undefined)
+  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', recentMessages,
+    windowedHistory || tail?.windowedHistory ? sessionRecord?.historyVersion : undefined,
+    archivePage.hasLater ? display.latestSeq : (messages[0]?.conversation?.seq ?? 1) - 1)
   const railTurns = conversationTurns.turns
   const showTurnRail = turnRailEnabled && historyMode === 'continuous' && !conversationTurns.failed && (railTurns === null || railTurns.length > 0)
   const showScrollbar = timelineView === 'conversation' ? !showTurnRail : contextScrollbarSettings.showScrollbar

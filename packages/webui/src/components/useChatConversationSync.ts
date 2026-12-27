@@ -1161,6 +1161,24 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             }
           }
 
+          // Clean up toolscript progress when tool response message arrives
+          if (data.message.role === 'tool') {
+            const responseIds = (data.message.parts || [])
+              .filter((p: MessagePart) => p.functionResponse)
+              .map((p: MessagePart) => p.functionResponse!.tool_use_id)
+              .filter(Boolean) as string[]
+            if (responseIds.length > 0) {
+              setToolScriptProgress(prev => {
+                const hasMatch = responseIds.some(id => prev[id])
+                if (!hasMatch) return prev
+                const next = { ...prev }
+                for (const id of responseIds) {
+                  delete next[id]
+                }
+                return next
+              })
+            }
+          }
           if (conversation && !incomingMessage.__meta?.temporary && !isCommandResponse) {
             if (incomingMessage.role === 'user' || modelReplyId(incomingMessage))
               setMessages(current => reconcileHistoryMessage(current, incomingMessage))
@@ -1205,25 +1223,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
           if (msgTimestamp && !isCommandResponse && !isUpdateExisting) {
             lastKnownTimestampRef.current = Math.max(lastKnownTimestampRef.current, msgTimestamp)
-          }
-
-          // Clean up toolscript progress when tool response message arrives
-          if (data.message.role === 'tool') {
-            const responseIds = (data.message.parts || [])
-              .filter((p: MessagePart) => p.functionResponse)
-              .map((p: MessagePart) => p.functionResponse!.tool_use_id)
-              .filter(Boolean) as string[]
-            if (responseIds.length > 0) {
-              setToolScriptProgress(prev => {
-                const hasMatch = responseIds.some(id => prev[id])
-                if (!hasMatch) return prev
-                const next = { ...prev }
-                for (const id of responseIds) {
-                  delete next[id]
-                }
-                return next
-              })
-            }
           }
         }
         } catch (e) {

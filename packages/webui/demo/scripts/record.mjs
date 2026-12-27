@@ -74,16 +74,15 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
   const conversations = {}
   for (const id of ids) {
     const history = await recordGet(`/sessions/${enc(id)}/history?tail=100`)
-    const continuous = await recordGet(`/sessions/${enc(id)}/history/continuous`)
     await recordGet(`/sessions/${enc(id)}/history/turns`)
     await recordGet(`/sessions/${enc(id)}/questions`)
     const conversation = await recordConversation(fetchApi, id)
     conversations[id] = conversation
-    for (const block of contextBlocks([history, continuous, conversation])) {
+    for (const block of contextBlocks([history, conversation])) {
       await recordGet(`/sessions/${enc(id)}/context-blocks/${block}/expand?previewLength=4000`).catch(() => {})
       await recordGet(`/sessions/${enc(id)}/context-blocks/${block}/expand`).catch(() => {})
     }
-    for (const ref of references([history, continuous, conversation])) {
+    for (const ref of references([history, conversation])) {
       if (ref.apiPath) await recordBinary(`api:${ref.apiPath.split('?')[0]}`, `${baseUrl}/api${ref.apiPath}`)
       if (ref.downloadPath) await recordBinary(`path:${ref.downloadPath}`, `${baseUrl}/download?${new URLSearchParams({ path: ref.downloadPath })}`)
     }

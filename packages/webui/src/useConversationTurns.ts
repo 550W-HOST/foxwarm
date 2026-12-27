@@ -33,7 +33,7 @@ const readTurns = (data: { turns?: unknown }): ConversationTurn[] => Array.isArr
 const readTailPage = (data: { turns?: unknown; latestSeq?: unknown; hasEarlier?: unknown }): TurnIndexPage =>
   ({ turns: readTurns(data), latestSeq: Number(data.latestSeq) || 0, hasEarlier: data.hasEarlier === true })
 
-export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion?: number): ConversationTurnsState {
+export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion: number | undefined, unloadedThrough: number): ConversationTurnsState {
   const [index, setIndex] = useState<TurnIndex | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   // The earlier-page load in flight for the current index, the strongest request it serves
@@ -60,15 +60,18 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
 
   // Counts the hundreds of messages since the index was read, so a failed read is tried again after the next.
   const behind = enabled && index?.sessionId === sessionId ? Math.max(0, Math.floor((getLatestCommittedMessageSeq(messages) - index.latestSeq) / 100)) : 0
+  // A detached page omits the live end. A burst can also outrun a whole
+  // display page before the next index read. Fill either gap on the rail.
+  const gap = enabled && index?.sessionId === sessionId && index.latestSeq < unloadedThrough ? unloadedThrough : 0
   useEffect(() => {
-    if (!behind) return
+    if (!behind && !gap) return
     const controller = new AbortController()
     fetch(turnsUrl(sessionId), { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
       .then(data => setIndex(previous => ({ sessionId, ...(previous?.sessionId === sessionId ? mergeTurnPages(previous, readTailPage(data)) : readTailPage(data)) })))
       .catch(() => {})
     return () => controller.abort()
-  }, [behind, sessionId])
+  }, [behind, gap, sessionId])
 
   const loadEarlier = useCallback((request: EarlierTurnsRequest) => {
     const current = indexRef.current

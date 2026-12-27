@@ -243,6 +243,26 @@ test('opening asks for no earlier page, and one scroll step for one', async () =
   await page.close()
 })
 
+test('the turn rail includes new inputs while the reader stays on an earlier page', async () => {
+  const page = await open()
+  const rail = '.foxwarm-turn-rail-focus'
+  const count = await page.$eval(rail, element => Number(/of (\d+)/.exec(element.getAttribute('aria-label'))[1]))
+  await page.focus(rail)
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(row(1))
+  await pause(300)
+  const before = await place(page)
+  for (let i = 1; i <= 3; i++) {
+    await page.evaluate(() => window.commit(4))
+    await page.waitForFunction((selector, n) => document.querySelector(selector)?.getAttribute('aria-label')?.includes(`of ${n}:`), {}, rail, count + i)
+    const after = await place(page)
+    assert.equal(after.seq, before.seq)
+    assert.ok(Math.abs(after.top - before.top) <= 2)
+  }
+  await page.close()
+})
+
 test('following a long run of new messages drops the oldest rows and keeps every turn on the rail', async () => {
   const page = await open()
   const turns = () => page.$eval('.foxwarm-turn-rail-focus', element => element.getAttribute('aria-label')).then(label => Number(/of (\d+)/.exec(label)[1]))
