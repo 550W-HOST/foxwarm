@@ -154,25 +154,8 @@ internal sealed partial class SessionCompactor
             original, live.History, candidates, plan, nextBlockId, now, zone
         );
         nextBlockId += operations.Count;
-        var memorySnapshot =
-            SessionWait.Text(live.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
         var liveRows = live.History.Select(row => row.ToJson()).ToArray();
-        // The ratio scales the Session model's reported usage, so audio counts at its rate.
-        var catalog = models.Capture();
-        var audioRate = ProviderAudioParts.TokensPerSecondForModel(
-            catalog,
-            catalog.All.Count == 0
-                ? null
-                : catalog.Resolve(SessionWait.Text(live.AuthorityEnvelope["model"]))
-        );
-        var estimatedBefore =
-            PendingEstimateBefore(liveRows, live.AuthorityEnvelope)
-            ?? EstimateContext(liveRows, memorySnapshot, audioRate);
-        var estimatedAfter = EstimateContext(
-            history.Select(row => row.ToJson()),
-            memorySnapshot,
-            audioRate
-        );
+        var estimate = RewriteEstimate(liveRows, history.Select(row => row.ToJson()), live.AuthorityEnvelope);
         var consumed = original.History.Take(candidates.Split);
         if (candidates.InContext)
             consumed = consumed.Where(
@@ -211,11 +194,7 @@ internal sealed partial class SessionCompactor
                 ["level"] = item.Level,
             }).ToArray()),
         };
-        compaction["estimatedTokens"] = new JsonObject
-        {
-            ["before"] = estimatedBefore,
-            ["after"] = estimatedAfter,
-        };
+        compaction["estimatedTokens"] = estimate;
         if (plan.Planner is not null)
             compaction["planner"] = plan.Planner.ToJson();
         completion["compaction"] = compaction;
@@ -359,6 +338,26 @@ internal sealed partial class SessionCompactor
                 names.Add(trimmed);
         }
         return names;
+    }
+
+    private JsonObject RewriteEstimate(
+        IReadOnlyList<JsonObject> before,
+        IEnumerable<JsonObject> after,
+        JsonObject envelope
+    )
+    {
+        var memory = SessionWait.Text(envelope["persistentMemorySnapshot"]) ?? "";
+        // The ratio scales the Session model's reported usage, so audio counts at its rate.
+        var catalog = models.Capture();
+        var rate = ProviderAudioParts.TokensPerSecondForModel(
+            catalog,
+            catalog.All.Count == 0 ? null : catalog.Resolve(SessionWait.Text(envelope["model"]))
+        );
+        return new JsonObject
+        {
+            ["before"] = PendingEstimateBefore(before, envelope) ?? EstimateContext(before, memory, rate),
+            ["after"] = EstimateContext(after, memory, rate),
+        };
     }
 
     /// <summary>

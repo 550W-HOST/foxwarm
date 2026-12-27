@@ -177,6 +177,7 @@ internal sealed partial class SessionManager
                     var field in new[]
                     {
                         "systemPromptFiles",
+                        "pruningEstimate",
                         "verbose",
                         "currentNode",
                         AgentMemory.ProfileKey,

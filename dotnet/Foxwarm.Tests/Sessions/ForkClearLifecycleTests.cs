@@ -8,6 +8,36 @@ namespace Foxwarm.Tests;
 [Trait("Backend", "neutral")]
 public sealed class ForkClearLifecycleTests
 {
+    [Fact]
+    public async Task Fork_inherits_the_image_inclusive_estimate_of_its_pruned_history()
+    {
+        await using var fixture = new LifecycleFixture();
+        var parent = await fixture.Manager.CreateNamedAsync("main", "main", null, null);
+        var image = await fixture.Manager.Images.PutAsync(
+            "<svg xmlns='http://www.w3.org/2000/svg'/>"u8.ToArray(), "image/svg+xml", "diagram"
+        );
+        var tail = Text("diagrams");
+        for (var i = 0; i < 20; i++)
+            tail["parts"]!.AsArray().Add(new JsonObject { ["inlineDataRef"] = image.DeepClone() });
+        var tool = JsonNode.Parse("""
+            {"role":"tool","parts":[{"functionResponse":{"name":"read","tool_use_id":"r","response":{}}}]}
+            """)!.AsObject();
+        tool["parts"]![0]!["functionResponse"]!["response"]!["output"] = new string('x', 100000);
+        await AppendAsync(
+            parent,
+            JsonNode.Parse("""{"role":"model","parts":[{"functionCall":{"name":"read","id":"r","args":{}}}]}""")!.AsObject(),
+            tool,
+            tail,
+            Text("recent")
+        );
+        Assert.True((await parent.Compactor.PruneToolsManuallyAsync(keep: 0)).Committed);
+        var fork = await fixture.Manager.ForkAsync(parent, "copy");
+        var estimate = fork.Entry.Snapshot().AuthorityEnvelope["pruningEstimate"]!;
+        Assert.True(JsonNode.DeepEquals(parent.Entry.Snapshot().AuthorityEnvelope["pruningEstimate"], estimate));
+        Assert.True(estimate["after"]!.GetValue<long>() >= 20 * 1600);
+        Assert.True(estimate["before"]!.GetValue<long>() > estimate["after"]!.GetValue<long>());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

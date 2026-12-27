@@ -144,7 +144,7 @@ public sealed partial class CompactLifecycleTests
         );
         var estimate = page["messages"]![0]!["__meta"]!["pruningEstimate"]!;
         Assert.Equal(saved.NextMessageSeq - 1, estimate["seq"]!.GetValue<long>());
-        Assert.True(estimate["after"]!.GetValue<int>() < estimate["before"]!.GetValue<long>() * .6);
+        Assert.True(estimate["after"]!.GetValue<long>() < estimate["before"]!.GetValue<long>() * .6);
         var activeSkill = fixture.Owner.History()[1]["parts"]![0]!["functionResponse"]![
             "response"
         ]!["output"]!.ToString();

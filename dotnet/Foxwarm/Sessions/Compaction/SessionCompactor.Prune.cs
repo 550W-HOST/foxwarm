@@ -342,8 +342,9 @@ internal sealed partial class SessionCompactor
                         liveRows,
                         SessionWait.Text(live.AuthorityEnvelope["persistentMemorySnapshot"]) ?? ""
                     );
+                    var nextRows = nextHistory.Materialize();
                     var liveAfter = EstimateHistory(
-                        nextHistory.Materialize(),
+                        nextRows,
                         SessionWait.Text(live.AuthorityEnvelope["persistentMemorySnapshot"]) ?? ""
                     );
                     result = result with
@@ -354,12 +355,9 @@ internal sealed partial class SessionCompactor
                     if (automatic && liveAfter > maximum)
                         throw new PruningEstimateExceededException();
                     var envelope = (JsonObject)live.AuthorityEnvelope.DeepClone();
-                    envelope["pruningEstimate"] = new JsonObject
-                    {
-                        ["seq"] = live.NextMessageSeq - 1,
-                        ["before"] = PendingEstimateBefore(liveRows, envelope) ?? liveBefore,
-                        ["after"] = liveAfter,
-                    };
+                    var estimate = RewriteEstimate(liveRows, nextRows, envelope);
+                    estimate["seq"] = live.NextMessageSeq - 1;
+                    envelope["pruningEstimate"] = estimate;
                     if (!automatic)
                     {
                         envelope.Remove("indexingState");
