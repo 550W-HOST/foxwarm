@@ -911,6 +911,27 @@ providers:
     const saved = await readFile(fixture.modelPath, 'utf8')
     assert(saved.includes('contextLimit: 250000'), 'the edited field is saved')
     assert.equal(saved.replace(/^ *contextLimit: 250000\n/m, ''), directYaml, 'nothing else changes, and no service is declared')
+
+    // The same provider key now points at a relay. A failed preview cannot identify it as OpenAI.
+    await page.waitForSelector('[data-provider-row="direct"] [data-service-mark="openai"]')
+    await page.click('[data-models-view="yaml"]')
+    const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
+    await page.waitForSelector(editor, { visible: true })
+    await page.focus(editor)
+    await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.sendCharacter(saved.replace(openai.baseUrl, 'https://relay.example.net/v1'))
+    await page.waitForFunction(() => document.querySelector('[aria-label="Models YAML editor"]').textContent.includes('relay.example.net'))
+    await page.setRequestInterception(true)
+    page.on('request', req => req.url().endsWith('/api/setup/models/effective')
+      ? req.respond({ status: 500, contentType: 'application/json', body: '{"error":"Preview failed"}' })
+      : req.continue())
+    await page.click('[data-models-view="overview"]')
+    await page.waitForSelector('[data-effective-error]', { visible: true })
+    assert.ok(await page.$('[data-provider-row="direct"] [data-service-mark="generic"]'))
+    await page.click('[data-provider-settings="direct"]')
+    await page.waitForSelector(dialog, { visible: true })
+    assert.ok(await page.$(`${dialog} [data-service-mark="generic"]`))
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error
