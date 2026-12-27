@@ -53,11 +53,15 @@ try {
   const seed = async (root, { focus, route, tabsById = tabs }) => {
     const used = JSON.stringify(root)
     const state = { version: 4, tabsById: Object.fromEntries(Object.entries(tabsById).filter(([id]) => used.includes(JSON.stringify(id)))), root, focusedPaneId: focus, recentPaneIds: [focus] }
-    await page.evaluate((key, state, route) => {
+    // The old page can still persist a title or split change until navigation commits.
+    const seedScript = await page.evaluateOnNewDocument((key, state, route) => {
+      if (window !== window.top) return
       localStorage.setItem(key, JSON.stringify({ state, version: 1 }))
       history.replaceState(null, '', '#tab/' + encodeURIComponent(route))
     }, STATE_KEY, state, route)
-    await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.removeScriptToEvaluateOnNewDocument(seedScript.identifier)
+    await waitForWebUiReady(page)
     await page.waitForSelector(`[data-pane-id="${focus}"]`)
     await page.waitForFunction(id => !!document.querySelector(`[data-workbench-content-tab="${id}"]`)?.style.visibility.includes('visible'), {}, route)
   }
@@ -255,6 +259,8 @@ try {
     '---',
     `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
   ], 'the collapsed C no longer reaches under B')
+  // D's single tab puts its toolbar inside the lazy-loaded Terminal header.
+  await page.waitForSelector(actions('d'), { visible: true })
   // Another pane's ⋯ closes this menu as it opens its own.
   await page.click(actions('d'))
   await page.waitForFunction(() => document.querySelectorAll('[role="menu"]').length === 1 && !!document.querySelector('[role="menu"] [data-context-menu-key="merge:b"]'))
