@@ -705,6 +705,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
 
   const effectivePreview = effectiveState?.data ?? null
   const effectiveMatchesYaml = effectiveState?.yaml === rawModelsYaml && !effectiveError
+  const currentPreview = effectiveMatchesYaml ? effectivePreview : null
   const isEffectiveCurrent = effectiveMatchesYaml && !effectiveLoading
 
   const catalogServices = servicesCatalog?.services ?? []
@@ -723,11 +724,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     for (const pKey of modelsOutline.providerOrder) {
       const raw = modelsOutline.providers[pKey]
       if (raw?.service) ids.add(raw.service)
-      const eff = effectivePreview?.providers[pKey]
+      const eff = currentPreview?.providers[pKey]
       if (eff?.kind === 'concrete' && eff.service) ids.add(eff.service)
     }
     return [...ids]
-  }, [effectivePreview, modelsOutline])
+  }, [currentPreview, modelsOutline])
 
   const selectedLeaf = useMemo(
     () => (selectedModelKey ? effectivePreview?.models.find((m) => m.key === selectedModelKey) ?? null : null),
@@ -934,7 +935,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
             <ModelsOverview
               outline={modelsOutline}
-              effective={effectivePreview}
+              effective={currentPreview}
               effectiveCurrent={isEffectiveCurrent}
               effectiveLoading={effectiveLoading}
               effectiveError={effectiveError}
@@ -1061,13 +1062,13 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           providerKey={providerSettingsKey}
           rawProvider={modelsOutline.providers[providerSettingsKey]}
           effectiveProviderType={
-            effectivePreview?.providers[providerSettingsKey]?.kind === 'concrete'
-              ? effectivePreview.providers[providerSettingsKey].providerType
+            currentPreview?.providers[providerSettingsKey]?.kind === 'concrete'
+              ? currentPreview.providers[providerSettingsKey].providerType
               : undefined
           }
           effectiveServiceId={
-            effectivePreview?.providers[providerSettingsKey]?.kind === 'concrete'
-              ? effectivePreview.providers[providerSettingsKey].service
+            currentPreview?.providers[providerSettingsKey]?.kind === 'concrete'
+              ? currentPreview.providers[providerSettingsKey].service
               : undefined
           }
           services={catalogServices}
