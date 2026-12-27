@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, type R
 
 /** Chat owns viewport follow; cards only report the measured height change. */
 export const ThreadCardHeightContext = createContext<{
+  settleDetails: () => void
   before: () => () => void
   begin: (card: HTMLElement, startHeight: number, targetHeight: number) => void
 } | null>(null)

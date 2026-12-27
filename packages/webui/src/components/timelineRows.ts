@@ -17,7 +17,7 @@ import {
 } from './chatShared'
 import { deriveRequestTimings, type DerivedRequestTiming, type DurationSample } from '../usageTiming'
 import { readTextRedaction, sameTextRedaction, type TextRedactionTurn } from '../textRedaction'
-import { getContextScrollbarAnchorKey, getMessageStableKey, getMessageViewportAnchorKey } from '../chatViewportState'
+import { getContextScrollbarAnchorKey, getMessageStableKey, getMessageViewportAnchorKey, modelReplyId } from '../chatViewportState'
 import { parseUserTextSegments } from '../messageQuote'
 import { deriveTimelineTimeMarkers, selectTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { deriveReasoningPresentation, getReasoningRuns, isReasoningPart, sameReasoningPresentation, type ReasoningPartPresentation, type ReasoningPresentation } from './reasoningParts'
@@ -713,7 +713,8 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         // A server cursor identifies a page position. Keep the mounted text/input
         // identity of its draft when the server supplies the committed row.
         const key = row.kind === 'user' && msg.__meta?.clientMessageId ? `client-${msg.__meta.clientMessageId}`
-          : row.kind === 'text' && msg.__meta?.llmRequestId
+          : row.kind === 'live' ? `${row.seq + 1}:0:activity:0`
+          : row.kind === 'text' && modelReplyId(msg)
             ? `${getMessageStableKey({ ...msg, conversation: undefined }, index)}-part-${row.partIndex}` : row.key
         emitRow(index, null, false, null, { key, activity, communication: row.communication,
           literalUserText: row.kind === 'user' ? !!row.literalUserText : undefined,

@@ -74,6 +74,7 @@ before(async () => {
       if (url.pathname.endsWith('/history/conversation/details') || url.pathname.endsWith('/history/conversation')) {
         if (url.pathname.endsWith('/history/conversation/details')) {
           window.disclosures.push(url.search)
+          if (window.holdDetails) await new Promise(resolve => window.held.push(resolve))
           return conversationResponse(url, window.conversation)
         }
         window.requests.push(url.search)
@@ -364,22 +365,59 @@ test('messages arriving while the bottom button loads the end do not stop it', a
   await page.close()
 })
 
-test('an unrelated commit keeps the second batch of an open activity mounted', async () => {
+async function readSecondBatch() {
   const page = await open('/?folded-short')
   await page.$eval('[data-activity-toggle="top"]', toggle => toggle.click())
   const cards = '[data-activity-details] .foxwarm-tool-card'
   await page.waitForFunction(selector => document.querySelectorAll(selector).length === 20, {}, cards)
   await page.$eval('[data-activity-details] > button:last-child', button => button.click())
   await page.waitForFunction(selector => document.querySelectorAll(selector).length === 40, {}, cards)
+  // A tall disclosure has both a loading transition and a measured content transition.
+  // Wait for its real height before scrolling to the second batch.
+  await page.waitForFunction(() => !document.querySelector('[data-activity-expanded=true]').style.height)
   await page.evaluate(selector => { window.reading = document.querySelectorAll(selector)[29]; window.reading.scrollIntoView({ block: 'center' }) }, cards)
-  await pause(400)
+  await page.waitForFunction(() => {
+    const top = window.reading.getBoundingClientRect().top
+    const stable = top === window.lastTop && !window.reading.closest('[data-timeline-activity]').style.height
+    window.lastTop = top
+    return stable && top > 0 && top < innerHeight
+  })
   const y = await page.evaluate(() => window.reading.getBoundingClientRect().top)
+  return { page, y }
+}
+
+test('an unrelated commit keeps the second batch of an open activity mounted', async () => {
+  const { page, y } = await readSecondBatch()
   await page.evaluate(() => window.commit(1))
   await page.waitForFunction(() => window.loaded().last === 301)
   await pause(100)
   assert.equal(await page.evaluate(() => window.disclosures.length), 2)
   assert.equal(await page.evaluate(() => window.reading.isConnected), true)
   assert.ok(Math.abs(await page.evaluate(() => window.reading.getBoundingClientRect().top) - y) <= 2)
+  await page.close()
+})
+
+test('a disclosure reopens at the step being read after a rewrite or a display switch', async () => {
+  const { page, y } = await readSecondBatch()
+  for (const flag of ['historyVersion', 'showCommentary']) {
+    const reads = await page.evaluate(name => {
+      const n = window.disclosures.length
+      window.holdDetails = true
+      if (name === 'historyVersion') { window.conversation.version++; window.socket.state() }
+      else window.show('conversation', { [name]: false })
+      return n
+    }, flag)
+    await page.waitForFunction(n => window.disclosures.length > n, {}, reads)
+    assert.ok(await page.evaluate(() => window.reading.isConnected), flag + ' still waiting')
+    assert.match(await page.evaluate(() => window.disclosures.at(-1)), /aroundSeq=/)
+    await pause(200)
+    assert.ok(Math.abs(await page.evaluate(() => window.reading.getBoundingClientRect().top) - y) <= 2)
+    await page.evaluate(() => { window.holdDetails = false; window.release() })
+    await page.waitForFunction(() => !document.querySelector('[data-activity-details] [aria-busy=true]'))
+    await pause(150)
+    const top = await page.evaluate(() => window.reading.isConnected ? window.reading.getBoundingClientRect().top : null)
+    assert.ok(top !== null && Math.abs(top - y) <= 2, flag + ': ' + y + ' to ' + top)
+  }
   await page.close()
 })
 

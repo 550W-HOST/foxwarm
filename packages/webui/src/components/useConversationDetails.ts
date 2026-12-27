@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { DisplayPosition } from './conversationActivity'
 import type { PlainActivityStep } from './plainActivity'
 import type { Message } from './chatShared'
@@ -9,7 +9,7 @@ type Details = { messages: Message[]; steps: PlainActivityStep[]; prev?: string;
 const empty: Details = { messages: [], steps: [], throughSeq: 0 }
 
 /** Only an open disclosure holds technical messages. Its cursor and lifetime are independent of outer pages. */
-export function useConversationDetails(sessionId: string, row: DisplayPosition | undefined, expanded: boolean, prepare: () => void, around?: number) {
+export function useConversationDetails(sessionId: string, row: DisplayPosition | undefined, expanded: boolean, prepare: () => void, root: RefObject<HTMLDivElement>, around?: number) {
   const [page, setPage] = useState(empty)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState<Direction | null>(null)
@@ -25,13 +25,26 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
     const params = new URLSearchParams(query)
     params.set('version', String(version))
     params.set('row', key)
-    if (direction === 'initial' && around) params.set('aroundSeq', String(around))
+    // An options change or rewrite reopens the disclosure at the step in view.
+    const viewport = root.current?.closest('.foxwarm-chat-messages')?.getBoundingClientRect()
+    const reading = direction === 'initial' && previous !== empty && viewport && root.current
+      ? Array.from(root.current.querySelectorAll<HTMLElement>('[data-detail-seq]')).find(item => {
+        const rect = item.getBoundingClientRect()
+        return rect.bottom > viewport.top && rect.top < viewport.bottom && rect.height > 0
+      }) : undefined
+    const anchor = around ?? Number(reading?.dataset.detailSeq)
+    if (direction === 'initial' && anchor) params.set('aroundSeq', String(anchor))
     if (direction === 'earlier' && previous.prev) params.set('before', previous.prev)
     if (direction === 'later') params.set('after', (previous.next ?? previous.through)!)
     setFailed(null)
     setLoading(true)
     try {
-      const response = await fetch(conversationUrl(sessionId, params.toString(), true), { signal: controller.signal })
+      const fetchPage = () => fetch(conversationUrl(sessionId, params.toString(), true), { signal: controller.signal })
+      let response = await fetchPage()
+      if (response.status === 409 && reading && !around) {
+        params.delete('aroundSeq')
+        response = await fetchPage()
+      }
       if (!response.ok) throw new Error('Missing activity')
       const next: Details = { ...empty, ...await response.json() }
       if (controller.signal.aborted) return
@@ -51,7 +64,7 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
     } finally {
       if (request.current === controller) { request.current = null; setLoading(false) }
     }
-  }, [sessionId, key, query, version, around])
+  }, [sessionId, key, query, version, around, root])
   useEffect(() => {
     setFailed(null)
     setLoading(false)

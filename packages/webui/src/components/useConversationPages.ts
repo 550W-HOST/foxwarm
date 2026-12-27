@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
+import { modelReplyId } from '../chatViewportState'
 import { getClientMessageId } from '../chatHistoryState'
 import type { Following, ReaderRange } from '../continuousHistory'
 import type { Message } from './chatShared'
@@ -157,10 +158,13 @@ export function useConversationPages(sessionId: string, query: string | null, in
       if (ids.has(getClientMessageId(message))) return false
       if (meta?.temporary) return true
       if (page === empty || page.hasLater || !meta?.seq || meta.seq <= page.latestSeq) return false
-      return message.role === 'user' && !!meta.clientMessageId || message.role === 'model' && !!meta.llmRequestId && !meta.noticeType
+      // A reconnect can deliver a whole missed window. It has no individual
+      // optimistic row to hand off; let the contiguous display page own it.
+      if (latest - page.latestSeq > CONVERSATION_PAGE) return false
+      return message.role === 'user' || !!modelReplyId(message) && !meta.noticeType
     })
     return pending.length ? [...page.rows, ...pending] : page.rows
-  }, [page, active])
-  return { continuousMessages, continuousHistoryReady: status.loaded || status.error, loadArchivePage,
+  }, [page, active, latest])
+  return { latestSeq: Math.max(page.latestSeq, latest), continuousMessages, continuousHistoryReady: status.loaded || status.error, loadArchivePage,
     archivePage: { ...status, hasEarlier: page.hasEarlier, hasLater: page.hasLater || status.loading && status.direction === 'around' } }
 }

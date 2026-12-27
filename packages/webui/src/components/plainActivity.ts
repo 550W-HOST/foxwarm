@@ -9,6 +9,7 @@ import { t } from '../i18n/core'
 export type PlainStepState = 'done' | 'running' | 'failed' | 'unfinished'
 
 export interface PlainStep {
+  readonly seq: number
   readonly key: string
   readonly text: string
   readonly state: PlainStepState

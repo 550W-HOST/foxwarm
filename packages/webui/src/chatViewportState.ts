@@ -61,6 +61,12 @@ const hasStableMetaValue = (value: unknown): boolean => (
   (typeof value === 'number' && Number.isFinite(value))
 )
 
+/** The stream ID is the external runtime’s durable reply identity. */
+export function modelReplyId(message: Message): string | undefined {
+  const meta = message.__meta
+  return message.role === 'model' ? meta?.llmRequestId || meta?.runtimeStreamId || (meta?.streaming ? meta.streamId : undefined) : undefined
+}
+
 export function getMessageStableKey(message: Message, fallbackIndex: number): string {
   if (message.conversation) return message.conversation.key
   const meta = message.__meta || {}
@@ -70,11 +76,12 @@ export function getMessageStableKey(message: Message, fallbackIndex: number): st
   }
   // A live model draft and its one canonical provider message share this ID,
   // so the final commit can reuse the mounted timeline row.
-  if (message.role === 'model' && hasStableMetaValue(meta.llmRequestId)) {
+  const replyId = modelReplyId(message)
+  if (hasStableMetaValue(replyId)) {
     const start = meta.llmSegment?.outputStart
     return typeof start === 'number' && Number.isSafeInteger(start) && start > 0
-      ? `llm-request-${String(meta.llmRequestId)}-output-${String(start)}`
-      : `llm-request-${String(meta.llmRequestId)}`
+      ? `llm-request-${String(replyId)}-output-${String(start)}`
+      : `llm-request-${String(replyId)}`
   }
   // A browser send keeps one row identity from its pending row through the queue preview into history.
   if (hasStableMetaValue(meta.synthetic) && !(meta.queuedPreview && hasStableMetaValue(meta.clientMessageId))) return `synthetic-${String(meta.synthetic)}`
