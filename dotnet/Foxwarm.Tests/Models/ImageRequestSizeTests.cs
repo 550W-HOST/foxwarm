@@ -158,19 +158,21 @@ public sealed class ImageRequestSizeTests
         using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
         var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.BaseUri), new(), images: store);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var notices = new List<ModelRetryEvent>();
         Task<ChatResult> Send(CompactPlannerHistory? planner) => owner.RequestAsync(
             "s", owner.Capture(catalog, "p/m", null), "cache", "turn",
             planner?.ForRequest() ?? RequestHistory.FromMutable(rows), (_, _) => Task.FromResult("prompt"),
-            null, null, null, null, stop.Token,
+            value => { notices.Add(value); return Task.FromResult(false); }, null, null, null, stop.Token,
             planner is null ? ModelRequestScope.Canonical
                 : background ? ModelRequestScope.BackgroundCompactPlan : ModelRequestScope.CompactPlan,
             journalPurpose: planner is null ? "normal-turn" : "compact-plan",
-            plannerHistory: planner
+            maxAttempts: 1, plannerHistory: planner
         );
         await Send(plan);
         plan.PlannerMessages.Add(ResponsesWsTests.Message("user", "repair-feedback"));
         await Send(plan);
         await Send(null);
+        Assert.Empty(notices);
         Assert.Equal(4, peer.RequestCount);
         var inputs = (await Task.WhenAll(Enumerable.Range(0, 4).Select(peer.RequestAt)))
             .Select(request => JsonNode.Parse(request.Body)!["input"]!.ToJsonString()).ToArray();

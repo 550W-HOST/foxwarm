@@ -46,6 +46,7 @@ public sealed class ChatGptRequestTests
         }
 
         internal int Prepared { get; private set; }
+        internal int MaxAttempts { get; set; } = ModelRequestOwner.DefaultMaxAttempts;
 
         internal async Task<string> AskAsync(params string[] texts)
         {
@@ -68,9 +69,7 @@ public sealed class ChatGptRequestTests
             );
             var result = await owner.RequestAsync(
                 "main/test",
-                Configuration.Models.Capture(),
-                "chatgpt/gpt-6.3-astra",
-                null,
+                owner.Capture(Configuration.Models.Capture(), "chatgpt/gpt-6.3-astra", null),
                 "cache-key",
                 "turn",
                 texts
@@ -95,7 +94,8 @@ public sealed class ChatGptRequestTests
                 {
                     Prepared++;
                     return Task.FromResult<IReadOnlyList<JsonObject>?>(null);
-                }
+                },
+                maxAttempts: MaxAttempts
             );
             result.FinalizeHistory(null);
             Assert.Null(result.Usage?["cost"]);
@@ -396,6 +396,26 @@ public sealed class ChatGptRequestTests
         );
         Assert.Equal("Hello from your ChatGPT plan.", await rig.AskAsync("one"));
         Assert.Equal(2, rig.Notices.Count);
+    }
+
+    [Theory]
+    [InlineData("openai-responses")]
+    [InlineData("openai-ws")]
+    public async Task A_rejection_before_output_renews_even_on_the_last_attempt(string type)
+    {
+        await using var rig = await Rig.StartAsync(
+            Models.Replace("service: chatgpt", "service: chatgpt\n    providerType: " + type)
+        );
+        rig.MaxAttempts = 1;
+        await rig.Peer.SetAsync(new()
+        {
+            ["failures"] = new JsonArray(Failure(401, "subscription_sharing_invalid_user")),
+        });
+        Assert.Equal("Hello from your ChatGPT plan.", await rig.AskAsync("one"));
+        Assert.Equal(1, await rig.Peer.CountAsync("refreshes"));
+        Assert.Equal(2, (await rig.Peer.RequestsAsync()).Length);
+        Assert.Empty(rig.Notices);
+        Assert.Equal(0, rig.Prepared);
     }
 
     [Theory]

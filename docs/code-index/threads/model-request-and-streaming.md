@@ -51,6 +51,8 @@ Raw request/response/error/stream diagnostics remain a separate best-effort debu
 
 Main reaches the journal through `ILlmJournalStore` ([storage context](../units/storage-context.md#model-request-journal-and-text-redaction)).
 
+Cross-boundary tests: `RequestLifecycleTests` compares selection adoption with retry input refresh and follows a detector outage through journal numbering and routing. `ImageRequestSizeTests` and `ChatGptRequestTests` cover immediate recovery at the attempt limit. `PlatformModelTests` checks cancellation after the billed wire terminal, and `RequestPrefixTests` follows steering across response boundaries.
+
 ## D-model-usage-cost
 
 **Directly requested observable accounting, implemented by a derived pricing/aggregation design.** It depends on [concrete attempt attribution](./model-routing.md#d-model-routing-concrete-attribution) and provider-reported usage, not token estimates. Pricing resolution and stored cost fields make the calculation reproducible; old records without prices are not evidence for invented historical costs.

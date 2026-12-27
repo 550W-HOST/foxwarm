@@ -405,7 +405,40 @@ public sealed class PlatformModelTests
         Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
 
-    private sealed class PricingUpstream(List<string> sent) : HttpMessageHandler
+    [Fact]
+    public async Task Cancellation_after_terminal_usage_keeps_one_debit_and_no_retry()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "upstream-key");
+        var platform = DeploymentConfiguration.Parse(Definition(key)).Platform!;
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = new JsonObject() }, new(), platform: platform);
+        var now = DateTimeOffset.UtcNow;
+        catalog.PlatformBudget = new(now, 1m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        using var stop = new CancellationTokenSource();
+        var sent = new List<string>();
+        using var http = new HttpClient(new PricingUpstream(sent, stop));
+        var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owner.RequestAsync(
+            "s", catalog, "shared/chat", null, "cache", "turn", [],
+            (_, _) => Task.FromResult(""), null, null, null, null, stop.Token,
+            scope: ModelRequestScope.CompactPrewarm, journalPurpose: "compact-prewarm"));
+        Assert.True(stop.IsCancellationRequested);
+        Assert.Equal(["chat"], sent);
+        Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+    }
+
+    // At this boundary the SSE terminal has been read, but the owner hasn't accepted the reply.
+    private sealed class CancelOnDispose(CancellationTokenSource stop) : HttpResponseMessage
+    {
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) stop.Cancel();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class PricingUpstream(List<string> sent, CancellationTokenSource? stop = null) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -417,7 +450,9 @@ public sealed class PlatformModelTests
                 : model == "chat"
                 ? """{"type":"response.failed","response":{"tool_usage":{"web_search":{"num_requests":1}},"error":{"message":"fixture failure"}}}"""
                 : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
-            return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream") };
+            HttpResponseMessage reply = stop is null ? new HttpResponseMessage() : new CancelOnDispose(stop);
+            reply.Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream");
+            return reply;
         }
     }
 
