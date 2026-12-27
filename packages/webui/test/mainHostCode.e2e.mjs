@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { appDocument, createHostFixture, until } from './mainHostFixture.mjs'
+import { appDocument, codeChromeArgs, createHostFixture, until } from './mainHostFixture.mjs'
 import sharp from 'sharp'
 import { WebSocket } from 'ws'
 import { writeModelFixture } from './mainModelFixture.mjs'
@@ -60,7 +60,7 @@ function observePrefixNavigation(page) {
 }
 stage('owned fixture preparation')
 
-const options = { env: {} }, owned = await createHostFixture('code', options)
+const options = { env: {}, chromeArgs: [...codeChromeArgs] }, owned = await createHostFixture('code', options)
 options.cwd = owned.root
 options.env = { HOME: join(owned.root, 'home') }
 await mkdir(options.env.HOME)
@@ -110,7 +110,7 @@ if (declaredMode) {
   forwardUpgrades(declaredProxy, prefix)
   declaredProxy.listen(0, '127.0.0.1'); await once(declaredProxy, 'listening')
   options.publicRoot = declaredMode + '://127.0.0.1:' + declaredProxy.address().port + prefix
-  if (declaredMode === 'https') options.chromeArgs = ['--ignore-certificate-errors']
+  if (declaredMode === 'https') options.chromeArgs.push('--ignore-certificate-errors')
   await writeFile(join(owned.data, 'state/token'), owned.token, { mode: 0o600 })
   await writeFile(join(owned.data, 'state/config.yaml'), 'url: ' + options.publicRoot + '\nbot:\n  httpPort: ' + owned.port + '\nllm:\n  maxOutput: 713\n  compactKeepPercent: 0.3\n')
 }

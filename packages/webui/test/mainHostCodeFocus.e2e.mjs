@@ -7,10 +7,10 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
+import { codeChromeArgs, createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
-const fixture = await createHostFixture('code-focus', {})
+const fixture = await createHostFixture('code-focus', { chromeArgs: codeChromeArgs })
 const failures = []
 const example = resolve('skills/react-artifacts/examples/sorting.json')
 // The first turn publishes an interactive artifact; a HOLD-TURN turn never answers, so it

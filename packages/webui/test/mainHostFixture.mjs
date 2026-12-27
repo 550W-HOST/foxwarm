@@ -10,6 +10,11 @@ import puppeteer from 'puppeteer-core'
 import testEnvironment from '../../../scripts/test/test-process-env.cjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
+// In headless Chrome the large workbench module can stall in V8's background
+// streaming parser after the response arrives. Keep the real download and module
+// evaluation, but compile the complete response in the Code fixtures.
+export const codeChromeArgs = ['--disable-features=ScriptStreaming']
+
 export const sleep = milliseconds => new Promise(done => setTimeout(done, milliseconds))
 export async function until(check, label, timeout = 22000) {
   const end = Date.now() + timeout
