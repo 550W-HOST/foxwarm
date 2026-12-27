@@ -18,9 +18,7 @@ export default {
   'system.agents.error.delete': 'Failed to delete agent',
   'system.agents.error.createFile': "Couldn't create the file ({status})",
 
-  'system.sessions.view': 'Session view',
-  'system.sessions.view.list': 'List',
-  'system.sessions.view.timeline': 'Timeline',
+  'system.section.timeline': 'Timeline',
   'system.sessions.loadingTimeline': 'Loading timeline…',
   'system.sessions.summary.active': '{value} active',
   'system.sessions.summary.waiting': '{value} waiting',

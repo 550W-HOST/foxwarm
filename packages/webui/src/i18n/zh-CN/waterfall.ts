@@ -25,6 +25,8 @@ const zh: Translation<typeof en> = {
   'waterfall.modelCall': '模型调用',
   'waterfall.modelCalls': '模型调用',
   'waterfall.approval': '等待审批',
+  'waterfall.calls': '{count} 次调用',
+  'waterfall.failures': '{count} 次失败',
   'waterfall.shortCalls': '{count} 次短调用',
   'waterfall.models': '{count} 个模型',
   'waterfall.costOwn': '自身 {cost}',

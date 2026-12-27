@@ -19,7 +19,6 @@ import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type 
 import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
-import SegmentedControl from './SegmentedControl'
 import { useSessionSelection } from './SessionSelection'
 import { createAgent } from '../createAgent'
 import { agentDisplayNames, type AgentCreationRequest, type SessionRuntimeSelection } from '../agentCreation'
@@ -122,7 +121,7 @@ export default function SystemView({
   const [searchQuery, setSearchQuery] = useState('')
   const [nodeFilter, setNodeFilter] = useState<string | null>(null)
   const [modelFilter, setModelFilter] = useState<string | null>(null)
-  const [sessionsView, setSessionsView] = useState<'list' | 'timeline'>('list')
+  const [timelineRequest, setTimelineRequest] = useState<{ sessionId?: string; nonce: number } | null>(null)
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(currentSession || null)
   const visible = targets.some(target => target.active)
   const { nodes: nodeTargets, agentDefaultNode, previewSupport, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory({ enabled: visible })
@@ -156,7 +155,6 @@ export default function SystemView({
   useEffect(() => {
     if (!sessionsRequest || sessionsRequest.nonce <= appliedSessionsRequest) return
     appliedSessionsRequest = sessionsRequest.nonce
-    setSessionsView('list')
     setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
     setStatusFilter(sessionsRequest.status)
   }, [sessionsRequest?.status, sessionsRequest?.nonce])
@@ -500,14 +498,12 @@ export default function SystemView({
   /** Shows a Session in the Sessions list with its details. */
   const showSession = (sessionId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
-    setSessionsView('list')
     setSection('sessions')
     inspectSession(sessionId)
     setSessionDetailRequest(value => value + 1)
   }
   const showAgentSessions = (agentId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null); setSelectedAgent(agentId)
-    setSessionsView('list')
     setSection('sessions')
   }
   const showAgent = (agent: string, tab: AgentTab = 'overview') => {
@@ -518,7 +514,6 @@ export default function SystemView({
   }
   const showNodeSessions = (nodeId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setModelFilter(null); setNodeFilter(nodeId)
-    setSessionsView('list')
     setSection('sessions')
   }
   // Creates the empty installation additions file through Code's file route, then opens it.
@@ -564,19 +559,16 @@ export default function SystemView({
   )
   const selection = useSessionSelection({
     rows: visibleSessions,
-    enabled: sessionsView === 'list' && !isMember() && targets.some(target => target.section === 'sessions' && target.active),
+    enabled: !isMember() && targets.some(target => target.section === 'sessions' && target.active),
     onChanged: archived.reload,
   })
-  const canSelect = sessionsView === 'list' && !isMember()
+  const canSelect = !isMember()
   const sessionsHeaderRow = (phone: boolean) => (
-  <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-    <SegmentedControl label={t('system.sessions.view')} value={sessionsView} onChange={setSessionsView} attribute="data-sessions-view"
-      options={[{ value: 'list', label: t('system.sessions.view.list') }, { value: 'timeline', label: t('system.sessions.view.timeline') }]} />
-    <div className="flex flex-wrap items-center gap-1 text-xs" data-system-summary="sessions">
+    <div className="flex flex-wrap items-center justify-end gap-1 px-1 text-fw-small" data-system-summary="sessions">
       {sessionsSummary.map(item => (
-        <button key={item.id} type="button" aria-pressed={sessionsView === 'list' && statusFilter === item.id}
-          onClick={() => { setSessionsView('list'); setStatusFilter(statusFilter === item.id ? 'all' : item.id) }}
-          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
+        <button key={item.id} type="button" aria-pressed={statusFilter === item.id}
+          onClick={() => setStatusFilter(statusFilter === item.id ? 'all' : item.id)}
+          className={`rounded-fw-control px-2 py-1 ${statusFilter === item.id ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
           {rich(item.label, { value: <strong className="font-semibold tabular-nums text-fw-text-strong">{item.value}</strong> })}
         </button>
       ))}
@@ -584,7 +576,6 @@ export default function SystemView({
         <ListChecks aria-hidden="true" className="h-4 w-4" /> {t('system.sessions.select')}
       </button> : null}
     </div>
-  </div>
   )
   const sessionsFilterBar = (
   <SessionFilterBar
@@ -635,9 +626,16 @@ export default function SystemView({
     section === 'overview' ? (
       <div className="pb-4">
         {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
-        <SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
+        <SystemOverview phone={phone} onShowTimeline={sessionId => {
+          setTimelineRequest(previous => ({ sessionId, nonce: (previous?.nonce ?? 0) + 1 }))
+          setSection('timeline')
+        }} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
           onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} />
       </div>
+    ) : section === 'timeline' ? (
+      <Suspense fallback={<div className="p-6 text-fw-ui text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}>
+        <SessionTimeline key={timelineRequest?.nonce} currentSession={timelineRequest ? timelineRequest.sessionId : currentSession} onSelectSession={onSelectSession} />
+      </Suspense>
     ) : section === 'sessions' ? (
       <>
         {(managedBadge || phone && canSelect) && <ManagementSectionActions>
@@ -646,12 +644,6 @@ export default function SystemView({
             <ListChecks aria-hidden="true" className="h-5 w-5" />
           </button> : null}
         </ManagementSectionActions>}
-        {sessionsView === 'timeline' ? (
-          <div className="space-y-4 pb-4">
-            {sessionsHeaderRow(phone)}
-            <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionTimeline currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
-          </div>
-        ) : (
           <SystemSessionsList
             phone={phone}
             detailRequest={sessionDetailRequest}
@@ -669,7 +661,6 @@ export default function SystemView({
             empty={!archivedShown ? undefined : !archived.loaded ? t('common.loading') : archived.total === 0 && !searchQuery.trim() ? t('system.sessions.noArchived') : undefined}
             detail={renderSessionInspector()}
           />
-        )}
       </>
     ) : section === 'agents' ? (
       <SystemAgents
@@ -730,7 +721,7 @@ export default function SystemView({
   // Desktop sections scroll below the section header, or fill it and scroll their list and
   // details separately. Phones scroll the whole page beneath the floating page header.
   return <>{targets.map(({ section, phone, render }) => {
-    const split = section === 'agents' || section === 'timers' || section === 'webhooks' || (section === 'sessions' && sessionsView === 'list')
+    const split = section === 'agents' || section === 'timers' || section === 'webhooks' || section === 'sessions'
     return render(
       <div className={phone ? 'h-full overflow-y-auto overflow-x-hidden px-4' : 'mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 pt-4'} data-system-section={section} data-system-scroll={phone ? '' : undefined}>
         <div className={phone ? '' : 'min-h-0 flex-1 overflow-y-auto'} data-system-scroll={phone ? undefined : ''}>

@@ -19,9 +19,7 @@ const zh: Translation<typeof en> = {
   'system.agents.error.delete': '删除 Agent 失败',
   'system.agents.error.createFile': '无法创建文件（{status}）',
 
-  'system.sessions.view': '会话视图',
-  'system.sessions.view.list': '列表',
-  'system.sessions.view.timeline': '时间线',
+  'system.section.timeline': '时间线',
   'system.sessions.loadingTimeline': '正在加载时间线…',
   'system.sessions.summary.active': '运行中 {value}',
   'system.sessions.summary.waiting': '等待中 {value}',

@@ -9,7 +9,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 
 ## D-setup-models-platform-switch
 
-[2026-12-17, user request] With a platform catalog, Models starts its content with the shared [segmented control](./webui-small-components.md) (the one Management › Sessions uses for List / Timeline): **Platform models** / **Your own models**.
+[2026-12-17, user request] With a platform catalog, Models starts its content with the shared [segmented control](./webui-small-components.md): **Platform models** / **Your own models**.
 
 - **Platform view**: the budget card, the **Available models** card and the default model and aliases card. The [context size](./hosted-platform-models.md#d-hosted-platform-context) is editable for each platform model; the model definitions and rates stay read-only.
 - **Own view**: the providers card with Add provider, the default model and aliases card, "Also in this file", and the Overview / YAML pair in the section header. That pair concerns only the tenant's file, so it shows only in this view.

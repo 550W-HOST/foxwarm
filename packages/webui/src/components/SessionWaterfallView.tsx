@@ -22,8 +22,8 @@ const NAME_WIDTH = 320
 const END_ROOM = 150
 const PHONE_END_ROOM = 24
 const PHONE_BELOW = 640
-// A shown row stays until its bar is this part of the window outside it.
-const KEEP = 0.12
+// Session rows linger just outside the window to avoid flicker at the edge.
+const SESSION_MARGIN = 0.12
 const EMPTY_PAGE_LIMIT = 5
 
 const SECOND = 1000
@@ -118,13 +118,14 @@ function Bars({ row, context }: { row: WaterfallRow; context: RowContext }) {
       {joined.map(([start, end], index) => bar(`busy${index}`, start, end, 3, 'h-4 rounded-[min(4px,var(--foxwarm-radius-small-px))] bg-fw-neutral/40', live && index === joined.length - 1))}
     </>
   }
-  if (row.type === 'group') return <>{row.calls.map(call => bar(call.key, call.start, call.end, 2, `h-2.5 rounded-[2px] border ${barTone(call)}`))}</>
+  if (row.type !== 'call') return <>{row.calls.filter(context.inView).map(call => bar(call.key, call.start, call.end, 2, `h-2.5 rounded-[2px] border ${barTone(call)}`))}</>
   return bar('bar', row.call.start, row.call.end, 3, `h-4 rounded-[min(4px,var(--foxwarm-radius-small-px))] border ${barTone(row.call)} ${row.call.canceled ? 'border-dashed opacity-70' : ''}`, row.call.live && isWork(row.call))
 }
 
 function groupSummary(calls: WaterfallCall[]): string {
   const counts = new Map<string, number>()
   for (const call of calls) {
+    if (!isWork(call)) continue
     const name = call.kind === 'llm' ? t('waterfall.modelCalls') : call.label || 'tool'
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
@@ -132,19 +133,19 @@ function groupSummary(calls: WaterfallCall[]): string {
 }
 
 /** Icon, name, muted detail and figures of a row. */
-function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; name: string; detail: string; figures: string; start: number; solidFrom?: number; end: number; live: boolean } {
+function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; name: string; detail: string; figures: string; start: number; solidFrom?: number; end: number; live: boolean; failed?: number } {
   if (row.type === 'call') {
     const { call } = row
     if (!isWork(call)) return {
       icon: <ShieldAlert className="h-4 w-4 text-fw-warning" aria-hidden />, name: t('waterfall.approval'), detail: [call.label, call.detail].filter(Boolean).join(' · '),
-      figures: context.inView(call) ? formatSpanDuration(call.end - call.start) : '', start: call.start, solidFrom: call.start, end: call.end, live: false,
+      figures: formatSpanDuration(call.end - call.start), start: call.start, solidFrom: call.start, end: call.end, live: false,
     }
     const ToolIcon = getToolIcon(call.name || 'tool')
     return {
       icon: call.kind === 'llm' ? <ModelFamilyMark modelId={call.modelId} /> : call.failed ? <CircleX className="h-4 w-4 text-fw-danger" aria-hidden /> : <ToolIcon className="h-4 w-4 text-fw-text-muted" aria-hidden />,
       name: call.kind === 'llm' ? modelKeyDisplayName(call.modelId) || t('waterfall.modelCall') : call.label || 'tool',
       detail: call.failed ? [call.error || t('sequence.failed'), call.detail].filter(Boolean).join(' · ') : call.detail || (call.live && call.kind === 'llm' ? t('sequence.responding') : ''),
-      figures: !context.inView(call) ? '' : [call.end > call.start ? formatSpanDuration(call.end - call.start) : '', call.cost === undefined ? '' : formatUsdCostCompact(call.cost)].filter(Boolean).join(' · '),
+      figures: [call.end > call.start ? formatSpanDuration(call.end - call.start) : '', call.cost === undefined ? '' : formatUsdCostCompact(call.cost)].filter(Boolean).join(' · '),
       start: call.start,
       solidFrom: call.start,
       end: call.end,
@@ -155,13 +156,18 @@ function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; na
   const from = context.scale.time(context.left)
   const to = Math.min(context.now, context.scale.time(context.left + context.laneWidth))
   const intervals = busyIntervals(calls, from, to)
-  const duration = calls.length ? formatSpanDuration(intervalsMs(intervals)) : ''
-  const cost = costText(waterfallTotals(calls))
+  const duration = intervals.length ? formatSpanDuration(intervalsMs(intervals)) : ''
+  const totals = waterfallTotals(calls)
+  const cost = costText(totals)
   const start = calls[0]?.start ?? 0
   const end = calls.length ? Math.max(...calls.map(call => call.end)) : 0
-  if (row.type === 'group') return {
-    icon: <Layers className="h-4 w-4 text-fw-text-muted" aria-hidden />,
-    name: t('waterfall.shortCalls', { count: calls.length || row.calls.length }), detail: groupSummary(calls.length ? calls : row.calls), figures: [duration, cost].filter(Boolean).join(' · '), start, end, live: false,
+  if (row.type !== 'session') {
+    const count = totals.modelCalls + totals.toolCalls
+    return {
+      icon: <Layers className="h-4 w-4 text-fw-text-muted" aria-hidden />,
+      name: count ? t(row.type === 'group' ? 'waterfall.shortCalls' : 'waterfall.calls', { count }) : t('waterfall.approval'),
+      detail: groupSummary(calls), figures: [duration, cost].filter(Boolean).join(' · '), start, end, live: false, failed: totals.failed,
+    }
   }
   const models = [...new Set(row.session.calls.filter(call => call.modelId && context.inView(call)).map(call => call.modelId!))]
   const model = models.at(-1) ?? row.session.calls.findLast(call => call.modelId)?.modelId
@@ -169,7 +175,7 @@ function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; na
   const labelledCost = !cost ? '' : !row.expanded && row.sessionCount > 1 ? t('waterfall.costInSessions', { cost, count: row.sessionCount }) : row.sessionCount > 1 ? t('waterfall.costOwn', { cost }) : cost
   return {
     icon: <ModelFamilyMark modelId={model} />,
-    name: row.session.label,
+    name: row.session.label, failed: row.expanded ? 0 : totals.failed,
     detail: models.length > 1 ? t('waterfall.models', { count: models.length }) : modelKeyDisplayName(model),
     figures: [duration, labelledCost].filter(Boolean).join(' · '), start, solidFrom: intervals.at(-1)?.[0], end, live: row.calls.some(call => call.live && isWork(call)),
   }
@@ -177,18 +183,17 @@ function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; na
 
 /** Opens a call's or a Session's message; a group of short calls opens in place. */
 function activate(row: WaterfallRow, context: Pick<RowContext, 'inView' | 'onOpen' | 'onToggle'>) {
-  if (row.type === 'group') context.onToggle(row)
+  if (row.type === 'session') context.onOpen(row.sessionId, row.session.calls.find(context.inView)?.seq)
   else if (row.type === 'call') context.onOpen(row.sessionId, row.call.seq)
-  else context.onOpen(row.sessionId, row.session.calls.find(context.inView)?.seq)
+  else context.onToggle(row)
 }
 
 const WaterfallRowView = memo(function WaterfallRowView({ row, context, top, id, index, active }: { row: WaterfallRow; context: RowContext; top: number; id: string; index: number; active: boolean }) {
   const { scale, left, laneWidth, nameWidth, rowHeight, phone } = context
-  const { icon, name, detail, figures, start, solidFrom, end, live } = describe(row, context)
+  const { icon, name, detail, figures, start, solidFrom, end, live, failed } = describe(row, context)
+  const failures = failed ? t('waterfall.failures', { count: failed }) : ''
   const expandable = isExpandable(row)
   const session = row.type === 'session'
-  // A row kept for a moment after its bar left the window steps back.
-  const leaving = row.type === 'call' ? !context.inView(row.call) : row.type === 'group' && !row.calls.some(context.inView)
   const indent = 8 + row.depth * (phone ? 12 : 18)
   const isSlowest = row.type === 'call' && row.call.key === context.slowest
   // Figures follow the bar. Without room there they go before it, then onto it, and when the bar
@@ -219,18 +224,22 @@ const WaterfallRowView = memo(function WaterfallRowView({ row, context, top, id,
   )
   return (
     <div role="row" id={id} aria-rowindex={index + 1} aria-level={row.depth + 1} aria-expanded={expandable ? row.expanded : undefined} aria-selected={active}
-      aria-label={[name, detail, figures, live ? t('sequence.state.running') : ''].filter(Boolean).join(', ')} data-waterfall-row={row.type} data-waterfall-key={row.key} onClick={() => activate(row, context)}
+      aria-label={[name, failures, detail, figures, live ? t('sequence.state.running') : ''].filter(Boolean).join(', ')} data-waterfall-row={row.type} data-waterfall-key={row.key} onClick={() => activate(row, context)}
       className="group absolute left-0 w-full cursor-pointer" style={{ top, height: rowHeight }}>
       <div role="rowheader" className={`sticky left-0 z-10 flex items-center gap-1.5 pr-2 group-hover:bg-fw-hover ${active ? 'ring-2 ring-inset ring-fw-focus-ring' : ''} ${phone ? 'h-7' : 'h-full border-r border-fw-border-muted bg-fw-surface'}`} style={{ width: nameWidth, paddingLeft: indent }}
-        title={[name, detail, figures].filter(Boolean).join('\n')}>
+        title={[name, failures, detail, figures].filter(Boolean).join('\n')}>
         {Array.from({ length: row.depth }, (_, level) => <span key={level} aria-hidden className="absolute inset-y-0 w-px bg-fw-border-muted" style={{ left: 16 + level * (phone ? 12 : 18) }} />)}
         {expandable
           ? <button type="button" tabIndex={-1} aria-label={row.expanded ? t('waterfall.collapse', { name }) : t('waterfall.expand', { name })} data-tooltip onClick={event => { event.stopPropagation(); context.onToggle(row) }}
-            className="relative flex h-5 w-4 shrink-0 items-center justify-center rounded-fw-sm bg-fw-surface text-fw-text-muted hover:text-fw-text-strong"><ChevronRight className={`h-3.5 w-3.5 transition-transform duration-fw ${row.expanded ? 'rotate-90' : ''}`} /></button>
+            className="relative flex h-5 w-4 shrink-0 items-center justify-center rounded-fw-sm bg-fw-surface text-fw-text-muted hover:text-fw-text-strong">
+            {phone && <span aria-hidden className="absolute -left-2 -top-1 size-11" />}
+            <ChevronRight className={`h-3.5 w-3.5 transition-transform duration-fw ${row.expanded ? 'rotate-90' : ''}`} />
+          </button>
           : <span className="w-4 shrink-0" />}
-        <span className={`flex h-5 w-5 shrink-0 items-center justify-center ${leaving ? 'opacity-50' : ''}`}>{icon}</span>
-        <span className={`max-w-[75%] shrink-0 truncate ${leaving ? 'opacity-50' : ''} text-fw-control ${session ? 'font-semibold text-fw-text-strong' : row.type === 'call' && row.call.failed ? 'text-fw-danger' : 'text-fw-text'}`}>{name}</span>
-        <span className={`min-w-0 flex-1 truncate text-fw-small text-fw-text-muted ${leaving ? 'opacity-50' : ''}`}>{detail}</span>
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>
+        <span className={`max-w-[75%] truncate text-fw-control ${session ? 'font-semibold text-fw-text-strong' : row.type === 'call' && row.call.failed ? 'text-fw-danger' : 'text-fw-text'}`}>{name}</span>
+        {failures && <span className="shrink-0 text-fw-small font-medium text-fw-danger">{failures}</span>}
+        <span className="min-w-0 flex-1 truncate text-fw-small text-fw-text-muted">{detail}</span>
         {live ? <RuntimeBusySpinner className="h-3.5 w-3.5 text-fw-accent" /> : null}
         {figures && place === 'name' ? figuresNode : null}
       </div>
@@ -255,8 +264,7 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   const [connectedSpan, setConnectedSpan] = useState<number | null>(null)
   useEffect(() => { setConnectedSpan(null) }, [pinned])
   const autoSpanRef = useRef(DEFAULT_SPAN)
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  const [expansion, setExpansion] = useState<ReadonlyMap<string, boolean>>(new Map())
   const [view, setView] = useState({ left: 0, top: 0, width: 0, height: 0 })
   const [following, setFollowing] = useState(true)
   const followRef = useRef(true)
@@ -308,8 +316,13 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
   // While following, the window is the end of the axis even before the browser has scrolled there.
   const left = following ? laneContent - laneWidth : Math.min(view.left, laneContent - laneWidth)
 
-  const rows = useMemo(() => model && scale ? waterfallRows(model, items, { scale, left, right: left + laneWidth, keep: laneWidth * KEEP }, shownRef.current, collapsed, opened) : [], [model, scale, items, left, laneWidth, collapsed, opened])
   const inView = useCallback((call: WaterfallCall) => !!scale && scale.x(call.end) >= left && scale.x(call.start) <= left + laneWidth, [scale, left, laneWidth])
+  const rows = useMemo(() => {
+    if (!model || !scale) return []
+    const margin = laneWidth * SESSION_MARGIN
+    return waterfallRows(model, items, inView, session => shownRef.current.has(`session|${session.id}`) &&
+      session.calls.some(call => scale.x(call.end) >= left - margin && scale.x(call.start) <= left + laneWidth + margin), expansion)
+  }, [model, scale, items, inView, left, laneWidth, expansion])
   const viewCalls = useMemo(() => model ? [...model.sessions.values()].flatMap(session => session.calls.filter(inView)) : [], [model, inView])
   const totals = useMemo(() => waterfallTotals(viewCalls), [viewCalls])
   // All the shown Sessions ever used, so the time in view reads as a part of it.
@@ -343,7 +356,8 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
     if (!element || !page) return
     const fit = () => {
       const top = element.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop
-      setFitHeight(Math.max(360, Math.floor(page.clientHeight - top - 24)))
+      const bottom = Math.max(24, parseFloat(getComputedStyle(page).paddingBottom))
+      setFitHeight(Math.max(240, Math.floor(page.clientHeight - top - bottom)))
     }
     fit()
     const observer = new ResizeObserver(() => { fit(); measure() })
@@ -494,15 +508,15 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
 
   const onOpen = useCallback((sessionId: string, seq?: number) => openSessionAtSeq(sessionId, seq, onSelectSession), [onSelectSession])
   const onToggle = useCallback((row: WaterfallRow) => {
-    const flip = (keys: string[]) => (current: ReadonlySet<string>) => {
-      const next = new Set(current)
-      if (keys.some(key => next.has(key))) for (const key of keys) next.delete(key)
-      else next.add(keys[0])
+    setExpansion(previous => {
+      const next = new Map(previous)
+      // An earlier page can extend a short group at the front.
+      if (row.type === 'group' && row.expanded) {
+        for (const call of row.calls) next.delete(`group|${call.key}`)
+      } else next.set(row.key, !row.expanded)
+      if (row.type === 'session' && row.sessionCount === 1) next.set(`summary|${row.sessionId}`, !row.expanded)
       return next
-    }
-    if (row.type === 'session') setCollapsed(flip([row.sessionId]))
-    // Any member stands for its group, so a group that gained earlier calls stays open.
-    else setOpened(flip(row.type === 'group' ? row.calls.map(call => `group|${call.key}`) : [row.key]))
+    })
   }, [])
 
   const context = useMemo<RowContext | null>(() => scale ? { scale, left, laneWidth, nameWidth, rowHeight, phone, slowest, now, inView, onOpen, onToggle } : null, [scale, left, laneWidth, nameWidth, rowHeight, phone, slowest, now, inView, onOpen, onToggle])
@@ -569,12 +583,12 @@ export default function SessionWaterfallView({ currentSession, onSelectSession, 
     <div className="flex min-w-0 flex-col gap-3" data-session-waterfall data-following={following || undefined}>
       <div className="flex flex-wrap items-center gap-2 px-1">
         {viewSwitch}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className={phone ? 'contents' : 'ml-auto flex flex-wrap items-center gap-2'}>
           {pinned ? (
-            <SegmentedControl label={t('sequence.shown')} size="compact" attribute="data-sequence-shown" value={connectedOnly ? 'connected' : 'all'} onChange={value => setConnectedOnly(value === 'connected')}
+            <SegmentedControl label={t('sequence.shown')} className={phone ? 'order-last' : ''} size="compact" attribute="data-sequence-shown" value={connectedOnly ? 'connected' : 'all'} onChange={value => setConnectedOnly(value === 'connected')}
               options={[{ value: 'all', label: t('sequence.all') }, { value: 'connected', label: t('sequence.connected', { session: pinnedLabel }), title: t('sequence.connectedTitle', { session: pinnedLabel }) }]} />
           ) : null}
-          <div role="group" aria-label={t('waterfall.zoom')} className="flex items-center gap-0.5">
+          <div role="group" aria-label={t('waterfall.zoom')} className="ml-auto flex items-center gap-0.5">
             <button type="button" aria-label={t('waterfall.zoomOut')} data-tooltip disabled={span === SPANS.at(-1)} onClick={() => zoom(1)} className="fw-button fw-button-ghost fw-button-compact fw-button-icon"><ZoomOut className="h-4 w-4" /></button>
             <span className="min-w-12 text-center text-fw-small tabular-nums text-fw-text-muted" title={t('waterfall.spanTitle')} data-waterfall-span>{spanLabel}</span>
             <button type="button" aria-label={t('waterfall.zoomIn')} data-tooltip disabled={span === SPANS[0]} onClick={() => zoom(-1)} className="fw-button fw-button-ghost fw-button-compact fw-button-icon"><ZoomIn className="h-4 w-4" /></button>

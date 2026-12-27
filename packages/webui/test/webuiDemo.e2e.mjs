@@ -117,12 +117,10 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     for (const id of showcase) await openFromLink(page, id)
 
     // Both forms of the Sessions Timeline replay the recorded activity.
-    await page.evaluate(() => { location.hash = '#tab/manage:sessions' })
-    await page.waitForSelector('[data-sessions-view="timeline"]', { visible: true })
-    await page.click('[data-sessions-view="timeline"]')
+    await page.evaluate(() => { location.hash = '#tab/manage:timeline' })
+    await page.waitForSelector('[data-waterfall-row="session"]')
+    await page.click('[data-timeline-view="columns"]')
     await page.waitForSelector('[data-sequence-row]')
-    await page.click('[data-timeline-view="waterfall"]')
-    await page.waitForSelector('[data-waterfall-row="call"]')
     await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
     await page.evaluate(() => localStorage.clear())
 

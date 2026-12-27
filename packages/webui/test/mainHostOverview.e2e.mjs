@@ -244,6 +244,19 @@ try {
   const trace = `[data-overview-trace="${watch}"]`
   await page.waitForSelector(`${trace} .ov-pill.ov-tone-model`)
   assert.match(await page.$eval(trace, node => node.textContent), /requesting/)
+  // A trace targets the selected Session even while another Session is current.
+  await page.click(`${trace} [data-overview-trace-action="timeline"]`)
+  await page.waitForSelector('[data-management-section="timeline"] [data-sequence-shown="connected"][aria-pressed="true"]')
+  await page.waitForSelector(`[data-waterfall-key="session|${watch}"]`)
+  await page.click('[data-status-running]')
+  await page.waitForSelector('[data-overview-timeline]')
+  await page.click('[data-overview-timeline]')
+  await page.waitForSelector('[data-session-waterfall]')
+  assert.equal(await page.$('[data-sequence-shown="connected"]'), null)
+  await page.click('[data-status-running]')
+  await page.waitForSelector(watchRow)
+  await page.click(watchRow)
+  await page.waitForSelector(trace)
   // Inspect selects that Session in System › Sessions.
   await page.click(`${trace} [data-overview-trace-action="inspect"]`)
   await page.waitForSelector('[data-management-section="sessions"]')

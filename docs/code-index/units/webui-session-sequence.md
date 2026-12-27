@@ -5,7 +5,7 @@ Secondary files: packages/webui/src/components/SessionTimeline.tsx, packages/web
 
 ## Purpose
 
-Renders the Columns form of the System Sessions **Timeline** (its other form is the [waterfall](./webui-session-waterfall.md)) defined by [D-session-sequence-view](../threads/session-sequence-view.md#d-session-sequence-view) over `POST /api/session-sequence`.
+Renders the Columns form of the Management **Timeline** (its other form is the [waterfall](./webui-session-waterfall.md)) defined by [D-session-sequence-view](../threads/session-sequence-view.md#d-session-sequence-view) over `POST /api/session-sequence`.
 
 ## Function index
 

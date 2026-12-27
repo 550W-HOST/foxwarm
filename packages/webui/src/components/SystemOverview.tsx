@@ -39,6 +39,7 @@ function policyText(t: Translate, rules: { available?: boolean; defaultAction?: 
 
 export interface SystemOverviewProps {
   phone?: boolean
+  onShowTimeline: (sessionId?: string) => void
   onOpenSession: (sessionId: string) => void
   /** Shows the Session in Management › Sessions when it is loaded there, otherwise opens it. */
   onInspectSession: (sessionId: string) => void
@@ -148,7 +149,7 @@ function Glyph({ mark, x, y }: { mark: 'ask'; x: number; y: number }) {
   return <g className={`ov-mark ov-mark-${mark}`} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}><circle r={8} /><text y={3.5}>?</text></g>
 }
 
-export default function SystemOverview({ phone, onOpenSession, onInspectSession, onShowAgent, onShowNodes, onShowSection, onShowActivity }: SystemOverviewProps) {
+export default function SystemOverview({ phone, onShowTimeline, onOpenSession, onInspectSession, onShowAgent, onShowNodes, onShowSection, onShowActivity }: SystemOverviewProps) {
   const { t } = useI18n()
   const stageRef = useRef<HTMLDivElement>(null)
   const wiresRef = useRef<SVGSVGElement>(null)
@@ -358,7 +359,11 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
       </section>
 
       <section className="ov-main">
-        <div className="ov-main-label"><b className="ov-strong">{t('systemOverview.mainServer')}</b><span>{t('systemOverview.sessionCount', { count: view.groups.total })}</span></div>
+        <div className="ov-main-label">
+          <b className="ov-strong">{t('systemOverview.mainServer')}</b>
+          <span>{t('systemOverview.sessionCount', { count: view.groups.total })}</span>
+          <button type="button" className="ov-link" data-overview-timeline onClick={() => onShowTimeline()}>{t('system.section.timeline')}</button>
+        </div>
         <div className="ov-sessions">
           <span className="sr-only" data-ov-anchor="sessions" />
           {!store.ready ? <div className="ov-empty">{t('systemOverview.loading')}</div> : null}
@@ -431,7 +436,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
             <span className="ov-dot" /><b className="ov-strong">{t('systemOverview.builtin')}</b><span className="ov-muted truncate">{t('systemOverview.builtin.detail')}</span>
           </div>
 
-          <SelectedTrace t={t} store={store} sessionId={selected} now={now} onOpen={onOpenSession} onInspect={onInspectSession} onClose={() => setSelected(null)} />
+          <SelectedTrace t={t} store={store} sessionId={selected} now={now} onOpen={onOpenSession} onInspect={onInspectSession} onTimeline={onShowTimeline} onClose={() => setSelected(null)} />
         </div>
       </section>
 
@@ -533,7 +538,7 @@ function IdleTargets({ t, group, idle, offline = 0, onClick, title }: { t: Trans
     : <div className="ov-idle" data-ov-idle={group}>{parts}</div>
 }
 
-function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }: { t: Translate; store: OverviewStore; sessionId: string | null; now: number; onOpen: (id: string) => void; onInspect: (id: string) => void; onClose: () => void }) {
+function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onTimeline, onClose }: { t: Translate; store: OverviewStore; sessionId: string | null; now: number; onOpen: (id: string) => void; onInspect: (id: string) => void; onTimeline: (id: string) => void; onClose: () => void }) {
   if (!sessionId) return <div className="ov-card ov-hint">{t('systemOverview.trace.hint')}</div>
   const feedNow = store.feedNow(now)
   const models = [...store.models.values()].filter(flight => flight.sessionId === sessionId)
@@ -603,6 +608,7 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }:
     <ol>{lines.map((line, index) => <li key={index} data-pending={line.pending || undefined}><span className={`ov-dot ov-tone-${line.tone}`} /><span>{line.text}</span></li>)}</ol>
     <div className="ov-trace-actions">
       <button type="button" className="ov-link" data-overview-trace-action="open" onClick={() => onOpen(sessionId)}>{t('systemOverview.trace.open')}</button>
+      <button type="button" className="ov-link" data-overview-trace-action="timeline" onClick={() => onTimeline(sessionId)}>{t('systemOverview.trace.timeline')}</button>
       <button type="button" className="ov-link" data-overview-trace-action="inspect" onClick={() => onInspect(sessionId)}>{t('systemOverview.trace.inspect')}</button>
       <button type="button" className="ov-link ml-auto" data-overview-trace-action="close" onClick={onClose}>{t('systemOverview.trace.close')}</button>
     </div>

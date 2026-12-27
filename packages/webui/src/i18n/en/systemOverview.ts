@@ -106,6 +106,7 @@ export default {
   'systemOverview.trace.denied': '{tool} denied by rule {rule}',
   'systemOverview.trace.deniedNoRule': '{tool} denied',
   'systemOverview.trace.idle': 'Nothing in flight',
+  'systemOverview.trace.timeline': 'View in Timeline',
   'systemOverview.trace.open': 'Open Session',
   'systemOverview.trace.inspect': 'Inspect',
   'systemOverview.trace.close': 'Clear selection',

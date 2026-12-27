@@ -41,7 +41,7 @@ const zh: Translation<typeof en> = {
   'management.section.notifications': '通知',
 
   'management.description.overview': 'Foxwarm 此刻在做什么',
-  'management.description.sessions': '会话的状态和位置，以及会话之间如何协作',
+  'management.description.sessions': '会话的状态和位置',
   'management.description.tasks': '会话之间委派的工作：谁在做、进展和结果',
   'management.description.proposals': '等待你决定的记忆和技能修改',
   'management.description.agents': 'Agent 的工作区、继承关系和记忆',
@@ -52,6 +52,7 @@ const zh: Translation<typeof en> = {
   'management.description.connections': 'Agent 可以使用的 Cloudflare 账号',
   'management.description.timers': '所有会话的定时消息和脚本',
   'management.description.webhooks': '来自外部服务的事件和它们的去向',
+  'management.description.timeline': '按时间查看各会话的模型和工具调用',
   'management.description.usage': '模型请求、token 和预估费用',
   'management.description.activity': '所有会话的工具调用',
   'management.description.logs': '服务器和此浏览器的日志',
@@ -64,7 +65,7 @@ const zh: Translation<typeof en> = {
   'management.description.notifications': '此浏览器的会话通知',
 
   'management.keywords.overview': '系统 实时 总览',
-  'management.keywords.sessions': '会话 运行中 等待 排队 时间线 状态 位置 协作',
+  'management.keywords.sessions': '会话 运行中 等待 排队 状态 位置',
   'management.keywords.tasks': '任务 委派 负责人 进展 结果',
   'management.keywords.proposals': '提案 复盘 记忆 技能 决定 修改',
   'management.keywords.agents': 'Agent 规则 提示词 记忆 继承 工作区',
@@ -75,6 +76,7 @@ const zh: Translation<typeof en> = {
   'management.keywords.connections': 'Cloudflare 连接 服务 账号 授权 发布 网站',
   'management.keywords.timers': '定时器 计划 定时消息 脚本',
   'management.keywords.webhooks': 'Webhook 投递 事件 外部服务',
+  'management.keywords.timeline': '时间线 会话 协作 瀑布图 并排 模型 工具 调用',
   'management.keywords.usage': '用量 费用 成本 token 模型请求 预估',
   'management.keywords.activity': '活动 审计 工具调用',
   'management.keywords.logs': '日志 服务器 主服务器 浏览器',

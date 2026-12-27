@@ -166,7 +166,9 @@ try {
   assert.equal(await page.$eval(`${listRow} [data-system-session-wait-reason]`, element => element.textContent), REASON)
   assert.match(await axText(page, listRow), new RegExp(`${GENERIC}: ${REASON}`))
   assert.equal(await page.$(`[data-architecture-session-id="${plain}"] [data-system-session-wait-reason]`), null)
-  await page.click('[data-sessions-view="timeline"]')
+  await chooseManagementSection(page, 'timeline')
+  await page.waitForSelector('[data-timeline-view="columns"]')
+  await page.click('[data-timeline-view="columns"]')
   const column = `[data-sequence-column="${reasoned}"] [data-sequence-wait-reason]`
   await page.waitForSelector(column, { timeout: 15_000 })
   assert.equal(await page.$eval(column, element => element.getAttribute('title')), `${GENERIC} · ${REASON}`)

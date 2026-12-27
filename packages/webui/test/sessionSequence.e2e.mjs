@@ -1,4 +1,4 @@
-// Management › Sessions › Timeline against a mock API: columns come and go with the visible rows.
+// Management › Timeline against a mock API: columns come and go with the visible rows.
 // A column joins a little before its items scroll into view and leaves soon after they are gone,
 // without moving the row being read. All data is fictional.
 import test, { after, before } from 'node:test'

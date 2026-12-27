@@ -41,7 +41,7 @@ export default {
   'management.section.notifications': 'Notifications',
 
   'management.description.overview': 'What Foxwarm is doing now',
-  'management.description.sessions': 'Session state and placement, and how sessions work together',
+  'management.description.sessions': 'Session state and placement',
   'management.description.tasks': 'Assignments, progress and results',
   'management.description.proposals': 'Memory and skill changes waiting for your decision',
   'management.description.agents': 'Agent workspaces, inheritance and memory',
@@ -52,6 +52,7 @@ export default {
   'management.description.connections': 'Cloudflare accounts your Agents can use',
   'management.description.timers': 'Scheduled messages and scripts of every session',
   'management.description.webhooks': 'Events from outside services and where they go',
+  'management.description.timeline': "See each Session's model and tool calls over time",
   'management.description.usage': 'Model requests, tokens and estimated cost',
   'management.description.activity': 'Tool calls of every session',
   'management.description.logs': 'Server and browser logs',
@@ -64,7 +65,7 @@ export default {
   'management.description.notifications': 'Session notifications in this browser',
 
   'management.keywords.overview': 'system live now flow',
-  'management.keywords.sessions': 'session running waiting queued timeline state placement',
+  'management.keywords.sessions': 'session running waiting queued state placement',
   'management.keywords.tasks': 'task delegated owner assignee assignment progress result',
   'management.keywords.proposals': 'proposal review memory skill decision',
   'management.keywords.agents': 'agent rules prompt memory inheritance workspace',
@@ -75,6 +76,7 @@ export default {
   'management.keywords.connections': 'cloudflare connect service account publish website oauth',
   'management.keywords.timers': 'timer cron schedule scheduled scripts',
   'management.keywords.webhooks': 'webhook github delivery event external service',
+  'management.keywords.timeline': 'timeline session collaboration waterfall columns model tool calls',
   'management.keywords.usage': 'usage token cost request estimate',
   'management.keywords.activity': 'activity audit tool calls',
   'management.keywords.logs': 'log server main browser',

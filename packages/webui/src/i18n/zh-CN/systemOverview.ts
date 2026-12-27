@@ -108,6 +108,7 @@ const zh: Translation<typeof en> = {
   'systemOverview.trace.denied': '{tool} 被规则 {rule} 拒绝',
   'systemOverview.trace.deniedNoRule': '{tool} 已拒绝',
   'systemOverview.trace.idle': '没有进行中的请求',
+  'systemOverview.trace.timeline': '在时间线中查看',
   'systemOverview.trace.open': '打开会话',
   'systemOverview.trace.inspect': '查看详情',
   'systemOverview.trace.close': '取消选择',

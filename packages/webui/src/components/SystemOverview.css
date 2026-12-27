@@ -103,8 +103,13 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-trace li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .ov-trace li .ov-dot { width: 7px; height: 7px; }
 .ov-trace li[data-pending="true"] { opacity: .45; }
-.ov-trace-actions { display: flex; gap: 12px; padding: 0 12px 10px; }
+.ov-trace-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 0 12px 10px; }
 .ov-link { color: var(--foxwarm-color-accent); font-weight: 500; }
+@media (pointer: coarse) {
+  .ov-trace-actions .ov-link { min-height: 44px; }
+  .ov-main-label .ov-link { position: relative; min-width: 44px; }
+  .ov-main-label .ov-link::after { content: ''; position: absolute; inset: -12px 0; }
+}
 .ov-hint { padding: 10px 12px; color: var(--foxwarm-color-text-muted); }
 .ov-code { font-family: var(--foxwarm-code-font-family); font-size: 11px; }
 

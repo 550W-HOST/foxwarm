@@ -113,7 +113,7 @@ before(async () => {
     const noop = () => {}
     setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(
       <div style={{ padding: '16px 24px' }}>
-        <SystemOverview onOpenSession={noop} onInspectSession={noop} onShowAgent={noop} onShowNodes={noop} onShowSection={noop} onShowActivity={noop} />
+        <SystemOverview onShowTimeline={noop} onOpenSession={noop} onInspectSession={noop} onShowAgent={noop} onShowNodes={noop} onShowSection={noop} onShowActivity={noop} />
       </div>))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'system-overview-scale-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, outdir: 'overview-scale-fixture', loader: { '.css': 'css' }, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })

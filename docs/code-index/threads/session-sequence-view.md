@@ -9,7 +9,7 @@ Sender model message (committed, seq N) with tool calls
      and the sender records it in __meta.sessionMessages / subcall.sessionMessage
   -> Archive rows of both Sessions
   -> POST /api/session-sequence projects lanes, events and paired links on demand
-  -> System > Sessions > Timeline pages newest first, renders minute-bucketed Session columns
+  -> Management > Monitoring > Timeline pages newest first, renders minute-bucketed Session columns
      or a waterfall of model and tool calls, and appends live rows incrementally
 ```
 
@@ -39,7 +39,7 @@ Sender model message (committed, seq N) with tool calls
 
 ## D-session-sequence-view
 
-[2026-11-02, revised after the first review; scrolling and columns revised 2026-11-03, column distances 2026-12-22, by user decision] The view is the Timeline of the System page's Sessions section (it was first the Sequence surface of System Architecture; the System restructure of 2026-11-03 moved it). It is a multi-column narrow timeline, not a sequence diagram: no proportional time scale and no lines between columns.
+[2026-11-02, revised after the first review; scrolling and columns revised 2026-11-03, column distances 2026-12-22, by user decision] The Columns view of [Timeline](../units/webui-management.md) is a multi-column narrow timeline, not a sequence diagram: no proportional time scale and no lines between columns.
 
 - **Columns:** one 300 px column per Session in parent/child tree order, with horizontal scrolling. Columns are dynamic: a Session's column appears when it has items within a quarter viewport of the visible rows and disappears when it has none within half a viewport ([2026-12-22, user decision] reduced from one and two viewports, which kept empty columns too long; the difference prevents flicker at the edge). Width changes animate, and the first column in view keeps its horizontal position when others are inserted or removed. When the Timeline is opened from a Session, that Session is pinned as the first column and never removed. The header shows the name and the current state (running / waiting / idle). There are no separate input lanes. Input from you appears in the receiving column as a one-line user bubble; channel, timer and other input appears as a compact system tag.
 - **Items** reuse Chat primitives, without embedding a ChatTimeline:
@@ -54,11 +54,12 @@ Sender model message (committed, seq N) with tool calls
 
 ## D-session-waterfall-view
 
-[2026-12-22, user decision] The Timeline has a second form, **Waterfall**, beside **Columns** (a compact segmented control; Columns is the default and the choice is remembered in the browser). It reads the same pages and live updates, so the two show the same activity.
+[2026-12-22, revised 2026-12-28 by user decision] Timeline opens in **Waterfall**, first in the compact Waterfall / Columns switch. An explicit browser choice takes precedence. Both views read the same pages and live updates.
 
 - **The range is the time in view.** The horizontal axis is time; the user scrolls or drags along it, older pages load near its start, and the view follows the newest activity until the user moves away. The window zooms from 1 minute to 12 hours; All shows 5 minutes by default and remembers the last zoom. Only Sessions with activity in the window, and those calls, have rows. All / Connected works as in Columns; without a Session chosen, all Sessions take part.
 - **Connected picks its own zoom** [2026-12-24, user decision; changes the fixed 5 minutes of 2026-12-22]: the smallest step that shows the latest stretch of work, at most 1 hour. A stretch goes back from the newest call until 15 minutes in which nothing ran; shorter idle time folds and takes no room. It adjusts only while the view follows the newest activity, and stops once the user zooms, for as long as the view stays on that Session. That zoom does not change the one All remembers.
-- **Rows** nest by the real parent/child relation: a Session, its model calls and tool calls in time order, ToolScript subcalls under their call, and child Sessions where they began. A model call shows the model's name first and the start of its text after it. A Session whose child is visible keeps its row. A row joins when its bar enters the window, dims once the bar has left, and goes away 12% of the window further out. Rows coming and going don't move the row under the pointer or keyboard, or else the first row in view.
+- **Rows** nest by the real parent/child relation: a Session, its own model and tool calls in time order with ToolScript subcalls under their call, then its child Sessions in creation order. A model call shows the model's name first and the start of its text after it. A Session whose child is visible keeps its row. Only Session rows linger for 12% of a window after leaving it. Calls and groups disappear as soon as none of their bars is in view. Rows coming and going don't move the row under the pointer or keyboard, or else the first row in view.
+- **Initial expansion:** show the Session tree. A parent opens with a collapsed summary of its own calls above its children. A leaf starts closed and opens directly to its calls. Closed rows report failures. The first child opens its parent unless the user closed it; manual choices survive scrolling, zooming, live updates and older pages.
 - **Axis:** proportional, except that a long stretch in which nothing ran (a wait for approval included) is folded to a fixed hatched width that says how long it was.
 - **Dense work:** at least four consecutive calls too short to read at the current zoom share one row that still draws each of them; it can be opened, and zooming in separates it. Failures, running calls and longer calls keep their own row. Grouping depends on the zoom only, so scrolling never regroups.
 - **Approval waits** [2026-12-24, user decision] have their own dashed bar, "Waiting for approval", before the call they held; the call's bar covers only its own time. A wait is no tool call: it is outside the counts, the running time and "slowest", never joins a group of short calls, and doesn't animate. Results recorded before `requestedAt` existed show no wait.

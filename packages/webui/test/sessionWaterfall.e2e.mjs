@@ -1,4 +1,4 @@
-// Management › Sessions › Timeline › Waterfall against a mock API: rows for the time in view, folded
+// Management › Timeline › Waterfall against a mock API: rows for the time in view, folded
 // idle time, grouped short calls, totals that show missing parts, live growth, keyboard use, and a
 // phone layout. FOXWARM_SCREENSHOT_DIR=<dir> also saves screenshots. All data is fictional.
 import test, { after, before } from 'node:test'
@@ -79,7 +79,6 @@ async function open({ span = 5, width = 1200, height = 900, phone = false, local
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }])
   await page.setViewport(phone ? { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { width, height })
   await page.evaluateOnNewDocument((span, locale) => {
-    localStorage.setItem('foxwarm.timeline.view', 'waterfall')
     if (!localStorage.getItem('foxwarm.timeline.waterfallSpan')) localStorage.setItem('foxwarm.timeline.waterfallSpan', String(span))
     localStorage.setItem('foxwarm_locale_v1', locale)
   }, span * MINUTE, locale)
@@ -89,6 +88,7 @@ async function open({ span = 5, width = 1200, height = 900, phone = false, local
   return page
 }
 
+const expand = async (page, key) => page.$eval(`[data-waterfall-key="${key}"][aria-expanded="false"] button`, button => button.click())
 const rows = page => page.$$eval('[data-waterfall-row]', items => items.map(item => ({ key: item.dataset.waterfallKey, type: item.dataset.waterfallRow, label: item.getAttribute('aria-label'), top: item.getBoundingClientRect().top })))
 const stats = page => page.$$eval('[data-waterfall-stat]', items => items.map(item => [...item.children].map(child => child.textContent)))
 const scrollBy = async (page, left, top = 0) => { await page.$eval('[data-waterfall-scroll]', (element, left, top) => { element.scrollLeft += left; element.scrollTop += top }, left, top); await sleep(120) }
@@ -102,10 +102,10 @@ const layoutProblems = page => page.evaluate(() => {
   const problems = []
   for (const row of document.querySelectorAll('[data-waterfall-row]')) {
     const figures = row.querySelector('[data-waterfall-figures]')
-    if (!figures) continue
+    if (!figures && row.dataset.waterfallRow === 'session') continue
     const bars = [...row.querySelectorAll('[role="gridcell"] > span')].map(bar => bar.getBoundingClientRect()).filter(bar => bar.height > 2)
     if (!bars.some(bar => Math.min(bar.right, right) - Math.max(bar.left, left) >= Math.min(bar.width, 6) - 0.5)) problems.push(`no bar: ${row.getAttribute('aria-label')}`)
-    const place = figures.getAttribute('data-waterfall-figures')
+    const place = figures?.getAttribute('data-waterfall-figures')
     if (place === 'after' || place === 'before') {
       const box = figures.getBoundingClientRect()
       if (bars.some(bar => bar.left < box.right - 1 && bar.right > box.left + 1)) problems.push(`covered ${place}: ${row.getAttribute('aria-label')}`)
@@ -119,12 +119,19 @@ test('rows follow the time in view and the row being read stays put', async () =
   const now = Date.now()
   respond = body => waterfallResponse(body, now)
   const page = await open()
+  const initial = await rows(page)
+  assert.deepEqual(initial.map(row => row.key), ['session|release-lead', 'summary|release-lead', 'session|api-migration', 'session|test-triage'])
+  assert.match(initial[1].label, /^7 calls, model calls ×3/)
+  await save(page, 'waterfall-newest')
+  await expand(page, 'summary|release-lead')
+  await expand(page, 'session|api-migration')
+  await expand(page, 'session|test-triage')
   const newest = await rows(page)
   assert.ok(newest.some(row => row.label.startsWith('Release 2.4')) && newest.some(row => row.label.startsWith('Test triage')))
   assert.ok(!newest.some(row => row.label.startsWith('Weekly report')), 'a session without activity in view has no row')
   assert.equal(await page.$$eval('[data-waterfall-slowest]', items => items.length), 1)
   assert.match(newest.find(row => row.label.includes('repeat 200') && row.label.startsWith('exec')).label, /Running$/)
-  await save(page, 'waterfall-newest')
+  await save(page, 'waterfall-expanded')
 
   // A wider theme puts the edit durations just across the right edge at this zoom.
   await page.evaluate(() => document.documentElement.style.setProperty('--foxwarm-small-font-size-px', '15px'))
@@ -170,10 +177,39 @@ test('totals cover the time in view, and missing costs never look complete', asy
   const docs = (await rows(page)).find(row => row.label.startsWith('Docs refresh'))
   assert.ok(!docs.label.includes('$'), docs.label)
   // An expanded parent shows its own cost; collapsed, it says how many sessions are included.
+  assert.match((await rows(page)).find(row => row.key === 'summary|test-triage').label, /1 failed/)
   assert.match((await rows(page))[0].label, /\$[\d.]+ own$/)
   await page.click('[data-waterfall-row="session"] button'); await sleep(150)
   const collapsed = await rows(page)
+  assert.match(collapsed[0].label, /1 failed/)
   assert.match(collapsed[0].label, /\$[\d.]+\+ in 5 sessions$/)
+  await page.close()
+})
+
+test('a first child reveals the branch unless the user closed it', async () => {
+  const now = Date.now()
+  const sessions = [{ id: 'a' }, { id: 'b' }]
+  respond = () => answer(now, sessions.map(({ id }) => call(id, 1, now - 60_000, now - 10_000)), { sessions })
+  const page = await open()
+  await expand(page, 'session|b')
+  await page.click('[data-waterfall-key="session|b"] button')
+  sessions.push({ id: 'a-child', parentSessionId: 'a' }, { id: 'b-child', parentSessionId: 'b' })
+  await page.click('[aria-label="Reload"]')
+  await page.waitForSelector('[data-waterfall-key="session|a-child"]')
+  assert.deepEqual((await rows(page)).map(row => row.key), ['session|a', 'summary|a', 'session|a-child', 'session|b'])
+  await expand(page, 'session|b')
+  assert.ok(await page.$('[data-waterfall-key="session|b-child"]'))
+  await page.close()
+})
+
+test('waterfall opens first and remembers an explicit choice of columns', async () => {
+  const now = Date.now()
+  respond = body => waterfallResponse(body, now)
+  const page = await open()
+  assert.deepEqual(await page.$$eval('[data-timeline-view]', buttons => buttons.map(b => b.dataset.timelineView)), ['waterfall', 'columns'])
+  await page.click('[data-timeline-view="columns"]')
+  await page.reload()
+  await page.waitForSelector('[data-sequence-row]', { timeout: 5000 })
   await page.close()
 })
 
@@ -181,6 +217,7 @@ test('short calls share a row until opened or zoomed in', async () => {
   const now = Date.now()
   respond = body => waterfallResponse(body, now)
   const page = await open({ span: 10 })
+  await expand(page, 'session|api-migration')
   const group = (await rows(page)).find(row => row.type === 'group' && /^1\d\d short calls/.test(row.label))
   assert.ok(group, 'the dense turn is one row')
   const before = (await rows(page)).length
@@ -200,15 +237,17 @@ test('keyboard moves between rows, opens sessions and moves through time', async
   await page.keyboard.press('Home')
   assert.match(await active(), /^Release 2\.4/)
   await page.keyboard.press('ArrowDown')
-  assert.match(await active(), /^API migration/)
+  assert.match(await active(), /^7 calls/)
+  await page.keyboard.press('ArrowRight')
   const count = (await rows(page)).length
   await page.keyboard.press('ArrowLeft'); await sleep(150)
   assert.ok((await rows(page)).length < count, 'Left collapses')
   await page.keyboard.press('ArrowRight'); await sleep(150)
   assert.equal((await rows(page)).length, count, 'Right expands')
   await page.keyboard.press('End')
-  assert.match(await active(), /Responding/)
-  await page.keyboard.press('Home'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter')
+  assert.match(await active(), /^Test triage/)
+  await page.keyboard.press('Home'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter')
   assert.deepEqual(await page.evaluate(() => window.opened), ['api-migration'])
   assert.ok(await page.$('[data-session-waterfall][data-following]'))
   await page.keyboard.down('Shift'); await page.keyboard.press('ArrowLeft'); await page.keyboard.up('Shift'); await sleep(150)
@@ -229,6 +268,8 @@ test('running calls grow and new activity arrives without losing place', async (
     return answer
   }
   const page = await open()
+  await expand(page, 'summary|release-lead')
+  await expand(page, 'session|test-triage')
   const running = () => page.$$eval('[data-waterfall-row="call"]', items => items.find(item => item.getAttribute('aria-label').includes('repeat 200') && item.getAttribute('aria-label').startsWith('exec')).getAttribute('aria-label'))
   const first = await running()
   await sleep(2200)
@@ -245,6 +286,7 @@ test('a phone puts names over full-width bars and never scrolls the page sideway
   respond = body => waterfallResponse(body, now)
   const page = await open({ phone: true, locale: 'zh-CN' })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await expand(page, 'summary|release-lead')
   assert.ok((await rows(page)).length > 5)
   assert.deepEqual(await layoutProblems(page), [])
   assert.equal(await page.$eval('[data-timeline-view="waterfall"]', element => element.textContent), '瀑布图')
@@ -338,6 +380,7 @@ test('a long wait for approval folds like any time in which nothing ran', async 
   const held = { state: 'running-tool', busy: true, queueLength: 0, awaitingApproval: true, approvalWaits: [{ start: now - 600 * MINUTE }], tool: { name: 'exec', argsPreview: 'Deploy', startedAt: now - 600 * MINUTE } }
   respond = body => body.after ? answer(now, [], { sessions: [], range: undefined }) : answer(now, [call('lead', 1, now - 602 * MINUTE, now - 600 * MINUTE)], { sessions: [{ id: 'lead', busy: true, runtimeState: held }] })
   const page = await open({ current: 'lead' })
+  await expand(page, 'session|lead')
   const labels = (await rows(page)).map(row => row.label)
   assert.ok(labels.some(label => label.startsWith('Waiting for approval') && label.includes('10h')), labels.join(' | '))
   assert.ok(labels.some(label => label.startsWith('one')), labels.join(' | '))
@@ -405,6 +448,7 @@ test('moving from many rows to a quiet period keeps rows on screen', async () =>
   const events = [call('active', 1, now - 20 * MINUTE, now - 10 * MINUTE), ...Array.from({ length: 70 }, (_, index) => call('active', index + 2, now - 190_000 + index * 1000, now - 160_000 + index * 1000))]
   respond = body => answer(now, body.after ? [] : events, { range: { from: now - 20 * MINUTE } })
   const page = await open()
+  await expand(page, 'session|active')
   await scrollBy(page, 0, 1200)
   assert.ok(await page.$eval('[data-waterfall-scroll]', element => element.scrollTop) > 1000)
   await scrollBy(page, -100_000); await sleep(200)
@@ -435,7 +479,6 @@ test('the first activity shows in a view opened without any history', async () =
     : answer(Date.now(), [], { range: { from: null, to: null } })
   const page = await (await browser.createBrowserContext()).newPage()
   await page.evaluateOnNewDocument(() => {
-    localStorage.setItem('foxwarm.timeline.view', 'waterfall')
     // The visible refresh, sooner than its usual 30 seconds.
     const interval = window.setInterval
     window.setInterval = (run, delay, ...rest) => interval(run, delay === 30_000 ? 400 : delay, ...rest)
@@ -443,7 +486,7 @@ test('the first activity shows in a view opened without any history', async () =
   await page.goto(origin)
   await page.waitForFunction(() => document.body.innerText.includes('No session activity yet.'))
   active = true
-  await page.waitForSelector('[data-waterfall-row="call"]', { timeout: 8000 })
+  await page.waitForSelector('[data-waterfall-row="session"]', { timeout: 8000 })
   assert.equal((await stats(page))[3][1], '1')
   await page.close()
 })
