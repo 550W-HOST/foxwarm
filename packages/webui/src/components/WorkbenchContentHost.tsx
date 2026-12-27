@@ -222,9 +222,9 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
   const handleOverlayMount = useCallback((element: HTMLDivElement | null) => {
     if (element) positions.measure()
   }, [positions])
-  const { openContextMenu, openMenuAtElement, menu } = useWorkbenchTabMenu(props)
+  const { openContextMenu, openMenuAtElement, menuTabId, menu } = useWorkbenchTabMenu(props)
   const header = visible && hideTabStrip && props.showPaneControls !== false && tabs.length === 1 ? {
-    tab, paneId, dragEnabled, canMovePane: props.multiPane, onCloseTab, onKeepTab: props.onKeepTab, openContextMenu, openMenuAtElement,
+    tab, paneId, dragEnabled, canMovePane: props.multiPane, onCloseTab, onKeepTab: props.onKeepTab, openContextMenu, openMenuAtElement, menuOpen: menuTabId === tab.id,
     paneControls: <WorkbenchPaneToolbar paneId={paneId} collapsed={false}
       verticalRail={props.collapseDirection === 'row'} multiPane={props.multiPane} tabCount={tabs.length}
       onSetCollapsed={props.onSetCollapsed} getMergeTargets={props.getMergeTargets} onMergePane={props.onMergePane}

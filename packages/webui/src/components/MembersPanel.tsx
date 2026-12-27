@@ -136,7 +136,7 @@ export default function MembersPanel({ refreshRequest = 0, headerActions }: { re
               <AccessSummary names={names} item={member} />
               {member.provisionError && <p className="basis-full break-words text-fw-small text-fw-danger">{t('members.assistantFailure', { reason: member.provisionError === 'invalid_template' ? t('members.invalidTemplate') : member.provisionError })} <button type="button" disabled={busy} className="underline" onClick={() => void configure(`/${encodeURIComponent(member.account.id)}/assistant`)}>{t('common.retry')}</button></p>}
             </div>
-            <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" disabled={busy} aria-label={actions} data-tooltip aria-expanded={menu?.member === member}
+            <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" disabled={busy} aria-label={actions} data-tooltip aria-haspopup="menu" aria-expanded={menu?.member === member}
               onClick={event => setMenu({ member, trigger: event.currentTarget })}><MoreHorizontal size={16} /></button>
           </li>
         })}

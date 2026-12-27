@@ -341,7 +341,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
           </div>
           <div className="flex flex-wrap justify-end gap-2">
           <AgentSharing id={agent.id} />
-          <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} data-tooltip={agent.frozenForTransfer ? t('agentCreation.frozen') : undefined} onClick={() => props.onCreateSession(agent.id)} className="fw-button fw-button-primary fw-button-compact shrink-0 whitespace-nowrap"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
+          <button type="button" data-agent-new-session disabled={!!agent.frozenForTransfer} {...tooltip({ detail: agent.frozenForTransfer ? t('agentCreation.frozen') : undefined })} onClick={() => props.onCreateSession(agent.id)} className="fw-button fw-button-primary fw-button-compact shrink-0 whitespace-nowrap"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
           </div>
         </div>
         {agent.frozenForTransfer ? <FrozenNotice agent={agent} /> : null}

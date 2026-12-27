@@ -9,6 +9,7 @@ import { useMobileChatViewport } from '../chatPreferences'
 import { useLiveCall, type CallState } from '../useLiveCall'
 import { ConfirmDialog } from './ConfirmDialog'
 import BottomSheet from './BottomSheet'
+import { tooltip } from '../tooltip'
 
 type Status = { enabled: boolean; service: string; model: string }
 type Entry = {
@@ -137,7 +138,7 @@ export function LiveCallPanel({ focused, open, title }: { focused?: string | nul
   </>
   const row = <div data-live-state={phase} data-live-source={source} className="space-y-1.5 p-2">
     <div className="flex items-center gap-1.5">
-      <button type="button" className="min-w-0 flex-1 truncate px-1 text-left font-medium text-fw-text-strong hover:underline" data-tooltip={t('composer.live.return', { session: name })}
+      <button type="button" className="min-w-0 flex-1 truncate px-1 text-left font-medium text-fw-text-strong hover:underline" {...tooltip({ detail: t('composer.live.return', { session: name }) })}
         onClick={() => { expand(false); open(session) }}>{name}</button>
       {ongoing && <span className="inline-flex items-center gap-1.5 text-fw-small text-fw-accent">
         <span className="size-2 rounded-full bg-fw-accent" />{t('composer.live.connected')}

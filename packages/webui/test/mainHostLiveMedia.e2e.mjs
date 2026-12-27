@@ -105,7 +105,7 @@ try {
   assert.match(offers[0].transport.sdp, /^a=candidate:/m)
   // The panel names the Session, not its ID, and follows a rename.
   assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(sessionId)}/name`, { name: 'Release call' })).status, 200)
-  await page.waitForFunction(() => document.querySelector('[data-live-state=connected] button[data-tooltip="Open Release call"]')?.textContent === 'Release call')
+  await page.waitForFunction(() => document.querySelector('[data-live-state=connected] button[data-tooltip-detail="Open Release call"]')?.textContent === 'Release call')
   assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(sessionId)}/name`, { name: 'call' })).status, 200)
   await page.evaluate(() => { window.stalled = false })
   await page.waitForFunction(async () => await receiving(remote, 'audio') && await receiving(local, 'audio'))
@@ -155,7 +155,7 @@ try {
   const second = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'elsewhere' })).body.sessionId
   await go(second)
   await page.waitForFunction(() => !document.querySelector('[data-live-captions]'))
-  assert.equal(await page.$eval(`${connected} button[data-tooltip^="Open "]`, el => el.textContent), sessionId)
+  assert.equal(await page.$eval(`${connected} button[data-tooltip-detail^="Open "]`, el => el.textContent), sessionId)
   await page.setViewport({ width: 390, height: 844 })
   await press('[data-live-expand]'); await wait('[data-bottom-sheet] [data-live-hangup]')
   assert(await page.$('[data-bottom-sheet] [data-live-mic]'))
@@ -177,7 +177,7 @@ try {
     && local.getSenders().every(s => s.track?.kind !== 'video')))
   await press('[data-live-hangup]'); await wait('[data-live-state=ended]')
   assert(await page.evaluate(() => mic.readyState === 'ended' && local.connectionState === 'closed'))
-  await press('[data-live-state=ended] button[data-tooltip^="Open "]')
+  await press('[data-live-state=ended] button[data-tooltip-detail^="Open "]')
   await wait(`[data-chat-session-id="${sessionId}"] .cm-content`)
   await page.evaluate(() => { remote.close(); window.noVideo = true })
   await dial(); await wait(connected)

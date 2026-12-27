@@ -202,7 +202,12 @@ try {
   await page.click(`[data-workbench-tab-handle="${T.notes}"]`)
   await page.waitForSelector('[role="menu"]', { visible: true })
   assert.deepEqual((await menuItems()).filter(item => /^close/.test(item)), [`close|${(await catalog('common')).text('common.close')}`])
+  // Its tooltip stays away while the menu is open, also when the pointer comes back, and returns after it.
+  const handle = `[data-workbench-tab-handle="${T.notes}"]`
+  const tooltipShown = async () => { await page.mouse.move(700, 500); await page.hover(handle); return page.$$eval('[data-tooltip-bubble]', nodes => nodes.length) }
+  assert.equal(await tooltipShown(), 0)
   await closeMenu()
+  assert.equal(await tooltipShown(), 1)
 
   // ── A collapsed pane keeps Expand beside its menu and expands when it receives a merge.
   await seed(split('root', 'row', [pane('main', [T.notes]), pane('rail', [T.research, T.review], { activeTabId: T.review, collapsed: true })], [70, 30]), { focus: 'main', route: T.notes })

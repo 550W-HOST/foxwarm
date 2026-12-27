@@ -16,6 +16,7 @@ import WaitReasonText from './WaitReasonText'
 import { formatCompactCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { sessionDisplayTitle } from '../sessionTitle'
+import { tooltip } from '../tooltip'
 
 export const TASK_COUNTS_EVENT = 'foxwarm-task-counts'
 type TaskCounts = { open: number; active: number }
@@ -235,7 +236,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
         {tasks && <button {...itemProps('tasks', t('workbench.status.tasksTitle', { active: tasks.active, open: tasks.open }))}><ClipboardList aria-hidden="true" /><span>{t('workbench.status.tasks')}</span><span data-status-task-counts>{t('workbench.status.taskCounts', { active: tasks.active, open: tasks.open })}</span></button>}
       </div>
       <div className="foxwarm-status-usage-group flex h-full items-center gap-0.5">
-        {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} data-tooltip={totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
+        {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} {...tooltip({ name: totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel }), describe: true })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
       </div>

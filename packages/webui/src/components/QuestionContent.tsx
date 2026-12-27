@@ -7,6 +7,7 @@ import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog
 import { renderMarkdownSegments } from './markdownRenderer'
 import MarkdownHtmlSegment from './MarkdownHtmlSegment'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 
 function AnswerAttachment({ attachment }: { attachment: QuestionAttachment }) {
   const { t } = useI18n()
@@ -36,7 +37,7 @@ function AnswerAttachment({ attachment }: { attachment: QuestionAttachment }) {
   const Icon = attachment.kind === 'image' ? ImageIcon : File
   return (
     <div className="min-w-0" data-question-attachment={attachment.ref}>
-      <button type="button" disabled={!local || pending} title={local ? attachment.name : undefined} data-tooltip={local ? undefined : t('questions.attachment.inOriginal')}
+      <button type="button" disabled={!local || pending} title={local ? attachment.name : undefined} {...tooltip({ detail: local ? undefined : t('questions.attachment.inOriginal') })}
         aria-label={image ? t('timeline.files.preview', { name: attachment.name }) : t('timeline.files.download', { name: attachment.name })}
         className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-fw-border bg-fw-surface px-2 py-1 text-xs text-fw-text hover:bg-fw-hover disabled:opacity-60"
         onClick={() => { if (image) setPreview(true); else void download() }}>

@@ -10,16 +10,16 @@ The WebUI's own tooltip bubble for icon buttons, in place of the browser's `titl
 ## Key Exports
 
 - `installTooltips()` — Installs the document listeners once per page (`main.tsx`, the [component gallery](./webui-small-components.md#component-gallery))
-- `tooltip({ name, detail, keys })` — The attributes of a tooltip with more than a name: `detail` is a second line, `keys` a shortcut label such as `Ctrl+B`
+- `tooltip({ name, detail, keys, describe })` — The attributes of a tooltip with more than a name: `detail` is a second line, `keys` a shortcut label such as `Ctrl+B`; `describe` marks a `name` that says more than the accessible name
 
 ## Behavior
 
-- A control asks for a tooltip with an attribute. `data-tooltip` alone shows its `aria-label`; `data-tooltip="text"` shows that text, for a tooltip shorter than the accessible name. `data-tooltip-detail` and `data-tooltip-keys` come from `tooltip()`, which also sets `aria-description` and `aria-keyshortcuts`. `data-tooltip-side` on the control or an ancestor sets the preferred side; the default is `top`, the Chat and page headers use `bottom`, the collapsed sidebars `right`.
+- A control asks for a tooltip with an attribute. `data-tooltip` alone shows its `aria-label`; `data-tooltip="text"` shows that text, for a tooltip shorter than the accessible name. `data-tooltip-detail` and `data-tooltip-keys` come from `tooltip()`, which also sets `aria-description` and `aria-keyshortcuts`, so a reason or explanation reaches assistive technology; one passed as plain `data-tooltip` text wouldn't. `data-tooltip-side` on the control or an ancestor sets the preferred side; the default is `top`, the Chat and page headers use `bottom`, the collapsed sidebars `right`.
 - There is one bubble (`data-tooltip-bubble`), added to the body while it shows and removed when it hides. It is a manual popover, so it sits in the top layer above panes and modal dialogs, takes no pointer input and is `aria-hidden`.
 - A mouse or pen that moves onto the control shows it at once; touch never does. Content that moves under a resting pointer shows nothing. It hides when the pointer leaves, on a press, Enter, Space or Escape (then it stays away until the pointer leaves), when a container of the control scrolls, when the control disappears, and when the window loses focus. Scrolling elsewhere, such as a reply streaming in the Chat, leaves it.
 - Focus shows it only when a navigation key (Tab, arrows, Home, End) moved the focus and the control matches `:focus-visible`. Focus returned to a button when its menu closes shows nothing.
-- A control with `aria-haspopup` and `aria-expanded="true"` shows none while its menu or panel is open. A disclosure without `aria-haspopup` keeps its tooltip.
-- A tooltip equal to the control's visible text isn't shown, so a button whose label hides in narrow layouts needs no condition.
+- A control with `aria-haspopup` and `aria-expanded="true"` shows none while its menu or panel is open, so every trigger sets both. A disclosure without `aria-haspopup` keeps its tooltip.
+- A visible label isn't repeated: a tooltip equal to it isn't shown, so a button whose label hides in narrow layouts needs no condition, and `detail` on a labeled button shows alone.
 - It takes the opposite side, then any other, when the preferred one lacks room, and stays 4px inside the window.
 - Disabled buttons show theirs too; a reason goes in `detail`. Don't give them `pointer-events: none`.
 - The browser shows an ancestor's `title` for a control without one, so the bubble sets an empty `title` on a control inside a titled row or tab.

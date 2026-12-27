@@ -18,15 +18,16 @@ const NAVIGATION_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Ar
 const ARIA_KEYS: Record<string, string> = { Ctrl: 'Control', Cmd: 'Meta', Option: 'Alt' }
 
 /**
- * Attributes for a tooltip with more than a name. Without `name` it shows the `aria-label`;
- * `detail` is a second line, such as what a view shows or why the control is disabled; `keys` is a
- * shortcut label (`Ctrl+B`).
+ * Attributes for a tooltip with more than a name, for assistive technology too. Without `name` it
+ * shows the `aria-label`; `detail` is a second line, such as what a view shows or why the control
+ * is disabled, and stands alone on a control with a visible label; `keys` is a shortcut label
+ * (`Ctrl+B`). `describe` marks a `name` that says more than the accessible name.
  */
-export function tooltip({ name, detail, keys }: { name?: string; detail?: string; keys?: string }) {
+export function tooltip({ name, detail, keys, describe }: { name?: string; detail?: string; keys?: string; describe?: boolean }) {
   return {
     'data-tooltip': name ?? true,
     'data-tooltip-detail': detail || undefined,
-    'aria-description': detail || undefined,
+    'aria-description': detail || (describe ? name : undefined),
     'data-tooltip-keys': keys || undefined,
     'aria-keyshortcuts': keys?.split('+').map(key => ARIA_KEYS[key] ?? key).join('+') || undefined,
   }
@@ -37,12 +38,13 @@ type Content = { name: string; detail?: string; keys?: string }
 function contentOf(target: HTMLElement): Content | null {
   // Its own menu or popover is open.
   if (target.getAttribute('aria-expanded') === 'true' && target.hasAttribute('aria-haspopup')) return null
-  const text = target.dataset.tooltip
-  const name = (text && text !== 'true' ? text : target.getAttribute('aria-label'))?.trim()
+  const { tooltip: text, tooltipDetail: detail, tooltipKeys: keys } = target.dataset
+  const own = text && text !== 'true' ? text.trim() : ''
+  const name = own || target.getAttribute('aria-label')?.trim()
+  const visible = target.innerText.trim()
+  // A visible label isn't repeated; one hidden in narrow layouts counts only while it shows.
+  if (!keys && visible && (visible === name || !own && detail)) return detail ? { name: detail } : null
   if (!name) return null
-  const { tooltipDetail: detail, tooltipKeys: keys } = target.dataset
-  // A label hidden only in narrow layouts already says it while it is visible.
-  if (!detail && !keys && target.innerText.trim() === name) return null
   return { name, detail, keys }
 }
 

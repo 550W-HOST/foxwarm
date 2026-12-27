@@ -15,6 +15,7 @@ export interface WorkbenchTabHeaderValue {
   onKeepTab: (tabId: string) => void
   openContextMenu: (tabId: string, event: MouseEvent<HTMLElement>) => void
   openMenuAtElement: (tabId: string, element: HTMLElement) => void
+  menuOpen: boolean
 }
 
 const WorkbenchTabHeaderContext = createContext<WorkbenchTabHeaderValue | null>(null)
@@ -68,6 +69,7 @@ function TabDragHandle({ header, children, className }: { header: WorkbenchTabHe
       data-tooltip={t('workbench.tabActions')}
       aria-label={t('workbench.tabActionsFor', { title: header.tab.title })}
       aria-haspopup="menu"
+      aria-expanded={header.menuOpen}
       aria-disabled={false}
       onClick={event => { event.stopPropagation(); header.openMenuAtElement(header.tab.id, event.currentTarget) }}
       onContextMenu={event => header.openContextMenu(header.tab.id, event)}

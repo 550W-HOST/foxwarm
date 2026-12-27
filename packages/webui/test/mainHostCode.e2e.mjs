@@ -208,7 +208,7 @@ try {
   stage('embedded workbench file and selection')
   // The Activity button appears before Chat renders the final reply. Its position
   // changes as the commit markers land and the timeline follows the bottom.
-  await page.waitForSelector('button[data-tooltip="Open commit details in Code"]')
+  await page.waitForSelector('button[data-tooltip-detail="Open commit details in Code"]')
   await page.locator('[aria-label="Expand activity"]').click()
   await page.waitForFunction(() => document.querySelector('[data-activity-expanded="true"]')?.style.height === '')
   await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt')
@@ -318,7 +318,7 @@ try {
   assert.equal(await page.evaluate(() => document.querySelector('iframe[src*="vscode-web"]').dataset.codeProof), 'same-frame')
   stage('commit details and immutable diffs')
   // Clicking the real marker is the commit bridge producer, not a direct test-only command.
-  await page.evaluate(() => window.foxwarmTest.switchToSession('main')); await page.waitForSelector('button[data-tooltip="Open commit details in Code"]'); await page.click('button[data-tooltip="Open commit details in Code"]')
+  await page.evaluate(() => window.foxwarmTest.switchToSession('main')); await page.waitForSelector('button[data-tooltip-detail="Open commit details in Code"]'); await page.click('button[data-tooltip-detail="Open commit details in Code"]')
   const detailsFrame = await until(() => frameText(page, /rename and binary fixture[\s\S]*Changed files/), 'real SCM commit webview', 45000)
   assert((await detailsFrame.evaluate(() => document.body.innerText)).includes(owned.work)); assert((await detailsFrame.evaluate(() => document.body.innerText)).includes('binary'))
   const diffButton = await detailsFrame.$('button.file:not([disabled])'); assert(diffButton)
@@ -350,7 +350,7 @@ try {
   // Original Foxwarm sidebar and Setup run in the actual official webview bootstrap.
   await palette(code, 'View: Show Foxwarm')
   let sidebar = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'sidebar'), 'actual nested Foxwarm sidebar', 30000)
-  await sidebar.waitForSelector('[data-session-id="main"]'); assert(await sidebar.$('button[aria-label="Custom terminal tab"], button[aria-label="Terminals"]'))
+  await sidebar.waitForSelector('[data-session-id="main"]'); assert(await sidebar.$$eval('button', buttons => buttons.some(button => button.innerText.trim() === 'Terminal' && !button.disabled)), 'the default terminal button is available')
   assert(sidebar.parentFrame() !== code && sidebar.parentFrame().parentFrame() !== page.mainFrame(), 'Sidebar leaf must live inside the official webview frame.')
   await sidebar.click('[data-session-id="main"]')
   const chat = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'chat'), 'actual nested Chat editor', 30000)

@@ -2,6 +2,7 @@ import { memo, useState } from 'react'
 import { GitCommit, ExternalLink } from 'lucide-react'
 import type { CodeCommitTarget } from '../commitMarker'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 
 export type OpenCodeCommitHandler = (target: CodeCommitTarget) => void | Promise<void>
 
@@ -41,7 +42,7 @@ const CommitMarkerCard = memo(function CommitMarkerCard({ target, onOpen }: {
           onClick={() => void open()}
           disabled={!onOpen || opening}
           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-fw-special-border bg-fw-surface px-2.5 py-1.5 text-xs font-medium text-fw-special shadow-sm transition hover:bg-fw-special-surface disabled:cursor-not-allowed disabled:opacity-50 dark:border-fw-special-border dark:bg-fw-special-surface/50 dark:text-fw-special dark:hover:bg-fw-special-surface/60"
-          data-tooltip={onOpen ? t('timeline.commit.open') : t('timeline.commit.unavailable')}
+          {...tooltip({ detail: onOpen ? t('timeline.commit.open') : t('timeline.commit.unavailable') })}
         >
           <ExternalLink size={13} aria-hidden="true" />
           {opening ? t('timeline.commit.opening') : t('timeline.commit.openShort')}

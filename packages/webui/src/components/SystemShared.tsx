@@ -8,6 +8,7 @@ import { listenForFocusIntoFrame, useAnchorBox } from './menuPositioning'
 import { formatCompactCount, formatDuration } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { webUiRealtime } from '../realtime'
+import { tooltip } from '../tooltip'
 
 /**
  * First column of the Usage tables. Below md the table keeps its natural layout inside a
@@ -73,7 +74,7 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
   }, [open])
   return <>
     <button ref={trigger} type="button" aria-label={global ? t('system.usagePie.global') : loaded ? t('system.usagePie.loaded') : t('system.usagePie.label')} aria-haspopup="dialog" aria-expanded={open}
-      data-tooltip={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: formatCompactCount(total) }) : t('system.usagePie.unavailable')}
+      {...tooltip({ name: usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: formatCompactCount(total) }) : t('system.usagePie.unavailable'), describe: true })}
       onKeyDown={event => event.stopPropagation()}
       onClick={event => { event.stopPropagation(); setOpen(!open) }}
       className={`flex shrink-0 items-center rounded-lg transition-colors hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${global ? 'gap-3 px-3 py-1.5 text-left' : 'h-8 w-8 justify-center'}`}>

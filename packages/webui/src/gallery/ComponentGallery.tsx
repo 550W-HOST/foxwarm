@@ -283,7 +283,7 @@ function MenusSection() {
       <Specimen name="context-menu" label="Groups, disabled item with note, submenu with current value, radio and toggle items, danger item">
         <div className="relative h-[640px]">
           <button ref={setAnchor} type="button" data-gallery-menu-trigger className="fw-button fw-button-icon" aria-label="⋯" data-tooltip
-            aria-expanded={open} onClick={() => setOpen(value => !value)}><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button>
+            aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button>
           <ContextMenu open={open && !!anchor} anchor={anchor} trigger={anchor} preferredPlacement="bottom-start" entries={entries} title="Ship the proration fix" onClose={() => setOpen(false)} />
         </div>
       </Specimen>

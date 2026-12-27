@@ -1330,11 +1330,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         onKeyDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         className="inline-flex h-6 w-4 items-center justify-center rounded text-left text-fw-text-muted hover:text-fw-text focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:text-fw-text-strong"
-        data-tooltip={[
+        {...tooltip({ name: [
           isExpanded ? t('sessionList.children.collapse') : t('sessionList.children.expand'),
           childTotal === null ? t('sessionList.children.unknown') : t('sessionList.children.count', { count: childTotal }),
           ...(descendantBusyCount ? [t('sessionList.children.active', { count: descendantBusyCount })] : []),
-        ].join(' · ')}
+        ].join(' · '), describe: true })}
         aria-label={isExpanded ? t('sessionList.children.collapse') : t('sessionList.children.expand')}
         aria-expanded={isExpanded}
       >
@@ -1491,7 +1491,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 onPointerDown={(event) => event.stopPropagation()}
                 className="w-full p-2 text-left text-xs text-fw-danger hover:text-fw-danger dark:text-fw-danger dark:hover:text-fw-danger"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
-                data-tooltip={branchLoadState?.message || t('sessionList.children.loadFailed')}
+                {...tooltip({ detail: branchLoadState?.message || t('sessionList.children.loadFailed') })}
               >
                 {branchLoadState?.status === 'error'
                   ? children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')

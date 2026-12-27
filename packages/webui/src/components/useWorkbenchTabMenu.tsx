@@ -148,6 +148,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
   return {
     openContextMenu,
     openMenuAtElement,
+    menuTabId: contextMenuTab?.id ?? null,
     menu: (
       <ContextMenu
         open={!!contextMenuTab}

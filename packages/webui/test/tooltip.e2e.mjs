@@ -2,6 +2,7 @@ import test, { before, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
+import { webuiReactAliases } from './reactRendererAliases.mjs'
 
 // The shared tooltip (src/tooltip.ts) on plain controls: when the bubble shows and hides, what it
 // says, and where it goes.
@@ -112,6 +113,64 @@ test('a press, Escape and a change of the control hide it', async () => {
   await page.$eval('#b', element => element.remove())
   await frames()
   assert.equal(await shown(), null)
+})
+
+test('labeled buttons give only the reason or effect, to assistive technology too, and an open form hides its trigger\'s tooltip', async () => {
+  const bundle = await build({
+    absWorkingDir: webui, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, outdir: 'out', logLevel: 'silent', jsx: 'automatic',
+    alias: webuiReactAliases, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.woff2': 'dataurl' },
+    stdin: { loader: 'tsx', resolveDir: webui, contents: `
+      import { createRoot } from 'react-dom/client'
+      import CommitMarkerCard from './src/components/CommitMarkerCard'
+      import CreateTabButton from './src/components/CreateTabButton'
+      import QuestionContent from './src/components/QuestionContent'
+      import { useNodesMenu } from './src/components/NodesMenu'
+      const noop = () => {}
+      const offline = { id: 'builder', displayName: 'builder', online: false, services: {} }
+      function Nodes() {
+        const menu = useNodesMenu({ nodeTargets: [offline], nodeTargetsLoaded: true, onRefreshNodeTargets: noop, current: { nodeId: 'builder', cwd: '/srv' }, openInNewWindow: false,
+          onOpenInNewWindowChange: noop, pending: { requests: [], watch: () => noop }, onNodesChanged: async () => {}, onOpenAllNodes: noop, active: false, onOpenCode: noop, onOpenTerminal: noop }, 'below')
+        return <><button ref={menu.triggerRef} id="nodes" onClick={menu.toggle}>Nodes</button>{menu.element}</>
+      }
+      const host = document.body.appendChild(document.createElement('div'))
+      host.id = 'react'
+      host.style.cssText = 'position:absolute;left:300px;top:260px;width:600px'
+      createRoot(host).render(<>
+        <CommitMarkerCard target={{ nodeId: 'master', path: '/srv/app', commitId: '0123456789ab' }} />
+        <QuestionContent viaMessage text={'Done <foxwarm-file name="attachment1_plan.txt" node="builder" path="/srv/plan.txt" />'} />
+        <CreateTabButton defaultNodeId="master" defaultPath="/" onCreate={noop} />
+        <Nodes />
+      </>)` },
+  })
+  await page.addStyleTag({ content: '#react button, [data-nodes-row] button { width: auto; }' })
+  await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text })
+  await page.waitForSelector('#react #nodes')
+  const check = async (selector, reason) => {
+    await page.hover('#plain')
+    await page.hover(selector)
+    assert.deepEqual(await shown(), [reason])
+    assert.equal(await page.$eval(selector, element => element.getAttribute('aria-description')), reason)
+  }
+  await check('#react button[data-tooltip-detail="Code is unavailable"]', 'Code is unavailable')
+  await check('[data-question-attachment] button', await page.$eval('[data-question-attachment] button', element => element.dataset.tooltipDetail))
+
+  const arrow = '#react button[aria-label="Custom terminal tab"]'
+  await page.hover(arrow)
+  assert.deepEqual(await shown(), ['Custom terminal tab'])
+  await page.click(arrow)
+  await page.hover('#plain')
+  await page.hover(arrow)
+  assert.equal(await shown(), null, 'its form is open')
+  await page.click(arrow)
+
+  await page.click('#nodes')
+  await page.waitForSelector('[data-nodes-row-name]')
+  await page.click('[data-nodes-row-name]')
+  for (const action of ['code', 'terminal']) {
+    const button = `[data-nodes-path-open="${action}"]`
+    await page.waitForSelector(`${button}[aria-disabled="true"]`)
+    await check(button, await page.$eval(button, element => element.dataset.tooltipDetail))
+  }
 })
 
 test('scrolling the control hides it; scrolling elsewhere does not', async () => {

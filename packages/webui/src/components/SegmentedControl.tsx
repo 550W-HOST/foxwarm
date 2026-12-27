@@ -53,7 +53,7 @@ export default function SegmentedControl<T extends string>({ label, value, optio
             aria-pressed={active}
             aria-label={icons ? option.label : undefined}
             data-active={active}
-            {...(option.title ? tooltip({ name: option.title }) : icons ? tooltip({ detail: option.description }) : {})}
+            {...(option.title ? tooltip({ detail: option.title }) : icons ? tooltip({ detail: option.description }) : {})}
             lang={option.lang}
             {...{ [attribute]: option.value }}
             onClick={() => onChange(option.value)}

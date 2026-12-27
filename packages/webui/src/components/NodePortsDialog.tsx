@@ -10,6 +10,7 @@ import {
   deleteNodePreview, fetchNodePorts, isValidPort, openNodePreview, openPendingPreviewWindow, previewErrorKey,
   type NodePorts, type NodePreview,
 } from '../nodePreviews'
+import { tooltip } from '../tooltip'
 
 const buttonClass = 'inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50'
 const sectionTitleClass = 'text-xs font-medium text-fw-text-muted'
@@ -94,7 +95,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
 
   const openButton = (port: number) => (
     <button type="button" className={buttonClass} disabled={pending === `open:${port}`} onClick={() => open(port)}
-      aria-label={t('previews.openPort', { port })} data-tooltip={t('previews.openNew')} data-node-port-open={port}>
+      aria-label={t('previews.openPort', { port })} {...tooltip({ detail: t('previews.openNew') })} data-node-port-open={port}>
       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t('previews.open')}
     </button>
   )
@@ -118,7 +119,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
           className="mt-1 w-full rounded-lg border border-fw-border bg-fw-canvas px-3 py-2 font-mono text-sm text-fw-text-strong" />
       </label>
       <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"
-        disabled={!!pending?.startsWith('open:')} data-tooltip={t('previews.openNew')}>
+        disabled={!!pending?.startsWith('open:')} {...tooltip({ detail: t('previews.openNew') })}>
         <ExternalLink className="h-4 w-4" aria-hidden="true" />{t('previews.open')}
       </button>
     </form>

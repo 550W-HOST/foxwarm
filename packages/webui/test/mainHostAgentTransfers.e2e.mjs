@@ -634,7 +634,7 @@ test('Management › Agents offers no new Session in a frozen Agent, and a creat
   await page.waitForSelector('[data-architecture-agent-id="evals"] [data-agent-frozen]')
   await page.click('[data-architecture-agent-id="evals"]')
   await page.waitForFunction(() => document.querySelector('[data-agent-new-session]')?.disabled === true)
-  assert.equal(await page.$eval('[data-agent-new-session]', button => button.dataset.tooltip), agentCreation.en.text('agentCreation.frozen'))
+  assert.equal(await page.$eval('[data-agent-new-session]', button => button.dataset.tooltipDetail), agentCreation.en.text('agentCreation.frozen'))
   assert.equal(await page.$eval('[data-agent-row-new-session="evals"]', button => button.disabled), true)
   assert.equal(await page.$eval('[data-agent-row-new-session="main"]', button => button.disabled), false)
 
