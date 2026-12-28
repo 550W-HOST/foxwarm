@@ -368,6 +368,11 @@ test('the latest list holds still under the mouse or keyboard focus', async () =
   await page.mouse.move(2, 2)
   await page.waitForFunction(() => !document.querySelector('[data-overview-held]') && document.querySelector('[data-overview-latest]').textContent.includes('held_call'))
   assert.ok((await latest()).top > before.top, 'the diagram takes its height again')
+  // The list drops the rows that no longer fit a frame later; focus holds what it shows then.
+  await page.waitForFunction(() => {
+    const fits = () => { const list = document.querySelector('.ov-latest ul'); return list.children.length === Math.max(3, Math.floor((list.clientHeight + 0.5) / list.children[0].offsetHeight)) }
+    return fits() && new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(fits()))))
+  })
 
   await page.focus('[data-overview-latest-all]')
   await page.keyboard.press('Tab')
