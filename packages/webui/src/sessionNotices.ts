@@ -37,6 +37,13 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   if (message.__meta?.noticeType === 'system-event') {
     const notice = parseSessionNotice(message.__meta.sessionNotice)
     const cause = message.__meta.modelFailureCause
+    const retry = message.__meta.retry
+    if (notice && retry?.cause === 'chatgpt-usage-limit') {
+      return { ...notice, summary: finalFailureSummary(retry), action: 'manage-chatgpt-usage' }
+    }
+    if (notice && retry?.cause === 'chatgpt-sign-in') {
+      return { ...notice, summary: finalFailureSummary(retry), action: 'open-model-settings' }
+    }
     if (notice?.source === 'session' && notice.severity === 'error' && cause === 'no-model') {
       return { ...notice, title: t('runtimeStatus.failed'), summary: finalFailureSummary({ cause }), action: 'open-model-settings' }
     }
@@ -79,7 +86,7 @@ export function finalFailureSummary(retry?: FinalFailure): string {
     case 'connection-failed': return typeof retry.host === 'string' && retry.host
       ? t('timeline.notice.cause.connectionFailed', { host: retry.host }) : t('timeline.notice.cause.platformConnectionFailed')
     case 'context-length-exceeded': return t('timeline.notice.cause.contextLengthExceeded')
-    case 'chatgpt-usage-limit': return t('timeline.notice.cause.chatgptUsageLimit')
+    case 'chatgpt-usage-limit': return t('timeline.notice.cause.chatgptUsageLimit', { link: t('timeline.notice.checkChatgptUsage') })
     case 'chatgpt-sign-in': return t('timeline.notice.cause.chatgptSignIn')
     case 'chatgpt-not-eligible': return t('timeline.notice.cause.chatgptNotEligible')
     case 'chatgpt-unsupported': return t('timeline.notice.cause.chatgptUnsupported')

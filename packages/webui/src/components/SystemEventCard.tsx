@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect } from 'react'
 import type { SessionNotice } from '../../../shared/src/sessionNotice'
 import { isMember } from '../memberAccess'
 import { ManageUsageLink } from './ChatGptConnect'
+import { CHATGPT_USAGE_URL } from '../chatGptAccount'
 import RuntimeFox from './RuntimeFox'
 import { useI18n } from '../i18n/react'
 
@@ -46,6 +47,9 @@ export default function SystemEventCard({ notice, reveal = false, searchSurface 
   useLayoutEffect(() => onShown?.(notice.id), [onShown, notice.id])
   const showSettings = notice.action === 'open-model-settings' && !!openModelSettings
   const showUsage = notice.action === 'manage-chatgpt-usage' && !isMember()
+  const summary = showUsage ? rich('timeline.notice.cause.chatgptUsageLimit', {
+    link: <a href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer" className="text-fw-accent underline">{t('timeline.notice.checkChatgptUsage')}</a>,
+  }) : notice.summary
   // An attempt that failed and was retried reads like the runtime status row: nothing to do here.
   if (notice.source === 'model-request' && notice.severity === 'warning') return <section aria-label={notice.title} data-system-event data-event-source={notice.source} data-event-severity={notice.severity} className="my-2 flex w-full min-w-0 items-start gap-2.5 text-fw-ui leading-7">
     <span className={`flex h-7 shrink-0 items-center ${tone.ink}`}><RuntimeFox kind="retry" animated={false} /></span>
@@ -59,7 +63,8 @@ export default function SystemEventCard({ notice, reveal = false, searchSurface 
     <span className={`shrink-0 pt-0.5 ${tone.ink}`}><RuntimeFox kind={notice.severity === 'error' ? 'error' : notice.source === 'compaction' ? 'compact' : 'unknown'} size={20} animated={false} /></span>
     <div data-search-surface={searchSurface} data-search-part-index={searchPartIndex} className="min-w-0 flex-1">
       <h3 className="whitespace-pre-wrap break-words text-sm font-normal leading-6 text-fw-text-muted">
-        {rich('timeline.notice.heading', { title: <span className="font-semibold text-fw-text-strong">{notice.title}</span>, summary: notice.summary })}
+        {notice.source === 'model-request' && notice.action === 'manage-chatgpt-usage' ? summary
+          : rich('timeline.notice.heading', { title: <span className="font-semibold text-fw-text-strong">{notice.title}</span>, summary })}
       </h3>
       {(showSettings || showUsage || current?.onRetry) && <div className="mt-2 flex flex-wrap gap-2">
         {showUsage && <ManageUsageLink className="fw-button fw-button-primary" />}

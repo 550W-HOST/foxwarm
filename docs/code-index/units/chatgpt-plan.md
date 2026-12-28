@@ -49,6 +49,8 @@ The one-shot CLI rejects ChatGPT models: two processes renewing one sign-in coul
 
 Temporary outages (`usage_unavailable`, `user_unavailable`, 503) keep the [ordinary retries](../threads/model-routing.md).
 
+For `subscription_sharing_usage_limit_exceeded`, stop the current request, including a timer turn, title or compaction request. The limit can belong to the app or the plan. The code supplies neither a reset time nor a recovery signal. A separate trigger may try again so scheduled work resumes naturally; a global pause would require manual intervention. Foreground and compaction errors link to ChatGPT usage. Automatic titles remain best effort.
+
 ## WebUI
 
 A new ChatGPT provider is written with [web search on](./webui-provider-settings.md#d-setup-chatgpt-web-search). `useChatGptAccount` reads status, opens the browser and polls while it waits. An account signed in without a provider is shown on the offer, with sign-out and another account. `AddProviderDialog` offers the plan before the API-key services, in first run and Management; `ModelsOverview` shows the account, new models, reconnection, usage link and sign-out; `ModelPicker` shows a plan line when the current model uses it. The sign-in button keeps OpenAI's black, inverted in dark mode, in every theme.

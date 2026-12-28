@@ -3,7 +3,7 @@
 // FOXWARM_SCREENSHOT_DIR=<dir> also writes desktop and phone screenshots in Chinese.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, readFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createChatGptPeer } from '../../../dotnet/Foxwarm.Tests/ChatGpt/Fixtures/chatgpt-peer.mjs'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
@@ -111,6 +111,7 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     await see(`${card} [data-chatgpt-usage]`)
     assert.equal(peer.state.requests.length, before + 1)
     assert.equal(await page.$eval(`${card} [data-chatgpt-usage]`, link => link.href), 'https://chatgpt.com/settings/usage')
+    assert.equal(await page.$eval(`${card} h3 a`, link => link.href), 'https://chatgpt.com/settings/usage')
     await shoot('chat-limit')
 
     // Management shows the account, announces a new model and keeps the models across a sign-out.
@@ -147,6 +148,58 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     assert.equal(peer.state.clients, 2)
   } finally {
     await close()
+  }
+})
+
+test('plan limits stop a title, a turn, a timer and compaction independently', async () => {
+  const peer = await createChatGptPeer()
+  const fixture = await createHostFixture('chatgpt-limits', { env: { FOXWARM_TEST_CHATGPT_ORIGIN: peer.url } })
+  try {
+    await appendFile(join(fixture.data, 'state/config.yaml'), 'sessionAutoTitle: true\n')
+    await fixture.start()
+    const post = async (path, body) => {
+      const result = await fixture.api('POST', path, body)
+      assert.ok(result.status < 300, JSON.stringify(result.body))
+      return result.body
+    }
+    const { sessionId } = await post('/api/sessions', { agentId: 'main', sessionId: 'limits' })
+    const route = `/api/sessions/${encodeURIComponent(sessionId)}`
+    const say = text => post(route + '/message', { text })
+    const signIn = await post('/api/setup/chatgpt/sign-in', { pageUrl: fixture.origin })
+    await fetch(signIn.authorizationUrl)
+    await fixture.save('default: chatgpt/gpt-6.3-astra\nproviders:\n  chatgpt:\n    service: chatgpt\n    models: [gpt-6.3-astra]\n')
+    const history = async () => (await fixture.api('GET', route + '/history')).body
+    const limits = async n => until(async () => {
+      const { session, messages } = await history()
+      return !session.busy && messages.filter(row => row.__meta?.retry?.cause === 'chatgpt-usage-limit').length === n
+    }, `${n} limit notices`)
+    const limit = { status: 429, code: 'subscription_sharing_usage_limit_exceeded' }
+    peer.state.failures = [limit, limit]
+    await say('Give this project a useful short name.')
+    await limits(1)
+    await until(() => peer.state.requests.length === 2, 'turn and automatic title')
+    assert.equal(peer.state.requests.filter(request => !request.body.tools?.length).length, 1)
+    peer.state.failures = [limit]
+    await say('/timer create --after-seconds 1 Check the project')
+    await limits(2)
+    assert.equal(peer.state.requests.length, 3)
+    // Leave enough material outside the retained tail for a real compact-plan request.
+    for (const text of ['Project notes. '.repeat(800), 'Summarize the project.']) {
+      peer.state.reply = 'Done: ' + text
+      await say(text)
+      await until(async () => {
+        const { session, messages } = await history()
+        return !session.busy && JSON.stringify(messages).includes(peer.state.reply)
+      }, 'next independent turn succeeds')
+    }
+    peer.state.failures = [limit]
+    await say('/compact')
+    await limits(3)
+    assert.equal((await history()).messages.at(-1).__meta.sessionNotice.source, 'compaction')
+    assert.equal(peer.state.requests.length, 6)
+    assert.equal(peer.state.refreshes, 0)
+  } finally {
+    await fixture.cleanup(); await peer.close()
   }
 })
 

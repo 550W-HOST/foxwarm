@@ -127,7 +127,7 @@ internal sealed class ModelAttemptFailure(
             Foxwarm.ChatGpt.ChatGptFailures.SignIn =>
                 "ChatGPT is disconnected. Sign in again in Management Center › Models.",
             Foxwarm.ChatGpt.ChatGptFailures.UsageLimit =>
-                "Your ChatGPT plan's usage limit is reached. Manage usage at https://chatgpt.com/settings/usage or choose another model.",
+                "You've reached a ChatGPT plan usage limit. Check https://chatgpt.com/settings/usage and try again once it resets.",
             Foxwarm.ChatGpt.ChatGptFailures.NotEligible =>
                 "This ChatGPT account can't use its plan in Foxwarm.",
             Foxwarm.ChatGpt.ChatGptFailures.Unsupported =>
@@ -317,6 +317,8 @@ internal sealed record ModelRetryEvent(
         if (!Final || Explanation is null)
             return null;
         var response = Status is null ? Reason : Status + ": " + Reason;
+        if (Cause is ChatGpt.ChatGptFailures.UsageLimit or ChatGpt.ChatGptFailures.SignIn)
+            return $"{Explanation}\nProvider response: {response}";
         return $"{Explanation} Check Management Center › Models.\nProvider response: {response}";
     }
 }
