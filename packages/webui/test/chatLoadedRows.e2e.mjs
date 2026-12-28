@@ -296,6 +296,38 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
   await page.close()
 })
 
+test('flinging back to the end after a prepend rejoins without moving the native origin', async () => {
+  const page = await open('', true)
+  await page.$eval(SCROLLER, s => {
+    const touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
+    touch('touchstart', 100)
+    touch('touchmove', 200)
+    s.scrollTop = parseFloat(getComputedStyle(s.querySelector('.foxwarm-chat-messages-content')).paddingTop) + 100
+    touch('touchend')
+  })
+  await page.waitForSelector(row(LAST - 60))
+  const result = await page.$eval(SCROLLER, async s => {
+    const touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
+    const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
+    const writes = []
+    Object.defineProperty(s, 'scrollTop', { get: native.get, set(value) { writes.push(value); native.set.call(s, value) } })
+    touch('touchstart', 400)
+    touch('touchmove', 200)
+    touch('touchend')
+    native.set.call(s, s.scrollHeight)
+    const end = s.scrollTop
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
+    return { end, position: s.scrollTop, writes }
+  })
+  assert.deepEqual(result.writes, [])
+  assert.equal(result.position, result.end)
+  await page.waitForSelector(bottomButton, { hidden: true, timeout: 2500 })
+  await page.evaluate(() => window.commit(1))
+  await page.waitForSelector(row(LAST + 1))
+  await atBottom(page)
+  await page.close()
+})
+
 test('passive clamping to the end does not resume follow after an upward gesture', async () => {
   const page = await open()
   await page.mouse.wheel({ deltaY: -320 })

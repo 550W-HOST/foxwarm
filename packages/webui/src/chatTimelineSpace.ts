@@ -6,6 +6,7 @@ export class ChatTimelineSpace {
   top = 0
   private content?: HTMLElement
   private frame = 0
+  private initialized = false
   private earlier = false
   private later = false
   private floor = 0
@@ -33,7 +34,12 @@ export class ChatTimelineSpace {
       cancelAnimationFrame(this.frame)
       this.frame = 0
       if (this.header) this.header.style.transform = ''
-      this.setTop(earlier ? RESERVE : 0)
+      // Following can resume in the middle of a fling. Keep the origin the
+      // browser is using, even if earlier pages consumed some of the reserve.
+      if (earlier && !this.initialized) {
+        this.setTop(RESERVE)
+        this.initialized = true
+      }
     }
     if (positioning || !later) {
       this.floor = 0
@@ -104,6 +110,7 @@ export class ChatTimelineSpace {
       this.setTop(0)
       this.content.style.minHeight = ''
     }
+    this.initialized = false
     this.content = undefined
   }
 }
