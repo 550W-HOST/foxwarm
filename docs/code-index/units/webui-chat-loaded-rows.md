@@ -11,6 +11,8 @@ History responsibility within [WebUI Chat](./webui-chat.md).
 
 Each display read fixes the projection, history version, window and cursor it started with. HTTP supplies that range; a live frame supplies a replacement after a row key, or a complete tail page. Apply the range to its starting window, then apply later suffixes in wire order, and only then trim. Keep serving live updates while a read is in flight. The read retains a merged suffix, not a queue of messages. A newer history version invalidates old cursors. A detached window keeps its later edge until traversal bridges it; an attached one must contain a continuous suffix. An unknown join key or a missing sequence calls for a fresh baseline without hiding readable rows. Equal message sequences can still change receipts, clocks and controls.
 
+During a [touch hold](./webui-chat-viewport.md#who-writes-the-scroll-position) the earlier page is part of this continuous cache but has not yet mounted. A live suffix or refreshed registration must retain its leading key and the mounted range until motion settles. A rewrite or change of projection invalidates the pending key even if the next display reuses it; recheck the edge after the replacement arrives.
+
 Opening, jumping, scrolling in either direction, refresh and recovery use this same rule. Never postpone first paint until commits stop. A fresh subscription reconciles against what actually reached the socket, including state-only changes; reconnect establishes a new baseline. Detail requests run one at a time per disclosure and postpone batch eviction until the request ends, so both directions retain their join edge.
 
 ### Window limits

@@ -856,6 +856,59 @@ test('an earlier page landing at the 160-row budget with new commits keeps the d
   await page.close()
 })
 
+test('a page waiting for touch to settle stays contiguous through commits and cannot reveal a superseded range', async () => {
+  for (const action of ['commit', 'delete', 'compact', 'options']) {
+    const page = await open('', true)
+    const result = await page.evaluate(async action => {
+      const box = document.querySelector('.foxwarm-chat-messages')
+      const first = () => Number(box.querySelector('[data-chat-message-anchor-key^="seq-"]').dataset.chatMessageAnchorKey.split('-').at(-1))
+      const before = first(), startKey = window.loaded().first
+      let y = 100
+      const touch = type => box.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY: ++y }] }))
+      touch('touchstart')
+      y += 10
+      touch('touchmove')
+      box.scrollTop = 5
+      const tick = () => new Promise(resolve => requestAnimationFrame(resolve))
+      const keepMoving = setInterval(() => touch('touchmove'), 30)
+      try {
+        const start = performance.now()
+        while (window.loaded().first === startKey && performance.now() - start < 5000) await tick()
+        const cached = window.loaded().first
+        if (action === 'commit') await window.commit(100)
+        else {
+          window.holdPages = 'aroundSeq='
+          if (action === 'options') window.show('conversation', { showCommentary: false })
+          else {
+            window.conversation.version++
+            if (action === 'delete') window.conversation.rows = window.conversation.rows.filter(r => r.seq !== cached)
+            window.socket.state()
+          }
+        }
+        await tick(); await tick()
+        return { before, startKey, cached, mounted: first(), page: window.loaded() }
+      } finally {
+        clearInterval(keepMoving)
+        box.dispatchEvent(new Event('touchend', { bubbles: true }))
+      }
+    }, action)
+    assert.ok(result.cached < result.startKey, `${action}: fetched before touch settled: ${JSON.stringify(result)}`)
+    assert.equal(result.mounted, result.before, action)
+    if (action === 'commit') {
+      assert.ok(result.page.whole)
+      assert.equal(result.page.first, result.cached)
+      await shown(page, result.cached)
+    } else {
+      await page.waitForFunction(() => window.held.length > 0)
+      await pause(350)
+      assert.equal(await page.$(row(result.cached)), null, `${action}: did not mount the old range`)
+      await page.evaluate(() => window.release())
+      await page.waitForFunction(() => window.loaded().whole && window.loaded().count <= 40)
+    }
+    await page.close()
+  }
+})
+
 test('a jump around the last input keeps a reply committed before its delayed response returns', async () => {
   const page = await open()
   const rail = '.foxwarm-turn-rail-focus'

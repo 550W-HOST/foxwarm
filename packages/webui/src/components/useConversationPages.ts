@@ -20,7 +20,7 @@ export function conversationUrl(sessionId: string, query: string, details = fals
 
 export function useConversationPages(sessionId: string, query: string | null, initialSeq: number | undefined,
   following: { readonly current: Following }, sync: ReturnType<typeof useChatConversationSync>,
-  readerSeq: { readonly current: () => number | undefined }) {
+  readerSeq: { readonly current: () => number | undefined }, pendingPrepend: { readonly current: () => ReaderRange | null }) {
   const { messages: active, acceptConversation, historyStateEventVersionRef, conversationFrame, sessionRecord, sessionMissing } = sync
   const [turns, setTurns] = useState<ConversationTurn[]>([])
   const [turnGap, setTurnGap] = useState(0)
@@ -94,7 +94,9 @@ export function useConversationPages(sessionId: string, query: string | null, in
       }
       const rows = displayMessages(data, query, anchor)
       const current = direction === 'latest' && !following.current ? readerSeq.current() : undefined
-      const reader = direction === 'initial' ? null : beforePublish?.(rows) ?? (current && { start: current, end: current })
+      const reader = direction === 'initial' ? null : beforePublish?.(rows)
+        ?? (direction === 'latest' && !following.current ? pendingPrepend.current() : null)
+        ?? (current && { start: current, end: current })
       if (reader === false) { publish(currentPage, false); return [] }
       const range = { rows, version: data.historyVersion, latestSeq: data.latestSeq, hasEarlier: data.hasEarlier, hasLater: data.hasLater }
       const base = reproject || direction === 'latest' && beforePublish ? empty : previous
@@ -124,7 +126,7 @@ export function useConversationPages(sessionId: string, query: string | null, in
     } finally {
       if (owner.request === pending) owner.request = null
     }
-  }, [owner, query, sessionId, following, readerSeq, acceptConversation, historyStateEventVersionRef, sessionMissing])
+  }, [owner, query, sessionId, following, readerSeq, pendingPrepend, acceptConversation, historyStateEventVersionRef, sessionMissing])
 
   useEffect(() => {
     if (query === null || sessionMissing) { setTail(undefined); setTurns([]) }
@@ -162,7 +164,8 @@ export function useConversationPages(sessionId: string, query: string | null, in
     }
     if (!live) return
     const seq = following.current ? undefined : readerSeq.current()
-    const next = mergeWindow(previous, undefined, 'latest', live, seq ? { start: seq, end: seq } : null, following.current)
+    const reader = pendingPrepend.current() ?? (seq ? { start: seq, end: seq } : null)
+    const next = mergeWindow(previous, undefined, 'latest', live, reader, following.current)
     if (!next) { setRecover(true); return }
     owner.page = next
     setPublished(old => old.owner === owner ? { ...old, page: next } : old)

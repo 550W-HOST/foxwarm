@@ -379,7 +379,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [expandedLive, setExpandedLive] = useState(false)
   const sync = useChatConversationSync(sessionId, webUiIdentityMode, projection, expandedLive, conversation ? undefined : initialContinuousAnchorSeq, historyFollowing)
   const readerSeq = useRef<() => number | undefined>(() => undefined)
-  const display = useConversationPages(sessionId, projection, initialContinuousAnchorSeq, historyFollowing, sync, readerSeq)
+  const pendingPrepend = useRef<() => ReaderRange | null>(() => null)
+  const display = useConversationPages(sessionId, projection, initialContinuousAnchorSeq, historyFollowing, sync, readerSeq, pendingPrepend)
   const tail = conversation ? display.tail : undefined
   const { continuousMessages, continuousHistoryReady, archivePage, loadArchivePage } = conversation ? display : sync
   const {
@@ -656,6 +657,21 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (touchMotionRef.current.until) touchMotionRef.current = { until: 0, speed: 0, sampledAt: 0 }
   }, [])
   useLayoutEffect(() => clearTouchPrepend, [clearTouchPrepend, timelineWindowOwner])
+  useLayoutEffect(() => {
+    // An old key may be reused after a rewrite. Recheck the edge at rest
+    // instead of revealing a page from the previous projection.
+    const hold = touchPrependRef.current
+    if (hold?.key) {
+      hold.key = undefined
+      continuousPagingIntentRef.current ??= 'earlier'
+    }
+  }, [projection, sessionRecord?.historyVersion])
+  pendingPrepend.current = () => {
+    if (!touchPrependRef.current?.key) return null
+    const { start, count } = continuousWindowRangeRef.current
+    const last = currentHistoryRef.current.messages[start + count - 1]
+    return { start: 0, end: last?.conversation?.lastSeq ?? last?.__meta?.seq ?? 0 }
+  }
 
   const userInteractionVersionRef = useRef(0)
   const capturedInteractionVersionRef = useRef(0)
@@ -1436,11 +1452,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         const key = getMessageStableKey(rows[0], 0)
         // The detached window is pinned by key. Keep it in the cache across this one
         // prepend until we can move it and measure the reader in the same commit.
-        if (deferTouchPrepend(key)) {
-          const { start, count } = continuousWindowRangeRef.current
-          const last = currentHistoryRef.current.messages[start + count - 1]
-          return { start: 0, end: last?.conversation?.lastSeq ?? last?.__meta?.seq ?? 0 }
-        }
+        if (deferTouchPrepend(key)) return pendingPrepend.current()
         return showContinuousWindow(key)
       }
     })
