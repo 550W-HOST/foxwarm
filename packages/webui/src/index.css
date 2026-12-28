@@ -3242,6 +3242,7 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 .mobile-page-root { position: relative; }
 .mobile-page-header { position: absolute; inset-inline: 0; top: 0; z-index: 25; background: transparent; border: 0; }
 .mobile-top-fade::before, .mobile-top-fade::after { content: ""; pointer-events: none; position: absolute; inset: 0 0 -8px; z-index: -1; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); -webkit-mask-image: linear-gradient(#000 30%, transparent); mask-image: linear-gradient(#000 30%, transparent); }
+.mobile-top-fade::before { background: color-mix(in srgb, var(--foxwarm-color-canvas) 88%, transparent); -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .mobile-top-fade::after { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 .mobile-header-circle { position: relative; display: inline-flex; flex: none; height: 44px; width: 44px; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--foxwarm-color-surface) 55%, transparent); color: var(--foxwarm-color-text); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
 .mobile-header-circle:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: 2px; }

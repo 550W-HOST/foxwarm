@@ -505,6 +505,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [creatingSession, setCreatingSession] = useState(false)
   const [followingBottom, setFollowingBottom] = useState(true)
   const [showScrollTopButton, setShowScrollTopButton] = useState(false)
+  // On a phone the button covers text, so it is there only while the reader heads up.
+  const [headingUp, setHeadingUp] = useState(false)
+  const headingUpTimerRef = useRef(0)
+  useEffect(() => () => window.clearTimeout(headingUpTimerRef.current), [])
   const [showDebugInfo, setShowDebugInfo] = useState(false)
   const [asrAvailable, setAsrAvailable] = useState(false)
   const [modelCatalog, setModelCatalog] = useState<(ModelDefaults & { models: ModelOption[] }) | null>(null)
@@ -1555,6 +1559,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
 
       setShowScrollTopButton(scrollTop > 200)
+      if (scrollTop < lastNativeScrollTopRef.current && isReaderScrolling()) {
+        setHeadingUp(true)
+        window.clearTimeout(headingUpTimerRef.current)
+        headingUpTimerRef.current = window.setTimeout(() => setHeadingUp(false), 2000)
+      }
       captureCurrentViewportState()
       lastNativeScrollTopRef.current = scrollTop
 
@@ -3247,7 +3256,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         <div className="foxwarm-display-effect-overlay" aria-hidden="true" />
         {quoteSourceGone && <div role="status" data-quote-source-gone className="fw-popover absolute left-1/2 z-20 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 px-3 py-2 text-fw-control" style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 0.5rem)' }}>{t('chat.quote.gone')}</div>}
         {/* Neutral floating buttons: they sit over messages and cards, so they don't compete with them. */}
-        {showScrollTopButton && (
+        {showScrollTopButton && (!mobileUi || headingUp) && (
           <button
             onClick={scrollToTop}
             data-chat-scroll-button="top"

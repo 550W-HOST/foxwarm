@@ -313,6 +313,21 @@ test('a work clock tick and a growing Markdown paragraph keep the reader inside 
   await page.close()
 })
 
+test('on a phone the scroll-to-top button shows only while the reader heads up', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?images=none&view=conversation`)
+  await page.evaluate(() => window.ready())
+  const client = await page.createCDPSession(), shown = () => page.evaluate(() => !!document.querySelector('[data-chat-scroll-button="top"]'))
+  assert.equal(await shown(), false)
+  await swipe(client, 480)
+  assert.equal(await shown(), true)
+  await page.waitForFunction(() => !document.querySelector('[data-chat-scroll-button="top"]'), { timeout: 5000 })
+  await swipe(client, -240)
+  assert.equal(await shown(), false)
+  await page.close()
+})
+
 const firstMounted = page => page.evaluate(() => { const first = document.querySelector('[data-chat-message-anchor-key^="seq-"]'); return first ? Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)) : 0 })
 
 // A touch fling can carry on from the old position after a large scrollBy. Simulate that

@@ -9,7 +9,7 @@ A collection of small, reusable React UI components and utility functions for th
 
 ## Key Exports
 
-- `MobilePageHeader` — Transparent progressive-blur mobile heading with positive-height parent-local measurement; an optional `leading` slot (System's Back action) precedes the title.
+- `MobilePageHeader` — Progressive-blur mobile heading with positive-height parent-local measurement; an optional `leading` slot (System's Back action) precedes the title.
 - `ContentHeader` — Page/section header with icon, title, optional back button and actions; below a pane's [tab strip](./webui-workbench-tabs.md#d-workbench-tab-strip) it is one 40 px row of details and actions
 - `ContextMenu` — Portal-based positioned context menu with keyboard/click-outside dismissal, section headers, separators, notes (a short sentence explaining nearby items, such as why one is disabled), checked radio/toggle items, item details and submenus; a bottom sheet on a phone ([D-webui-menu-presentation](#d-webui-menu-presentation))
 - `BottomSheet` — The phone's sheet surface: scrim, grab handle, optional title, top-rounded panel up to 85% of the viewport height above the safe area; `ContextMenu` and the Session options panel use it
