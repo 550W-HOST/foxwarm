@@ -64,6 +64,19 @@ public sealed partial class NodeAppControllerTests
 
         public IReadOnlyList<DesktopMonitor> Monitors() => [new("DISPLAY1", 0, 0, 1920, 1080, true)];
 
+        public Task<IReadOnlyList<DesktopWindow>> Windows() => Task.FromResult<IReadOnlyList<DesktopWindow>>([]);
+
+        public Task<DesktopImage> CaptureWindow(DesktopWindow window, int width, int height, int maxBytes, CancellationToken token)
+        {
+            Capturing.Set();
+            Release.Wait(TimeSpan.FromSeconds(10));
+            return Task.FromResult(new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height));
+        }
+
+        public Task Activate(DesktopWindow window, CancellationToken token) => Task.CompletedTask;
+
+        public bool IsForeground(DesktopWindow window, (int X, int Y)? point) => true;
+
         public (int X, int Y)? Cursor() => null;
 
         public bool CanPress(string key) => true;

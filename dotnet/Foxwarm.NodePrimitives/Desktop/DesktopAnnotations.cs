@@ -22,7 +22,8 @@ internal sealed record DesktopAnnotations(DesktopMonitor Monitor, double Scale, 
 
     internal static DesktopAnnotations Parse(JsonArray marks, DesktopFrame frame)
     {
-        var display = frame.Display;
+        if (frame.Target is not DesktopDisplay display)
+            throw new DesktopArgumentException("Marks require a display screenshot. Omit window when capturing the display.");
         var result = new List<DesktopMark>(marks.Count);
         for (var index = 0; index < marks.Count; index++)
         {

@@ -1,11 +1,11 @@
 ---
 name: desktop-control
-description: Observe and operate the desktop of a computer paired through the Foxwarm Node app, or of the computer running the Foxwarm Desktop app (desktop_status, desktop_screenshot, desktop_action, desktop_annotate) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
+description: Observe and operate the desktop of a computer paired through the Foxwarm Node app, or of the computer running the Foxwarm Desktop app (desktop_status, desktop_windows, desktop_screenshot, desktop_action, desktop_annotate) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
 ---
 
 # Desktop control
 
-The Foxwarm Node app on Windows and macOS offers four Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID. The Foxwarm Desktop app on both platforms offers the same tools on its local instance's `master` Node, for the computer it runs on: there `<node>` is `master`.
+The Foxwarm Node app on Windows and macOS offers five Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID. The Foxwarm Desktop app on both platforms offers the same tools on its local instance's `master` Node, for the computer it runs on: there `<node>` is `master`.
 
 ## Find and check
 
@@ -15,9 +15,15 @@ The Foxwarm Node app on Windows and macOS offers four Node tools. They aren't in
 
 ## Look, then act and look again
 
-Start with a screenshot; returning it lets you see it:
+For a specific window, list the open windows and find its ID:
 
-    return call_tool("node:<node>/desktop_screenshot", {})
+    return call_tool("node:<node>/desktop_windows", {})
+
+Capture that window even if others cover it. If it is minimized, ask the person to restore it. Omit `window` for the primary display, or pass `display` instead to choose another display.
+
+    return call_tool("node:<node>/desktop_screenshot", {"window": "w123-4"})
+
+A window action brings the window to the front, uses the real mouse and keyboard, and leaves it there. Tell the person if this will interrupt their work.
 
 Note its `frame`. Coordinates are pixels of that image (origin top left), whatever the display's real resolution. Then act and return the next screenshot in the same script:
 
@@ -26,17 +32,17 @@ Note its `frame`. Coordinates are pixels of that image (origin top left), whatev
         "actions": [{"type": "click", "x": 614, "y": 382}],
     })
     try:
-        view = call_tool("node:<node>/desktop_screenshot", {"delayMs": 300})
+        view = call_tool("node:<node>/desktop_screenshot", {"window": "w123-4", "delayMs": 300})
     except RuntimeError as error:
         return {"action": receipt, "observationError": str(error)}
     view["action"] = receipt
     return view
 
-Keep `view` at the top level of what you return, so the image reaches you. If the screenshot fails after an action, the receipt still says what was performed; look again before acting again.
+Keep `view` at the top level of what you return, so the image reaches you. `performed` counts actions sent. Check the new image for the actual result. If the screenshot fails after an action, look again before acting again.
 
 ## Point something out
 
-When the person wants guidance, take a screenshot and use its frame to mark where to click:
+When the person wants guidance, take a display screenshot without `window` and use its frame to mark where to click:
 
     return call_tool("node:<node>/desktop_annotate", {
         "frame": "f3a91c0",
@@ -48,7 +54,8 @@ Tell the person what you marked. They can click through the marks. You can also 
 
 ## Working well
 
-- Use the frame of the screenshot you just looked at. `frame_expired` or `display_changed`: take a new screenshot.
+- Use the frame of the screenshot you just looked at. `frame_expired`, `display_changed` or `window_changed`: take a new screenshot. A moved window keeps its local coordinates. If a window closes or is recreated, list windows again.
+- `window_not_foreground`: the window could not be activated, moved during input, lost focus or was covered at the action point. Check what happened before continuing. Ask the person to bring it to the front if needed. Do not repeat a possibly completed action.
 - Put several actions in one group only when you don't need to see the screen between them, such as click a field, select all, type. Otherwise act one step at a time.
 - Click a field and check in the screenshot that it has focus before typing. `type` sends literal text, including CJK and emoji; press Enter or Tab with `keypress`.
 - Keyboard shortcuts are often more reliable than small targets: `{"type": "keypress", "keys": ["ctrl", "s"]}`. On Windows the Windows key is `win`. On macOS use `cmd` for Command and `option` for Option.

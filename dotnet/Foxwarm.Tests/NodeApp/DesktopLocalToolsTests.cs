@@ -11,7 +11,7 @@ namespace Foxwarm.Tests;
 // Main offers none.
 public sealed class DesktopLocalToolsTests
 {
-    private static readonly string[] Names = [DesktopToolCopy.Status, DesktopToolCopy.Screenshot, DesktopToolCopy.Action, DesktopToolCopy.Annotate];
+    private static readonly string[] Names = [DesktopToolCopy.Status, DesktopToolCopy.Windows, DesktopToolCopy.Screenshot, DesktopToolCopy.Action, DesktopToolCopy.Annotate];
 
     private static async Task<MainHost> Host(TempDirectory temp, DesktopTools? tools)
     {

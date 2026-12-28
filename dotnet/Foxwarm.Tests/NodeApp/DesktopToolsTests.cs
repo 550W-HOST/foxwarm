@@ -7,8 +7,8 @@ using Foxwarm.Nodes;
 namespace Foxwarm.Tests;
 
 // The shared desktop tools over a fake driver: geometry, validation, input planning,
-// serialization, the menu toggle and cancellation. The Windows driver itself is qualified on
-// a real desktop.
+// window listing and capture, foreground input, serialization, the menu toggle and cancellation.
+// The platform drivers themselves are qualified on real desktops.
 public sealed class DesktopToolsTests
 {
     internal sealed class FakeDriver : IDesktopDriver
@@ -23,6 +23,13 @@ public sealed class DesktopToolsTests
         internal (int X, int Y)? Pointer { get; set; } = (1920, 1080);
         internal List<DesktopInput> Sent { get; } = [];
         internal List<(DesktopMonitor Monitor, int Width, int Height)> Captures { get; } = [];
+        internal List<DesktopWindow> OpenWindows { get; } = [];
+        internal List<(DesktopWindow Window, int Width, int Height, int MaxBytes)> WindowCaptures { get; } = [];
+        internal List<DesktopWindow> Activated { get; } = [];
+        internal List<(DesktopWindow Window, (int X, int Y)? Point)> ForegroundChecks { get; } = [];
+        internal Func<DesktopWindow, (int X, int Y)?, bool> Foreground { get; set; } = (_, _) => true;
+        internal Action<DesktopWindow>? OnCaptureWindow { get; set; }
+        internal int WindowListCalls { get; private set; }
         // Refuses the send with this zero-based index.
         internal int? RefuseAt { get; set; }
         internal Action<DesktopInput>? OnSend { get; set; }
@@ -46,6 +53,39 @@ public sealed class DesktopToolsTests
 
         public IReadOnlyList<DesktopMonitor> Monitors() => Displays.ToArray();
 
+        public Task<IReadOnlyList<DesktopWindow>> Windows()
+        {
+            lock (gate)
+            {
+                WindowListCalls++;
+                return Task.FromResult<IReadOnlyList<DesktopWindow>>(OpenWindows.ToArray());
+            }
+        }
+
+        public Task<DesktopImage> CaptureWindow(DesktopWindow window, int width, int height, int maxBytes, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            OnCaptureWindow?.Invoke(window);
+            lock (gate)
+                WindowCaptures.Add((window, width, height, maxBytes));
+            return Task.FromResult(new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height));
+        }
+
+        public Task Activate(DesktopWindow window, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (gate)
+                Activated.Add(window);
+            return Task.CompletedTask;
+        }
+
+        public bool IsForeground(DesktopWindow window, (int X, int Y)? point)
+        {
+            lock (gate)
+                ForegroundChecks.Add((window, point));
+            return Foreground(window, point);
+        }
+
         public (int X, int Y)? Cursor() => Pointer;
 
         public bool CanPress(string key) => DesktopKeys.NamedKeys.Contains(key) || key.Length == 1 && key[0] < 0x80;
@@ -68,6 +108,8 @@ public sealed class DesktopToolsTests
                     return false;
                 }
                 Sent.Add(input);
+                if (input.Kind == DesktopInputKind.Move)
+                    Pointer = (input.X, input.Y);
                 return true;
             }
         }
@@ -96,6 +138,19 @@ public sealed class DesktopToolsTests
 
     private static JsonObject Action(string frame, params JsonObject[] actions) =>
         new() { ["frame"] = frame, ["actions"] = new JsonArray(actions) };
+
+    private static DesktopWindow Window(
+        long handle = 0x101,
+        int processId = 0x20,
+        string application = "Editor",
+        string title = "notes.txt",
+        bool? minimized = false,
+        int left = 100,
+        int top = 50,
+        int width = 1000,
+        int height = 500,
+        double scale = 1.0
+    ) => new(handle, processId, application, title, minimized, left, top, width, height, scale);
 
     [Theory]
     [InlineData(3840, 2160, 1600, 900)]
@@ -256,6 +311,7 @@ public sealed class DesktopToolsTests
         var tools = Tools(driver);
         var shot = await Call(tools, DesktopToolCopy.Screenshot);
         Assert.Equal("d1", shot["display"]!.ToString());
+        Assert.False(shot.ContainsKey("window"));
         Assert.Equal(1600, shot["width"]!.GetValue<int>());
         Assert.Equal(900, shot["height"]!.GetValue<int>());
         Assert.Matches("^f[0-9a-f]{6}$", shot["frame"]!.ToString());
@@ -369,6 +425,7 @@ public sealed class DesktopToolsTests
             )
         );
         Assert.Equal(5, receipt["performed"]!.GetValue<int>());
+        Assert.False(receipt.ContainsKey("method"));
         var events = driver.Events;
         Assert.Equal(DesktopInput.MoveTo(-960, 340), events[0]);
         Assert.Equal(
@@ -537,6 +594,275 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
+    public async Task Windows_lists_identity_minimized_state_and_generated_ids()
+    {
+        var driver = new FakeDriver();
+        var first = Window(handle: 0x1a2b, processId: 0x42, application: "Editor", title: "notes.txt", minimized: false);
+        var second = Window(handle: 0x99, processId: 0x7, application: "Terminal", title: "Build", minimized: true);
+        var unknown = Window(handle: 0x1a2b, processId: 0x43, application: "Editor", title: "other", minimized: null);
+        driver.OpenWindows.AddRange([first, second, unknown]);
+        var tools = Tools(driver);
+
+        var windows = (await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray();
+        Assert.Equal(3, windows.Count);
+        Assert.Equal(
+            [first.Id, second.Id, unknown.Id],
+            windows.Select(entry => entry!["id"]!.ToString())
+        );
+        // The same handle in another process is another window.
+        Assert.NotEqual(first.Id, unknown.Id);
+        Assert.Equal(
+            [("Editor", "notes.txt", false), ("Terminal", "Build", true)],
+            windows.Take(2).Select(entry => (
+                entry!["application"]!.ToString(),
+                entry!["title"]!.ToString(),
+                entry!["minimized"]!.GetValue<bool>()
+            ))
+        );
+        Assert.False(windows[2]!.AsObject().ContainsKey("minimized"));
+
+        driver.OpenWindows.Clear();
+        Assert.Empty((await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Windows_follow_the_toggle_and_desktop_state_without_listing()
+    {
+        var driver = new FakeDriver();
+        driver.OpenWindows.Add(Window());
+        var tools = Tools(driver);
+        foreach (var (state, code) in new[]
+        {
+            (DesktopUnavailable.Locked, "desktop_locked"),
+            (DesktopUnavailable.NoInteractiveDesktop, "desktop_unavailable"),
+            (DesktopUnavailable.SecureDesktop, "secure_desktop"),
+        })
+        {
+            driver.State = state;
+            Assert.Equal(code, (await Fails(tools, DesktopToolCopy.Windows, new JsonObject())).Code);
+        }
+        Assert.Equal(0, driver.WindowListCalls);
+        driver.State = DesktopUnavailable.None;
+        tools.Enabled = false;
+        Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Windows, new JsonObject())).Code);
+        Assert.Equal(0, driver.WindowListCalls);
+    }
+
+    [Fact]
+    public async Task Window_screenshot_returns_the_image_carrier_without_display_or_cursor()
+    {
+        var driver = new FakeDriver { Pointer = (400, 300) };
+        var window = Window(left: -120, top: 80, width: 2000, height: 1000, scale: 1.5, minimized: null);
+        driver.OpenWindows.Add(window);
+        var delays = new List<int>();
+        var tools = Tools(driver, (milliseconds, _) =>
+        {
+            delays.Add(milliseconds);
+            return Task.CompletedTask;
+        });
+
+        var shot = await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id, ["delayMs"] = 120 });
+        Assert.Contains(120, delays);
+        Assert.Equal(1600, shot["width"]!.GetValue<int>());
+        Assert.Equal(800, shot["height"]!.GetValue<int>());
+        Assert.Equal(window.Id, shot["window"]!.ToString());
+        Assert.False(shot.ContainsKey("display"));
+        Assert.False(shot.ContainsKey("cursor"));
+        Assert.Contains(shot["frame"]!.ToString(), shot["output"]!.ToString());
+        Assert.Contains(window.Id, shot["output"]!.ToString());
+        Assert.Equal("image/png", shot["inlineData"]!["mimeType"]!.ToString());
+        Assert.Equal(Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47]), shot["inlineData"]!["data"]!.ToString());
+        var capture = Assert.Single(driver.WindowCaptures);
+        Assert.Equal((window, 1600, 800, DesktopTools.MaxImageBytes), capture);
+        Assert.Empty(driver.Captures);
+    }
+
+    [Fact]
+    public async Task Window_screenshot_validates_mutual_exclusion_and_reports_window_errors()
+    {
+        var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+
+        foreach (var bad in new[]
+        {
+            new JsonObject { ["window"] = window.Id, ["display"] = "d1" },
+            new JsonObject { ["window"] = "" },
+            new JsonObject { ["window"] = "  " },
+            new JsonObject { ["window"] = 7 },
+            new JsonObject { ["window"] = null },
+        })
+            Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, bad)).Code);
+        Assert.Empty(driver.WindowCaptures);
+
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = "w0-gone" })).Code);
+        driver.OpenWindows[0] = window with { Minimized = true };
+        Assert.Equal("window_minimized", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+        Assert.Empty(driver.WindowCaptures);
+        driver.State = DesktopUnavailable.Locked;
+        driver.OpenWindows[0] = window;
+        Assert.Equal("desktop_locked", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+        driver.State = DesktopUnavailable.None;
+
+        // Closed between desktop_windows and the screenshot.
+        driver.OpenWindows.Clear();
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+
+        // Resized while it was being captured: the frame doesn't describe the window any more.
+        driver.OpenWindows.Add(window);
+        driver.OnCaptureWindow = _ => driver.OpenWindows[0] = window with { Width = 1200 };
+        Assert.Equal("window_changed", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+        Assert.Single(driver.WindowCaptures);
+    }
+
+    [Fact]
+    public async Task Window_action_maps_through_the_latest_position_and_title_and_reports_foreground()
+    {
+        var driver = new FakeDriver();
+        var original = Window(handle: 0x200, processId: 0x30, left: 100, top: 50, width: 1000, height: 500);
+        driver.OpenWindows.Add(original);
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = original.Id }))["frame"]!.ToString();
+        var moved = original with { Left = 320, Top = -40, Title = "renamed" };
+        driver.OpenWindows[0] = moved;
+
+        var receipt = await Call(
+            tools,
+            DesktopToolCopy.Action,
+            Action(frame, new JsonObject { ["type"] = "click", ["x"] = 200, ["y"] = 100 })
+        );
+        Assert.Equal(frame, receipt["frame"]!.ToString());
+        Assert.Equal(1, receipt["performed"]!.GetValue<int>());
+        Assert.Equal("foreground", receipt["method"]!.ToString());
+        var activated = Assert.Single(driver.Activated);
+        Assert.Equal(moved, activated);
+        Assert.Equal(
+            [DesktopInput.MoveTo(520, 60), DesktopInput.Down(DesktopButton.Left), DesktopInput.Up(DesktopButton.Left)],
+            driver.Events
+        );
+        Assert.Equal((520, 60), driver.Pointer);
+        Assert.Contains(driver.ForegroundChecks, check => check.Window == moved && check.Point == (520, 60));
+    }
+
+    [Fact]
+    public async Task Window_action_rejects_invalid_groups_before_activating_and_reports_window_changes()
+    {
+        var driver = new FakeDriver();
+        var window = Window(left: 50, top: 60, width: 800, height: 400, scale: 1.0, minimized: false);
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        JsonObject Click() => new() { ["type"] = "click", ["x"] = 10, ["y"] = 10 };
+
+        // The whole group is checked before the window is activated.
+        var invalid = await Fails(
+            tools,
+            DesktopToolCopy.Action,
+            Action(frame, Click(), new JsonObject { ["type"] = "move", ["x"] = 800, ["y"] = 10 })
+        );
+        Assert.Equal("invalid_arguments", invalid.Code);
+        Assert.Contains("actions[1]", invalid.Message);
+        Assert.Empty(driver.Activated);
+        Assert.Empty(driver.Sent);
+
+        // Moving and renaming keep the frame usable; a new size or scale does not.
+        foreach (var changed in new[]
+        {
+            window with { Width = 801 },
+            window with { Height = 401 },
+            window with { Scale = 1.5 },
+        })
+        {
+            driver.OpenWindows[0] = changed;
+            Assert.Equal("window_changed", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+            Assert.Empty(driver.Activated);
+        }
+
+        driver.OpenWindows[0] = window with { Minimized = true };
+        Assert.Equal("window_minimized", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Activated);
+
+        driver.OpenWindows.Clear();
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        // The same native number in another process must not inherit the old ID.
+        driver.OpenWindows.Add(new DesktopWindow(window.Handle, window.ProcessId + 1, window.Application, window.Title, false, window.Left, window.Top, window.Width, window.Height, window.Scale));
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Activated);
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
+    public async Task Window_action_stops_when_the_window_loses_the_foreground_and_releases_what_it_held()
+    {
+        var driver = new FakeDriver();
+        var window = Window(left: 10, top: 20, width: 800, height: 600);
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        JsonObject Click() => new() { ["type"] = "click", ["x"] = 100, ["y"] = 200 };
+
+        // An unrelated window covers the destination before the move.
+        driver.Foreground = (_, point) => point != (110, 220);
+        Assert.Equal("window_not_foreground", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Sent);
+
+        // The point becomes covered between moving and pressing, or before scrolling.
+        foreach (var action in new[] { Click(), new JsonObject { ["type"] = "scroll", ["x"] = 100, ["y"] = 200, ["direction"] = "up" } })
+        {
+            driver.Sent.Clear();
+            driver.Foreground = (_, point) => driver.Sent.Count == 0 || point != (110, 220);
+            Assert.Equal("window_not_foreground", (await Fails(tools, DesktopToolCopy.Action, Action(frame, action))).Code);
+            Assert.Equal([DesktopInput.MoveTo(110, 220)], driver.Events);
+        }
+
+        // A focus loss during the click releases the held button and stops the group.
+        driver.Sent.Clear();
+        driver.Foreground = (_, _) => !driver.Sent.Any(input => input.Kind == DesktopInputKind.ButtonDown);
+        var lost = await Fails(tools, DesktopToolCopy.Action, Action(frame, Click(), Click()));
+        Assert.Equal("window_not_foreground", lost.Code);
+        Assert.Equal(
+            [DesktopInput.MoveTo(110, 220), DesktopInput.Down(DesktopButton.Left), DesktopInput.Up(DesktopButton.Left)],
+            driver.Events
+        );
+    }
+
+    [Fact]
+    public async Task Annotations_reject_window_frames_and_leave_display_marks_untouched()
+    {
+        var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var displayFrame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        await Call(
+            tools,
+            DesktopToolCopy.Annotate,
+            new JsonObject
+            {
+                ["frame"] = displayFrame,
+                ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2 }),
+            }
+        );
+        var layer = driver.Visible;
+        Assert.NotNull(layer);
+
+        var windowFrame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        var rejected = await Fails(
+            tools,
+            DesktopToolCopy.Annotate,
+            new JsonObject
+            {
+                ["frame"] = windowFrame,
+                ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2 }),
+            }
+        );
+        Assert.Equal("invalid_arguments", rejected.Code);
+        Assert.Contains("display", rejected.Message);
+        Assert.Same(layer, driver.Visible);
+    }
+
+    [Fact]
     public async Task Concurrent_groups_never_interleave()
     {
         var driver = new FakeDriver();
@@ -556,6 +882,8 @@ public sealed class DesktopToolsTests
         using var root = new TempDirectory();
         await using var peer = await NodeCorePeer.Start();
         var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tools = Tools(
             driver,
@@ -573,9 +901,16 @@ public sealed class DesktopToolsTests
         var registration = await socket.Register();
         var names = registration["capabilities"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.ToString()).ToArray();
         Assert.Contains("desktop_status", names);
+        Assert.Contains("desktop_windows", names);
+        Assert.Contains("desktop_screenshot", names);
         Assert.Contains("desktop_action", names);
         Assert.Contains("desktop_annotate", names);
         Assert.Contains("read", names);
+
+        await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c0", ["tool"] = "desktop_windows", ["args"] = new JsonObject(), ["agentName"] = "main" });
+        var listed = await socket.Next("tool_call_response");
+        Assert.Equal("c0", listed["callId"]!.ToString());
+        Assert.Equal(window.Id, listed["result"]!["windows"]!.AsArray()[0]!["id"]!.ToString());
 
         await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c1", ["tool"] = "desktop_screenshot", ["args"] = new JsonObject(), ["agentName"] = "main" });
         var shot = await socket.Next("tool_call_response");
@@ -729,11 +1064,21 @@ public sealed class DesktopToolsTests
         var tools = Tools(new FakeDriver());
         var definitions = tools.Definitions();
         Assert.Equal(
-            ["desktop_status", "desktop_screenshot", "desktop_action", "desktop_annotate"],
+            ["desktop_status", "desktop_windows", "desktop_screenshot", "desktop_action", "desktop_annotate"],
             definitions.Select(definition => definition!["name"]!.ToString())
         );
         Assert.All(definitions, definition => Assert.Equal("object", definition!["parameters"]!["type"]!.ToString()));
-        var action = definitions[2]!["parameters"]!;
+        Assert.All(definitions, definition => Assert.True(tools.Handles(definition!["name"]!.ToString())));
+        var windows = definitions[1]!["parameters"]!;
+        Assert.Empty(windows["properties"]!.AsObject());
+        Assert.Empty(windows["required"]!.AsArray());
+        var screenshot = definitions[2]!["parameters"]!;
+        Assert.Empty(screenshot["required"]!.AsArray());
+        var screenshotProperties = screenshot["properties"]!.AsObject().Select(property => property.Key).ToArray();
+        Assert.Contains("window", screenshotProperties);
+        Assert.Contains("display", screenshotProperties);
+        Assert.Contains("delayMs", screenshotProperties);
+        var action = definitions[3]!["parameters"]!;
         Assert.Equal(["frame", "actions"], action["required"]!.AsArray().Select(name => name!.ToString()));
         Assert.Equal(
             DesktopActions.TypeNames,

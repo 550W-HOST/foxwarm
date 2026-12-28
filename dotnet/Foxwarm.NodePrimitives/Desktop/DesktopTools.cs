@@ -92,7 +92,7 @@ internal sealed class DesktopTools : INodeHostTools
     public JsonArray Definitions() => DesktopToolCopy.Definitions();
 
     public bool Handles(string tool) =>
-        tool is DesktopToolCopy.Status or DesktopToolCopy.Screenshot or DesktopToolCopy.Action or DesktopToolCopy.Annotate;
+        tool is DesktopToolCopy.Status or DesktopToolCopy.Windows or DesktopToolCopy.Screenshot or DesktopToolCopy.Action or DesktopToolCopy.Annotate;
 
     public async Task<JsonNode> Execute(string tool, JsonObject? args, CancellationToken token)
     {
@@ -102,6 +102,7 @@ internal sealed class DesktopTools : INodeHostTools
             return tool switch
             {
                 DesktopToolCopy.Status => Status(),
+                DesktopToolCopy.Windows => await Windows(token),
                 DesktopToolCopy.Screenshot => await Screenshot(args, token),
                 DesktopToolCopy.Action => await Act(args, token),
                 DesktopToolCopy.Annotate => await Annotate(args, token),
@@ -156,11 +157,60 @@ internal sealed class DesktopTools : INodeHostTools
         return result;
     }
 
+    private async Task<JsonObject> Windows(CancellationToken token)
+    {
+        using var call = Call(token);
+        await lane.WaitAsync(call.Token);
+        try
+        {
+            Ready();
+            var windows = await driver.Windows().WaitAsync(call.Token);
+            var entries = new JsonArray();
+            foreach (var window in windows)
+            {
+                var entry = new JsonObject
+                {
+                    ["id"] = window.Id,
+                    ["application"] = window.Application,
+                    ["title"] = window.Title,
+                };
+                if (window.Minimized is { } minimized)
+                    entry["minimized"] = minimized;
+                entries.Add((JsonNode)entry);
+            }
+            return new JsonObject { ["windows"] = entries };
+        }
+        finally
+        {
+            lane.Release();
+        }
+    }
+
+    private async Task<DesktopWindow> Window(string id, CancellationToken token, DesktopWindow? previous = null)
+    {
+        var windows = await driver.Windows().WaitAsync(token);
+        var window = windows.FirstOrDefault(item => item.Id == id)
+            ?? throw new HostToolException("window_unavailable", "This window is no longer available. Check desktop_windows.");
+        if (window.Minimized == true)
+            throw new HostToolException("window_minimized", "Restore this window before taking a screenshot or sending input.");
+        if (previous is not null && (previous.Width != window.Width || previous.Height != window.Height || previous.Scale != window.Scale))
+            throw new HostToolException("window_changed", "The window size or scale changed. Take a new screenshot.");
+        return window;
+    }
+
     private async Task<JsonObject> Screenshot(JsonObject args, CancellationToken token)
     {
         string? requested = null;
         if (args["display"] is { } displayValue && (displayValue is not JsonValue text || !text.TryGetValue(out requested) || requested.Length == 0))
             throw new DesktopArgumentException("display must be a display ID such as d1.");
+        string? windowId = null;
+        if (args.ContainsKey("window"))
+        {
+            if (args.ContainsKey("display"))
+                throw new DesktopArgumentException("Specify either window or display, not both.");
+            if (args["window"] is not JsonValue id || !id.TryGetValue(out windowId) || string.IsNullOrWhiteSpace(windowId))
+                throw new DesktopArgumentException("window must be a window ID from desktop_windows.");
+        }
         var delay = 0;
         if (args["delayMs"] is { } delayValue && (!DesktopActions.Integer(delayValue, out delay) || delay < 0 || delay > MaxDelay))
             throw new DesktopArgumentException("delayMs must be an integer from 0 to " + MaxDelay + ".");
@@ -171,28 +221,42 @@ internal sealed class DesktopTools : INodeHostTools
             if (delay > 0)
                 await Delay(delay, call.Token);
             Ready();
-            var displays = DesktopDisplays.Assign(driver.Monitors());
-            if (displays.Count == 0)
-                throw new HostToolException("desktop_unavailable", NoDisplay);
-            var display = requested is null
-                ? displays[0]
-                : displays.FirstOrDefault(candidate => candidate.Id == requested)
-                    ?? throw new DesktopArgumentException(
-                        "display '" + requested + "' doesn't exist; displays are " + string.Join(", ", displays.Select(candidate => candidate.Id)) + "."
-                    );
-            var (width, height) = DesktopImageSize.For(display.Width, display.Height);
-            var image = await driver.Capture(display.Monitor, width, height, MaxImageBytes).WaitAsync(call.Token);
+            DesktopTarget target;
+            DesktopImage image;
+            if (windowId is not null)
+            {
+                var window = await Window(windowId, call.Token);
+                var (width, height) = DesktopImageSize.For(window.Width, window.Height);
+                image = await driver.CaptureWindow(window, width, height, MaxImageBytes, call.Token).WaitAsync(call.Token);
+                target = await Window(windowId, call.Token, window);
+            }
+            else
+            {
+                var displays = DesktopDisplays.Assign(driver.Monitors());
+                if (displays.Count == 0)
+                    throw new HostToolException("desktop_unavailable", NoDisplay);
+                var display = requested is null
+                    ? displays[0]
+                    : displays.FirstOrDefault(candidate => candidate.Id == requested)
+                        ?? throw new DesktopArgumentException(
+                            "display '" + requested + "' doesn't exist; displays are " + string.Join(", ", displays.Select(candidate => candidate.Id)) + "."
+                        );
+                var (width, height) = DesktopImageSize.For(display.Width, display.Height);
+                image = await driver.Capture(display.Monitor, width, height, MaxImageBytes).WaitAsync(call.Token);
+                target = display;
+            }
             call.Token.ThrowIfCancellationRequested();
-            var frame = Remember(display, image.Width, image.Height);
+            var frame = Remember(target, image.Width, image.Height);
+            var kind = target is DesktopWindow ? "window" : "display";
             var result = new JsonObject
             {
-                ["output"] = "[Screenshot " + frame.Id + " of display " + display.Id + ", " + image.Width + "×" + image.Height + "]",
+                ["output"] = "[Screenshot " + frame.Id + " of " + kind + " " + target.Id + ", " + image.Width + "×" + image.Height + "]",
                 ["frame"] = frame.Id,
-                ["display"] = display.Id,
+                [kind] = target.Id,
                 ["width"] = image.Width,
                 ["height"] = image.Height,
             };
-            if (driver.Cursor() is { } cursor && frame.ToImage(cursor.X, cursor.Y) is { } pointer)
+            if (target is DesktopDisplay && driver.Cursor() is { } cursor && frame.ToImage(cursor.X, cursor.Y) is { } pointer)
                 result["cursor"] = new JsonObject { ["x"] = pointer.X, ["y"] = pointer.Y };
             result["mimeType"] = image.MimeType;
             result["inlineData"] = new JsonObject
@@ -224,7 +288,7 @@ internal sealed class DesktopTools : INodeHostTools
 
     private void CheckDisplay(DesktopFrame frame)
     {
-        if (!driver.Monitors().Contains(frame.Display.Monitor))
+        if (frame.Target is DesktopDisplay display && !driver.Monitors().Contains(display.Monitor))
             throw new HostToolException(
                 "display_changed",
                 "The display layout changed since screenshot " + frame.Id + ". Take a new screenshot."
@@ -260,7 +324,6 @@ internal sealed class DesktopTools : INodeHostTools
         using var call = Call(token);
         var frame = RequireFrame(args);
         var actions = DesktopActions.Parse(args["actions"], frame, driver.CanPress);
-        var plans = actions.Select(action => DesktopActions.Plan(action, frame)).ToArray();
         await lane.WaitAsync(call.Token);
         var performed = 0;
         var pressedKeys = new List<string>();
@@ -269,11 +332,19 @@ internal sealed class DesktopTools : INodeHostTools
         {
             Ready(input: true);
             CheckDisplay(frame);
-            for (var index = 0; index < plans.Length; index++)
+            DesktopWindow? window = null;
+            if (frame.Target is DesktopWindow original)
+            {
+                window = await Window(original.Id, call.Token, original);
+                await driver.Activate(window, call.Token);
+                call.Token.ThrowIfCancellationRequested();
+                frame = frame with { Target = window };
+            }
+            for (var index = 0; index < actions.Count; index++)
             {
                 if (index > 0)
                     await Delay(Settle, call.Token);
-                foreach (var step in plans[index])
+                foreach (var step in DesktopActions.Plan(actions[index], frame))
                 {
                     call.Token.ThrowIfCancellationRequested();
                     if (step.Input is not { } input)
@@ -281,6 +352,12 @@ internal sealed class DesktopTools : INodeHostTools
                         await Delay(step.Delay, call.Token);
                         continue;
                     }
+                    if (window is not null && !CanSend(window, input))
+                        throw new HostToolException(
+                            "window_not_foreground",
+                            "The window could not be brought to the front, moved, lost focus or is covered at the input point. "
+                                + Performed(index) + " Check the window and take a new screenshot."
+                        );
                     if (!driver.Send(input))
                     {
                         // A refused key may have been partly inserted, such as the shift a layout
@@ -316,7 +393,21 @@ internal sealed class DesktopTools : INodeHostTools
             Release(pressedKeys, pressedButtons);
             lane.Release();
         }
-        return new JsonObject { ["frame"] = frame.Id, ["performed"] = performed };
+        var result = new JsonObject { ["frame"] = frame.Id, ["performed"] = performed };
+        if (frame.Target is DesktopWindow)
+            result["method"] = "foreground";
+        return result;
+    }
+
+    private bool CanSend(DesktopWindow window, DesktopInput input)
+    {
+        // A menu or another app may appear after a pointer move, before the click or wheel.
+        // Releases still run in finally if focus changes while a button or key is held.
+        if (input.Kind == DesktopInputKind.Move)
+            return driver.IsForeground(window, (input.X, input.Y));
+        if (input.Kind is DesktopInputKind.ButtonDown or DesktopInputKind.Wheel)
+            return driver.Cursor() is { } point && driver.IsForeground(window, point);
+        return driver.IsForeground(window, null);
     }
 
     private static string Performed(int count) =>
@@ -394,7 +485,7 @@ internal sealed class DesktopTools : INodeHostTools
         frameEpoch = shared.Epoch;
     }
 
-    private DesktopFrame Remember(DesktopDisplay display, int width, int height)
+    private DesktopFrame Remember(DesktopTarget target, int width, int height)
     {
         lock (gate)
         {
@@ -403,7 +494,7 @@ internal sealed class DesktopTools : INodeHostTools
             do
                 id = "f" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3)).ToLowerInvariant();
             while (frames.Any(frame => frame.Id == id));
-            var frame = new DesktopFrame(id, display, width, height);
+            var frame = new DesktopFrame(id, target, width, height);
             frames.AddFirst(frame);
             while (frames.Count > KeptFrames)
                 frames.RemoveLast();

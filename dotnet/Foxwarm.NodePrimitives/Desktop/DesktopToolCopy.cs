@@ -7,6 +7,7 @@ namespace Foxwarm.DesktopControl;
 internal static class DesktopToolCopy
 {
     internal const string Status = "desktop_status";
+    internal const string Windows = "desktop_windows";
     internal const string Screenshot = "desktop_screenshot";
     internal const string Action = "desktop_action";
     internal const string Annotate = "desktop_annotate";
@@ -14,20 +15,26 @@ internal static class DesktopToolCopy
     internal const string StatusDescription =
         "Report whether this computer's desktop can be observed and controlled now, and list its displays. Returns platform, enabled (Allow desktop control is on in the Foxwarm menu on this computer), ready, and when not ready a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop, or on macOS screen_recording_required, accessibility_required or screen_recording_and_accessibility_required, which the person grants in System Settings › Privacy & Security. With only accessibility missing, screenshots and marks still work but input does not. Each display has an id (d1 is the primary display), its position and its size in screen coordinates (points on macOS).";
 
+    internal const string WindowsDescription =
+        "List the open windows you can use on this computer. Returns each window's ID, application, title and, when known, whether it is minimized.";
+
     internal const string ScreenshotDescription =
-        "Capture one display of this computer's desktop as an image. Returns the image with frame (pass it to desktop_action or desktop_annotate), display, the image's width and height, and cursor (the pointer's position in image pixels, when it is on this display). Large displays are scaled down to at most 1600 pixels on the long edge; desktop_action and desktop_annotate coordinates are pixels of this image. In run_script, return the result, or a dict containing it, to see the image.";
+        "Capture one window, even if other windows cover it, or a whole display. Returns the image, its width and height, and a frame for desktop_action. A minimized window can't be captured. A display capture also returns the cursor position when the pointer is on it. In run_script, return the result or a dict containing it to see the image.";
+
+    internal const string ScreenshotWindow =
+        "Window ID from desktop_windows. Don't combine with display.";
 
     internal const string ScreenshotDisplay =
-        "Display ID from desktop_status. Defaults to the primary display, d1.";
+        "Display ID from desktop_status. Defaults to the primary display when window is omitted.";
 
     internal const string ScreenshotDelay =
         "Milliseconds to wait before capturing, 0 to 1000, for example to let a window finish drawing. Defaults to 0.";
 
     internal const string ActionDescription =
-        "Send mouse and keyboard input to this computer's desktop: one ordered group of 1 to 8 actions on the display a screenshot shows. Coordinates are pixels of that screenshot, origin at the top left. The whole group is checked before the first input; then the actions run in order and stop at the first failure, whose error says which actions were performed. Nothing is undone or retried, and no screenshot is taken: call desktop_screenshot to see the result. Before typing, make sure a screenshot shows the right field focused.";
+        "Send 1 to 8 mouse and keyboard actions in order. The whole group is checked before any input and stops at the first failure; nothing is undone or retried. With a window's frame, that window is brought to the front, and input is sent only while it stays there. performed counts the actions sent, not their effect: take a new screenshot to check the result before continuing or retrying. Before typing, make sure the right field has focus.";
 
     internal const string ActionFrame =
-        "The frame of the desktop_screenshot whose pixels the coordinates refer to. A frame stops working when the display layout changes; take a new screenshot.";
+        "Frame from desktop_screenshot. Coordinates are pixels from the image's top left. Take a new screenshot after the window is resized or the display layout changes.";
 
     internal const string ActionList =
         "Actions in order, each with a type: move {x, y}; click and double_click {x, y, button?, modifiers?}; drag {x, y, toX, toY, button?, modifiers?} from (x, y) to (toX, toY); scroll {x, y, direction, amount?}; keypress {keys}; type {text}; wait {ms}. Up to 1024 characters of text per group.";
@@ -54,7 +61,7 @@ internal static class DesktopToolCopy
         "Draw marks over this computer's desktop to point something out to the person at it, such as the button to click. Marks are click-through and never take focus or input. Each call replaces the marks shown on this desktop; they disappear after 60 seconds, and an empty marks list removes them at once. Coordinates are pixels of the screenshot named by frame. Returns shown, the number of marks drawn.";
 
     internal const string AnnotateFrame =
-        "The frame of the desktop_screenshot whose pixels the coordinates refer to. Required unless marks is empty. A frame stops working when the display layout changes; take a new screenshot.";
+        "Frame from a display screenshot. Required unless marks is empty. Take a new screenshot after the display layout changes.";
 
     internal const string Marks =
         "Marks to show, up to 8, each with a type: circle {x, y} rings a point; box {x, y, toX, toY} outlines the rectangle between two corners; arrow {x, y, toX, toY} points from (x, y) to (toX, toY); text {x, y, text} writes a short label with its top left at (x, y). An empty list removes the marks.";
@@ -65,11 +72,22 @@ internal static class DesktopToolCopy
     internal const string MarkText = "text: one line of at most 48 characters.";
 
     internal static JsonArray Definitions() =>
-        [
+        new(
             new JsonObject
             {
                 ["name"] = Status,
                 ["description"] = StatusDescription,
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject(),
+                    ["required"] = new JsonArray(),
+                },
+            },
+            new JsonObject
+            {
+                ["name"] = Windows,
+                ["description"] = WindowsDescription,
                 ["parameters"] = new JsonObject
                 {
                     ["type"] = "object",
@@ -86,6 +104,7 @@ internal static class DesktopToolCopy
                     ["type"] = "object",
                     ["properties"] = new JsonObject
                     {
+                        ["window"] = new JsonObject { ["type"] = "string", ["description"] = ScreenshotWindow },
                         ["display"] = new JsonObject { ["type"] = "string", ["description"] = ScreenshotDisplay },
                         ["delayMs"] = new JsonObject
                         {
@@ -140,8 +159,8 @@ internal static class DesktopToolCopy
                     },
                     ["required"] = new JsonArray("marks"),
                 },
-            },
-        ];
+            }
+        );
 
     private static JsonObject Number(string description) => new() { ["type"] = "number", ["description"] = description };
     private static JsonArray Names(IEnumerable<string> names) => new(names.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());

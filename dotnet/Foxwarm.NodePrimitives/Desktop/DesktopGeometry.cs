@@ -5,15 +5,20 @@ namespace Foxwarm.DesktopControl;
 // negative origins, or Quartz global points on macOS. Device identifies the display across enumerations.
 internal sealed record DesktopMonitor(string Device, int Left, int Top, int Width, int Height, bool Primary);
 
-// A display with the short ID the tools use ("d1" is the primary display).
+// A screenshot's source rectangle in the platform's input coordinates.
+internal abstract record DesktopTarget(string Id, int Left, int Top, int Width, int Height);
+
 internal sealed record DesktopDisplay(string Id, DesktopMonitor Monitor)
+    : DesktopTarget(Id, Monitor.Left, Monitor.Top, Monitor.Width, Monitor.Height)
 {
-    internal int Left => Monitor.Left;
-    internal int Top => Monitor.Top;
-    internal int Width => Monitor.Width;
-    internal int Height => Monitor.Height;
     internal bool Primary => Monitor.Primary;
 }
+
+// Use both the owning process and native window number. Titles and positions can change.
+internal sealed record DesktopWindow(
+    long Handle, int ProcessId, string Application, string Title, bool? Minimized,
+    int Left, int Top, int Width, int Height, double Scale
+) : DesktopTarget($"w{ProcessId:x}-{Handle:x}", Left, Top, Width, Height);
 
 internal static class DesktopDisplays
 {
@@ -52,10 +57,8 @@ internal static class DesktopImageSize
     }
 }
 
-// An observed screenshot: its opaque ID, the display it shows and the size of the image the
-// caller received. Image pixels map to the display through this record alone; nothing guesses
-// a DPI factor.
-internal sealed record DesktopFrame(string Id, DesktopDisplay Display, int ImageWidth, int ImageHeight)
+// Image pixels map back to the observed display or window without guessing a DPI factor.
+internal sealed record DesktopFrame(string Id, DesktopTarget Target, int ImageWidth, int ImageHeight)
 {
     // The screen pixel under the center of image pixel (x, y). Coordinates are zero-based
     // integers with the origin at the top left; fractional input is floored first.
@@ -65,8 +68,8 @@ internal sealed record DesktopFrame(string Id, DesktopDisplay Display, int Image
             throw new ArgumentOutOfRangeException(nameof(x), "Point is outside the image");
         var column = Math.Floor(x);
         var row = Math.Floor(y);
-        var screenX = Display.Left + (int)Math.Floor((column + 0.5) * Display.Width / ImageWidth);
-        var screenY = Display.Top + (int)Math.Floor((row + 0.5) * Display.Height / ImageHeight);
+        var screenX = Target.Left + (int)Math.Floor((column + 0.5) * Target.Width / ImageWidth);
+        var screenY = Target.Top + (int)Math.Floor((row + 0.5) * Target.Height / ImageHeight);
         return (screenX, screenY);
     }
 
@@ -78,15 +81,15 @@ internal sealed record DesktopFrame(string Id, DesktopDisplay Display, int Image
     internal (int X, int Y)? ToImage(int screenX, int screenY)
     {
         if (
-            screenX < Display.Left
-            || screenY < Display.Top
-            || screenX >= Display.Left + Display.Width
-            || screenY >= Display.Top + Display.Height
+            screenX < Target.Left
+            || screenY < Target.Top
+            || screenX >= Target.Left + Target.Width
+            || screenY >= Target.Top + Target.Height
         )
             return null;
         return (
-            (int)((long)(screenX - Display.Left) * ImageWidth / Display.Width),
-            (int)((long)(screenY - Display.Top) * ImageHeight / Display.Height)
+            (int)((long)(screenX - Target.Left) * ImageWidth / Target.Width),
+            (int)((long)(screenY - Target.Top) * ImageHeight / Target.Height)
         );
     }
 }

@@ -87,6 +87,16 @@ internal interface IDesktopDriver
 
     IReadOnlyList<DesktopMonitor> Monitors();
 
+    Task<IReadOnlyList<DesktopWindow>> Windows();
+
+    Task<DesktopImage> CaptureWindow(DesktopWindow window, int width, int height, int maxBytes, CancellationToken token);
+
+    // Ask the OS to bring the target to the front. Verify the actual result independently,
+    // including before each input and at the pointer's destination for mouse input.
+    Task Activate(DesktopWindow window, CancellationToken token);
+
+    bool IsForeground(DesktopWindow window, (int X, int Y)? point);
+
     // The cursor in screen coordinates, if known.
     (int X, int Y)? Cursor();
 
