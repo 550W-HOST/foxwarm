@@ -926,8 +926,6 @@ html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:wher
   }
 
   .foxwarm-context-scrollbar-usage-summary {
-    font-size: 10px;
-    line-height: 14px;
     color: var(--foxwarm-color-text);
     font-variant-numeric: tabular-nums;
   }
@@ -944,43 +942,37 @@ html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:wher
   .foxwarm-context-scrollbar-usage-bar > span { height: 100%; }
 
   .foxwarm-context-scrollbar-usage-note {
-    margin: -3px 0 4px;
-    font-size: 10px;
-    line-height: 14px;
+    margin: -2px 0 4px;
     color: var(--foxwarm-color-text-muted);
     font-variant-numeric: tabular-nums;
   }
 
+  /* Above the composer, which the label sits beside: what is being typed stays readable. */
   .foxwarm-context-scrollbar-tooltip {
     position: absolute;
     right: 0;
-    bottom: calc(100% + 6px);
+    bottom: max(100% + 6px, var(--chat-composer-offset, 0px) + 8px);
     display: none;
     width: max-content;
-    min-width: 190px;
-    max-width: 250px;
-    padding: 6px 7px;
-    border: 1px solid rgb(var(--foxwarm-color-text-muted-rgb) / 0.36);
-    border-radius: 0.5rem;
-    background: rgb(var(--foxwarm-color-surface-rgb) / 0.94);
-    color: var(--foxwarm-color-text);
-    box-shadow: 0 4px 12px rgb(var(--foxwarm-color-overlay-rgb) / var(--foxwarm-shadow-opacity));
+    min-width: 220px;
+    max-width: 320px;
+    padding: 10px 12px;
+    font-size: var(--foxwarm-small-font-size-px);
+    line-height: 1.35;
     pointer-events: none;
   }
 
   .foxwarm-context-scrollbar-info:hover .foxwarm-context-scrollbar-tooltip,
   .foxwarm-context-scrollbar-info:focus-within .foxwarm-context-scrollbar-tooltip {
     display: grid;
-    gap: 3px;
+    gap: 4px;
   }
 
   .foxwarm-context-scrollbar-legend-row {
     display: grid;
     grid-template-columns: 8px minmax(0, 1fr) auto;
     align-items: center;
-    gap: 6px;
-    font-size: 10px;
-    line-height: 14px;
+    gap: 8px;
     white-space: nowrap;
   }
 

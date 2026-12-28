@@ -68,6 +68,11 @@ try {
   assert.match(wide.free, /^left before compaction119K \(70%\)$/)
   await page.focus(button)
   await page.waitForSelector(`${chat} .foxwarm-context-scrollbar-tooltip`, { visible: true })
+  // The legend stays above the composer.
+  assert.ok(await page.evaluate(chat => {
+    const legend = document.querySelector(`${chat} .foxwarm-context-scrollbar-tooltip`).getBoundingClientRect()
+    return legend.top >= 0 && legend.bottom <= document.querySelector(`${chat} .foxwarm-chat-composer-inner`).getBoundingClientRect().top
+  }, chat))
   await legendShot('Context usage measured against the automatic compaction threshold')
 
   // Switching the model moves the derived threshold; Session state carries it to the open Chat.

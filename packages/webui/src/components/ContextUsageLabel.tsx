@@ -71,12 +71,12 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
       >
         {usagePercent === null ? '–' : formatCount(usagePercent / 100, { style: 'percent', maximumFractionDigits: 0 })}
       </button>
-      <div className="foxwarm-context-scrollbar-tooltip" role="tooltip">
-        {memorySize && <div className={`foxwarm-memory-size mb-2 text-xs leading-5 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
+      <div className="fw-popover foxwarm-context-scrollbar-tooltip" role="tooltip">
+        {memorySize && <div className={`foxwarm-memory-size mb-1 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
           <div>{t('contextScrollbar.memory', { size: formatCount(memorySize.bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), tokens: formatCount(memorySize.estimatedTokens) })}</div>
           {memorySize.overThreshold && <div>{t('contextScrollbar.memoryOver', { percent: formatCount(memorySize.thresholdFraction * 100) })}</div>}
         </div>}
-        {contextUsage?.estimated && <div className="mb-1 text-xs">{t('contextScrollbar.estimated')}</div>}
+        {contextUsage?.estimated && <div>{t('contextScrollbar.estimated')}</div>}
         {contextUsage && <>
           <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatCompactCount(contextUsage.usedTokens), capacity: formatCompactCount(contextUsage.capacityTokens) })}</div>
           <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
