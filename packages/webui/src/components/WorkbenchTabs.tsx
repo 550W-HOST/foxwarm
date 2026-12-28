@@ -1,8 +1,9 @@
-import { forwardRef, useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { CSS } from '@dnd-kit/utilities'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { Code2, LayoutDashboard, MessageSquareText, NotebookText, Search, SquareTerminal, X } from 'lucide-react'
+import { useHeldTabWidths } from './useHeldTabWidths'
 import { useWorkbenchTabMenu, type WorkbenchTabMenuOptions } from './useWorkbenchTabMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
@@ -48,7 +49,8 @@ export const WorkbenchTabVisual = forwardRef<HTMLDivElement, {
   active: boolean
   dragging?: boolean
   onClose?: () => void
-} & HTMLAttributes<HTMLDivElement>>(function WorkbenchTabVisual({ tab, active, dragging, onClose, className, ...rest }, ref) {
+  closeTabIndex?: number
+} & HTMLAttributes<HTMLDivElement>>(function WorkbenchTabVisual({ tab, active, dragging, onClose, closeTabIndex, className, ...rest }, ref) {
   const { t } = useI18n()
   const isPreview = tab.type === 'chat' && tab.preview
   const closeClassName = 'foxwarm-workbench-tab-close rounded p-0.5 text-fw-text-muted opacity-70 hover:bg-fw-overlay/5 hover:text-fw-text group-hover:opacity-100 dark:hover:bg-fw-surface/10 dark:hover:text-fw-text-strong'
@@ -69,6 +71,7 @@ export const WorkbenchTabVisual = forwardRef<HTMLDivElement, {
             event.stopPropagation()
             onClose()
           }}
+          tabIndex={closeTabIndex}
           className={closeClassName}
           data-tooltip
           aria-label={t('workbench.closeTab')}
@@ -101,7 +104,20 @@ function isHorizontallyFullyVisible(element: HTMLElement, container: HTMLElement
   const elementRect = element.getBoundingClientRect()
   const containerRect = container.getBoundingClientRect()
 
-  return elementRect.left >= containerRect.left && elementRect.right <= containerRect.right
+  return elementRect.left >= containerRect.left - 1 && elementRect.right <= containerRect.right + 1
+}
+
+/** Arrow keys, Home and End move focus along a tab list; Enter or Space then selects. */
+export function moveTabFocus(event: KeyboardEvent<HTMLElement>) {
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')]
+  const index = tabs.indexOf(event.target as HTMLElement)
+  if (index < 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : ['ArrowRight', 'ArrowDown'].includes(event.key) ? (index + 1) % tabs.length
+    : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? (index - 1 + tabs.length) % tabs.length : -1
+  if (next < 0) return
+  event.preventDefault()
+  tabs[next].focus()
 }
 
 function getNormalizedWheelDelta(event: React.WheelEvent<HTMLDivElement>, container: HTMLDivElement) {
@@ -127,6 +143,7 @@ function TabStripRow({
   onKeepTab,
   onOpenContextMenu,
   onOpenMenuAt,
+  menuTabId,
 }: {
   paneId: string
   dragEnabled: boolean
@@ -138,9 +155,27 @@ function TabStripRow({
   onKeepTab: (tabId: string) => void
   onOpenContextMenu: (tabId: string, event: React.MouseEvent<HTMLDivElement>) => void
   onOpenMenuAt: (tabId: string, element: HTMLElement) => void
+  menuTabId: string | null
 }) {
   const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement>(null)
+  const { held, hold, onPointerEnter, onPointerLeave } = useHeldTabWidths(containerRef, tabs.map(tab => tab.id))
+  const tabRefs = useRef<Map<string, HTMLDivElement | null>>(new Map())
+  // The tab reached with the arrow keys, while focus is on it.
+  const [focusedTabId, setFocusedTabId] = useState<string | null>(null)
+  const tabStop = [focusedTabId, activeTabId].find(id => id && tabs.some(tab => tab.id === id)) ?? tabs[0]?.id
+  const latest = useRef({ activeTabId, held: false })
+  latest.current = { activeTabId, held: !!held }
+  // Whether the current tab stays in view when the strip or its tabs change size; a reader who
+  // scrolled away from it isn't taken back.
+  const followsActive = useRef(false)
+  const settledSize = useRef('')
+  const rowSize = (container: HTMLElement) => `${container.clientWidth}/${container.scrollWidth}`
+  const revealActive = useCallback(() => {
+    const container = containerRef.current
+    const element = latest.current.activeTabId ? tabRefs.current.get(latest.current.activeTabId) : null
+    if (container && element && !isHorizontallyFullyVisible(element, container)) element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [])
   const [scrollMetrics, setScrollMetrics] = useState({ left: 0, max: 0, thumb: 0 })
   const updateScrollMetrics = () => {
     const container = containerRef.current
@@ -151,13 +186,16 @@ function TabStripRow({
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-    const observer = new ResizeObserver(updateScrollMetrics)
+    const observer = new ResizeObserver(() => {
+      if (followsActive.current && !latest.current.held) revealActive()
+      settledSize.current = rowSize(container)
+      updateScrollMetrics()
+    })
     observer.observe(container)
     for (const child of container.children) observer.observe(child)
     updateScrollMetrics()
     return () => observer.disconnect()
-  }, [tabs])
-  const tabRefs = useRef<Map<string, HTMLDivElement | null>>(new Map())
+  }, [revealActive, tabs])
   const middlePressedTab = useRef<string | null>(null)
   useEffect(() => {
     const clearMiddlePress = () => { middlePressedTab.current = null }
@@ -186,6 +224,8 @@ function TabStripRow({
       lastReveal.current = null
       return
     }
+    // Scrolling now would move another tab under the pointer; it waits until the pointer leaves.
+    if (held) return
     if (lastReveal.current?.tabId === activeTabId
       && (!activeRevealRequest || lastReveal.current.request === activeRevealRequest)) return
 
@@ -197,13 +237,12 @@ function TabStripRow({
     const frame = window.requestAnimationFrame(() => {
       // Consume only a completed reveal, so effect cleanup/StrictMode cannot lose it.
       lastReveal.current = { tabId: activeTabId, request: activeRevealRequest }
-      if (!isHorizontallyFullyVisible(activeTabElement, container)) {
-        activeTabElement.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      }
+      followsActive.current = true
+      revealActive()
     })
 
     return () => window.cancelAnimationFrame(frame)
-  }, [activeTabId, activeTabAvailable, activeRevealRequest])
+  }, [activeTabId, activeTabAvailable, activeRevealRequest, held, revealActive])
 
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     const container = containerRef.current
@@ -230,6 +269,8 @@ function TabStripRow({
     <div
       ref={setNodeRef}
       data-workbench-pane-drag-blank
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       className={`foxwarm-workbench-tab-drop-row relative pb-px ${isOver ? 'rounded-lg bg-fw-accent/5 dark:bg-fw-accent/10' : ''}`}
     >
       <SortableContext items={tabs.map((tab) => tab.id)} strategy={horizontalListSortingStrategy}>
@@ -237,7 +278,20 @@ function TabStripRow({
           ref={containerRef}
           data-workbench-pane-drag-blank
           onWheel={handleWheel}
-          onScroll={updateScrollMetrics}
+          onScroll={() => {
+            const container = containerRef.current
+            const element = activeTabId ? tabRefs.current.get(activeTabId) : null
+            // A scroll the browser made to fit a new size isn't the reader's.
+            if (container && element && settledSize.current === rowSize(container)) followsActive.current = isHorizontallyFullyVisible(element, container)
+            updateScrollMetrics()
+          }}
+          role="tablist"
+          aria-label={t('workbench.pane.tabs')}
+          onKeyDown={moveTabFocus}
+          onFocus={event => setFocusedTabId((event.target as HTMLElement).closest<HTMLElement>('[data-tab-id]')?.dataset.tabId ?? null)}
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTabId(null) }}
+          onPointerDownCapture={hold}
+          style={held?.spare ? { paddingRight: held.spare } : undefined}
           onMouseDownCapture={(event) => {
             middlePressedTab.current = event.button === 1
               ? (event.target as HTMLElement).closest<HTMLElement>('[data-tab-id]')?.dataset.tabId || null
@@ -256,6 +310,9 @@ function TabStripRow({
               dragEnabled={dragEnabled}
               tab={tab}
               active={tab.id === activeTabId}
+              width={held?.widths[tab.id]}
+              tabStop={tab.id === tabStop}
+              menuOpen={tab.id === menuTabId}
               setTabRef={(node) => {
                 if (node) {
                   tabRefs.current.set(tab.id, node)
@@ -298,6 +355,9 @@ function SortableTab({
   dragEnabled,
   tab,
   active,
+  width,
+  tabStop,
+  menuOpen,
   setTabRef,
   onSelectTab,
   onKeepTab,
@@ -310,6 +370,9 @@ function SortableTab({
   dragEnabled: boolean
   tab: WorkbenchTab
   active: boolean
+  width?: number
+  tabStop: boolean
+  menuOpen: boolean
   setTabRef: (node: HTMLDivElement | null) => void
   onSelectTab: (tabId: string) => void
   onKeepTab: (tabId: string) => void
@@ -332,6 +395,7 @@ function SortableTab({
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
+    ...(width ? { width, minWidth: width, maxWidth: width } : {}),
   }
 
   return (
@@ -344,6 +408,7 @@ function SortableTab({
       active={active}
       dragging={isDragging}
       onClose={() => onCloseTab(tab.id)}
+      closeTabIndex={tabStop ? 0 : -1}
       data-tab-id={tab.id}
       style={style}
       onClick={() => onSelectTab(tab.id)}
@@ -365,6 +430,9 @@ function SortableTab({
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           onSelectTab(tab.id)
+        } else if (event.key === 'Delete') {
+          event.preventDefault()
+          onCloseTab(tab.id)
         } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
           event.preventDefault()
           onOpenMenuAt(tab.id, event.currentTarget)
@@ -373,6 +441,14 @@ function SortableTab({
       title={isPreview ? `${tab.title} (preview)` : tab.title}
       {...attributes}
       {...listeners}
+      // A tab, not dnd-kit's sortable button, which would also announce a phone's tabs as disabled.
+      role="tab"
+      tabIndex={tabStop ? 0 : -1}
+      aria-selected={active}
+      aria-disabled={undefined}
+      aria-roledescription={undefined}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
     />
   )
 }
@@ -394,7 +470,7 @@ export default function WorkbenchTabs({
   onCloseOtherTabs,
   onCloseAllTabs,
 }: WorkbenchTabsProps) {
-  const { openContextMenu, openMenuAtElement, menu } = useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs })
+  const { openContextMenu, openMenuAtElement, menuTabId, menu } = useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs })
 
   return (
     <WorkbenchPaneDragArea paneId={paneId} enabled={paneDragEnabled} frameRow className="foxwarm-workbench-tab-strip overflow-hidden border-b border-fw-border bg-fw-neutral-surface px-3 pt-2 dark:border-fw-border dark:bg-fw-canvas">
@@ -411,6 +487,7 @@ export default function WorkbenchTabs({
             onKeepTab={onKeepTab}
             onOpenContextMenu={openContextMenu}
             onOpenMenuAt={openMenuAtElement}
+            menuTabId={menuTabId}
           />
         </div>
         {toolbar && (

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useDndContext, useDroppable } from '@dnd-kit/core'
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns2, Minus, MoreHorizontal, PanelLeftOpen, PanelTopOpen, Rows2, X } from 'lucide-react'
-import WorkbenchTabs, { type WorkbenchTabRevealRequest } from './WorkbenchTabs'
+import WorkbenchTabs, { moveTabFocus, type WorkbenchTabRevealRequest } from './WorkbenchTabs'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { WorkbenchPaneEdge, WorkbenchPaneRect, WorkbenchTab } from '../workbench/types'
@@ -110,8 +110,8 @@ function PaneActionsMenu({ tabCount, getMergeTargets, onMergePane, onCloseAllTab
     // Splitting moves the shown tab into the new pane, so this one must keep another.
     const splittable = tabCount > 1
     const result: ContextMenuEntry[] = [
-      { key: 'split-right', label: t('workbench.pane.splitRight'), icon: <Columns2 className="h-4 w-4" />, disabled: !splittable, onSelect: onSplitRight },
-      { key: 'split-down', label: t('workbench.pane.splitDown'), icon: <Rows2 className="h-4 w-4" />, disabled: !splittable, onSelect: onSplitDown },
+      { key: 'split-right', label: t('workbench.pane.splitRight'), icon: <Columns2 className="h-4 w-4" />, disabled: !splittable, disabledNote: 'split-note', onSelect: onSplitRight },
+      { key: 'split-down', label: t('workbench.pane.splitDown'), icon: <Rows2 className="h-4 w-4" />, disabled: !splittable, disabledNote: 'split-note', onSelect: onSplitDown },
       ...(splittable ? [] : [{ key: 'split-note', type: 'note' as const, label: t('workbench.pane.splitNeedsTab') }]),
     ]
     if (menu.targets.length) result.push({ key: 'separator-merge', type: 'separator' })
@@ -307,6 +307,7 @@ export default function WorkbenchPane({
           <div
             role="tablist"
             aria-label={t('workbench.pane.tabs')}
+            onKeyDown={moveTabFocus}
             aria-orientation={verticalRail ? 'vertical' : 'horizontal'}
             data-workbench-pane-drag-blank
             className={`flex min-h-0 min-w-0 flex-1 gap-1 bg-fw-neutral-surface dark:bg-fw-canvas ${verticalRail ? 'flex-col items-center overflow-y-auto px-1 py-2' : 'items-center overflow-x-auto px-2'}`}

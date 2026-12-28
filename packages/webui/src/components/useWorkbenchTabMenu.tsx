@@ -156,7 +156,12 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
         point={contextMenu?.point ?? null}
         anchor={contextMenu?.anchor ?? null}
         preferredPlacement={contextMenu?.preferredPlacement || 'point'}
-        onClose={() => setContextMenu(null)}
+        focusOnOpen={!!contextMenu?.anchor}
+        onClose={() => {
+          setContextMenu(null)
+          // Opened from the keyboard: back to the tab.
+          contextMenu?.anchor?.focus({ preventScroll: true })
+        }}
       />
     ),
   }

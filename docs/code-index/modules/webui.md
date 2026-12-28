@@ -45,6 +45,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-running-commands](../units/webui-running-commands.md) — a Session's background commands with Stop, and execId links between receipts and completion events.
 - [WebUI timeline](./webui-timeline.md) — focused module for Timeline modes, pane-local Search, Reasoning, Conversation and Activity contracts, with navigation to the rendering units.
 - [webui-workbench](../units/webui-workbench.md) — persisted tab/pane layout and compatibility normalization.
+- [webui-workbench-tabs](../units/webui-workbench-tabs.md) — the tab strip: widths, reveal, keyboard use and close order.
 - [webui-window-frame](../units/webui-window-frame.md) — title-area layout and window drag for the Desktop hosts and the PWA window-controls overlay.
 - [webui-workbench-content](../units/webui-workbench-content.md) — stable tab instances, shared slot geometry, current-pane headers/focus, and content error isolation.
 - [webui-setup-view](../units/webui-setup-view.md), [Provider settings](../units/webui-provider-settings.md), [Tool authorization panel](../units/webui-setup-authorization.md), [Models platform view](../units/webui-models-platform.md), [webui-settings](../units/dotnet-webui-tasks-relations.md), [settings menu](../units/webui-settings-menu.md).

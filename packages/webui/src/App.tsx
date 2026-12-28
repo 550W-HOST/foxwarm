@@ -1553,7 +1553,16 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       closingRouteTabIdsRef.current.add(tabId)
     }
 
+    // Closing from the tab or its menu takes focus with it; the pane's new current tab gets it.
+    const closedFromTab = !!document.activeElement?.closest('[data-tab-id], [role="menu"]')
     removeTab(tabId)
+    if (closedFromTab && !options?.bulkClose) requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return
+      const state = useWorkbenchStore.getState()
+      const pane = paneBeforeClose && findPaneNode(state.root, paneBeforeClose.id)
+        || state.focusedPaneId && findPaneNode(state.root, state.focusedPaneId)
+      if (pane && pane.activeTabId) document.querySelector<HTMLElement>(`[data-pane-id="${CSS.escape(pane.id)}"] [data-tab-id="${CSS.escape(pane.activeTabId)}"]`)?.focus({ preventScroll: true })
+    })
 
     if (options?.bulkClose) {
       return
@@ -2368,7 +2377,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       sensors={dragSensors}
       accessibility={dragAccessibility}
       collisionDetection={(args) => {
-        const collisions = pointerWithin(args)
+        const hits = pointerWithin(args)
+        // A tab scrolled out of its strip still has its box there, over the next pane's strip.
+        const collisions = hits.filter(hit => {
+          const data = args.droppableContainers.find(container => container.id === hit.id)?.data.current
+          return data?.type !== 'tab' || hits.some(other => other.id === `tab-row:${data.paneId}`)
+        })
         if (args.active.data.current?.type === 'pane') {
           return collisions.filter((collision) => {
             const data = args.droppableContainers.find((container) => container.id === collision.id)?.data.current

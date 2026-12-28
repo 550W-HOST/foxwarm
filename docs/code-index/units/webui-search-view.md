@@ -27,7 +27,7 @@ The form and result sections share the centered 1100px reading column with Tasks
 
 ## Workbench header integration
 
-In a workbench pane the [tab strip](./webui-workbench.md#d-workbench-tab-strip) holds the title and Close, and the page starts with its form. Standalone and embedded leaf roots keep their own navigation and own no Workbench tabs. Mobile navigation and headers follow the [mobile shell contract](../threads/webui-mobile-shell.md).
+In a workbench pane the [tab strip](./webui-workbench-tabs.md#d-workbench-tab-strip) holds the title and Close, and the page starts with its form. Standalone and embedded leaf roots keep their own navigation and own no Workbench tabs. Mobile navigation and headers follow the [mobile shell contract](../threads/webui-mobile-shell.md).
 
 ## Tests
 

@@ -174,4 +174,4 @@ Real directory Nodes with their own warnings (Provider unavailable, Upgrade requ
 
 ## Workbench header integration
 
-In a workbench pane the [tab strip](./webui-workbench.md#d-workbench-tab-strip) holds the title, icon and Close. Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
+In a workbench pane the [tab strip](./webui-workbench-tabs.md#d-workbench-tab-strip) holds the title, icon and Close. Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
