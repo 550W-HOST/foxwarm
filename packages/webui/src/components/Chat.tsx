@@ -1570,6 +1570,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
   }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
+  // A refresh can finish without moving any mounted row. No native scroll
+  // event will then deliver the input that arrived while paging was blocked.
+  useEffect(() => {
+    if (conversation && !archivePage.loading && continuousPagingIntentRef.current) handleScrollRef.current()
+  }, [conversation, archivePage.loading])
+
   const updateCompactPrewarm = useCallback(async (compactPrewarm: 'off' | 'busy' | 'always' | null) => {
     const res = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/model`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ compactPrewarm }),

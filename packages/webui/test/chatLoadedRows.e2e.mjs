@@ -479,6 +479,31 @@ test('a tail read retries on its own and does not push the loaded rows while pen
   await page.close()
 })
 
+test('an upward scroll at the edge during a refresh still asks for one earlier page', async () => {
+  const page = await open()
+  const first = (await loaded(page)).first
+  // Mount the already loaded rows without asking for another page.
+  await page.$eval(SCROLLER, element => { element.scrollTop = 5 })
+  await page.waitForSelector(row(first))
+  await page.evaluate(() => {
+    window.requests.length = 0
+    window.holdPages = 'tail=1'
+    window.conversation.version++
+    window.socket.state()
+  })
+  await page.waitForFunction(() => window.held.length === 1)
+  await page.$eval(SCROLLER, element => {
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }))
+    element.scrollTop = 5
+    element.dispatchEvent(new Event('scroll'))
+  })
+  await pause(200)
+  await page.evaluate(() => window.release())
+  await page.waitForFunction(seq => window.loaded().first < seq, { timeout: 5000 }, first)
+  assert.equal(await page.evaluate(() => window.requests.filter(url => url.includes('before=')).length), 1)
+  await page.close()
+})
+
 test('a rewrite or display change reloads the row the reader is looking at', async () => {
   const page = await open()
   await scroll(page, -700, at => at.seq < LAST - 70)

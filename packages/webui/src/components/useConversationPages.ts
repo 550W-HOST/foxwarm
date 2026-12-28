@@ -159,6 +159,8 @@ export function useConversationPages(sessionId: string, query: string | null, in
     if (!retry && (!status.loaded || !rewritten && owner.revision === conversationRevision && (page.hasLater || latest <= page.latestSeq && owner.runtime === runtimeKey))) return
     const delay = retry && !reconnected && latest <= owner.lastAttempt ? 1000 : 40
     const timer = setTimeout(() => {
+      // Reader paging may have started before its loading render reached this effect.
+      if (owner.request) return
       owner.revision = conversationRevision
       owner.runtime = runtimeKey
       owner.lastAttempt = latest
