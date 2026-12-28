@@ -224,7 +224,7 @@ internal static class ConversationSteps
                 : Phrase("changeFiles");
         }
         if (Command.Contains(name)) return Phrase("command");
-        if (name == "ask_user") return Phrase("question");
+        if (name is "ask_user" or "desktop_request_access") return Phrase("question");
         if (name == "wait") return Phrase("wait");
         if (name == "task" && Text(args["action"]) == "complete") return Phrase("handBack");
         if (name == "task" && Text(args["action"]) == "update") return Phrase("progressNote");

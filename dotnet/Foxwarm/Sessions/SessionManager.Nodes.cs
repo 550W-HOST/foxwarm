@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Tools;
+using Foxwarm.DesktopControl;
+using Foxwarm.Code;
 
 namespace Foxwarm.Sessions;
 
@@ -58,13 +60,29 @@ internal sealed partial class SessionManager
         return slash > 0 && NodeProviders.HasProvider(placed[..slash]) ? placed : null;
     }
 
+    private DesktopTools? desktopTools;
+
+    internal Task<JsonObject> DesktopSharingAsync(string node, string operation, JsonObject args, CancellationToken token)
+    {
+        if (node != "master")
+            return Nodes.RequestServiceAsync(node, DesktopTools.SharingService, operation, args, token);
+        if (!Capabilities.MasterNode || desktopTools is null)
+            throw new CodeServiceException("UnsupportedService", "Desktop sharing is not supported on this Node.", 501);
+        return desktopTools.SharingServiceRequest(operation, args, token);
+    }
+
     internal JsonArray NodeSummaries(bool hasPty = false)
     {
         var nodes = Nodes.List();
         foreach (var value in nodes.OfType<JsonObject>())
             value["online"] = value["connected"]!.DeepClone();
         if (Capabilities.MasterNode)
-            nodes.Insert(0, Foxwarm.Nodes.NodeProviderRegistry.MasterSummary(hasPty));
+        {
+            var master = Foxwarm.Nodes.NodeProviderRegistry.MasterSummary(hasPty);
+            if (desktopTools is not null)
+                master["services"]![DesktopTools.SharingService] = 1;
+            nodes.Insert(0, master);
+        }
         foreach (var node in NodeProviders.Snapshot())
             nodes.Add(node?.DeepClone());
         return nodes;

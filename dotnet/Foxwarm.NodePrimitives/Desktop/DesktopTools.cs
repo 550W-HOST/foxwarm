@@ -5,7 +5,7 @@ namespace Foxwarm.DesktopControl;
 
 // Connections share the desktop and serialize input, but each has its own grants,
 // cancellation and screenshot frames. A group is validated before its first input.
-internal sealed class DesktopTools : INodeHostTools
+internal sealed partial class DesktopTools : INodeHostTools
 {
     internal const int MaxDelay = 1000;
     internal const int MaxImageBytes = 2 * 1024 * 1024;
@@ -193,15 +193,7 @@ internal sealed class DesktopTools : INodeHostTools
             var entries = new JsonArray();
             foreach (var window in windows.Where(allowed.Allows))
             {
-                var entry = new JsonObject
-                {
-                    ["id"] = window.Id,
-                    ["application"] = window.Application,
-                    ["title"] = window.Title,
-                };
-                if (window.Minimized is { } minimized)
-                    entry["minimized"] = minimized;
-                entries.Add((JsonNode)entry);
+                entries.Add((JsonNode)WindowInfo(window));
             }
             return new JsonObject { ["windows"] = entries };
         }
@@ -470,7 +462,7 @@ internal sealed class DesktopTools : INodeHostTools
     {
         if (driver.BlockedByDialog(window))
             throw new HostToolException("window_blocked_by_dialog", "A dialog of this app is blocking the window. "
-                + "If it isn't in desktop_windows, ask the person to share the app. " + Performed(performed));
+                + "If it isn't in desktop_windows, use desktop_request_access to ask the person to share the app. " + Performed(performed));
     }
 
     private bool CanRunInBackground(DesktopWindow window, DesktopFrame frame, IReadOnlyList<DesktopAction> actions, CancellationToken token)

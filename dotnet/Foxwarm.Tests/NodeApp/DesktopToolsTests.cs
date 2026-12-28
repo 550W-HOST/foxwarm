@@ -1055,6 +1055,15 @@ public sealed class DesktopToolsTests
         var socket = await peer.Accept();
         var registration = await socket.Register();
         var names = registration["capabilities"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.ToString()).ToArray();
+        Assert.Equal(1, (int)registration["capabilities"]!["services"]!["desktop-sharing"]!);
+        await socket.Send(new JsonObject
+        {
+            ["type"] = "node_service_request", ["requestId"] = "sharing", ["service"] = "desktop-sharing",
+            ["operation"] = "mode", ["args"] = new JsonObject(),
+        });
+        var mode = await socket.Next("node_service_response");
+        Assert.Equal("all", mode["result"]!["mode"]!.ToString());
+        Assert.Null(mode["result"]!["windows"]);
         Assert.Contains("desktop_status", names);
         Assert.Contains("desktop_windows", names);
         Assert.Contains("desktop_screenshot", names);
@@ -1203,6 +1212,70 @@ public sealed class DesktopToolsTests
         await menu.Run(stopAll, _ => null, _ => Task.FromResult(false));
         Assert.Empty(tools.Access.Windows);
         Assert.Empty(tools.Access.Apps);
+    }
+
+    [Fact]
+    public async Task Sharing_service_lists_pickable_apps_and_updates_selected_grants()
+    {
+        var driver = new FakeDriver();
+        var editor = Window(handle: 0x501, processId: 0x51, application: "Editor", title: "notes.txt", appId: "app.editor");
+        var viewer = Window(handle: 0x502, processId: 0x52, application: "Viewer", title: "readme");
+        driver.OpenWindows.AddRange([editor, viewer]);
+        var tools = Tools(driver);
+        tools.ChangeAccess(_ => new DesktopAccess(DesktopMode.Selected));
+
+        var status = await tools.ManageSharing("status", new JsonObject(), default);
+        Assert.Equal("selected", status["mode"]!.ToString());
+        Assert.Empty(status["windows"]!.AsArray());
+        Assert.Empty(status["apps"]!.AsArray());
+
+        var windows = (await tools.ManageSharing("windows", new JsonObject(), default))["windows"]!.AsArray();
+        var editorEntry = windows.Single(entry => entry!["id"]!.ToString() == editor.Id);
+        Assert.Equal("app.editor", editorEntry!["appId"]!.ToString());
+        Assert.True((bool)editorEntry["canShareApp"]!);
+        var viewerEntry = windows.Single(entry => entry!["id"]!.ToString() == viewer.Id);
+        Assert.False((bool)viewerEntry!["canShareApp"]!);
+        Assert.Null(viewerEntry["appId"]);
+
+        var shared = await tools.ManageSharing("share", new JsonObject { ["window"] = editor.Id, ["scope"] = "app" }, default);
+        var app = Assert.Single(shared["apps"]!.AsArray());
+        Assert.Equal("app.editor", app!["id"]!.ToString());
+        Assert.Equal("Editor", app["name"]!.ToString());
+
+        var stopped = await tools.ManageSharing("stop", new JsonObject { ["scope"] = "app", ["id"] = "app.editor" }, default);
+        Assert.Empty(stopped["apps"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Sharing_service_refuses_changes_when_off_but_still_stops_grants()
+    {
+        var driver = new FakeDriver();
+        var editor = Window(handle: 0x511, processId: 0x53, application: "Editor", title: "notes.txt", appId: "app.editor");
+        driver.OpenWindows.Add(editor);
+        var tools = Tools(driver);
+        tools.ChangeAccess(_ => new DesktopAccess(DesktopMode.Selected)
+        {
+            Windows = [editor],
+            Apps = [new DesktopApp("app.editor", "Editor")],
+        });
+        tools.ChangeAccess(current => current with { Mode = DesktopMode.Off });
+
+        Assert.Equal(
+            "desktop_access_changed",
+            (await Assert.ThrowsAsync<HostToolException>(() => tools.ManageSharing("windows", new JsonObject(), default))).Code
+        );
+        Assert.Equal(
+            "desktop_access_changed",
+            (await Assert.ThrowsAsync<HostToolException>(() => tools.ManageSharing(
+                "share",
+                new JsonObject { ["window"] = editor.Id, ["scope"] = "app" },
+                default
+            ))).Code
+        );
+
+        var stopped = await tools.ManageSharing("stop", new JsonObject { ["scope"] = "app", ["id"] = "app.editor" }, default);
+        Assert.Equal("off", stopped["mode"]!.ToString());
+        Assert.Empty(stopped["apps"]!.AsArray());
     }
 
     [Fact]

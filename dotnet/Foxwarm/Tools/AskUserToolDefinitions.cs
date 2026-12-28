@@ -4,6 +4,30 @@ namespace Foxwarm.Tools;
 
 internal static class AskUserToolDefinitions
 {
+    internal static JsonObject DesktopAccess() => new()
+    {
+        ["type"] = "function",
+        ["name"] = "desktop_request_access",
+        ["strict"] = false,
+        ["description"] = "Ask the person to share windows on a computer that limits desktop control to selected windows. They choose windows or apps in the WebUI; you learn only whether anything was shared. Then call desktop_windows on that Node to see what you can use. Waits for the answer like ask_user.",
+        ["parameters"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["additionalProperties"] = false,
+            ["required"] = new JsonArray("node", "reason"),
+            ["properties"] = new JsonObject
+            {
+                ["node"] = new JsonObject { ["type"] = "string", ["description"] = "Node whose windows you need." },
+                ["reason"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "What you need to see or do and in which app, shown to the person.",
+                    ["maxLength"] = Sessions.SessionQuestions.MaxQuestionLength,
+                },
+            },
+        },
+    };
+
     internal static JsonObject Definition() =>
         new()
         {

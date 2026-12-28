@@ -41,7 +41,7 @@ internal sealed class ChannelProgress(TimeProvider? clock = null)
     )
     {
         // The question itself is delivered as text, so ask_user needs no progress line.
-        if (tool is "wait" or "ask_user")
+        if (tool is "wait" or "ask_user" or "desktop_request_access")
             return;
         lock (gate)
         {

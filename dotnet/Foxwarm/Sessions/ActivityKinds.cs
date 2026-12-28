@@ -102,7 +102,7 @@ internal static class ActivityKinds
                 "apply_patch_memory",
             ]
         ),
-        new("communicate", null, ["send_to_session", "send_to_channel", "send_file", "ask_user"]),
+        new("communicate", null, ["send_to_session", "send_to_channel", "send_file", "ask_user", "desktop_request_access"]),
         new(
             "sessions",
             null,

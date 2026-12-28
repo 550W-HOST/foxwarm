@@ -59,7 +59,7 @@ internal static class ConversationEvidence
             if (part["functionCall"] is JsonObject call)
             {
                 var summary = Select(call, "id", "name", "argsParseError");
-                if (Text(call["name"]) is "send_to_session" or "functions.send_to_session" or "call_tool" or "ctl" or "create_child_session" or "ask_user")
+                if (Text(call["name"]) is "send_to_session" or "functions.send_to_session" or "call_tool" or "ctl" or "create_child_session" or "ask_user" or "desktop_request_access")
                     summary["args"] = Copy(call["args"]);
                 else if (call["args"] is JsonObject args && args.ContainsKey("currentSessionTurnAction"))
                     summary["args"] = Select(args, "currentSessionTurnAction");

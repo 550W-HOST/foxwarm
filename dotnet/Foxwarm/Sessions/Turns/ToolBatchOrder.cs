@@ -78,7 +78,7 @@ internal sealed record ToolBatchOrder(
         }
         else
         {
-            if (name is "wait" or "ask_user" or "submit_compact_plan" or "fast_thread" or "set_config"
+            if (name is "wait" or "ask_user" or "desktop_request_access" or "submit_compact_plan" or "fast_thread" or "set_config"
                 || name == "node" && SessionWait.Text(args["action"])?.Trim().Equals("select", StringComparison.OrdinalIgnoreCase) == true)
                 return new(ToolBatchKind.Barrier);
             if (name is "run_script" or "continue_script" or "start_toolscript_run" or "run_skill")

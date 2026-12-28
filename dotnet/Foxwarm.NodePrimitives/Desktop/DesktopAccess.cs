@@ -29,7 +29,7 @@ internal sealed record DesktopAccess(DesktopMode Mode)
             ? path[..start] + "app-*" + path[end..] : path;
     }
 
-    private static bool Matches(string id, string other) => string.Equals(id, other,
+    internal static bool Matches(string id, string other) => string.Equals(id, other,
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     internal DesktopAccess Share(DesktopWindow window, bool app)

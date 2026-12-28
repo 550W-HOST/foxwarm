@@ -195,6 +195,44 @@ public sealed class AskUserTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Desktop_access_waits_for_an_explicit_decision_and_keeps_titles_out_of_history(bool share)
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync(new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() });
+        var driver = new DesktopToolsTests.FakeDriver();
+        driver.OpenWindows.Add(new(1, 2, "Editor", "Private title", false, 0, 0, 300, 200, 1));
+        var tools = new DesktopControl.DesktopTools(driver);
+        f.Manager.AddHostTools(tools);
+        var args = new JsonObject { ["node"] = "master", ["reason"] = "Open the editor" };
+        foreach (var mode in new[] { DesktopControl.DesktopMode.All, DesktopControl.DesktopMode.Off })
+        {
+            tools.ChangeAccess(_ => new(mode));
+            var direct = await f.Manager.RequestDesktopAccessAsync(f.Owner, args, "call", 1, default);
+            Assert.Null(direct.WaitQuestionId);
+            Assert.Equal(tools.Access.ModeName, direct.Response["mode"]!.ToString());
+        }
+        tools.ChangeAccess(_ => new(DesktopControl.DesktopMode.Selected));
+        var asked = await f.Manager.RequestDesktopAccessAsync(f.Owner, args, "call", 1, default);
+        var id = Assert.IsType<string>(asked.WaitQuestionId);
+        await f.Manager.DeclareWaitAsync(f.Owner, new JsonObject { ["waitQuestionIds"] = new JsonArray(id) });
+        await AfterQuestionCreated(f.Owner.Entry.Snapshot().Meta);
+        await f.Router.HandleMessageAsync(new(f.Owner.Id, "webui"), new("Hello", null));
+        JsonObject Record() => SessionQuestions.Find(f.Owner.Entry.Snapshot().Meta, id)!;
+        Assert.Equal("open", SessionQuestions.Status(Record()));
+        Assert.Equal("master", SessionQuestions.DesktopAccess(Record())!["node"]!.ToString());
+        Assert.Throws<InvalidDataException>(() => SessionQuestions.ParseAnswer(Record(), new JsonObject
+        {
+            ["answers"] = new JsonArray(new JsonObject { ["shared"] = true, ["title"] = "Private title" }),
+        }));
+        var answer = share ? new JsonObject { ["answers"] = new JsonArray(new JsonObject { ["shared"] = true }) }
+            : new JsonObject { ["skip"] = true };
+        await f.Manager.AnswerQuestionAsync(f.Owner, id, answer);
+        Assert.Equal(share ? "answered" : "skipped", SessionQuestions.Status(Record()));
+        Assert.DoesNotContain("Private title", Record().ToJsonString());
+    }
+
+    [Theory]
     [InlineData("webui")]
     [InlineData("telegram")]
     public async Task Plain_message_answers_an_already_waiting_question(string channel)

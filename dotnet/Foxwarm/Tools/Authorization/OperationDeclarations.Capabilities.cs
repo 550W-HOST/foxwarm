@@ -221,6 +221,8 @@ internal static partial class OperationDeclarations
             [Primary(), Nested("each fast thread tool call under its own gate")]
         ),
         // Communication and Sessions.
+        Declare("builtin:desktop_request_access",
+            [Call(Op("user.ask", "with.secret=has-secret-questions"), Op("node.view", "node=arg:node"))], [Primary()]),
         Declare(
             "builtin:ask_user",
             [

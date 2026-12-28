@@ -15,7 +15,11 @@ The Foxwarm Node app on Windows and macOS offers five Node tools. They aren't in
 
 ## Look, then act and look again
 
-Check `mode`. In `selected` mode only shared windows are available. If the target is missing, ask the person to share it under Desktop control → Share… on that computer. When launching an app with `exec` in `selected` mode, ask the person to share it before taking screenshots. Display screenshots and marks require `all` mode.
+Check `mode`. In `selected` mode only shared windows are available. If the target is missing, ask for it in a separate script and wait for the answer:
+
+    return call_tool("builtin:desktop_request_access", {"node": "<node>", "reason": "I need the editor window to check the revised text."})
+
+After the person shares, call `desktop_windows` again. The person can also share from Desktop control → Share… on that computer. When launching an app with `exec` in `selected` mode, ask the person to share it before taking screenshots. Display screenshots and marks require `all` mode.
 
 For a specific window, list the available windows and find its ID:
 
@@ -29,7 +33,7 @@ When only one window is shared, its separate dialogs and menus are not listed. O
 
 For a window, use `set_value {x, y, text}` to replace the whole contents of an editable field (empty text clears it). Password fields are unsupported. On `no_text_field`, check the target and choose whether to click and type instead. `type` inserts text at the current focus and always uses the foreground.
 
-A group of plain left clicks on recognized controls and `set_value` actions can run in the background. Otherwise the group brings the window to the front and leaves it there. Tell the person if this will interrupt their work. Check `method` on the receipt. `verified: true` means the controls confirmed the result. If absent, check a fresh screenshot before doing anything else. Never retry automatically after `control_failed`.
+A group of plain left clicks on recognized controls and `set_value` actions can run in the background. Otherwise the group brings the window to the front and leaves it there. Tell the person if this will interrupt their work. Check `method` on the receipt. `verified: true` means the controls confirmed the result. If absent, check a fresh screenshot before doing anything else. If a click received no reply, `performed` includes it and later actions were skipped. Check the screenshot before continuing. Never retry automatically after `control_failed`.
 
 Note its `frame`. Coordinates are pixels of that image (origin top left), whatever the display's real resolution. Then act and return the next screenshot in the same script:
 

@@ -205,7 +205,8 @@ internal sealed partial class NodeClient
                             ["capabilities"] = Capabilities(
                                 options.ToolCallInterceptor is not null,
                                 browserTools.Definitions(),
-                                options.HostTools?.Definitions()
+                                options.HostTools?.Definitions(),
+                                options.HostTools is Foxwarm.DesktopControl.DesktopTools
                             ),
                             ["nodeProtocol"] = new JsonObject { ["min"] = ProtocolMin, ["max"] = ProtocolMax },
                             ["requestedName"] = Authenticated ? null : requestedName,
@@ -848,7 +849,8 @@ internal sealed partial class NodeClient
     internal static JsonObject Capabilities(
         bool intercepted = false,
         JsonArray? browser = null,
-        JsonArray? host = null
+        JsonArray? host = null,
+        bool desktopSharing = false
     )
     {
         using var stream = typeof(NodeClient).Assembly.GetManifestResourceStream(
@@ -888,6 +890,8 @@ internal sealed partial class NodeClient
             && !OperatingSystem.IsWindows()
         )
             capabilities.Remove("services");
+        if (desktopSharing)
+            capabilities["services"]![Foxwarm.DesktopControl.DesktopTools.SharingService] = 1;
         if (NodePtyService.IsSupported && capabilities["services"] is JsonObject services)
             services["vscode-pty"] = 1;
         // A loopback tunnel reaches what exec on this Node reaches, so it is offered only with

@@ -1662,17 +1662,15 @@ internal sealed partial class SessionToolExecutor(
         }
     }
 
-    private async Task<JsonObject> ExecuteAskUserAsync(JsonObject args)
+    private async Task<JsonObject> ExecuteAskUserAsync(JsonObject args, CancellationToken token, bool desktop = false)
     {
         try
         {
             // A direct call's batch message holds its timeline card; a script's ask has none.
-            var asked = await sessions.AskUserAsync(
-                hosted,
-                args,
-                CurrentCallId,
-                Programmatic ? null : foregroundBatch
-            );
+            long? seq = Programmatic ? null : foregroundBatch;
+            var asked = desktop
+                ? await sessions.RequestDesktopAccessAsync(hosted, args, CurrentCallId, seq, token)
+                : await sessions.AskUserAsync(hosted, args, CurrentCallId, seq);
             if (asked.WaitQuestionId is not { } questionId)
                 return asked.Response;
             // afterAsk "wait" is the same terminal control as wait({ waitQuestionIds: [id] }).
@@ -1772,7 +1770,8 @@ internal sealed partial class SessionToolExecutor(
             ArchiveControlTools.StopAsync(owner.Manager, owner.Hosted, args, token);
         handlers["wait"] = (owner, args, _) => owner.ExecuteWaitAsync(args);
         handlers["fast_thread"] = (owner, args, _) => owner.ExecuteFastAsync(args);
-        handlers["ask_user"] = (owner, args, _) => owner.ExecuteAskUserAsync(args);
+        handlers["ask_user"] = (owner, args, token) => owner.ExecuteAskUserAsync(args, token);
+        handlers["desktop_request_access"] = (owner, args, token) => owner.ExecuteAskUserAsync(args, token, desktop: true);
         handlers["submit_compact_plan"] = (owner, args, token) =>
             owner.SubmitCompactPlanAsync(args, token);
         handlers["task"] = (owner, args, token) => owner.ExecuteTaskAsync(args, token);

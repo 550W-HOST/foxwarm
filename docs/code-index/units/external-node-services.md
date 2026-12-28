@@ -8,7 +8,7 @@ Connects authenticated, compatible Node capabilities to the fixed filesystem, re
 
 ## Transports
 
-This unit owns the resident WebSocket transport. Service target resolution is generic: `NodeProviderRegistry.ServiceAsync`/`RequestServiceAsync`/`CommandServiceAsync` select this hub for resident Nodes and the [Provider service channel](./dotnet-node-providers.md) for executable-Provider Nodes. `NodeServiceTarget`/`NodeServiceEvent` are shared; reply handling is shared through `NodeServiceReplies`. Callers (Code, Terminal) use the registry; the MCP download route stays resident-only.
+This unit owns the resident WebSocket transport. Service target resolution is generic: `NodeProviderRegistry.ServiceAsync`/`RequestServiceAsync`/`CommandServiceAsync` select this hub for resident Nodes and the [Provider service channel](./dotnet-node-providers.md) for executable-Provider Nodes. `NodeServiceTarget`/`NodeServiceEvent` are shared; reply handling is shared through `NodeServiceReplies`. Callers (Code, Terminal) use the registry; the MCP download route and [desktop sharing](./node-app-desktop.md#d-node-app-desktop-control) stay resident-only.
 
 ## Stable symbols and callers
 

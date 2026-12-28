@@ -408,6 +408,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 definitions.Add(definition?.DeepClone());
         definitions.Add(WaitToolDefinitions.Definition());
         definitions.Add(AskUserToolDefinitions.Definition());
+        definitions.Add(AskUserToolDefinitions.DesktopAccess());
         foreach (var definition in KnowledgeToolDefinitions.Definitions())
             definitions.Add(definition);
         foreach (var definition in ObservationToolDefinitions.Definitions())
@@ -1243,7 +1244,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal MainBrowserTools Browser { get; } = new();
 
     /// <summary>Adds the embedding host's tools to master (the Desktop app's desktop_* tools), before Main starts.</summary>
-    internal void AddHostTools(Foxwarm.Nodes.INodeHostTools host) => tools.RegisterHostTools(host);
+    internal void AddHostTools(Foxwarm.Nodes.INodeHostTools host)
+    {
+        tools.RegisterHostTools(host);
+        if (host is Foxwarm.DesktopControl.DesktopTools desktop)
+            desktopTools = desktop;
+    }
 
     private Task? shutdown;
 
