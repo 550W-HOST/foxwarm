@@ -392,7 +392,8 @@ internal static partial class SchemaMigrator
         CancellationToken token
     )
     {
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        // A migration may build an index over a large table; Npgsql's default would end it at 30 s.
+        await using var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = 0 };
         await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
 }

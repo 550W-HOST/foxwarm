@@ -13,12 +13,19 @@ internal sealed partial class ActivityIndex
 {
     /// <summary>The files a group holds unless a page asks for more.</summary>
     internal const int DefaultFiles = 5;
-    internal const int MaxFiles = 200;
+    internal const int MaxFiles = 1000;
 
-    // A group stops after this many rows even short of files (one file changed over and over);
-    // each step of depth reads four times as far.
-    internal const int FileRowBudget = 1000;
-    internal const int MaxFileDepth = 8;
+    // A group stops after this many rows per file asked for, even short of files (one file
+    // changed over and over). It goes on, to the multiple below, while it has fewer files than
+    // the caller needs to see.
+    internal const int FileRowsPerFile = 200;
+    internal const int FileRowsStretch = 16;
+
+    /// <summary>
+    /// One group's read: its newest <paramref name="Limit"/> files, and how many of them the
+    /// caller needs (those it already shows, and one more when it asked for more).
+    /// </summary>
+    internal readonly record struct FileRead(int Limit, int Needed = 0);
 
     /// <summary>Observes the rows one group's read took, for tests and measurement.</summary>
     internal Action<string, int>? FileRowsRead;
@@ -51,22 +58,17 @@ internal sealed partial class ActivityIndex
     }
 
     /// <summary>
-    /// Changed, Memory and Sent groups (or only <paramref name="only"/>), each newest first:
-    /// up to <paramref name="limit"/> files from <paramref name="offset"/> on, and whether more
-    /// may follow. Each group reads the scope's rows of its own tools from the newest back and
-    /// stops once it has the files it needs and one more, or at its row budget, which
-    /// <paramref name="depth"/> widens, so older history is not read.
+    /// Changed, Memory and Sent groups, each its newest files and whether more may follow.
+    /// <paramref name="reads"/> sets a group's read, by name; the others hold
+    /// <see cref="DefaultFiles"/>. Each group reads the scope's rows of its own tools from the
+    /// newest back and stops once it has its files and one more, or at its row budget, so older
+    /// history is not read.
     /// </summary>
     internal JsonObject Files(
         IReadOnlyCollection<string> sessions,
-        int offset = 0,
-        int limit = DefaultFiles,
-        string? only = null,
-        int depth = 0
+        IReadOnlyDictionary<string, FileRead>? reads = null
     )
     {
-        var needed = (long)offset + limit + 1;
-        var budget = (long)FileRowBudget << (2 * Math.Clamp(depth, 0, MaxFileDepth));
         var result = new JsonObject();
         using var connection = hosted is null && File.Exists(path) ? OpenRead() : null;
         if (
@@ -76,22 +78,22 @@ internal sealed partial class ActivityIndex
             sessions = [];
         foreach (var group in ArchiveToolEffects.FileGroups)
         {
-            if (only is not null && only != group.Name)
-                continue;
+            var read = reads is not null && reads.TryGetValue(group.Name, out var asked) ? asked : new(DefaultFiles);
+            var budget = read.Limit * FileRowsPerFile;
             // Newest first, so a file's first row is its latest and fixes its place.
             var files = new OrderedDictionary<string, JsonObject>(StringComparer.Ordinal);
             var rows = 0;
             var capped = false;
             bool Take(System.Data.Common.DbDataReader reader)
             {
-                if (rows == budget)
+                if (rows >= budget && (files.Count >= read.Needed || rows >= budget * FileRowsStretch))
                 {
                     capped = true;
                     return false;
                 }
                 rows++;
                 Add(files, group.Name, reader);
-                return files.Count < needed;
+                return files.Count <= read.Limit;
             }
             if (hosted is not null)
                 hosted.ReadFileEffects(sessions, group.Tools, Take);
@@ -101,9 +103,9 @@ internal sealed partial class ActivityIndex
             result[group.Name] = new JsonObject
             {
                 ["items"] = new JsonArray(
-                    files.Values.Skip(offset).Take(limit).Select(item => (JsonNode?)item).ToArray()
+                    files.Values.Take(read.Limit).Select(item => (JsonNode?)item).ToArray()
                 ),
-                ["more"] = capped || files.Count > (long)offset + limit,
+                ["more"] = capped || files.Count > read.Limit,
             };
         }
         result["coverage"] = Coverage();

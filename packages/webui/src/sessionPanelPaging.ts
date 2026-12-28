@@ -2,12 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 /** One page after the first window: its rows, and whether the server holds rows after them. */
-export interface LaterPage<T> {
-  rows: T[]
-  more: boolean
-  /** The server stopped at its read limit: `more` stands, and this read ends here. */
-  partial?: boolean
-}
+export interface LaterPage<T> { rows: T[]; more: boolean }
 
 /** Reads pages from `offset` until `enough` holds for the rows read or the server has no more. */
 async function readFrom<T>(readPage: (offset: number) => Promise<LaterPage<T>>, offset: number, enough: (rows: T[]) => boolean): Promise<LaterPage<T>> {
@@ -15,7 +10,6 @@ async function readFrom<T>(readPage: (offset: number) => Promise<LaterPage<T>>, 
   for (;;) {
     const page = await readPage(offset + rows.length)
     rows.push(...page.rows)
-    if (page.partial) return { rows, more: page.more }
     if (!page.rows.length || !page.more || enough(rows)) return { rows, more: page.more && page.rows.length > 0 }
   }
 }

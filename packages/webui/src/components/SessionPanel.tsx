@@ -18,8 +18,8 @@ import { TaskStatusBadge } from './StatusBadge'
 import WaitReasonText from './WaitReasonText'
 import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
-import { useLaterPages, type LaterPage } from '../sessionPanelPaging'
-import { FILES_MAX_DEPTH, fetchSessionFilesPage, panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelFileGroup, type PanelFileGroupName, type PanelTask } from '../sessionPanelData'
+import { useLaterPages } from '../sessionPanelPaging'
+import { FILES_MAX, panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelFileGroup, type PanelFileGroupName, type PanelTask } from '../sessionPanelData'
 import type { SendKeyMode } from '../chatPreferences'
 import { formatAge } from '../i18n/format'
 import { useI18n } from '../i18n/react'
@@ -115,62 +115,30 @@ function TaskRows({ sessionId, state, busy, resolveSession, onOpen, onMore }: {
   )
 }
 
-const fileKey = (file: PanelFile) => [file.nodeId, file.agent ?? '', file.located ? '' : '-', file.path].join('\n')
-
-/**
- * One Files group: the first few files, then "Show more" in steps, reading the group's later
- * files from the server.
- */
-function FileGroup({ sessionId, id, tree, memory, title, icon, first, render }: {
-  sessionId: string
-  tree: boolean
-  memory: SessionPanelMemory
+/** One Files group: its newest files, and "Show more" while the server may hold others. */
+function FileGroup({ id, title, icon, group, busy, onMore, render }: {
   id: PanelFileGroupName
   title: string
   icon: ReactNode
-  first: PanelFileGroup
+  group: PanelFileGroup
+  busy: boolean
+  onMore: (id: PanelFileGroupName) => void
   render: (file: PanelFile) => ReactNode
 }) {
-  const list = `files-${id}${tree ? '-tree' : ''}`
-  const [shown, setShown] = useShown(memory, list)
-  const files = first.items
-  const windowKey = useMemo(() => files.map(fileKey).sort().join('\0'), [files])
-  // A short page with more after it met the server's read limit (one file changed very many
-  // times): the next press reads further back.
-  const loadPage = async (offset: number): Promise<LaterPage<PanelFile>> => {
-    const depth = memory.filesDepth[list] ?? (first.more && files.length < SESSION_PANEL_SHOWN ? 1 : 0)
-    const page = await fetchSessionFilesPage(sessionId, tree, id, offset, SESSION_PANEL_STEP, depth)
-    const partial = page.more && page.items.length < SESSION_PANEL_STEP
-    memory.filesDepth[list] = partial ? Math.min(depth + 1, FILES_MAX_DEPTH) : depth
-    return { rows: page.items, more: page.more, partial }
-  }
-  const later = useLaterPages<PanelFile>(memory.later, list, windowKey, files.length, loadPage)
-  const loaded = useMemo(() => {
-    const seen = new Set(files.map(fileKey))
-    return [...files, ...later.rows.filter(file => !seen.has(fileKey(file)))]
-  }, [files, later.rows])
-  // Whether the server holds files beyond those read, from its own paging.
-  const serverMore = later.hasMore ?? first.more
-  if (!files.length && !first.more) return null
-  const visible = Math.min(shown, loaded.length)
-  const more = async () => {
-    const target = visible + SESSION_PANEL_STEP
-    // `rows` is every file read after the first read, the earlier pages included.
-    if (loaded.length >= target || !serverMore || await later.loadMore(rows => files.length + rows.length >= target)) setShown(target)
-  }
+  if (!group.items.length && !group.more) return null
   return (
     <div data-session-panel-files={id} className="pb-1">
       <div className="flex items-center gap-1.5 px-4 pb-0.5 pt-1 text-[11.5px] font-medium text-fw-text-muted">{icon}{title}</div>
-      <ul className="m-0 list-none p-0">{loaded.slice(0, visible).map(render)}</ul>
-      {(serverMore || loaded.length > visible) && <MoreButton id={`files-${id}`} all={false} indent={30} busy={later.busy} onClick={() => { void more() }} />}
+      <ul className="m-0 list-none p-0">{group.items.map(render)}</ul>
+      {group.more && group.items.length < FILES_MAX && <MoreButton id={`files-${id}`} all={false} indent={30} busy={busy} onClick={() => onMore(id)} />}
     </div>
   )
 }
 
-function FileRows({ sessionId, memory, state, node, agent, tree, nameOf, onOpenCodeFile }: {
+function FileRows({ sessionId, state, onMore, node, agent, tree, nameOf, onOpenCodeFile }: {
   sessionId: string
-  memory: SessionPanelMemory
-  state: ReturnType<typeof useSessionFiles>
+  state: ReturnType<typeof useSessionFiles>['state']
+  onMore: (id: PanelFileGroupName) => void
   node: string
   agent: string | null | undefined
   tree: boolean
@@ -213,13 +181,13 @@ function FileRows({ sessionId, memory, state, node, agent, tree, nameOf, onOpenC
   return (
     <div className="pb-1">
       {empty && muted(t('sessionPanel.noFiles'))}
-      <FileGroup key={`changed\n${tree}`} sessionId={sessionId} id="changed" tree={tree} memory={memory} title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} first={files.changed}
+      <FileGroup id="changed" busy={state.busy.changed} onMore={onMore} title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} group={files.changed}
         render={file => row(file, `${file.nodeId}\n${file.located ? '' : '\n'}${file.path}`, pathLabel(file.path, normalizeNodeId(file.nodeId) === normalizeNodeId(files.cwdNode)), null, file.located ? { nodeId: file.nodeId, resolvedPath: file.path } : null, otherNode(file.nodeId))} />
-      <FileGroup key={`memory\n${tree}`} sessionId={sessionId} id="memory" tree={tree} memory={memory} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} first={files.memory}
+      <FileGroup id="memory" busy={state.busy.memory} onMore={onMore} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} group={files.memory}
         render={file => row(file, `${file.agent}\n${file.path}`, <span className={`min-w-0 truncate text-fw-text-strong ${file.deleted ? 'line-through' : ''}`} title={file.fullPath || file.path}>{file.path}</span>,
           file.deleted ? t('sessionPanel.files.deleted') : null,
           file.fullPath && !file.deleted ? { nodeId: file.nodeId, resolvedPath: file.fullPath } : null, file.agent && file.agent !== agent ? file.agent : null)} />
-      <FileGroup key={`sent\n${tree}`} sessionId={sessionId} id="sent" tree={tree} memory={memory} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} first={files.sent}
+      <FileGroup id="sent" busy={state.busy.sent} onMore={onMore} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} group={files.sent}
         render={file => row(file, file.path, <span className="min-w-0 truncate text-fw-text-strong" title={file.path}>{file.name || file.path}</span>,
           null, { nodeId: file.nodeId, resolvedPath: file.path })} />
       {!files.complete && <div className="px-4 pt-1 text-xs text-fw-text-subtle">{t('sessionPanel.files.indexing')}</div>}
@@ -417,7 +385,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
   }, [rootBusy])
   // Each list shows a few items until its own control reveals more, kept per Session.
   const { state: tasks, busy: tasksBusy, loadMore: moreTasks } = useSessionTasks(sessionId, turnsEnded, SESSION_PANEL_SHOWN, remembered)
-  const files = useSessionFiles(sessionId, preference.filesTree, filesChange, remembered)
+  const { state: files, more: moreFiles } = useSessionFiles(sessionId, preference.filesTree, filesChange, remembered)
 
   const openChild = (session: SubtreeSession) => {
     const next = { ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? Date.now() } }
@@ -458,7 +426,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
             <input type="checkbox" data-session-panel-files-tree checked={preference.filesTree} onChange={event => updatePreference({ filesTree: event.target.checked })} className="h-3.5 w-3.5" />
             {t('sessionPanel.files.includeChildren')}
           </label>}>
-          <FileRows sessionId={sessionId} memory={remembered} state={files} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={onOpenCodeFile} />
+          <FileRows sessionId={sessionId} state={files} onMore={moreFiles} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={onOpenCodeFile} />
         </Section>
       </div>
     </aside>

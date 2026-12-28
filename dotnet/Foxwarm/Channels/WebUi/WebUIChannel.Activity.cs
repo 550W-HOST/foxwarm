@@ -176,33 +176,32 @@ internal sealed partial class WebUIChannel
             {
                 IReadOnlyCollection<string> scope;
                 string root;
-                var offset = 0;
-                var limit = ActivityIndex.DefaultFiles;
-                var depth = 0;
-                string? group = null;
+                var reads = new Dictionary<string, ActivityIndex.FileRead>(StringComparer.Ordinal);
                 try
                 {
-                    foreach (var key in request.Query.Keys)
-                        if (key is not ("tree" or "group" or "offset" or "limit" or "depth"))
-                            throw new ArgumentException("Unknown files query parameter.");
-                    // Paging: a group's files after `offset`, in the same order.
-                    int Whole(string name, int fallback, int min, int max)
+                    // `<group>` is how many files to list, `<group>Needed` how many the caller needs.
+                    int Whole(string name, int fallback, int min)
                     {
                         if (!request.Query.TryGetValue(name, out var raw))
                             return fallback;
                         return System.Text.RegularExpressions.Regex.IsMatch(raw.ToString(), "^(0|[1-9][0-9]*)$")
                             && int.TryParse(raw.ToString(), out var value)
                             && value >= min
-                            && value <= max
+                            && value <= ActivityIndex.MaxFiles
                             ? value
-                            : throw new ArgumentException($"{name} must be an integer from {min} to {max}.");
+                            : throw new ArgumentException($"{name} must be an integer from {min} to {ActivityIndex.MaxFiles}.");
                     }
-                    offset = Whole("offset", 0, 0, int.MaxValue);
-                    limit = Whole("limit", ActivityIndex.DefaultFiles, 1, ActivityIndex.MaxFiles);
-                    depth = Whole("depth", 0, 0, ActivityIndex.MaxFileDepth);
-                    if (request.Query.TryGetValue("group", out var rawGroup))
-                        group = ArchiveToolEffects.FileGroups.FirstOrDefault(item => item.Name == rawGroup.ToString())?.Name
-                            ?? throw new ArgumentException("Unknown files group.");
+                    var known = new HashSet<string>(["tree"], StringComparer.Ordinal);
+                    foreach (var group in ArchiveToolEffects.FileGroups)
+                    {
+                        reads[group.Name] = new(
+                            Whole(group.Name, ActivityIndex.DefaultFiles, 1),
+                            Whole(group.Name + "Needed", 0, 0)
+                        );
+                        known.UnionWith([group.Name, group.Name + "Needed"]);
+                    }
+                    if (!known.IsSupersetOf(request.Query.Keys))
+                        throw new ArgumentException("Unknown files query parameter.");
                     var tree = request.Query["tree"].ToString() switch
                     {
                         "" or "0" => false,
@@ -228,7 +227,7 @@ internal sealed partial class WebUIChannel
                     return ActivityError(error.Message);
                 }
                 var result = await Task.Run(
-                    () => sessions.Activity.Files(scope, offset, limit, group, depth),
+                    () => sessions.Activity.Files(scope, reads),
                     request.HttpContext.RequestAborted
                 );
                 result["sessionId"] = root;

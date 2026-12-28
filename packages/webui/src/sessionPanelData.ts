@@ -1,7 +1,8 @@
 // Reads for the Session panel's Tasks and Files sections.
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { makeApiUrl } from './config'
 import { TASK_COUNTS_EVENT } from './components/WorkbenchStatusBar'
+import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP } from './sessionPanel'
 import type { SessionPanelMemory } from './sessionPanelMemory'
 
 export interface PanelTask {
@@ -193,65 +194,130 @@ export function parseSessionFiles(value: unknown): SessionFiles {
   return { changed: parseGroup(data.changed), memory: parseGroup(data.memory), sent: parseGroup(data.sent), complete: coverage.complete !== false, cwd: text(data.cwd), cwdNode: text(data.cwdNode) || 'master' }
 }
 
+export type PanelFileGroupName = 'changed' | 'memory' | 'sent'
+const FILE_GROUPS: readonly PanelFileGroupName[] = ['changed', 'memory', 'sent']
+/** How many files each group asks for. */
+export type FileLimits = Record<PanelFileGroupName, number>
+/** The most files the route lists in a group. */
+export const FILES_MAX = 1000
+
+export async function fetchSessionFiles(sessionId: string, tree: boolean, limits: FileLimits, needed: FileLimits, signal?: AbortSignal): Promise<SessionFiles> {
+  const query = new URLSearchParams(tree ? { tree: '1' } : {})
+  for (const group of FILE_GROUPS) {
+    query.set(group, String(limits[group]))
+    query.set(`${group}Needed`, String(needed[group]))
+  }
+  const response = await fetch(makeApiUrl(`/sessions/${encodeURIComponent(sessionId)}/files?${query}`), { signal })
+  if (!response.ok) throw new Error('Files unavailable')
+  return parseSessionFiles(await response.json())
+}
+
+/**
+ * The Files groups of one scope. Every read asks each group for all the files it shows, from the
+ * newest, and replaces the lists whole, so new files never shift a page. "Show more" raises its
+ * group's limit. Reads run one at a time: what is asked for during a read is read right after it.
+ */
+export class SessionFilesReader {
+  files: SessionFiles | null
+  failed = false
+  limits: FileLimits
+  private wanted: Partial<FileLimits> = {}
+  private reading = false
+  private again = false
+  private stopped = false
+
+  constructor(
+    private read: (limits: FileLimits, needed: FileLimits) => Promise<SessionFiles>,
+    private onChange: () => void,
+    kept: { files?: SessionFiles | null; limits?: FileLimits } = {},
+  ) {
+    this.files = kept.files ?? null
+    this.limits = kept.limits ?? { changed: SESSION_PANEL_SHOWN, memory: SESSION_PANEL_SHOWN, sent: SESSION_PANEL_SHOWN }
+  }
+
+  /** Whether "Show more" of the group is still being read. */
+  busy(group: PanelFileGroupName) { return this.wanted[group] !== undefined }
+
+  more(group: PanelFileGroupName) {
+    if (this.busy(group)) return
+    this.wanted[group] = Math.min(this.limits[group] + SESSION_PANEL_STEP, FILES_MAX)
+    this.onChange()
+    void this.refresh()
+  }
+
+  async refresh(): Promise<void> {
+    this.again = true
+    if (this.reading) return
+    this.reading = true
+    while (this.again && !this.stopped) {
+      this.again = false
+      const asked = { ...this.wanted }
+      const limits = { ...this.limits, ...asked }
+      // The files shown stay in reach, and "Show more" needs one it didn't have.
+      const needed = { changed: 0, memory: 0, sent: 0 }
+      for (const group of FILE_GROUPS) needed[group] = Math.min(limits[group], (this.files?.[group].items.length ?? 0) + (asked[group] === undefined ? 0 : 1))
+      try {
+        const files = await this.read(limits, needed)
+        if (this.stopped) break
+        this.files = files
+        this.limits = limits
+        this.failed = false
+      } catch {
+        // The lists stay as they were, and "Show more" can be pressed again.
+        this.failed = true
+      }
+      for (const group of FILE_GROUPS) if (asked[group] !== undefined) delete this.wanted[group]
+      if (!this.stopped) this.onChange()
+    }
+    this.reading = false
+  }
+
+  stop() { this.stopped = true }
+}
+
 /**
  * The files a Session (or with `tree` its subtree) changed or sent. It reads again when `change`
  * changes (the panel passes the message counts and busy states in scope, which move with every
  * row a turn appends), at most every few seconds and always once after the last change, and
- * now and then while the index is still covering older activity. It starts from the files in
- * `memory`, and keeps them there.
+ * now and then while the index is still covering older activity. It starts from the files and
+ * limits in `memory`, and keeps them there.
  */
 export function useSessionFiles(sessionId: string, tree: boolean, change: string, memory: SessionPanelMemory) {
-  const [state, setState] = useState<{ key: string; files: SessionFiles | null; failed: boolean } | null>(() => memory.files ? { ...memory.files, failed: false } : null)
-  useEffect(() => { if (state?.files) memory.files = { key: state.key, files: state.files } }, [memory, state])
-  const lastRead = useRef(0)
-  const [due, setDue] = useState(0)
   const key = `${sessionId}\n${tree ? 1 : 0}`
+  const [state, setState] = useState<{ key: string; files: SessionFiles | null; failed: boolean; busy: Record<PanelFileGroupName, boolean> } | null>(() => memory.files ? { ...memory.files, failed: false, busy: { changed: false, memory: false, sent: false } } : null)
+  const reader = useRef<SessionFilesReader | null>(null)
+  const lastRead = useRef(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    const current = new SessionFilesReader(
+      (limits, needed) => { lastRead.current = Date.now(); return fetchSessionFiles(sessionId, tree, limits, needed, controller.signal) },
+      () => {
+        if (current.files) memory.files = { key, files: current.files }
+        memory.filesLimits[key] = current.limits
+        setState({ key, files: current.files, failed: current.failed, busy: { changed: current.busy('changed'), memory: current.busy('memory'), sent: current.busy('sent') } })
+      },
+      { files: memory.files?.key === key ? memory.files.files : null, limits: memory.filesLimits[key] },
+    )
+    reader.current = current
+    void current.refresh()
+    return () => { current.stop(); controller.abort() }
+  }, [key, memory, sessionId, tree])
   const seenChange = useRef(change)
   useEffect(() => {
     // The first read follows the key; later changes read again.
     if (seenChange.current === change) return
     seenChange.current = change
-    const wait = FILES_MIN_INTERVAL_MS - (Date.now() - lastRead.current)
-    if (wait <= 0) { setDue(value => value + 1); return }
-    const timer = window.setTimeout(() => setDue(value => value + 1), wait)
+    const timer = window.setTimeout(() => { void reader.current?.refresh() }, Math.max(0, FILES_MIN_INTERVAL_MS - (Date.now() - lastRead.current)))
     return () => window.clearTimeout(timer)
   }, [change])
   const incomplete = state?.key === key && state.files?.complete === false
   useEffect(() => {
     if (!incomplete) return
-    const timer = window.setTimeout(() => setDue(value => value + 1), FILES_COVERAGE_RECHECK_MS)
+    const timer = window.setTimeout(() => { void reader.current?.refresh() }, FILES_COVERAGE_RECHECK_MS)
     return () => window.clearTimeout(timer)
   }, [incomplete, state])
-  useEffect(() => {
-    const controller = new AbortController()
-    lastRead.current = Date.now()
-    fetch(makeApiUrl(`/sessions/${encodeURIComponent(sessionId)}/files${tree ? '?tree=1' : ''}`), { signal: controller.signal })
-      .then(async response => {
-        if (!response.ok) throw new Error('Files unavailable')
-        const files = parseSessionFiles(await response.json())
-        if (!controller.signal.aborted) setState({ key, files, failed: false })
-      })
-      .catch(() => { if (!controller.signal.aborted) setState(current => ({ key, files: current?.key === key ? current.files : null, failed: true })) })
-    return () => controller.abort()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, due])
-  return state?.key === key ? state : null
-}
-
-/** The route's deepest read. */
-export const FILES_MAX_DEPTH = 8
-
-export type PanelFileGroupName = 'changed' | 'memory' | 'sent'
-
-/**
- * One group's next `limit` files after `offset`. `depth` widens how much history the server reads
- * for them when one file was changed very many times.
- */
-export async function fetchSessionFilesPage(sessionId: string, tree: boolean, group: PanelFileGroupName, offset: number, limit: number, depth: number, signal?: AbortSignal): Promise<PanelFileGroup> {
-  const query = new URLSearchParams({ ...(tree ? { tree: '1' } : {}), group, offset: String(offset), limit: String(limit), depth: String(depth) })
-  const response = await fetch(makeApiUrl(`/sessions/${encodeURIComponent(sessionId)}/files?${query}`), { signal })
-  if (!response.ok) throw new Error('Files unavailable')
-  return parseSessionFiles(await response.json())[group]
+  const more = useCallback((group: PanelFileGroupName) => reader.current?.more(group), [])
+  return { state: state?.key === key ? state : null, more }
 }
 
 /**

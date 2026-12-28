@@ -39,6 +39,9 @@ public sealed class ActivityFilesTests
         await host.ReleaseBusyAsync();
     }
 
+    private static Dictionary<string, ActivityIndex.FileRead> Read(string group, int limit, int needed = 0) =>
+        new() { [group] = new(limit, needed) };
+
     private static bool More(JsonObject files, string name) => files[name]!["more"]!.GetValue<bool>();
 
     private static object? Execute(SessionManager manager, string sql)
@@ -69,16 +72,14 @@ public sealed class ActivityFilesTests
         var seq = 0;
         void Add(string session, string tool, string path, int times = 1)
         {
-            for (var i = 0; i < times; i++)
-            {
-                seq++;
-                var refs = new JsonObject { ["paths"] = new JsonArray((JsonNode?)path) }.ToJsonString();
-                Execute(
-                    manager,
-                    $"INSERT INTO {ArchiveToolEffects.Table}(session_id,seq,part,sub,agent,started_at,origin,tool,outcome,refs) "
-                        + $"VALUES('{session}',{seq},0,0,'main',{seq},'model','{tool}','ok','{refs}')"
-                );
-            }
+            var refs = new JsonObject { ["paths"] = new JsonArray((JsonNode?)path) }.ToJsonString();
+            Execute(
+                manager,
+                $"WITH RECURSIVE n(i) AS (SELECT {seq + 1} UNION ALL SELECT i+1 FROM n WHERE i<{seq + times}) "
+                    + $"INSERT INTO {ArchiveToolEffects.Table}(session_id,seq,part,sub,agent,started_at,origin,tool,outcome,refs) "
+                    + $"SELECT '{session}',i,0,0,'main',i,'model','{tool}','ok','{refs}' FROM n"
+            );
+            seq += times;
         }
         // Old history, then six files, spread over two Sessions.
         Add("s1", "write", "/old", 200);
@@ -94,19 +95,38 @@ public sealed class ActivityFilesTests
         Assert.Equal(0, rows["memory"]);
         Assert.Equal(0, rows["sent"]);
 
-        // One file changed over and over: the read stops at its budget and says more may follow,
-        // and a deeper read reaches the files behind it.
-        Add("s1", "edit", "/hot", ActivityIndex.FileRowBudget + 100);
+        // One file changed over and over: the read stops at its budget and says more may follow.
+        const int Budget = ActivityIndex.DefaultFiles * ActivityIndex.FileRowsPerFile;
+        Add("s1", "edit", "/hot", 4 * Budget);
         var capped = manager.Activity.Files(["s1", "s2"]);
         Assert.Equal(["/hot"], Group(capped, "changed").Select(item => Text(item["path"])));
         Assert.True(More(capped, "changed"));
-        Assert.Equal(ActivityIndex.FileRowBudget, rows["changed"]);
-        var shallow = manager.Activity.Files(["s1", "s2"], offset: 1, limit: 20, only: "changed");
-        Assert.Empty(Group(shallow, "changed"));
-        Assert.True(More(shallow, "changed"));
-        var deeper = manager.Activity.Files(["s1", "s2"], offset: 1, limit: 20, only: "changed", depth: 1);
-        Assert.Equal(9, Group(deeper, "changed").Length);
-        Assert.False(More(deeper, "changed"));
+        Assert.Equal(Budget, rows["changed"]);
+        // A caller that needs one more file gets it in the same read, or learns there is none.
+        var further = manager.Activity.Files(["s1", "s2"], Read("changed", 5, needed: 2));
+        Assert.Equal(2, Group(further, "changed").Length);
+        Assert.True(More(further, "changed"));
+        Assert.Equal(4 * Budget + 1, rows["changed"]);
+        var all = manager.Activity.Files(["s1", "s2"], Read("changed", 25, needed: 10));
+        Assert.Equal(10, Group(all, "changed").Length);
+        Assert.False(More(all, "changed"));
+
+        // The budget filled by exactly the files asked for, with others behind it.
+        Add("s1", "edit", "/busy", Budget - 4);
+        foreach (var name in new[] { "a", "b", "c", "d" })
+            Add("s1", "edit", "/last-" + name);
+        var full = manager.Activity.Files(["s1", "s2"]);
+        Assert.Equal(5, Group(full, "changed").Length);
+        Assert.True(More(full, "changed"));
+        Assert.Equal(Budget, rows["changed"]);
+        Assert.True(Group(manager.Activity.Files(["s1", "s2"], Read("changed", 25, needed: 6)), "changed").Length > 5);
+
+        // The search for another file is bounded too.
+        Add("s1", "edit", "/endless", Budget * ActivityIndex.FileRowsStretch + 10);
+        var bounded = manager.Activity.Files(["s1", "s2"], Read("changed", 5, needed: 2));
+        Assert.Single(Group(bounded, "changed"));
+        Assert.True(More(bounded, "changed"));
+        Assert.Equal(Budget * ActivityIndex.FileRowsStretch, rows["changed"]);
     }
 
     [Fact]
@@ -258,7 +278,7 @@ public sealed class ActivityFilesTests
         Assert.NotNull(own["coverage"]);
 
         // The subtree adds the child's file, attributed to the child.
-        var tree = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), limit: 20);
+        var tree = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), Read("changed", 20));
         var fromChild = Group(tree, "changed").Single(item => Rel(item) == "child.txt");
         Assert.Equal(child.Id, Text(fromChild["sessionId"]));
         Assert.Equal(6, Group(tree, "changed").Length);
@@ -268,21 +288,10 @@ public sealed class ActivityFilesTests
         Assert.Equal(Group(tree, "changed").Take(5).Select(Rel), Group(first, "changed").Select(Rel));
         Assert.True(More(first, "changed"));
         Assert.False(More(first, "memory"));
-        // A later page holds a group's files after the offset, in the same order.
-        var page = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), 4);
-        Assert.Equal(
-            Group(tree, "changed").Skip(4).Select(Rel),
-            Group(page, "changed").Select(Rel)
-        );
-        Assert.False(More(page, "changed"));
-        Assert.Empty(Group(page, "sent"));
-        var only = manager.Activity.Files([root.Id], only: "sent");
-        Assert.Null(only["changed"]);
-        Assert.Single(Group(only, "sent"));
 
         // Before an upgraded installation has built the indexes, the primary key answers alike.
         Execute(manager, string.Concat(ArchiveToolEffects.FileGroups.Select(group => $"DROP INDEX {group.Index};")));
-        var unindexed = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), limit: 20);
+        var unindexed = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), Read("changed", 20));
         Assert.Equal(tree.ToJsonString(), unindexed.ToJsonString());
         await manager.Activity.BackfillAsync(CancellationToken.None);
         Assert.Equal(3L, Execute(manager, $"SELECT count(*) FROM sqlite_master WHERE name LIKE 'idx_{ArchiveToolEffects.Table}_files_%'"));

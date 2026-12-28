@@ -236,7 +236,7 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
             IReadOnlyCollection<string> scope = tree ? manager.Activity.TreeSessions(session) : [session];
             Measure($"{label} ({scope.Count}) before", archive, () => WholeScope(archive, scope));
             Measure($"{label} ({scope.Count}) after", archive, () => manager.Activity.Files(scope));
-            Measure($"{label} ({scope.Count}) next 20", archive, () => manager.Activity.Files(scope, 5, 20, "changed", 1));
+            Measure($"{label} ({scope.Count}) 45 shown", archive, () => manager.Activity.Files(scope, new Dictionary<string, ActivityIndex.FileRead> { ["changed"] = new(45, 26) }));
         }
         Measure("coverage", archive, () => manager.Activity.Coverage());
     }

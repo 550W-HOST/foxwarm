@@ -146,6 +146,19 @@ public sealed class SchemaMigratorTests
     }
 
     [Fact]
+    public async Task MigrationsOutlastTheConnectionsCommandTimeout()
+    {
+        var server = await PostgresServer.SharedAsync();
+        await using var database = await server.CreateDatabaseAsync(migrated: false);
+        await using var owner = new PgDatabase(
+            new Npgsql.NpgsqlConnectionStringBuilder(database.OwnerConnectionString) { CommandTimeout = 1 }.ConnectionString,
+            "slow-migration"
+        );
+        var slow = SchemaMigrator.Parse([("0001_slow.sql", "-- reader-floor: 1\nSELECT pg_sleep(2);")]);
+        Assert.Single(await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, slow));
+    }
+
+    [Fact]
     public async Task MigrateRefusesAnotherRuntimeRole()
     {
         var server = await PostgresServer.SharedAsync();

@@ -1,7 +1,7 @@
 // What a Session's panel showed last, kept for this page only: a Chat tab unmounts when it is
 // hidden, so its panel comes back with the same lists and scroll position and reads again behind them.
 import type { BriefDocument, BriefStamp } from './sessionBrief'
-import type { SessionFiles, SessionTasks } from './sessionPanelData'
+import type { FileLimits, SessionFiles, SessionTasks } from './sessionPanelData'
 import type { LaterPages } from './sessionPanelPaging'
 import type { TopicSubtree } from './simpleTopic'
 import { SESSION_IDLE_SESSION_DELETED_EVENT } from './sessionIdleAttention'
@@ -15,8 +15,8 @@ export interface SessionPanelMemory {
   brief?: BriefDocument
   /** Items each list shows, by list. */
   shown: Record<string, number>
-  /** How far back each Files list reads for its later pages. */
-  filesDepth: Record<string, number>
+  /** How many files each Files group asks for, by scope. */
+  filesLimits: Record<string, FileLimits>
   /** Pages read after each list's first window, by list. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   later: Record<string, LaterPages<any>>
@@ -29,7 +29,7 @@ const remembered = new Map<string, SessionPanelMemory>()
 
 /** The Session's record, created on first use. */
 export function sessionPanelMemory(sessionId: string): SessionPanelMemory {
-  const memory = remembered.get(sessionId) ?? { scrollTop: 0, shown: {}, filesDepth: {}, later: {} }
+  const memory = remembered.get(sessionId) ?? { scrollTop: 0, shown: {}, filesLimits: {}, later: {} }
   remembered.delete(sessionId)
   remembered.set(sessionId, memory)
   for (const oldest of remembered.keys()) {
