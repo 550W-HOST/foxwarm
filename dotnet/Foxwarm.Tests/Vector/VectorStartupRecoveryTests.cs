@@ -59,28 +59,11 @@ public sealed class VectorStartupRecoveryTests
         archive.WriteBlocks(blocks);
         // Old summary checkpoint, one successful hook, then lost notifications.
         archive.SetVectorCheckpoint(raw: 1, block: 17);
-        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = f.Database,
-            Pooling = false,
-        }.ToString()))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "ALTER TABLE archive_checkpoints DROP COLUMN last_fact_block_id";
-            command.ExecuteNonQuery();
-        }
+        Execute(f, "ALTER TABLE archive_checkpoints DROP COLUMN last_fact_block_id");
         Assert.Equal(17, archive.VectorCheckpoint().LastIndexedBlockId);
         Assert.Equal(0, archive.VectorCheckpoint().CompleteBlockId);
         archive.Initialize();
-        using (var table = new VectorTable())
-        {
-            await table.OpenAsync(f.Dense);
-            var row = Assert.Single(VectorRows.Facts(blocks[0]));
-            row["vector"] = new JsonArray(VectorEmbeddingPeer.Embedding("violet")
-                .Select(value => (JsonNode?)JsonValue.Create((double)value)).ToArray());
-            await table.AddAsync([row], merge: true);
-        }
+        await SeedFactAsync(f, blocks[0]);
         f.Peer.BeforeResponse = input =>
         {
             f.Peer.Fail = input.Contains("B#17,");
@@ -103,6 +86,92 @@ public sealed class VectorStartupRecoveryTests
         await recovered.WaitForStartupAsync();
         Assert.Equal(17, archive.VectorCheckpoint().CompleteBlockId);
         Assert.Contains("B#17,", Assert.Single(f.Peer.Requests).Input);
+    }
+
+    private static async Task SeedFactAsync(VectorFixture f, Foxwarm.Sessions.ArchiveBlockRecord block)
+    {
+        using var table = new VectorTable();
+        await table.OpenAsync(f.Dense);
+        var row = Assert.Single(VectorRows.Facts(block));
+        row["vector"] = new JsonArray(VectorEmbeddingPeer.Embedding("violet")
+            .Select(value => (JsonNode?)JsonValue.Create((double)value)).ToArray());
+        await table.AddAsync([row], merge: true);
+    }
+
+    private static void Execute(VectorFixture f, string sql)
+    {
+        using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = f.Database, Pooling = false }.ToString()
+        );
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fork_from_an_older_writer_batches_short_appends_until_its_first_local_block(
+        bool duringDowngrade
+    )
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        const string parent = "main/parent", fork = "main/fork";
+        var source = f.Archive(parent);
+        f.Append(parent, 1, "violet source");
+        source.WriteBlocks([f.Block(parent), f.Block(parent, 2)]);
+        if (duringDowngrade)
+        {
+            await using var first = new VectorService(f.Data, f.Configuration());
+            await first.StartAsync();
+            await first.WaitForStartupAsync();
+            Assert.Equal(2, source.VectorCheckpoint().CompleteBlockId);
+            f.Peer.Requests.Clear();
+        }
+        // The older writer advances summaries through block 5; only its last fact hook succeeds.
+        source.WriteBlocks([f.Block(parent, 3), f.Block(parent, 4), f.Block(parent, 5)]);
+        source.SetVectorCheckpoint(raw: 1, block: 5);
+        await SeedFactAsync(f, f.Block(parent, 5));
+        var branch = f.Archive(fork);
+        branch.EnsureBranch(parent, 1, 5);
+        if (duringDowngrade)
+        {
+            Execute(f, """
+                INSERT OR REPLACE INTO archive_checkpoints
+                  (session_id, raw_last_indexed_seq, raw_tail_start_seq, last_indexed_block_id, updated_at)
+                VALUES ('main/fork', 1, 2, 5, 1)
+                """);
+        }
+        else
+        {
+            Execute(f, "ALTER TABLE archive_checkpoints DROP COLUMN last_fact_block_id");
+            branch.Initialize();
+        }
+        await using var owner = new VectorService(f.Data, f.Configuration());
+        await owner.StartAsync();
+        await owner.WaitForStartupAsync();
+        await owner.ForceAsync(fork, 1, 5);
+        Assert.Equal(5, branch.VectorCheckpoint().CompleteBlockId);
+        var missing = duringDowngrade ? new[] { 3, 4 } : new[] { 1, 2, 3, 4 };
+        Assert.Equal(missing.Length, f.Peer.Requests.Count);
+        foreach (var number in missing)
+            Assert.Contains(f.Peer.Requests, r => r.Input.Contains($"B#{number},"));
+        f.Peer.Requests.Clear();
+        for (var seq = 2; seq <= 13; seq++)
+        {
+            f.Append(fork, seq, "short reply " + seq);
+            await owner.ScheduleAsync(fork, seq, 5, 5);
+        }
+        var status = await owner.StatusAsync(fork);
+        Assert.NotNull(status["maxLatencyDeadline"]);
+        Assert.Equal(12, VectorRuntime.Integer(status["pendingMessageCount"]));
+        Assert.Empty(f.Peer.Requests);
+
+        branch.WriteBlocks([f.Block(fork, 6, 2, 13)]);
+        await owner.ForceAsync(fork, 13, 6);
+        Assert.Equal(6, branch.VectorCheckpoint().CompleteBlockId);
+        Assert.Contains("B#6,", Assert.Single(f.Peer.Requests, r => r.Input.StartsWith("Memory fact (")).Input);
     }
 
     [Fact]

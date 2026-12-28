@@ -433,7 +433,6 @@ internal sealed partial class VectorRuntime : IVectorOwner
 
     private async Task<long> IndexAsync(string id, long seqHint, long blockHint)
     {
-        using var lease = await operations.EnterAsync();
         var archive = Archive(id);
         var checkpoint = archive.VectorCheckpoint();
         if (seqHint <= checkpoint.RawLastIndexedSeq && blockHint <= checkpoint.CompleteBlockId)
@@ -445,12 +444,13 @@ internal sealed partial class VectorRuntime : IVectorOwner
         var tail = checkpoint.RawTailStartSeq;
         if (stats.MinSeq > 0 && stats.MaxSeq > next)
         {
+            using var lease = await operations.EnterAsync();
             var rewind =
                 checkpoint.RawTailStartSeq > 0 && checkpoint.RawTailStartSeq <= stats.MaxSeq
                     ? checkpoint.RawTailStartSeq
                     : stats.MinSeq;
             var records = archive.ReadMessagesRange(rewind, 9007199254740991L);
-            if (records.Count > 0)
+            if (records.Count > 0 && records[0].SessionId == id)
             {
                 await table.DeleteAsync(
                     $"session_id = '{Escape(id)}' AND memory_kind = 'raw' AND start_seq >= {rewind}"
@@ -493,6 +493,8 @@ internal sealed partial class VectorRuntime : IVectorOwner
         Func<string, bool>? indexed = null;
         while (complete < blockHint)
         {
+            // Yield to queued maintenance between batches, retaining the per-Session chain.
+            using var lease = await operations.EnterAsync();
             var blocks = archive.ReadBlocksNumericRange(complete + 1, blockHint, 16);
             if (blocks.Count == 0 || blocks[0].SessionId != id)
                 break;

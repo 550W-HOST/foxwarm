@@ -74,8 +74,17 @@ public sealed partial class SqliteArchiveMessageStore
             return new();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText =
-            $"SELECT raw_last_indexed_seq,raw_tail_start_seq,last_indexed_block_id,updated_at,{(HasFactCheckpoint(connection) ? "last_fact_block_id" : "0")} FROM archive_checkpoints WHERE session_id=$s";
+        // Older writers seed a fork's summary progress but leave fact progress at zero.
+        // Inherited blocks belong to the parent, so they never appear in local catch-up.
+        var fact = HasFactCheckpoint(connection) ? "last_fact_block_id" : "0";
+        var cap = TableExists(connection, "archive_branches")
+            ? "(SELECT fork_block_id FROM archive_branches WHERE session_id=$s AND parent_session_id IS NOT NULL)"
+            : "NULL";
+        command.CommandText = $"""
+            SELECT raw_last_indexed_seq,raw_tail_start_seq,last_indexed_block_id,updated_at,
+                   max({fact},coalesce({cap},0))
+            FROM archive_checkpoints WHERE session_id=$s
+            """;
         command.Parameters.AddWithValue("$s", sessionId);
         using var row = command.ExecuteReader();
         return row.Read()
