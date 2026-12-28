@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronLeft, KeyRound, MessageCircleQuestion, ShieldAlert, X } from 'lucide-react'
+import { AppWindow, Check, ChevronDown, ChevronLeft, KeyRound, MessageCircleQuestion, ShieldAlert, X } from 'lucide-react'
 import {
   askUserArgs,
   askUserQuestionId,
@@ -7,6 +7,7 @@ import {
   buildQuestionSkipBody,
   canSubmitQuestionDraft,
   describeQuestionAnswer,
+  desktopRequestNode,
   isQuestionAnswered,
   normalizeQuestionContext,
   QuestionAnswerError,
@@ -21,6 +22,7 @@ import {
 import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
 import QuestionContent from './QuestionContent'
+import DesktopAccessRequest, { useNodeName } from './DesktopAccessRequest'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
@@ -280,7 +282,7 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
 export function QuestionOutcome({ record }: { record: QuestionRecord }) {
   const { t } = useI18n()
   const [options, setOptions] = useState(false)
-  const answered = record.status === 'answered'
+  const answered = record.status === 'answered' && desktopRequestNode(record) === undefined
   const hasOptions = record.questions.some(question => question.options?.length)
   return (
     <div className="min-w-0 text-sm">
@@ -418,6 +420,10 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
       </div>
     )
   }
+  // A request to share windows: the record's Node and reason, or the call's own.
+  const requestNode = desktopRequestNode(record) ?? (!record && typeof args?.node === 'string' && !args.questions ? args.node : undefined)
+  if (requestNode !== undefined) return <DesktopRequestCard node={requestNode} reason={record?.questions[0].question ?? (typeof args?.reason === 'string' ? args.reason : '')}
+    record={record} mode={(response?.response as { mode?: unknown } | undefined)?.mode} failed={!!error} callId={call.id} headerEnd={headerEnd} />
   const asked = Array.isArray(args?.questions) ? (args!.questions as QuestionItem[]).filter(item => item && typeof item.question === 'string') : []
   // The record's context when it is still kept; otherwise the call's own argument.
   const context = record ? record.context : normalizeQuestionContext(args?.context)
@@ -470,6 +476,38 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
       ) : (
         <QuestionPreview questions={asked} />
       )}
+    </div>
+  )
+}
+
+/** Timeline card of a request to share windows: a line while it is open, then whether anything was shared. */
+function DesktopRequestCard({ node, reason, record, mode, failed, callId, headerEnd }: { node: string; reason: string; record?: QuestionRecord; mode: unknown; failed: boolean; callId?: string; headerEnd?: ReactNode }) {
+  const { t } = useI18n()
+  const questions = useSessionQuestionsContext()
+  const name = useNodeName(node)
+  const open = record?.status === 'open'
+  const waiting = open && !!questions?.waitingIds.has(record.id)
+  const answerable = open && !!questions && !questions.readOnly && record.canDecide !== false
+  const outcome = open ? '' : failed ? '' : record ? questionOutcomeLabel(record) : mode === 'all' ? t('desktopSharing.outcome.all') : mode === 'off' ? t('desktopSharing.outcome.off') : ''
+  const tint = waiting ? 'text-fw-warning' : open ? 'text-fw-accent' : 'text-fw-text-muted'
+  return (
+    <div data-ask-user-card={record?.id || callId} data-desktop-request-card="" data-question-status={record?.status || (failed ? 'error' : 'resolved')} className={`${cardClass(waiting ? 'waiting' : open ? 'open' : 'resolved')} ${answerable ? 'cursor-pointer !py-2' : ''}`}
+      onClick={answerable ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
+      <div className={`flex min-w-0 items-center gap-1.5 ${answerable ? 'text-sm' : 'text-xs text-fw-text-muted'}`}>
+        <AppWindow size={14} aria-hidden="true" className={`shrink-0 ${tint}`} />
+        {answerable ? <>
+          <span className={`shrink-0 font-medium ${waiting ? 'text-fw-warning' : 'text-fw-text-strong'}`}>{waiting ? t('desktopSharing.request.waiting') : t('desktopSharing.request.heading')}</span>
+          <span aria-hidden="true" className="shrink-0 text-fw-text-muted">·</span>
+          <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)} className="min-w-0 truncate text-left text-fw-text hover:underline">{t('desktopSharing.request.below')}</button>
+          <span className="sr-only">{reason}</span>
+        </> : <span className="min-w-0 truncate">{t('desktopSharing.request.card', { node: name })}</span>}
+        {outcome && <span data-question-outcome-label="" className={`ml-auto shrink-0 ${record?.status === 'answered' ? 'text-fw-text' : ''}`}>{outcome}</span>}
+        {headerEnd && <span className={`flex shrink-0 items-center ${outcome ? '' : 'ml-auto'}`}>{headerEnd}</span>}
+      </div>
+      {!answerable && reason && <div className="mt-1.5 min-w-0 whitespace-pre-wrap break-words text-fw-control text-fw-text">{reason}</div>}
+      {open && !answerable && <div className="mt-1.5 text-fw-small text-fw-text-muted">{record.canDecide === false ? t('desktopSharing.request.waitingAdmin') : t('questions.waitingForAnswer')}</div>}
+      {record?.status === 'closed' && record.closeNote && <div className="mt-1.5 text-fw-small text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
+      {failed && <div className="mt-1.5 text-xs text-fw-danger">{t('questions.askFailed')}</div>}
     </div>
   )
 }
@@ -607,13 +645,21 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
     </div>
   )
   if (!current || !currentKey) return null
-  const Icon = approvals ? ShieldAlert : MessageCircleQuestion
+  // Alone in the dock, a request to share windows is named as one; among others it counts as a question.
+  const sharingRequest = items.length === 1 && current.kind === 'question' && desktopRequestNode(current.record) !== undefined
+  const Icon = approvals ? ShieldAlert : sharingRequest ? AppWindow : MessageCircleQuestion
   const itemFocus = currentKey === requestKey ? focusToken : 0
+  const answer = async (body: QuestionAnswerBody) => {
+    // Answering is a user action: the dock stays open on whatever remains.
+    setExpanded(true)
+    answeredKeyRef.current = currentKey
+    try { if (current.submit) await current.submit(body) } catch (error) { answeredKeyRef.current = null; throw error }
+  }
   return (
     <div data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
       <button type="button" aria-expanded={isExpanded} onClick={() => { setExpanded(!isExpanded); if (!isExpanded) requestReveal(currentKey) }} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
-        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, questionCount)}</span>
+        <span className="shrink-0 font-medium text-fw-text-strong">{sharingRequest ? t('desktopSharing.request.heading') : dockHeading(approvals, questionCount)}</span>
         {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {current.ownerLabel ? `${current.ownerLabel}: ` : ''}{dockItemTitle(current, simple)}</span>}
         {/* No waiting label here: the runtime line and the timeline card already say the turn waits. */}
         <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${isExpanded ? 'rotate-180' : ''}`} />
@@ -655,13 +701,9 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
               {!hasTimelineCard(current, ownSessionId, cards) && <QuestionContextView key={`context\n${currentKey}`} text={current.record.context} />}
-              <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus}
-                onSubmit={async body => {
-                  // Answering is a user action: the dock stays open on whatever remains.
-                  setExpanded(true)
-                  answeredKeyRef.current = currentKey
-                  try { if (current.submit) await current.submit(body) } catch (error) { answeredKeyRef.current = null; throw error }
-                }} />
+              {desktopRequestNode(current.record) !== undefined
+                ? <DesktopAccessRequest key={currentKey} record={current.record} focusToken={itemFocus} onSubmit={answer} />
+                : <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={answer} />}
             </>
           )}
         </div>
@@ -676,7 +718,9 @@ export interface QuestionAnswerMeta {
   questionIds?: string[]
   status?: 'answered' | 'skipped'
   questions?: string[]
-  answers?: Array<{ selected?: string[]; text?: string; secret?: string }>
+  answers?: Array<{ selected?: string[]; text?: string; secret?: string; shared?: true }>
+  /** The Node of a request to share windows. */
+  desktopAccess?: { node: string }
   note?: string
   viaMessage?: boolean
 }
@@ -694,9 +738,10 @@ export function QuestionAnswerBubble({ answer }: { answer: QuestionAnswerMeta })
   const questions = useSessionQuestionsContext()
   const texts = answer.questions?.length ? answer.questions : questions?.byId.get(answer.questionId || '')?.questions.map(item => item.question) || []
   const skipped = answer.status === 'skipped'
+  const sharing = !!answer.desktopAccess
   return (
     <div data-question-answer-bubble={skipped ? 'skipped' : 'answered'} className="flex min-w-0 flex-col gap-2 text-sm">
-      {skipped && <div className="font-medium">{t('questions.skipped', { count: texts.length })}</div>}
+      {skipped && !sharing && <div className="font-medium">{t('questions.skipped', { count: texts.length })}</div>}
       {texts.map((question, index) => {
         const entry = answer.answers?.[index]
         const value = entry?.secret ? storedSecretLabel(entry.secret) : [...(entry?.selected || []), ...(entry?.text ? [entry.text] : [])].join('; ')
@@ -704,7 +749,8 @@ export function QuestionAnswerBubble({ answer }: { answer: QuestionAnswerMeta })
         return (
           <div key={index} className={`min-w-0 ${index > 0 ? 'border-t border-fw-user-text/20 pt-2' : ''}`}>
             <div className="text-fw-small opacity-70"><QuestionContent text={question} userBubble /></div>
-            {!skipped && <div className="font-medium"><QuestionContent text={value || t('questions.noAnswer')} userBubble /></div>}
+            {sharing ? <div className="font-medium">{t(skipped ? 'desktopSharing.outcome.notShared' : 'desktopSharing.outcome.shared')}</div>
+              : !skipped && <div className="font-medium"><QuestionContent text={value || t('questions.noAnswer')} userBubble /></div>}
           </div>
         )
       })}

@@ -35,6 +35,8 @@ The `masterNode: false` directory omits the synthetic master across launchers an
 
 When previews are configured, a Node that can serve them has a Ports button in its row actions, including master and Provider-owned rows. It opens the [Node previews](./webui-node-previews.md) dialog. Ports sits on the Node row because the port list belongs to one Node and Management › Nodes is where each Node's status and per-Node actions already are; the sidebar Code and Terminal launchers open workbench tabs and choose a Node only as their target.
 
+Expanding a row of a Node that can share windows shows its [Desktop control](./webui-desktop-sharing.md) section.
+
 Expanding a row with `portPublishing: true` mounts `PublishedPorts` even when previews are disabled. It reads [public TCP/UDP mappings](./dotnet-node-providers.md#published-ports) on expansion and manual refresh. Each row shows the protocol, internal port and copyable public host and port. Unpublish confirms the release of the address, then removes the matching protocol and port after a successful response. Collapsing cancels the list read. `nodePorts.e2e.mjs` covers desktop and phone, copying, and revoking one of two protocols on the same internal port.
 
 Reissue requires a second explicit confirmation. Its one-time response and copyable token or pairing code live only in the mounted dialog, with the platform, method and inputs frozen to the issued method. Closing aborts pending requests and discards late responses without retry or implicit revocation. No token enters browser storage or a request URL.

@@ -96,6 +96,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Agent family (Agents linked by inheritance) | Agent 家族 | Proposed |
 | Evidence (of a proposal) | 依据 | Proposed |
 | Computer (the one a Node runs on) | 电脑 | Proposed |
+| Desktop control: Off / Selected windows / Entire desktop | 桌面控制：关闭 / 仅选中的窗口 / 整个桌面 | Coordinator decision, 2026-12-29 (as in the app's menu) |
+| Share / Stop sharing (a window) / All windows of X | 共享 / 停止共享 / X 的所有窗口 | Coordinator decision, 2026-12-29 (as in the app's menu) |
 | Platform (New nodes) | 平台 | Proposed |
 | Setup method / Other methods (New nodes) | 连接方式 / 其他方式 | Proposed; matches the existing "连接方式" intro |
 | Recommended | 推荐 | Proposed |

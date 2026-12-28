@@ -21,6 +21,8 @@ export interface QuestionItem {
   options?: QuestionOption[]
   multiSelect?: true
   secret?: QuestionSecret
+  /** An agent's request to share windows on a Node (`desktop_request_access`); `question` is its reason. */
+  desktopAccess?: { node: string }
 }
 
 export interface QuestionAnswerEntry {
@@ -29,6 +31,8 @@ export interface QuestionAnswerEntry {
   /** Name of the secret the answer stored; the value itself is never kept. */
   secret?: string
   stored?: true
+  /** Whether windows are shared, for a sharing request. Which ones is never kept. */
+  shared?: true
 }
 
 /**
@@ -52,6 +56,8 @@ export interface QuestionRecord {
   questions: QuestionItem[]
   answer?: { answers?: QuestionAnswerEntry[]; text?: string; note?: string; viaMessage?: true }
   closeNote?: string
+  /** False when only an administrator can answer (a sharing request). */
+  canDecide?: boolean
 }
 
 /**
@@ -159,6 +165,9 @@ export function buildQuestionSkipBody(note: string): QuestionAnswerBody {
   return note.trim() ? { skip: true, note: note.trim() } : { skip: true }
 }
 
+/** The Node of a request to share windows. */
+export const desktopRequestNode = (record: Pick<QuestionRecord, 'questions'> | undefined): string | undefined => record?.questions[0]?.desktopAccess?.node
+
 /** Readable outcome of one question for a resolved card. */
 export function describeQuestionAnswer(record: QuestionRecord, index: number): string {
   const answer = record.answer
@@ -169,7 +178,8 @@ export function describeQuestionAnswer(record: QuestionRecord, index: number): s
   return [...(entry?.selected || []), ...(entry?.text ? [entry.text] : [])].join('; ')
 }
 
-export function questionOutcomeLabel(record: Pick<QuestionRecord, 'status'>): string {
+export function questionOutcomeLabel(record: Pick<QuestionRecord, 'status' | 'questions'>): string {
+  if (desktopRequestNode(record) !== undefined && record.status !== 'closed') return t(record.status === 'answered' ? 'desktopSharing.outcome.shared' : 'desktopSharing.outcome.notShared')
   switch (record.status) {
     case 'answered': return t('questions.outcome.answered')
     case 'skipped': return t('questions.outcome.skipped')
@@ -177,6 +187,8 @@ export function questionOutcomeLabel(record: Pick<QuestionRecord, 'status'>): st
     default: return t('questions.waitingForAnswer')
   }
 }
+
+const ASKING_TOOLS = ['ask_user', 'desktop_request_access']
 
 /** Question ID from an `ask_user` tool result or its arguments when closing. */
 export function askUserQuestionId(args: Record<string, unknown> | undefined, response: unknown): string | null {
@@ -186,11 +198,12 @@ export function askUserQuestionId(args: Record<string, unknown> | undefined, res
   return null
 }
 
+/** Whether a call asks the user something the Session keeps as a question: `ask_user`, or a request to share windows. */
 export function isAskUserCall(original: { name: string; args?: Record<string, unknown> } | undefined): boolean {
   if (!original) return false
   const call = ctlAsUnified(original)
-  if (call.name === 'ask_user') return true
-  return call.name === 'call_tool' && (call.args?.toolId === 'builtin:ask_user' || call.args?.source === 'builtin' && call.args?.name === 'ask_user')
+  return ASKING_TOOLS.some(name => call.name === name
+    || call.name === 'call_tool' && (call.args?.toolId === `builtin:${name}` || call.args?.source === 'builtin' && call.args?.name === name))
 }
 
 export function askUserArgs(original: { name: string; args?: Record<string, unknown> }): Record<string, unknown> | undefined {

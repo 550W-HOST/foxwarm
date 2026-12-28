@@ -45,6 +45,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-running-commands](../units/webui-running-commands.md) — a Session's background commands with Stop, and execId links between receipts and completion events.
 - [WebUI timeline](./webui-timeline.md) — focused module for Timeline modes, pane-local Search, Reasoning, Conversation and Activity contracts, with navigation to the rendering units.
 - [webui-workbench](../units/webui-workbench.md) — persisted tab/pane layout and compatibility normalization.
+- [webui-desktop-sharing](../units/webui-desktop-sharing.md) — sharing a computer's windows with desktop tools from Node details and from an agent's request.
 - [webui-long-output](../units/webui-long-output.md) — height limit of long tool output, opening it in place and Find inside it.
 - [webui-workbench-tabs](../units/webui-workbench-tabs.md) — the tab strip: widths, reveal, keyboard use and close order.
 - [webui-window-frame](../units/webui-window-frame.md) — title-area layout and window drag for the Desktop hosts and the PWA window-controls overlay.

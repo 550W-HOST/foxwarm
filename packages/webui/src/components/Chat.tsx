@@ -2992,10 +2992,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useEffect(() => readOnly ? undefined : listenSessionDockRequests([sessionId, viewportSessionId], requestDock), [readOnly, sessionId, viewportSessionId, requestDock])
   // A read-only view shows questions and approvals but answers them only from the topic's dock.
   const readOnlyQuestions = useMemo(() => readOnly && sessionQuestions ? { ...sessionQuestions, readOnly: true as const } : null, [readOnly, sessionQuestions])
-  // A question set that asks for a secret is answered only in the dock, never by a message.
+  // A question set that asks for a secret or for shared windows is answered only in the dock, never by a message.
   const waitedQuestions = sessionQuestions.open.filter(record => sessionQuestions.waitingIds.has(record.id))
   const waitingOnQuestion = sessionRecord?.runtimeState?.state === 'waiting' && sessionRecord.runtimeState.waiting?.waitingFor === 'question'
-    && !(waitedQuestions.length > 0 && waitedQuestions.every(record => record.questions.some(question => question.secret)))
+    && !(waitedQuestions.length > 0 && waitedQuestions.every(record => record.questions.some(question => question.secret || question.desktopAccess)))
 
   // Committed and queued rows name senders and resolve file links from the same messages.
   const contextMessages = useMemo(() => queuedMessages.length ? [...messages, ...queuedMessages] : messages, [messages, queuedMessages])

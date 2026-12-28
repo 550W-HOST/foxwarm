@@ -13,6 +13,8 @@ import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingMo
 import NodeActionsModal from './NodeActionsModal'
 import NodePortsDialog from './NodePortsDialog'
 import PublishedPorts from './PublishedPorts'
+import DesktopSharing from './DesktopSharing'
+import { DESKTOP_SHARING_SERVICE } from '../desktopSharing'
 import { canPreviewNode, type NodePreviewSupport } from '../nodePreviews'
 import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
 import { nodeLaunchDefaultPath, type NodeLaunchContext } from '../nodeLaunch'
@@ -146,6 +148,7 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
       {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded-fw-tag bg-fw-surface-sunken px-2 py-0.5 font-mono text-fw-caption text-fw-text-muted">{name} v{version}</span>)}
       {node.lastSeenAt ? <span className="text-fw-small text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatEventTime(node.lastSeenAt) })}</span> : null}
       {node.unavailable ? <span className="text-fw-small text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
+      {node.services?.[DESKTOP_SHARING_SERVICE] || node.online && node.launch?.method === 'app' && nodeAppPlatform(node.launch.platform) ? <div className="min-w-0 basis-full"><DesktopSharing key={node.id} nodeId={node.id} nodeName={node.displayName} online={node.online} supported={!!node.services?.[DESKTOP_SHARING_SERVICE]} /></div> : null}
       {node.portPublishing ? <div className="min-w-0 basis-full"><PublishedPorts key={node.id} nodeId={node.id} narrow={narrow} /></div> : null}
     </div>
   ) : null

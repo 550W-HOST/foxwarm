@@ -535,6 +535,12 @@ journeys:
             shots: ['*']
           - test: nodePorts.e2e.mjs
             shots: ['*']
+      - id: desktop-sharing
+        title: Choose which windows agents can use
+        titleZh: 选择 Agent 能使用的窗口
+        sources:
+          - test: desktopSharing.e2e.mjs
+            shots: ['*']
 
   - id: J14
     slug: files-code
