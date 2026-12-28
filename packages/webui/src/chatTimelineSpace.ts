@@ -6,7 +6,7 @@ export class ChatTimelineSpace {
   top = 0
   private content?: HTMLElement
   private frame = 0
-  private initialized = false
+  private opened = false
   private earlier = false
   private later = false
   private floor = 0
@@ -26,23 +26,25 @@ export class ChatTimelineSpace {
     void content.offsetHeight
   }
 
-  layout(content: HTMLElement, earlier: boolean, later: boolean, positioning: boolean) {
+  get needsFirstReserve() { return this.earlier && this.top === 0 }
+
+  layout(content: HTMLElement, earlier: boolean, later: boolean, positioning: boolean, mounted: number) {
     this.content = content
     this.earlier = earlier
     this.later = later
     this.header = content.querySelector('[data-continuous-history]')
     this.footer = content.querySelector('[data-chat-composer-spacer]')
     this.newer = content.querySelector('[data-load-newer]')
-    if (positioning) {
+    // Only the opening layout may choose an origin immediately. A short
+    // conversation that outgrows its first window uses idle calibration.
+    if (mounted && !this.opened) {
+      if (positioning && earlier) this.setTop(RESERVE)
+      this.opened = true
+    }
+    if (positioning && !this.needsFirstReserve) {
       cancelAnimationFrame(this.frame)
       this.frame = 0
       if (this.header) this.header.style.transform = ''
-      // Following can resume in the middle of a fling. Keep the origin the
-      // browser is using, even if earlier pages consumed some of the reserve.
-      if (earlier && !this.initialized) {
-        this.setTop(RESERVE)
-        this.initialized = true
-      }
     }
     if (positioning || !later) {
       this.floor = 0
@@ -123,7 +125,7 @@ export class ChatTimelineSpace {
       this.setTop(0)
       this.content.style.minHeight = ''
     }
-    this.initialized = false
+    this.opened = false
     this.content = undefined
   }
 }

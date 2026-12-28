@@ -582,7 +582,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const chatRootRef = useRef<HTMLDivElement>(null)
   const conversationRef = useRef<HTMLDivElement>(null)
   const pendingUserLeaveBottomRef = useRef(false)
-  const touchDragRef = useRef<{ origin: number; last: number } | null>(null)
+  const touchDragRef = useRef<{ origin: number; last: number; target: EventTarget } | null>(null)
+  const handleTouchEnd = useCallback(() => {
+    const target = touchDragRef.current?.target
+    target?.removeEventListener('touchend', handleTouchEnd)
+    target?.removeEventListener('touchcancel', handleTouchEnd)
+    touchDragRef.current = null
+  }, [])
+  useLayoutEffect(() => handleTouchEnd, [handleTouchEnd, timelineWindowOwner])
   const pointerScrollInteractionRef = useRef(false)
   const continuousPagingIntentRef = useRef<'earlier' | 'later' | null>(null)
   const lastNativeScrollTopRef = useRef(0)
@@ -1556,7 +1563,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   const checkSpace = useCallback(() => {
     const container = messagesContainerRef.current
-    if (!space || !container || shouldAutoScrollRef.current || jumpRef.current || pendingViewportRestoreRef.current) return
+    if (!space || !container || shouldAutoScrollRef.current && !space.needsFirstReserve || jumpRef.current || pendingViewportRestoreRef.current) return
     space.check(container, isReaderScrolling, () => {
       towardEndRef.current = false
       lastNativeScrollTopRef.current = container.scrollTop
@@ -1717,7 +1724,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         markReaderScroll()
         const y = event.touches[0]?.clientY
         towardEndRef.current = false
-        touchDragRef.current = y === undefined ? null : { origin: y, last: y }
+        handleTouchEnd()
+        // The original target still gets the end event after a streaming
+        // replacement detaches it from the container's event path.
+        const target = event.target
+        if (y === undefined || !target) return
+        touchDragRef.current = { origin: y, last: y, target }
+        target.addEventListener('touchend', handleTouchEnd, { passive: true })
+        target.addEventListener('touchcancel', handleTouchEnd, { passive: true })
       }
       const handleTouchMove = (event: TouchEvent) => {
         const currentY = event.touches[0]?.clientY
@@ -1735,9 +1749,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         continuousPagingIntentRef.current = earlier ? 'earlier' : 'later'
         const distance = earlier ? container.scrollTop - (space?.top ?? 0) : container.scrollHeight - container.scrollTop - container.clientHeight - (space?.after() ?? 0)
         if (historyMode === 'continuous' && distance < historyPagingDistance(container)) handleScroll()
-      }
-      const handleTouchEnd = () => {
-        touchDragRef.current = null
       }
       const handlePointerDown = (event: PointerEvent) => {
         if (event.pointerType !== 'touch') clearTouchPrepend()
@@ -1782,8 +1793,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       container.addEventListener('wheel', handleWheel, { passive: true })
       container.addEventListener('touchstart', handleTouchStart, { passive: true })
       container.addEventListener('touchmove', handleTouchMove, { passive: true })
-      container.addEventListener('touchend', handleTouchEnd, { passive: true })
-      container.addEventListener('touchcancel', handleTouchEnd, { passive: true })
       container.addEventListener('pointerdown', handlePointerDown, { passive: true })
       window.addEventListener('pointerup', handlePointerEnd)
       window.addEventListener('pointercancel', handlePointerEnd)
@@ -1793,15 +1802,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         container.removeEventListener('wheel', handleWheel)
         container.removeEventListener('touchstart', handleTouchStart)
         container.removeEventListener('touchmove', handleTouchMove)
-        container.removeEventListener('touchend', handleTouchEnd)
-        container.removeEventListener('touchcancel', handleTouchEnd)
         container.removeEventListener('pointerdown', handlePointerDown)
         window.removeEventListener('pointerup', handlePointerEnd)
         window.removeEventListener('pointercancel', handlePointerEnd)
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [space, scrollToTop, checkSpace, captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, mobileUi, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [space, handleTouchEnd, scrollToTop, checkSpace, captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, mobileUi, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   // A refresh can finish without moving any mounted row. No native scroll
   // event will then deliver the input that arrived while paging was blocked.
@@ -2033,11 +2040,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!space || !content) return
     const mounted = timelineWindowStateRef.current
     const positioning = shouldAutoScrollRef.current || !!jumpRef.current || pendingViewportRestoreRef.current?.kind === 'state' || pendingScrollToTrueTopRef.current
-    space.layout(content, !!(archivePage.hasEarlier || continuousWindowStart || mounted.hiddenBefore), !displayingLatest, positioning)
-    if (!positioning) {
-      keepReaderInPlace()
-      checkSpace()
-    }
+    space.layout(content, !!(archivePage.hasEarlier || continuousWindowStart || mounted.hiddenBefore), !displayingLatest, positioning, mounted.mounted)
+    if (!positioning) keepReaderInPlace()
+    if (!positioning || space.needsFirstReserve) checkSpace()
   })
   useLayoutEffect(() => keepAttachedBottom(true), [keepAttachedBottom, timelineMessages, queuedMessages, timelineWindow])
 

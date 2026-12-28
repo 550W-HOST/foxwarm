@@ -352,6 +352,43 @@ for (const growth of ['oversized last page', 'late image']) test(`the beginning 
   await page.close()
 })
 
+test('following a growing short conversation creates its first reserve only after touch settles', async () => {
+  const page = await open('/?short', true)
+  await page.$eval(SCROLLER, s => {
+    s.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [{ clientY: 300 }] }))
+    return window.commit(24)
+  })
+  await page.waitForSelector(row(28))
+  await pause(350)
+  const origin = () => page.$eval('.foxwarm-chat-messages-content', e => parseFloat(getComputedStyle(e).paddingTop))
+  assert.equal(await origin(), 0, 'the growing tail did not rebase under the finger')
+  await atBottom(page)
+  await page.$eval(SCROLLER, s => s.dispatchEvent(new Event('touchend', { bubbles: true })))
+  await page.waitForFunction(() => parseFloat(document.querySelector('.foxwarm-chat-messages-content').style.paddingTop) > 0, { timeout: 4000 })
+  await atBottom(page)
+  assert.equal(await page.$(bottomButton), null)
+  await page.close()
+})
+
+for (const event of ['touchend', 'touchcancel']) test(`${event} on a detached touch target unblocks calibration`, async () => {
+  const page = await open('/?two-pages', true)
+  await page.$eval(SCROLLER, s => {
+    const target = window.touchTarget = s.querySelector('[data-chat-message-anchor-key]').appendChild(document.createElement('span'))
+    const touch = (type, y) => target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY: y }] }))
+    touch('touchstart', 100)
+    touch('touchmove', 200)
+    s.scrollTop = parseFloat(getComputedStyle(s.querySelector('.foxwarm-chat-messages-content')).paddingTop) + 50
+    target.remove()
+  })
+  await page.waitForSelector(row(1))
+  await page.$eval(SCROLLER, s => { s.scrollTop = parseFloat(s.querySelector('.foxwarm-chat-messages-content').style.paddingTop) + 300 })
+  await pause(350)
+  assert.ok(await page.$eval(SCROLLER, s => s.scrollTop > 300))
+  await page.evaluate(type => window.touchTarget.dispatchEvent(new Event(type, { bubbles: true })), event)
+  await page.waitForFunction(() => Math.abs(document.querySelector('.foxwarm-chat-messages').scrollTop - 300) <= 1, { timeout: 4000 })
+  await page.close()
+})
+
 test('a held touch and a long frame during momentum both postpone calibration at the beginning', async () => {
   const page = await open('/?two-pages', true)
   await page.$eval(SCROLLER, s => {
