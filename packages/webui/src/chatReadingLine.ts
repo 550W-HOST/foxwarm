@@ -2,6 +2,8 @@
 // width changes. Row anchors alone don't: the text above a reader inside a long message wraps
 // again, and the nearest row may be the next message.
 
+import { outputPlace } from './components/renderedMatches'
+
 export interface ReadingLine {
   /** The held character. A position rather than a Range, which an update of its node's text resets. */
   node: Text
@@ -11,6 +13,8 @@ export interface ReadingLine {
   /** The elements around it, innermost first, with its position in the text of each: a reply being
    * streamed replaces its text nodes on every update. */
   within: { element: Element; at: number }[]
+  /** Its place in the whole text of a long tool output, which at another width shows other parts of it. */
+  output: { element: Element; at: number } | null
   /** The line's distance from the scroller's top, in px. */
   offsetPx: number
 }
@@ -50,9 +54,22 @@ function positionsWithin(node: Text, index: number, content: HTMLElement): Readi
   return within
 }
 
+function positionInOutput(node: Text, within: ReadingLine['within']): ReadingLine['output'] {
+  const text = node.parentElement?.closest<HTMLElement>('[data-text-start]'), element = text?.closest('[data-output-text]')
+  const inText = within.find(item => item.element === text)
+  return element && inText ? { element, at: Number(text!.dataset.textStart) + inText.at } : null
+}
+
 /** Finds the held character again, in a new node if its own was replaced; false when its text changed. */
 function locate(scroller: HTMLElement, line: ReadingLine): boolean {
-  if (scroller.contains(line.node)) return line.node.data.startsWith(line.through)
+  const mounted = scroller.contains(line.node)
+  if (mounted && line.node.data.startsWith(line.through)) return true
+  const place = line.output && scroller.contains(line.output.element) ? outputPlace(line.output.element, line.output.at) : null
+  if (place && place.node.data[place.index] === line.through.at(-1)) {
+    Object.assign(line, { ...place, through: place.node.data.slice(0, place.index + 1) })
+    return true
+  }
+  if (mounted) return false
   const around = line.within.find(({ element }) => scroller.contains(element))
   if (!around) return false
   const walker = document.createTreeWalker(around.element, NodeFilter.SHOW_TEXT)
@@ -79,7 +96,8 @@ export function findReadingLine(scroller: HTMLElement, content: HTMLElement): Re
     const index = Math.min(caret.offset, node.length - 1)
     const offsetPx = offsetOf(node, index, scroller)
     if (offsetPx !== null && offsetPx >= 0 && offsetPx < view.height) {
-      return { node, index, through: node.data.slice(0, index + 1), within: positionsWithin(node, index, content), offsetPx }
+      const within = positionsWithin(node, index, content)
+      return { node, index, through: node.data.slice(0, index + 1), within, output: positionInOutput(node, within), offsetPx }
     }
   }
   return null

@@ -31,7 +31,12 @@ const cards = [
   ['line', 'exec', { summary: '一行很长', command: 'cat bundle.js' }, { output: 'x'.repeat(24000) + 'END' }],
   ['forty', 'exec', { summary: '四十行', command: 'seq 40' }, { output: numbered(40, 'row') }],
   ['more', 'exec', { summary: '四十一行', command: 'seq 41' }, { output: numbered(41, 'row') }],
+  ['write40', 'write', { filePath: 'src/forty.txt', content: numbered(40, 'plain') }, { output: 'ok' }],
+  ['words', 'read', { filePath: 'src/words.js' }, { content: `const a = "${'word '.repeat(3000)}HIDDENTAIL";` }],
+  ['wide', 'exec', { summary: '每行都很长', command: 'cat wide.log' }, { output: Array.from({ length: 60 }, (_, index) => `LINE${100 + index} ${'w'.repeat(95)}`).join('\n') }],
 ]
+// Far enough from the end to have its last rows at the top of the view.
+cards.splice(2, 0, ...cards.splice(-1))
 
 before(async () => {
   const assets = new URL('../dist/assets/', import.meta.url)
@@ -144,6 +149,9 @@ async function open({ view = 'detailed', phone = false, mode = 'light', live = f
   await page.goto(`${fixtureUrl}/?view=${view}&mode=${mode}${phone ? '&phone' : ''}${live ? '&live' : ''}`, { waitUntil: 'load' })
   await until(() => page.evaluate(() => document.querySelector('[data-chat-timeline]')?.textContent.includes('改好了') && window.socket?.readyState === 1), 'the Chat')
   await pause(300)
+  // The first rows are only in the page once the reader has been at the top.
+  await until(() => page.evaluate(() => { document.querySelector('.foxwarm-chat-messages').scrollTop = 0; return document.querySelector('[data-chat-timeline="committed"]').textContent.includes('修好跨月退款') }), 'the first rows')
+  await pause(200); await page.evaluate(() => { document.querySelector('.foxwarm-chat-messages').scrollTop = 1e9 }); await pause(200)
   return page
 }
 /** Opens a call's card and brings it into view. */
@@ -170,8 +178,9 @@ test('results keep their start and end, files, arguments and diffs their start',
   assert.deepEqual(await gaps(page, 'line'), ['省略 1 行显示全部'], 'one very long line is limited too')
   for (const name of ['edit', 'write', 'read', 'command']) {
     const [gap, ...rest] = await gaps(page, name)
-    assert.match(gap, /^省略约 \d+ 行显示全部$/, name); assert.deepEqual(rest, [])
+    assert.match(gap, /^省略 \d+ 行显示全部$/, name); assert.deepEqual(rest, [])
   }
+  assert.deepEqual(await gaps(page, 'write40'), [], 'the file name and the frame are not content')
   // Copying gives what shows and nothing of the rest.
   const tests = await copied(page, 'tests')
   for (const text of ['ledger-service@3.8.0', '第 6 组', '第 210 组', '退款被记了两次', 'refund.js:142']) assert.ok(tests.includes(text), text)
@@ -184,11 +193,12 @@ test('results keep their start and end, files, arguments and diffs their start',
   // The same height whatever the length, and no scrolling inside a card.
   for (const name of ['tests', 'rows']) assert.ok(await height(page, name) < 480, `${name} is ${await height(page, name)} px`)
   await page.evaluate(() => [...window.card('edit').querySelectorAll('button')].find(button => button.textContent.includes('分栏')).click()); await pause(150)
-  const columns = () => page.evaluate(() => [...window.card('edit').querySelectorAll('.foxwarm-output-box .foxwarm-diff-preview .grid > div')].map(column => Math.round(column.getBoundingClientRect().height)))
+  const columns = () => page.evaluate(() => [...window.card('edit').querySelectorAll('.foxwarm-diff-preview .grid > div')].map(column => Math.round(column.getBoundingClientRect().height)))
   assert.equal((await columns()).length, 2, 'the split diff')
   assert.equal((await gaps(page, 'edit')).length, 1)
   assert.equal(await topOf(page, 'edit', 'entry20('), null)
-  assert.equal(await topOf(page, 'edit', 'entry6('), null, 'no line is cut in half')
+  assert.ok(await topOf(page, 'edit', 'entry6('))
+  assert.equal(await topOf(page, 'edit', 'entry7('), null)
   await page.evaluate(() => window.bring('edit', 0.05)); await pause(200); await shot(page, 'limited-split')
   const scrolling = () => page.evaluate(() => [...document.querySelectorAll('.foxwarm-tool-card *')].filter(item => /auto|scroll/.test(getComputedStyle(item).overflowY) && item.scrollHeight > item.clientHeight + 1).map(item => item.className))
   assert.deepEqual(await scrolling(), [])
@@ -228,10 +238,22 @@ test('opening and closing keep the line being read', async () => {
     // At the end: the end stays.
     await press(page, name, '[data-output-gap]')
     await scrollTo(end); await pause(200)
-    const cardEnd = () => page.evaluate(name => Math.round(window.card(name).getBoundingClientRect().bottom), name)
-    const before = await cardEnd()
-    await press(page, name, '[data-output-collapse]')
-    near(await cardEnd(), before, `${name} closes at the end`)
+    if (name === 'tests') {
+      const before = await topOf(page, name, end)
+      await press(page, name, '[data-output-collapse]')
+      near(await topOf(page, name, end), before, 'the last line stays')
+      // Only the first of the rows kept at the end are in view.
+      await press(page, name, '[data-output-gap]')
+      await page.evaluate(() => { document.querySelector('.foxwarm-chat-messages').scrollTop += window.topOf('tests', '第 210 组') - 640 }); await pause(200)
+      assert.ok(await topOf(page, name, end) > await page.evaluate(() => document.querySelector('.foxwarm-chat-composer').getBoundingClientRect().top))
+      await press(page, name, '[data-output-collapse]')
+      near(await topOf(page, name, '第 210 组'), 640, 'a kept line in view stays')
+    } else {
+      const cardEnd = () => page.evaluate(name => Math.round(window.card(name).getBoundingClientRect().bottom), name)
+      const before = await cardEnd()
+      await press(page, name, '[data-output-collapse]')
+      near(await cardEnd(), before, `${name} closes at the end`)
+    }
   }
   await page.close()
 })
@@ -290,9 +312,101 @@ test('Find shows a match in the part left out with three rows around it, without
     await press(page, name, '[data-output-gap]', true)
     near((await found(query)).top, before, `${name}: the match stays while it opens`)
   }
+  // Next to the start, the match joins it: no bar for nothing.
+  for (const query of ['month 23', 'month 24', 'month 25', 'month 26']) {
+    await find(query)
+    const [gap, ...rest] = await gaps(page, 'write')
+    assert.match(gap, /^省略 9\d 行显示全部$/, query); assert.deepEqual(rest, [], query)
+  }
   // Closing Find closes the cards it opened.
   await page.keyboard.press('Escape'); await pause(200)
-  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-output-gap="before"]').length), 0)
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-search-total]').length), 0)
+  await page.close()
+})
+
+test('dragging across a long line that wraps copies only what shows', async () => {
+  const page = await open()
+  await openCard(page, 'words'); await page.evaluate(() => window.bring('words', 0.05)); await pause(200)
+  const [x, y, endX, endY] = await page.evaluate(() => { const { left, top, bottom } = window.outputOf('words').getBoundingClientRect(); return [left + 4, top + 6, left + 10, bottom - 3] })
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(endX, endY, { steps: 12 }); await page.mouse.up()
+  const { text, rows } = await page.evaluate(() => {
+    const range = document.createRange(); range.selectNodeContents(window.outputOf('words').querySelector('pre'))
+    return { text: getSelection().toString(), rows: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size }
+  })
+  assert.ok(text.includes('a = "word') && !text.includes('HIDDENTAIL') && text.length < 5000, `${text.length} characters`)
+  assert.ok(rows >= 20 && rows <= 24, `${rows} rows`)
+  await page.close()
+})
+
+test('another width keeps the row being read in the end part in place', async () => {
+  const page = await open()
+  await openCard(page, 'wide')
+  await page.evaluate(() => { const view = document.querySelector('.foxwarm-chat-messages'); view.scrollTop += window.topOf('wide', 'LINE155') - view.getBoundingClientRect().top - 2 }); await pause(300)
+  const place = () => page.evaluate(() => window.topOf('wide', 'LINE155') - document.querySelector('.foxwarm-chat-messages').getBoundingClientRect().top)
+  const start = await place()
+  const resize = width => webkit ? page.setViewportSize({ width, height: 900 }) : page.setViewport({ width, height: 900 })
+  for (const width of [800, 1200, 900, 1200]) {
+    await resize(width); await pause(400)
+    near(await place(), start, `at ${width} px`)
+  }
+  // Dragged there and back in small steps.
+  for (const [from, to] of [[1200, 800], [800, 1200]]) {
+    for (let width = from; width !== to; width += Math.sign(to - from) * 20) { await resize(width); await pause(20) }
+    await resize(to); await pause(400)
+    near(await place(), start, `dragged to ${to} px`)
+  }
+  await page.close()
+})
+
+test('from the keyboard, opening and closing hand the focus to each other without scrolling', async () => {
+  const page = await open()
+  await openCard(page, 'tests')
+  const state = () => page.evaluate(() => ({ on: ['outputGap', 'outputCollapse'].find(name => name in document.activeElement.dataset), top: window.topOf('tests', '第 5 组') }))
+  await page.evaluate(() => window.card('tests').querySelector('[data-output-gap]').focus({ preventScroll: true }))
+  const { top } = await state()
+  await page.keyboard.press('Enter'); await pause(250)
+  assert.deepEqual(await state(), { on: 'outputCollapse', top })
+  await page.keyboard.press('Space'); await pause(250)
+  assert.deepEqual(await state(), { on: 'outputGap', top })
+  await page.close()
+})
+
+test('the work for arguments still arriving does not grow with their length', async () => {
+  const page = await open({ live: true })
+  await page.evaluate(() => {
+    window.work = 0
+    for (const type of [Element, Range]) for (const name of ['getBoundingClientRect', 'getClientRects']) {
+      const measure = type.prototype[name]
+      type.prototype[name] = function () { window.work += 1; return measure.call(this) }
+    }
+    new MutationObserver(changes => { for (const change of changes) window.work += 1 + change.addedNodes.length + change.removedNodes.length }).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
+  })
+  let sequence = 0
+  const update = async lines => {
+    sequence += 1
+    await page.evaluate(({ sequence, text }) => { window.work = 0; window.stream(sequence, [{ index: 0, id: 'live', name: 'write', arguments: text }]) }, { sequence, text: JSON.stringify({ filePath: 'src/live.txt', content: numbered(lines, 'live') }).slice(0, -2) })
+    await pause(200)
+    return page.evaluate(() => ({ work: window.work, nodes: [...document.querySelectorAll('.foxwarm-tool-card')].at(-1).querySelectorAll('*').length }))
+  }
+  await update(20)
+  await page.evaluate(() => [...document.querySelectorAll('.foxwarm-tool-card')].at(-1).querySelector('.foxwarm-tool-header-toggle').click()); await pause(200)
+  await update(99); const short = await update(100)
+  await update(2999); const long = await update(3000)
+  assert.ok(long.nodes <= short.nodes + 2 && long.work <= short.work + 20, JSON.stringify({ short, long }))
+  await page.close()
+})
+
+test('an opened output stays open while its card is rendered anew, and a closed card starts limited', async () => {
+  const page = await open({ live: true })
+  const send = (sequence, lines, more = '') => page.evaluate(({ sequence, text }) => window.stream(sequence, [{ index: 0, id: 'live', name: 'write', arguments: text }]), { sequence, text: JSON.stringify({ filePath: 'src/live.txt', content: numbered(lines, 'live') }).slice(0, more ? undefined : -2) }).then(() => pause(200))
+  const live = selector => page.evaluate(selector => { const item = [...document.querySelectorAll('.foxwarm-tool-card')].at(-1).querySelector(selector); item?.click(); return !!item }, selector).then(async value => { await pause(200); return value })
+  const opened = () => page.evaluate(() => !![...document.querySelectorAll('.foxwarm-tool-card')].at(-1).querySelector('[data-output-collapse]'))
+  await send(1, 60); await live('.foxwarm-tool-header-toggle'); await live('[data-output-gap]')
+  assert.equal(await opened(), true)
+  await send(2, 90); await send(3, 120, 'complete')
+  assert.equal(await opened(), true, 'after more text and after the last of it')
+  await live('.foxwarm-tool-header-toggle'); await live('.foxwarm-tool-header-toggle')
+  assert.equal(await opened(), false)
   await page.close()
 })
 

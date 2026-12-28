@@ -52,7 +52,6 @@ const zh: Translation<typeof en> = {
   'tools.collapse': '收起 {name} 工具',
   'tools.pending': '等待执行',
   'tools.output.omitted': '省略 {lines} 行',
-  'tools.output.omittedAbout': '省略约 {lines} 行',
   'tools.output.showAll': '显示全部',
   'tools.output.collapse': '收起',
   'tools.running': '正在运行…',

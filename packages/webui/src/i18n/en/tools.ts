@@ -50,7 +50,6 @@ export default {
   'tools.collapse': 'Collapse {name} tool',
   'tools.pending': 'Pending',
   'tools.output.omitted': { one: '{lines} line omitted', other: '{lines} lines omitted' },
-  'tools.output.omittedAbout': { one: 'About {lines} line omitted', other: 'About {lines} lines omitted' },
   'tools.output.showAll': 'Show all',
   'tools.output.collapse': 'Collapse',
   'tools.running': 'Running…',

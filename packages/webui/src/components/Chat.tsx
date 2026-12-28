@@ -1177,7 +1177,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const container = messagesContainerRef.current
     if (!container) return null
     const { top, bottom } = container.getBoundingClientRect()
-    return { top, bottom: bottom - (parseFloat(chatRootRef.current?.style.getPropertyValue('--chat-composer-offset') || '') || 0) }
+    return { top, bottom: bottom - (parseFloat(chatRootRef.current?.style.getPropertyValue('--chat-composer-offset') || '') || 0), scrolls: userInteractionVersionRef.current }
   }, [])
   const moveCardView = useCallback((distance: number) => {
     const container = messagesContainerRef.current
@@ -1189,12 +1189,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     forgetReadingPlace()
     captureCurrentViewportState()
   }, [captureCurrentViewportState, forgetReadingPlace, leaveBottomFollow, scrollTimelineBy])
+  const settleCardResize = useCallback(() => { restoreHeldViewport(); keepReaderInPlace() }, [keepReaderInPlace, restoreHeldViewport])
   const [outputRevision, setOutputRevision] = useState(0)
   const outputChanged = useCallback(() => setOutputRevision(revision => revision + 1), [])
 
   const cardHeightContext = useMemo(() => ({
-    before: prepareCardHeight, begin: beginCardHeight, settleDetails: keepReaderInPlace, view: conversationView, moveView: moveCardView, outputChanged,
-  }), [prepareCardHeight, beginCardHeight, keepReaderInPlace, conversationView, moveCardView, outputChanged])
+    before: prepareCardHeight, begin: beginCardHeight, settleDetails: keepReaderInPlace, view: conversationView, settleResize: settleCardResize, moveView: moveCardView, outputChanged,
+  }), [prepareCardHeight, beginCardHeight, keepReaderInPlace, conversationView, settleCardResize, moveCardView, outputChanged])
 
   const scrollToTop = useCallback(() => {
     clearTouchPrepend()
@@ -2138,7 +2139,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const timeline = committedTimelineRef.current
     const surface = timeline ? findSearchSurface(timeline, selectedSearchMatch) : null
     // The whole-Session count is of messages, so every match in the current one is marked.
-    const ordinal = surface ? renderedOrdinal(surface, selectedSearchMatch.ordinal) : 0
+    const ordinal = surface ? renderedOrdinal(surface, selectedSearchMatch.query, selectedSearchMatch.ordinal) : 0
     const ranges = surface ? findRenderedMatchRanges(surface, selectedSearchMatch.query, findWholeSession ? undefined : ordinal) : []
     const range = ranges[findWholeSession ? ordinal : 0]
     if (!range) return

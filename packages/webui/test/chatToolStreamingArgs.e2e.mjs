@@ -197,7 +197,7 @@ test('streaming calls show the arguments read so far instead of raw JSON', async
 
   const write = await (await liveCard(1)).evaluate(card => {
     const args = card.querySelector('.foxwarm-tool-call-args')
-    return { text: args.querySelector('pre').textContent, keywords: [...args.querySelectorAll('.text-fw-syntax-keyword')].map(node => node.textContent), links: args.querySelectorAll('a, button:not([data-output-gap])').length, path: args.querySelector('pre').previousElementSibling?.textContent }
+    return { text: args.querySelector('pre').textContent, keywords: [...args.querySelectorAll('.text-fw-syntax-keyword')].map(node => node.textContent), links: args.querySelectorAll('a, button:not([data-output-gap])').length, path: args.querySelector('pre').closest('[data-output-text]').previousElementSibling?.textContent }
   })
   assert.equal(write.path, 'src/stats.py')
   assert.ok(write.keywords.includes('def') && write.keywords.includes('for'), JSON.stringify(write))

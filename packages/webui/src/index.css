@@ -3893,12 +3893,7 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
 .foxwarm-markdown a.foxwarm-ref code { color: inherit; }
 
 /* Long tool output (LimitedOutput): the shown part, the bar for what is left out, and Collapse. */
-/* Margins stay inside: the window onto a match is a negative margin in the box. */
-.foxwarm-output-block, .foxwarm-output-box, .foxwarm-output-start { display: flow-root; }
-.foxwarm-output-box, .foxwarm-output-start { overflow: clip; }
-[data-output-hidden] { visibility: hidden; }
-.foxwarm-output-block:not([data-output-limited="match"]) > :is(.foxwarm-output-start, [data-output-gap="before"]),
-.foxwarm-output-block:is([data-output-limited="none"], [data-output-end]) > [data-output-gap="after"] { display: none; }
+[data-output-text], [data-output-text] > :first-child { display: flow-root; }
 .foxwarm-output-gap {
   display: flex;
   width: 100%;

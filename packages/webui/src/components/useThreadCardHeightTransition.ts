@@ -5,8 +5,11 @@ export const ThreadCardHeightContext = createContext<{
   settleDetails: () => void
   before: () => () => void
   begin: (card: HTMLElement, startHeight: number, targetHeight: number) => void
-  /** The part of the page where the conversation can be read: below its top, above the composer. */
-  view: () => { top: number; bottom: number } | null
+  /** The part of the page where the conversation can be read: below its top, above the composer.
+   * `scrolls` changes whenever the reader scrolls. */
+  view: () => { top: number; bottom: number; scrolls: number } | null
+  /** Puts the line being read back after a resize that its own observer may not have handled yet. */
+  settleResize: () => void
   /** Scrolls by what a change just moved the line being read, before it is painted. */
   moveView: (distance: number) => void
   /** Text that Find may have marked was rendered anew. */

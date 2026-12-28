@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useMemo, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
 import { isAgentFolderNode } from '../codeFileLinks'
 import type { ReactNode } from 'react'
@@ -39,9 +39,9 @@ import AudioParts, { isAudioPart } from './AudioParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import { getSendFileDownload, type ToolDownload } from './sendFileDownload'
-import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
+import { LimitedDiffs, getUnifiedDiffSearchText, type DiffItem } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
-import { LimitedBlock, LimitedText, OutputCardContext, type OutputMatch } from './LimitedOutput'
+import { LimitedText, OpenOutputsContext, OutputCardContext, matchAfter, type OutputMatch } from './LimitedOutput'
 import { ansiText } from './outputWindow'
 import { withLeadingExecLink } from './execLinks'
 import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
@@ -91,13 +91,18 @@ const isYamlArgumentsText = (args: unknown): boolean => {
   return values.length > 1 || (values.length === 1 && values[0] !== undefined && typeof values[0] !== 'string')
 }
 
-/** Unhighlighted text of an expanded call; a limited one hides it line by line. */
-const PlainText = ({ text }: { text: string }) => <SyntaxHighlightedText text={text} language="plaintext" />
+/** A long text of an expanded call: its start, and the rest on request. */
+const CallText = ({ text, match, slot = 'text', className = 'whitespace-pre-wrap break-all cursor-text', inset, language, filePath }: { text: string; match?: OutputMatch | null; slot?: string; className?: string; inset?: number; language?: 'yaml'; filePath?: string }) => (
+  <LimitedText text={text} match={match} slot={slot} inset={inset} render={(start, end) => <pre className={className}>{language || filePath ? <SyntaxHighlightedText text={text.slice(start, end)} language={language} filePath={filePath} /> : text.slice(start, end)}</pre>} />
+)
+const FILE_TEXT_CLASS = 'whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text'
+/** Padding and borders of the framed text above. */
+const FILE_TEXT_INSET = 18
 
 /** Expanded argument text, highlighted where it is YAML; the text itself is `formatToolArguments`'. */
-const ToolArgumentsText = memo(function ToolArgumentsText({ args }: { args: unknown }) {
+const ToolArgumentsText = memo(function ToolArgumentsText({ args, match }: { args: unknown; match?: OutputMatch | null }) {
   const text = formatToolArguments(args)
-  return <div className="foxwarm-tool-args-text whitespace-pre-wrap break-all">{isYamlArgumentsText(args) ? <SyntaxHighlightedText text={text} language="yaml" /> : <PlainText text={text} />}</div>
+  return <div className="foxwarm-tool-args-text"><CallText text={text} match={match} language={isYamlArgumentsText(args) ? 'yaml' : undefined} /></div>
 })
 
 /** One argument value: a string as it is, anything else highlighted as the YAML flow it is written in. */
@@ -155,7 +160,7 @@ const CollapsedExecutionCode = ({ text, script }: { text: string; script: boolea
 )
 
 /** The command or script, highlighted; a call still being generated has no copy action yet. */
-const ExecutionCode = ({ text, script, partial = false }: { text: string; script: boolean; partial?: boolean }) => {
+const ExecutionCode = ({ text, script, partial = false, match }: { text: string; script: boolean; partial?: boolean; match?: OutputMatch | null }) => {
   useI18n()
   const [copied, setCopied] = useState(false)
   return <div className="foxwarm-tool-execution-code relative min-w-0">
@@ -165,23 +170,25 @@ const ExecutionCode = ({ text, script, partial = false }: { text: string; script
         try { await copyTextToClipboard(text); setCopied(true) } catch (error) { console.error('Failed to copy tool source', error) }
       }}>{copied ? <Check size={13} /> : <Copy size={13} />}</IconToggleButton>
     </div>}
-    <pre className={`m-0 whitespace-pre-wrap break-all font-mono text-xs cursor-text ${partial ? '' : 'pr-8'}`}>{script
-      ? <SyntaxHighlightedText text={text} filePath="script.py" />
-      : <ExecCommandText command={text} heredocBodyBlock={false} />}</pre>
+    <LimitedText text={text} match={match} slot="source" inset={partial ? 0 : 32} render={(start, end) => <pre className={`m-0 whitespace-pre-wrap break-all font-mono text-xs cursor-text ${partial ? '' : 'pr-8'}`}>{script
+      ? <SyntaxHighlightedText text={text.slice(start, end)} filePath="script.py" />
+      : <ExecCommandText command={text.slice(start, end)} heredocBodyBlock={false} />}</pre>} />
   </div>
 }
 
-const ExecutionArguments = ({ call, partial = false }: { call: FunctionCall; partial?: boolean }) => {
+const ExecutionArguments = ({ call, partial = false, match }: { call: FunctionCall; partial?: boolean; match?: OutputMatch | null }) => {
   // The input's YAML is written again only when the arguments change, not on every card render.
   const sections = useMemo(() => executionArguments(call), [call])
-  if (sections.fallback !== undefined) return <pre className="whitespace-pre-wrap break-all cursor-text"><PlainText text={sections.fallback} /></pre>
+  if (sections.fallback !== undefined) return <CallText text={sections.fallback} match={match} />
   const { inputs = [], options = [] } = sections
+  // In the order of `executionArgumentsSearchText`.
+  const beforeInputs = [sections.purpose ?? '', sections.source?.text ?? '']
   return <div className="foxwarm-tool-execution-args space-y-2 min-w-0">
     {sections.purpose !== undefined && <div className="whitespace-pre-wrap break-all">{sections.purpose}</div>}
     {sections.source && (sections.source.key === 'filePath'
       ? <div className="whitespace-pre-wrap break-all">filePath: {argumentValue(sections.source.text)}</div>
-      : <ExecutionCode text={sections.source.text} script={call.name === 'run_script'} partial={partial} />)}
-    {inputs.map(field => <pre key={field.key} className="foxwarm-tool-execution-input m-0 whitespace-pre-wrap break-all cursor-text">{field.yaml ? <SyntaxHighlightedText text={field.text} language="yaml" /> : <PlainText text={field.text} />}</pre>)}
+      : <ExecutionCode text={sections.source.text} script={call.name === 'run_script'} partial={partial} match={matchAfter(match, beforeInputs[0])} />)}
+    {inputs.map((field, index) => <CallText key={field.key} slot={field.key} text={field.text} match={matchAfter(match, [...beforeInputs, ...inputs.slice(0, index).map(item => item.text)].join('\u0000'))} className="foxwarm-tool-execution-input m-0 whitespace-pre-wrap break-all cursor-text" language={field.yaml ? 'yaml' : undefined} />)}
     {options.length > 0 && <div className="foxwarm-tool-execution-options flex flex-wrap gap-x-4 gap-y-1 text-fw-text-muted">{options.map(field => <div key={field.key} className="whitespace-pre-wrap break-all"><span className="text-fw-syntax-property">{field.key}</span>: <ArgumentValueText value={field.value} /></div>)}</div>}
   </div>
 }
@@ -348,13 +355,13 @@ const truncateToolResultPreview = (text: string): string => {
 }
 
 const renderTextResult = (text: string, expanded: boolean, match?: OutputMatch | null): ReactNode => expanded
-  ? <LimitedText text={text} match={match} className="whitespace-pre-wrap break-all cursor-text" render={(start, end) => text.slice(start, end)} />
+  ? <LimitedText slot="result" keepEnd text={text} match={match} className="whitespace-pre-wrap break-all cursor-text" render={(start, end) => text.slice(start, end)} />
   : <div className="whitespace-pre-wrap break-all cursor-text">{truncateToolResultPreview(text)}</div>
 
 /** An exec result: styled output, with the exec ID at its start as a link. */
 const ExecResult = ({ output, command, match }: { output: string; command?: string; match?: OutputMatch | null }) => {
   const { text, styled } = useMemo(() => ansiText(output), [output])
-  return <LimitedText text={text} match={match} className="whitespace-pre-wrap break-all cursor-text" style={{ lineHeight: '1.3em' }} render={(start, end) => {
+  return <LimitedText slot="result" keepEnd text={text} match={match} className="whitespace-pre-wrap break-all cursor-text" style={{ lineHeight: '1.3em' }} render={(start, end) => {
     const part = styled(start, end), content = (rest: string) => <ExecOutputText text={rest} source={output} command={command} />
     return start === 0 ? withLeadingExecLink(part, 'receipt', content) : content(part)
   }} />
@@ -419,13 +426,13 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
   const pathClass = collapsed
     ? 'foxwarm-tool-code-path min-w-0 truncate whitespace-nowrap'
     : 'foxwarm-tool-code-path whitespace-normal break-words'
-  if (!canOpenCode) return <span ref={pathFade.ref} {...pathFade.overflowFadeProps} className={`${layoutClass} ${pathClass}`}>{prefix}{displayPath}</span>
+  if (!canOpenCode) return <span ref={pathFade.ref} {...pathFade.overflowFadeProps} className={`${layoutClass} ${pathClass}`}>{prefix && <span data-search-exclude>{prefix}</span>}{displayPath}</span>
   const definedLines = lines && (lines.startLine !== undefined || lines.endLine !== undefined)
     ? { ...(lines.startLine !== undefined ? { startLine: lines.startLine } : {}), ...(lines.endLine !== undefined ? { endLine: lines.endLine } : {}) }
     : undefined
   return (
     <span className={layoutClass}>
-      {prefix}
+      {prefix && <span data-search-exclude>{prefix}</span>}
       <CodeFileLink label={displayPath} lines={definedLines} target={target} onActivate={codeLinks.activate!} className={pathClass}>{displayPath}</CodeFileLink>
       {codeLinks.element}
     </span>
@@ -597,14 +604,14 @@ const renderToolCallPreview = (original: FunctionCall, options: CallDisplayOptio
   return <span className="truncate break-all">{preview}</span>
 }
 
-const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unified' | 'split', options: CallDisplayOptions = {}) => {
+const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unified' | 'split', options: CallDisplayOptions = {}, match: OutputMatch | null = null) => {
   if (typeof call.argsParseError === 'string' && typeof call.rawArgsText === 'string') {
-    return <pre className="whitespace-pre-wrap break-all text-xs font-mono text-fw-text-muted"><PlainText text={call.rawArgsText} /></pre>
+    return <CallText text={call.rawArgsText} match={match} className="whitespace-pre-wrap break-all text-xs font-mono text-fw-text-muted" />
   }
   if (options.partial) {
     // Text that doesn't read as arguments yet stays raw. Recovered arguments render without
     // links, copy actions, diffs or patch parsing until the call is final.
-    if (!call.args || typeof call.args !== 'object') return <pre className="whitespace-pre-wrap break-all text-xs text-fw-text-muted">{typeof call.args === 'string' ? <PlainText text={call.args} /> : ''}</pre>
+    if (!call.args || typeof call.args !== 'object') return <CallText text={typeof call.args === 'string' ? call.args : ''} className="whitespace-pre-wrap break-all text-xs text-fw-text-muted" />
     if (call.name === 'exec' || call.name === 'run_script') return <ExecutionArguments call={call} partial />
     if (call.name === 'write' && typeof call.args.content === 'string') {
       const filePath = typeof call.args.filePath === 'string' ? call.args.filePath : undefined
@@ -614,11 +621,11 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       return (
         <div className="space-y-2">
           {filePath !== undefined && <div className="whitespace-pre-wrap break-all">{filePath}</div>}
-          <pre className="whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text"><SyntaxHighlightedText text={call.args.content} filePath={language} /></pre>
+          <CallText text={call.args.content} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={language} />
         </div>
       )
     }
-    return <ToolArgumentsText args={mcpToolArgs(call) ?? call.args} />
+    return <ToolArgumentsText args={mcpToolArgs(call) ?? call.args} match={match} />
   }
 
   if (call.name === 'read') {
@@ -633,7 +640,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       <div className="space-y-2">
         <div className="whitespace-pre-wrap break-all"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
         {typeof call.args.content === 'string' && (
-          <pre className="whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text"><SyntaxHighlightedText text={call.args.content} filePath={call.args.filePath} /></pre>
+          <CallText text={call.args.content} match={matchAfter(match, String(call.args.filePath ?? ''))} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={typeof call.args.filePath === 'string' ? call.args.filePath : undefined} />
         )}
       </div>
     )
@@ -642,10 +649,10 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
   if (hasEditBatch(call)) {
     return <div className="space-y-2">
       <div className="text-xs text-fw-text"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
-      {call.args.edits.map((edit: EditItem, index: number) => <div key={index}>
-        {edit.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
-        <DiffPreview oldText={edit.oldText} oldTextEnd={edit.oldTextEnd} replacedLineCount={spanLineCount(options.replacedLines, index)} newText={edit.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
-      </div>)}
+      <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={matchAfter(match, String(call.args.filePath ?? ''))} items={call.args.edits.flatMap((edit: EditItem, index: number): DiffItem[] => [
+        ...(edit.replaceAll ? [{ key: `all-${index}`, className: 'mt-2', searchText: '', node: <div data-search-exclude className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div> }] : []),
+        { key: `edit-${index}`, className: edit.replaceAll ? undefined : 'mt-2', diff: { oldText: edit.oldText, oldTextEnd: edit.oldTextEnd, replacedLineCount: spanLineCount(options.replacedLines, index), newText: edit.newText }, filePath: call.args.filePath },
+      ])} />
     </div>
   }
 
@@ -655,62 +662,43 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       <div className="space-y-2">
         <div className="text-xs text-fw-text">{call.name === 'edit' ? <ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /> : call.args.filePath}</div>
         {call.args.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
-        <DiffPreview oldText={call.args.oldText} oldTextEnd={call.args.oldTextEnd} replacedLineCount={spanLineCount(options.replacedLines, 0)} newText={call.args.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
+        <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={matchAfter(match, String(call.args.filePath ?? ''))} items={[{ key: 'edit', diff: { oldText: call.args.oldText, oldTextEnd: call.args.oldTextEnd, replacedLineCount: spanLineCount(options.replacedLines, 0), newText: call.args.newText }, filePath: call.args.filePath }]} />
       </div>
     ) : (
-      <pre className="whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text"><PlainText text={formatToolArguments(call.args)} /></pre>
+      <CallText text={formatToolArguments(call.args)} match={match} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} />
     )
   }
 
   if (isPatchCall(call)) {
     try {
-      const operations = parseApplyPatchPreview(patchText(call))
-      return (
-        <div className="space-y-4">
-          {operations.map((operation, operationIdx) => {
-            if (operation.action === 'update') {
-              return (
-                <div key={operationIdx} className="">
-                  <div className="text-xs font-semibold text-fw-text"><ToolCodePath prefix="Update " filePath={operation.filePath} target={resolvedCodePath(options.resolvedPaths, operation.filePath, operationIdx)} onOpenCodeFile={call.name !== 'apply_patch_memory' ? options.onOpenCodeFile : undefined} /></div>
-                  <div>
-                    {operation.hunks.map((hunk, hunkIdx) => {
-                      const snippets = buildPatchHunkSnippets(hunk)
-                      return (
-                        <div key={hunkIdx}>
-                          {hunk.anchors.length > 0 && (
-                            <div className="mb-1 text-[11px] text-fw-text-muted">{hunk.anchors.map((anchor, anchorIdx) => <div key={anchorIdx}>@@ {anchor}</div>)}</div>
-                          )}
-                          {snippets.oldText || snippets.newText ? (
-                            <DiffPreview oldText={snippets.oldText} newText={snippets.newText} diffViewMode={diffViewMode} filePath={operation.filePath} />
-                          ) : (
-                            <div className="rounded border border-fw-border-strong bg-fw-surface-sunken px-2 py-1 font-mono text-[11px] text-fw-text-muted dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted">{t('tools.patch.anchorOnly')}</div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              )
-            }
-            if (operation.action === 'add') {
-              return (
-                <div key={operationIdx} className="space-y-1">
-                  <div className="text-xs font-semibold text-fw-diff-added-text"><ToolCodePath prefix="Add " filePath={operation.filePath} target={resolvedCodePath(options.resolvedPaths, operation.filePath, operationIdx)} onOpenCodeFile={call.name !== 'apply_patch_memory' ? options.onOpenCodeFile : undefined} /></div>
-                  <DiffPreview oldText="" newText={operation.lines.join('\n')} diffViewMode={diffViewMode} filePath={operation.filePath} />
-                </div>
-              )
-            }
-            return <div key={operationIdx} className="rounded border border-fw-danger-border dark:border-fw-danger-border bg-fw-danger-surface dark:bg-fw-danger-surface-strong/20 px-3 py-2 text-xs text-fw-danger dark:text-fw-danger">Delete {operation.filePath}</div>
-          })}
-        </div>
-      )
+      const items = parseApplyPatchPreview(patchText(call)).flatMap((operation, index): DiffItem[] => {
+        const path = (prefix: string) => <ToolCodePath prefix={prefix} filePath={operation.filePath} target={resolvedCodePath(options.resolvedPaths, operation.filePath, index)} onOpenCodeFile={call.name !== 'apply_patch_memory' ? options.onOpenCodeFile : undefined} />
+        const header = { key: `${index}`, className: 'mt-4', searchText: operation.filePath }
+        if (operation.action === 'add') return [
+          { ...header, node: <div className="mb-1 text-xs font-semibold text-fw-diff-added-text">{path('Add ')}</div> },
+          { key: `${index}-added`, diff: { oldText: '', newText: operation.lines.join('\n') }, filePath: operation.filePath },
+        ]
+        if (operation.action !== 'update') return [{ ...header, node: <div className="rounded border border-fw-danger-border dark:border-fw-danger-border bg-fw-danger-surface dark:bg-fw-danger-surface-strong/20 px-3 py-2 text-xs text-fw-danger dark:text-fw-danger"><span data-search-exclude>Delete </span>{operation.filePath}</div> }]
+        return [
+          { ...header, node: <div className="text-xs font-semibold text-fw-text">{path('Update ')}</div> },
+          ...operation.hunks.flatMap((hunk, hunkIndex): DiffItem[] => {
+            const { oldText, newText } = buildPatchHunkSnippets(hunk), key = `${index}-${hunkIndex}`
+            return [
+              ...hunk.anchors.map((anchor, anchorIndex) => ({ key: `${key}-anchor-${anchorIndex}`, searchText: anchor, node: <div className="text-[11px] text-fw-text-muted"><span data-search-exclude>@@ </span>{anchor}</div> })),
+              oldText || newText ? { key, className: hunk.anchors.length ? 'mt-1' : undefined, diff: { oldText, newText }, filePath: operation.filePath }
+                : { key, searchText: '', node: <div data-search-exclude className="rounded border border-fw-border-strong bg-fw-surface-sunken px-2 py-1 font-mono text-[11px] text-fw-text-muted dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted">{t('tools.patch.anchorOnly')}</div> },
+            ]
+          }),
+        ]
+      })
+      return <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={match} items={items} />
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e)
-      return <pre className="whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text">{error}\n\n<PlainText text={String(patchText(call) || formatToolArguments(call.args))} /></pre>
+      return <div className="space-y-2"><div data-search-exclude className="whitespace-pre-wrap break-all">{error}</div><CallText text={String(patchText(call) || formatToolArguments(call.args))} match={match} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} /></div>
     }
   }
 
-  if (call.name === 'exec' || call.name === 'run_script') return <ExecutionArguments call={call} />
+  if (call.name === 'exec' || call.name === 'run_script') return <ExecutionArguments call={call} match={match} />
 
   if (call.name === 'send_to_session') {
     const targetSessionId = String(call.args.sessionId || '')
@@ -718,13 +706,13 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     return (
       <div className="space-y-1">
         <div className="whitespace-pre-wrap break-all"><span className="foxwarm-tool-session-prefix mr-1 whitespace-nowrap">{t('timeline.communication.to')}</span>{isSpecialSessionAlias(targetSessionId) ? <span className="font-mono">{targetSessionId}</span> : <SessionHashLink sessionId={targetSessionId} />}<span>:</span></div>
-        <div className="whitespace-pre-wrap break-all"><PlainText text={message} /></div>
+        <CallText text={message} match={matchAfter(match, targetSessionId)} />
       </div>
     )
   }
 
   if (call.name === 'session') {
-    return <ToolArgumentsText args={call.args || { action: 'status' }} />
+    return <ToolArgumentsText args={call.args || { action: 'status' }} match={match} />
   }
 
   if (call.name === 'create_child_session') {
@@ -745,12 +733,12 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       <div className="space-y-1">
         <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.child.suffix')}</span><span className="font-mono">{suffix}</span><span className="ml-1 text-fw-text-muted">{t('tools.child.modes', { modes: mode })}</span></div>
         {optionalFields.map(([label, value]) => <div key={label} className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.fieldLabel', { label })}</span>{typeof value === 'string' ? value : <SyntaxHighlightedText text={formatToolArgumentValue(value)} language="yaml" />}</div>)}
-        {initialMessage && <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.child.initialMessage')}</span><PlainText text={initialMessage} /></div>}
+        {initialMessage && <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.child.initialMessage')}</span><CallText text={initialMessage} match={matchAfter(match, getToolCallSearchText(call).slice(0, -initialMessage.length))} /></div>}
       </div>
     )
   }
 
-  return <ToolArgumentsText args={mcpToolArgs(call) ?? call.args} />
+  return <ToolArgumentsText args={mcpToolArgs(call) ?? call.args} match={match} />
 }
 
 const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, call?: FunctionCall, match?: OutputMatch | null): ReactNode | null => {
@@ -762,7 +750,7 @@ const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, ca
         ? formatCompactObjectPreview(rawContent)
         : formatToolResponseText(resp)
     return expanded
-      ? <LimitedBlock match={match}><pre className="whitespace-pre-wrap text-xs overflow-x-auto cursor-text"><SyntaxHighlightedText text={fileContent} filePath={call?.args?.filePath} /></pre></LimitedBlock>
+      ? <CallText slot="result" text={fileContent} match={match} className="whitespace-pre-wrap text-xs overflow-x-auto cursor-text" filePath={typeof call?.args?.filePath === 'string' ? call.args.filePath : undefined} />
       : <div className="whitespace-pre-wrap break-all cursor-text">{fileContent ? <SyntaxHighlightedText text={truncateToolResultPreview(fileContent)} filePath={call?.args?.filePath} /> : t('tools.completed')}</div>
   }
 
@@ -784,7 +772,7 @@ const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, ca
   const primaryText = formatToolResponseText(resp)
   if (primaryText && isInterSessionToolName(resp.name)) {
     return expanded
-      ? <LimitedText text={primaryText} match={match} className="whitespace-pre-wrap break-all cursor-text" render={(start, end) => renderSystemTextWithSessionLinks(primaryText.slice(start, end))} />
+      ? <LimitedText slot="result" keepEnd text={primaryText} match={match} className="whitespace-pre-wrap break-all cursor-text" render={(start, end) => renderSystemTextWithSessionLinks(primaryText.slice(start, end))} />
       : <div className="whitespace-pre-wrap break-all cursor-text">{renderSystemTextWithSessionLinks(truncateToolResultPreview(primaryText))}</div>
   }
 
@@ -884,7 +872,7 @@ const renderToolScriptResultContent = (resp: FunctionResponse, match?: OutputMat
   return (
     <div className="space-y-1">
       <div className="text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">{t('tools.toolScriptResult')}</div>
-      <LimitedText text={primaryText} match={match} className="whitespace-pre-wrap break-all cursor-text" render={(start, end) => {
+      <LimitedText slot="result" keepEnd text={primaryText} match={match} className="whitespace-pre-wrap break-all cursor-text" render={(start, end) => {
         const part = primaryText.slice(start, end)
         return start === 0 ? withLeadingExecLink(part, 'receipt', rest => rest) : part
       }} />
@@ -976,8 +964,16 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // Showing or collapsing a long output changes the card's height like opening the card does.
   const [outputRevision, setOutputRevision] = useState(0)
   const { ref: heightRef, prepare } = useThreadCardHeightTransition(`${expanded}:${outputRevision}`)
-  const outputCard = useMemo(() => ({ prepare, changed: () => setOutputRevision(revision => revision + 1) }), [prepare])
-  const callMatch = searchReveal && searchTarget.surface === 'call' ? searchTarget : null
+  const callKey = call?.id ?? responses[0]?.tool_use_id ?? null
+  const outputCard = useMemo(() => ({ prepare, changed: () => setOutputRevision(revision => revision + 1), key: callKey }), [callKey, prepare])
+  // A card that was closed opens limited again.
+  const openOutputs = useContext(OpenOutputsContext)
+  useEffect(() => {
+    if (!expanded && callKey && openOutputs) for (const key of openOutputs) if (key.startsWith(`${callKey}:`)) openOutputs.delete(key)
+  }, [callKey, expanded, openOutputs])
+  // Counted from the arguments: a ctl call's searchable text starts with its summary and command.
+  const callMatch = searchReveal && searchTarget.surface === 'call' && call && storedCall
+    ? matchAfter(searchTarget, call === storedCall ? '' : getToolCallSearchText(storedCall).slice(0, -getToolCallSearchText(call).length || undefined)) : null
   const responseMatch = (index: number) => searchReveal && searchTarget.surface === 'response' && searchTarget.responseIndex === index ? searchTarget : null
   const toggle = () => { prepare(); setExpanded(!manualExpanded) }
   const [jsonSnapshot, setJsonSnapshot] = useState<string | null>(null)
@@ -1098,7 +1094,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       )}
       {ctlPurpose !== undefined && call.name !== 'ctl' && <div data-ctl-summary className="mb-1 whitespace-pre-wrap break-all">{ctlPurpose}</div>}
       {ctlCommand && call.name !== 'ctl' && <div data-ctl-command className="mb-1 break-all font-mono text-fw-text-muted">ctl {ctlCommand}</div>}
-      <LimitedBlock match={callMatch}>{renderToolCallExpandedContent(call, displayedDiffViewMode, displayOptions)}</LimitedBlock>
+      {renderToolCallExpandedContent(call, displayedDiffViewMode, displayOptions, callMatch)}
     </div>
   ) : null
 

@@ -4,6 +4,7 @@ import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
+import { OpenOutputsContext } from './LimitedOutput'
 import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
 import { isOwnMessage } from './ownMessage'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
@@ -1578,6 +1579,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
+  const [openOutputs] = useState(() => new Set<string>())
   const rowsCacheRef = useRef<TimelineRowsCache | null>(null)
   const [clockTick, setClockTick] = useState(0)
   const hasLinkBases = useHasCodeLinkBases()
@@ -1816,7 +1818,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       {windowEnd === groupedRows.length - 1 && renderMessageFooter?.(footerAlignment)}
     </div>
   )
-  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{timeline}</ImageGalleryContext.Provider> : timeline
+  const rowsWithOutputs = <OpenOutputsContext.Provider value={openOutputs}>{timeline}</OpenOutputsContext.Provider>
+  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{rowsWithOutputs}</ImageGalleryContext.Provider> : rowsWithOutputs
   // Nested timelines read the bases of the enclosing complete timeline.
   return hasLinkBases ? content : <CodeLinkBaseProvider messages={linkBaseMessages}>{content}</CodeLinkBaseProvider>
 })

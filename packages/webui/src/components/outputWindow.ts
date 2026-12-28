@@ -21,18 +21,31 @@ export function outputLimits({ phone, end }: { phone: boolean; end: boolean }): 
 
 const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u
 
-/** Splits text into the rows it wraps to at `columns` characters. A row's end leaves out its newline. */
-export function wrapRows(text: string, columns: number): OutputRow[] {
+/** How many lines a text has; a final newline ends the last one. */
+export function lineCount(text: string): number {
+  let count = 1
+  for (let at = text.indexOf('\n'); at >= 0 && at < text.length - 1; at = text.indexOf('\n', at + 1)) count += 1
+  return count
+}
+
+/**
+ * Splits text into the rows it wraps to at `columns` characters. A row's end leaves out its newline.
+ * With `atMost`, it stops soon after that many rows: what only shows its start doesn't need the rest.
+ */
+export function wrapRows(text: string, columns: number, atMost = Infinity): OutputRow[] {
   const width = Math.max(1, Math.floor(columns))
   const rows: OutputRow[] = []
   // A final newline ends the last line; it doesn't start an empty one.
   const length = text.endsWith('\n') ? text.length - 1 : text.length
   let line = 0
-  for (let start = 0; start <= length; line += 1) {
+  for (let start = 0; start <= length && rows.length <= atMost; line += 1) {
     const newline = text.indexOf('\n', start)
     const lineEnd = newline < 0 || newline > length ? length : newline
     let rowStart = start, used = 0
-    for (let index = start; index < lineEnd;) {
+    const content = text.slice(start, Math.min(lineEnd, start + width * 2 * (atMost + 1)))
+    if (!/[^\x20-\x7e]/.test(content)) {
+      for (; lineEnd - rowStart > width && rows.length <= atMost; rowStart += width) rows.push({ start: rowStart, end: rowStart + width, line })
+    } else for (let index = start; index < lineEnd && rows.length <= atMost;) {
       const character = String.fromCodePoint(text.codePointAt(index)!)
       const size = character === '\t' ? TAB_WIDTH - used % TAB_WIDTH : wide.test(character) ? 2 : 1
       if (used && used + size > width) {
@@ -53,9 +66,9 @@ export function wrapRows(text: string, columns: number): OutputRow[] {
  * The rows to show and the gaps between them, in order. `match` is the row range of the current
  * search match: when it lies in a gap, it shows there with three rows on each side.
  */
-export function outputSegments(rows: readonly OutputRow[], limits: OutputLimits, match?: { from: number; to: number } | null): OutputSegment[] {
+export function outputSegments(rows: readonly OutputRow[], limits: OutputLimits, match?: { from: number; to: number } | null, full = OUTPUT_FULL_ROWS): OutputSegment[] {
   const count = rows.length
-  if (count <= OUTPUT_FULL_ROWS) return [{ kind: 'rows', from: 0, to: count }]
+  if (count <= full) return [{ kind: 'rows', from: 0, to: count }]
   const shown = [{ from: 0, to: limits.head }]
   const tail = count - limits.tail
   if (match && match.to > limits.head && match.from < tail) shown.push({ from: match.from - MATCH_CONTEXT_ROWS, to: Math.min(count, match.to + MATCH_CONTEXT_ROWS) })
@@ -76,8 +89,9 @@ export function outputSegments(rows: readonly OutputRow[], limits: OutputLimits,
   return segments
 }
 
-/** Lines with a part in the gap; a gap inside one long line counts that line. */
-export const gapLineCount = (rows: readonly OutputRow[], gap: OutputSegment) => rows[gap.to - 1].line - rows[gap.from].line + 1
+/** Lines with a part in the gap; a gap inside one long line counts that line. `lines` is the text's
+ * own count, for rows that stop before its end. */
+export const gapLineCount = (rows: readonly OutputRow[], gap: OutputSegment, lines?: number) => (gap.to === rows.length && lines ? lines - 1 : rows[gap.to - 1].line) - rows[gap.from].line + 1
 
 /** The rows that hold the text from `offset`, `length` characters long. */
 export function rowRange(rows: readonly OutputRow[], offset: number, length: number): { from: number; to: number } {

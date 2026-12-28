@@ -1,32 +1,40 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import { formatCount } from '../i18n/format'
 import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
-import { findRenderedMatchRanges, literalOccurrences } from './renderedMatches'
-import { SplitLinesContext } from './SyntaxHighlightedText'
-import { OUTPUT_FULL_ROWS, gapLineCount, outputLimits, outputSegments, rowRange, shownOrdinal, wrapRows, type OutputSegment } from './outputWindow'
+import { literalOccurrences, outputPlaceTop } from './renderedMatches'
+import { OUTPUT_FULL_ROWS, gapLineCount, lineCount, outputLimits, outputSegments, rowRange, shownOrdinal, wrapRows, type OutputSegment } from './outputWindow'
 
-/** The search match inside this output, by its place among the matches in the whole text. */
+/** The search match for this output, by its place among the matches in the whole text; a place
+ * outside the text is a match elsewhere in the card. */
 export interface OutputMatch { query: string; ordinal: number }
 
-/** The card around an output, which animates its own height when the output opens or closes. */
-export const OutputCardContext = createContext<{ prepare: () => void; changed: () => void } | null>(null)
+/** The match counted from the text that follows `before` in the card's searchable text. */
+export const matchAfter = (match: OutputMatch | null | undefined, before: string): OutputMatch | null => (
+  match ? { query: match.query, ordinal: match.ordinal - literalOccurrences(before, match.query).length } : null
+)
+
+/** The card around an output. It animates its own height when the output opens or closes. */
+export const OutputCardContext = createContext<{ prepare: () => void; changed: () => void; key: string | null } | null>(null)
+
+/** The outputs shown whole in a timeline, by call, so that a card rendered anew keeps them open. */
+export const OpenOutputsContext = createContext<Set<string> | null>(null)
 
 const isPhone = () => window.matchMedia('(max-width: 767px)').matches
 
-function Gap({ count, about = false, onShowAll, position }: { count: number; about?: boolean; onShowAll: () => void; position?: 'before' | 'after' }) {
+function Gap({ count, onShowAll }: { count: number; onShowAll: (event: MouseEvent) => void }) {
   const { t } = useI18n()
-  return <button type="button" data-search-exclude data-output-gap={position ?? ''} className="foxwarm-output-gap font-sans" onClick={onShowAll}>
+  return <button type="button" data-search-exclude data-output-gap className="foxwarm-output-gap font-sans" onClick={onShowAll}>
     <span className="foxwarm-output-gap-rule w-3" />
-    <span>{t(about ? 'tools.output.omittedAbout' : 'tools.output.omitted', { count, lines: formatCount(count) })}</span>
+    <span>{t('tools.output.omitted', { count, lines: formatCount(count) })}</span>
     <span className="inline-flex shrink-0 items-center gap-1 font-medium text-fw-accent"><ChevronsUpDown aria-hidden="true" size={13} />{t('tools.output.showAll')}</span>
     <span className="foxwarm-output-gap-rule flex-1" />
   </button>
 }
 
-function CollapseBar({ onCollapse }: { onCollapse: () => void }) {
+function CollapseBar({ onCollapse }: { onCollapse: (event: MouseEvent) => void }) {
   const { t } = useI18n()
   return <div data-search-exclude className="foxwarm-output-collapse">
     <button type="button" data-output-collapse className="font-sans" onClick={onCollapse}><ChevronsDownUp aria-hidden="true" size={13} />{t('tools.output.collapse')}</button>
@@ -34,12 +42,22 @@ function CollapseBar({ onCollapse }: { onCollapse: () => void }) {
 }
 
 const top = (element: Element | null | undefined) => element?.getBoundingClientRect().top ?? 0
+const lineHeightOf = (element: Element) => parseFloat(getComputedStyle(element).lineHeight) || 16
 
 /** Shows all of an output or its limited form, keeping the line the reader is at where it is. */
-function useShowAll(root: RefObject<HTMLElement>, headHeight: () => number) {
-  const [all, setAll] = useState(false)
+function useShowAll(root: RefObject<HTMLElement>, body: RefObject<HTMLElement>, slot: string, limits: { head: number; tail: number }) {
   const card = useContext(OutputCardContext)
   const chat = useContext(ThreadCardHeightContext)
+  const opened = useContext(OpenOutputsContext)
+  const key = card?.key ? `${card.key}:${slot}` : null
+  const [all, setAll] = useState(() => !!key && !!opened?.has(key))
+  const moveFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (key) opened?.[all ? 'add' : 'delete'](key)
+    // The pressed button is gone; from the keyboard, focus goes to the one that undoes it.
+    if (moveFocus.current) root.current?.querySelector<HTMLElement>(all ? '[data-output-collapse]' : '[data-output-gap]')?.focus({ preventScroll: true })
+    moveFocus.current = false
+  }, [all, key, opened, root])
   const animate = (next: boolean) => { card?.prepare(); setAll(next); card?.changed(); chat?.outputChanged() }
   /** `held` gives the viewport position of the line to keep, before and after the change. */
   const change = (next: boolean, before: number, held: () => number) => {
@@ -47,25 +65,36 @@ function useShowAll(root: RefObject<HTMLElement>, headHeight: () => number) {
     chat?.moveView(held() - before)
     chat?.outputChanged()
   }
-  const collapse = () => {
-    const element = root.current, view = chat?.view()
-    if (!element || !view) { animate(false); return }
-    const { bottom } = element.getBoundingClientRect()
-    // Reading the end: it stays. Reading the start: nothing above the change moves. In between, what
-    // was read is gone, and the place it was left out goes into the upper part of the view.
-    if (bottom <= view.bottom + 1) change(false, bottom, () => element.getBoundingClientRect().bottom)
-    else if (top(element) + headHeight() >= view.top) animate(false)
-    else change(false, view.top + (view.bottom - view.top) / 3, () => top([...element.querySelectorAll('[data-output-gap]')].find(gap => gap.getClientRects().length)))
+  const collapse = (event: MouseEvent) => {
+    moveFocus.current = event.detail === 0
+    const element = root.current, text = body.current, view = chat?.view()
+    if (!element || !text || !view) { animate(false); return }
+    const line = lineHeightOf(element), { bottom } = text.getBoundingClientRect(), end = () => text.getBoundingClientRect().bottom
+    // A row that stays and is in view keeps its place: at the start nothing above the change moves,
+    // and the rows at the end keep their distance from it. In between, what was read is gone, and
+    // the place it was left out goes into the upper part of the view.
+    if (top(text) + limits.head * line >= view.top + line) animate(false)
+    else if (limits.tail && bottom - limits.tail * line <= view.bottom - line) change(false, bottom, end)
+    else if (bottom <= view.bottom + 1) change(false, element.getBoundingClientRect().bottom, () => element.getBoundingClientRect().bottom)
+    else change(false, view.top + (view.bottom - view.top) / 3, () => top(element.querySelector('[data-output-gap]')))
   }
-  return { all, expand: () => animate(true), expandHolding: (before: number, held: () => number) => change(true, before, held), collapse }
+  return {
+    all,
+    expand: (event: MouseEvent, held?: { before: number; after: () => number }) => {
+      moveFocus.current = event.detail === 0
+      if (held) change(true, held.before, held.after)
+      else animate(true)
+    },
+    collapse,
+  }
 }
 
 const characterWidths = new Map<string, number>()
 let canvas: CanvasRenderingContext2D | null | undefined
 let lastColumns = 0
 
-/** Characters that fit in a row of the element's own monospace font. */
-function columnsOf(element: HTMLElement): number {
+/** Characters that fit in a row of the element's own monospace font, `inset` pixels narrower than it. */
+function columnsOf(element: HTMLElement, inset: number): number {
   const { font } = getComputedStyle(element)
   let width = characterWidths.get(font)
   if (width === undefined) {
@@ -74,35 +103,39 @@ function columnsOf(element: HTMLElement): number {
     width = canvas ? canvas.measureText('0'.repeat(100)).width / 100 : 0
     characterWidths.set(font, width)
   }
-  return width && element.clientWidth ? Math.max(10, Math.floor(element.clientWidth / width + 0.01)) : 0
+  return width && element.clientWidth ? Math.max(10, Math.floor((element.clientWidth - inset) / width + 0.01)) : 0
 }
 
-/** The viewport top of the text at `offset` among an element's text nodes. */
-function textTop(element: Element | null, offset: number): number {
-  if (!element) return 0
+/** Rows the text of an element takes on screen. */
+function renderedRows(element: Element, line: number): number {
+  const tops: number[] = [], range = document.createRange()
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-  let before = 0
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (offset < before + node.length) {
-      const range = document.createRange()
-      range.setStart(node, offset - before)
-      range.setEnd(node, offset - before + 1)
-      return range.getBoundingClientRect().top
-    }
-    before += node.length
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest('[data-search-exclude]')) continue
+    range.selectNodeContents(node)
+    for (const rect of range.getClientRects()) if (rect.width) tops.push(rect.top)
   }
-  return element.getBoundingClientRect().bottom
+  tops.sort((a, b) => a - b)
+  return tops.reduce((rows, value, index) => index && value - tops[index - 1] < line / 2 ? rows : rows + 1, 0)
 }
-
-const rowsStyle = (rows: number, end: boolean): CSSProperties => ({ maxHeight: `${rows}lh`, ...(end ? { display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' } : {}) })
 
 /**
- * A result's text: whole up to 40 rows, otherwise its start and end, with the rest one click away.
- * `render` renders the text from `start` to `end`, which has the same characters as `text`.
+ * A long text of a card: whole up to 40 rows, otherwise its start, and with `keepEnd` its end, with
+ * the rest one click away. Only what shows is rendered, so the cost doesn't grow with the text and
+ * a selection has nothing hidden in it. `render` renders the text from `start` to `end`, inside an
+ * element or elements with `data-text-start` where that isn't one run of the same characters.
  */
-export function LimitedText({ text, match, className, style, render }: {
+export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wrap = true, uncounted = 0, className, style, render }: {
   text: string
   match?: OutputMatch | null
+  /** Tells the texts of one card apart. */
+  slot: string
+  keepEnd?: boolean
+  /** Horizontal padding and borders of what `render` returns. */
+  inset?: number
+  wrap?: boolean
+  /** Rows that aren't content, such as file names between diffs. */
+  uncounted?: number
   className?: string
   style?: CSSProperties
   render: (start: number, end: number) => ReactNode
@@ -110,133 +143,98 @@ export function LimitedText({ text, match, className, style, render }: {
   const root = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const chat = useContext(ThreadCardHeightContext)
-  const [columns, setColumns] = useState(() => lastColumns || 80)
-  const [phone, setPhone] = useState(isPhone)
-  const measure = useCallback(() => {
-    const next = root.current && columnsOf(root.current)
-    if (next) { lastColumns = next; setColumns(next) }
-    setPhone(isPhone())
-  }, [])
+  const [layout, setLayout] = useState(() => ({ columns: lastColumns || 80, phone: isPhone() }))
+  const columns = wrap ? layout.columns : Infinity
+  const query = match?.query, ordinal = match?.ordinal
+  const occurrences = useMemo(() => query ? literalOccurrences(text, query) : [], [query, text])
+  const target = ordinal === undefined ? undefined : occurrences[ordinal]
+  const full = OUTPUT_FULL_ROWS + uncounted
+  const rows = useMemo(() => wrapRows(text, columns, keepEnd || target ? Infinity : full), [columns, full, keepEnd, target, text])
+  const long = rows.length > full
+  const lines = useMemo(() => long ? lineCount(text) : 0, [long, text])
+  const kept = outputLimits({ phone: layout.phone, end: keepEnd })
+
+  // Words that wrap whole and characters of other widths can take more rows than counted.
+  const headEnd = long ? rows[kept.head - 1].end : 0
+  const headText = useMemo(() => text.slice(0, headEnd), [headEnd, text])
+  const shownKey = `${columns}:${kept.head}:${keepEnd ? text.length : 0}:${headText}`
+  const [trim, setTrim] = useState({ key: '', head: 0, tail: 0 })
+  const cut = trim.key === shownKey ? trim : { head: 0, tail: 0 }
+  const head = kept.head - cut.head, tail = kept.tail - cut.tail
+
+  const { all, expand, collapse } = useShowAll(root, body, slot, kept)
+  const segments = useMemo(() => outputSegments(rows, { head, tail }, target && rowRange(rows, target.offset, target.length), full), [full, head, rows, tail, target])
+  const limited = long && !all
+  const shown = limited && target ? shownOrdinal(text, rows, segments, target.offset, value => literalOccurrences(value, query!)) : undefined
+
   useLayoutEffect(() => {
-    measure()
-    const observer = new ResizeObserver(measure)
+    if (!limited || !wrap || !root.current || !body.current) return
+    const line = lineHeightOf(root.current)
+    const over = (element: Element | null, count: number) => element ? Math.max(0, renderedRows(element, line) - count) : 0
+    const last = segments[segments.length - 1]
+    const more = {
+      head: segments[0].to === head ? over(body.current.firstElementChild, kept.head) : 0,
+      tail: tail && last.from === rows.length - tail ? over(body.current.lastElementChild, kept.tail) : 0,
+    }
+    if (more.head || more.tail) setTrim({ key: shownKey, head: Math.min(kept.head - 1, cut.head + more.head), tail: Math.max(0, Math.min(kept.tail - 1, cut.tail + more.tail)) })
+    // The shown rows change only with these; streamed text past them doesn't measure again.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [head, limited, segments[0].to, shownKey, tail, wrap])
+
+  const current = { limited, rows, segments, layout, query }
+  const latest = useRef(current)
+  latest.current = current
+  // Through the steps of one drag, every resize holds the same row at the same place, so that rounding
+  // doesn't add up over the steps of a drag.
+  const lastHeld = useRef<{ offset: number; top: number; scrolls: number; at: number } | null>(null)
+  const measure = useCallback((resized: boolean) => {
+    const element = root.current, { limited, rows, segments, layout, query } = latest.current
+    const columns = element && columnsOf(element, inset)
+    if (!element || !columns) return
+    lastColumns = columns
+    const next = { columns, phone: isPhone() }
+    if (next.columns === layout.columns && next.phone === layout.phone) return
+    if (resized && limited) chat?.settleResize()
+    const view = resized && limited ? chat?.view() : null, area = element.getBoundingClientRect()
+    if (!view || area.top >= view.top || !body.current) { setLayout(next); return }
+    // Another width keeps other rows at the end. A row that shows before and after stays in place;
+    // above the view, the output's end does.
+    const held: Array<{ offset: number; top: number }> = [], last = lastHeld.current
+    if (last && last.scrolls === view.scrolls && performance.now() - last.at < 1000 && area.bottom > view.top) held.push({ offset: last.offset, top: view.top + last.top })
+    if (area.bottom > view.top) for (const segment of segments) if (segment.kind === 'rows') for (const row of rows.slice(segment.from, segment.to)) {
+      const at = outputPlaceTop(body.current, row.start)
+      if (at !== null && at >= view.top - 1 && at < view.bottom) held.push({ offset: row.start, top: at })
+    }
+    flushSync(() => setLayout(next))
+    if (area.bottom <= view.top) chat!.moveView(element.getBoundingClientRect().bottom - area.bottom)
+    else for (const { offset, top } of held) {
+      const now = outputPlaceTop(body.current, offset)
+      if (now === null) continue
+      lastHeld.current = { offset, top: top - view.top, scrolls: view.scrolls, at: performance.now() }
+      if (Math.abs(now - top) >= 0.5) chat!.moveView(now - top)
+      break
+    }
+    if (query) chat?.outputChanged()
+  }, [chat, inset])
+  useLayoutEffect(() => measure(false), [measure])
+  useEffect(() => {
+    const observer = new ResizeObserver(() => measure(true))
     observer.observe(root.current!)
     return () => observer.disconnect()
   }, [measure])
-  const limits = outputLimits({ phone, end: true })
-  const rows = useMemo(() => wrapRows(text, columns), [text, columns])
-  const long = rows.length > OUTPUT_FULL_ROWS
-  const { all, expand, expandHolding, collapse } = useShowAll(root, () => limits.head * (parseFloat(getComputedStyle(root.current!).lineHeight) || 16))
-  const query = match?.query, ordinal = match?.ordinal
-  const target = useMemo(() => query && ordinal !== undefined && long ? literalOccurrences(text, query)[ordinal] : undefined, [long, ordinal, query, text])
-  const segments = useMemo(() => outputSegments(rows, limits, target && rowRange(rows, target.offset, target.length)), [limits.head, limits.tail, rows, target])
-  const limited = long && !all
-  const shown = limited && target ? shownOrdinal(text, rows, segments, target.offset, value => literalOccurrences(value, query!)) : undefined
-  // Find marked nodes that a new width or a new window has replaced.
-  const wrapped = useRef(columns)
-  useLayoutEffect(() => { if (wrapped.current !== columns) { wrapped.current = columns; if (query) chat?.outputChanged() } }, [chat, columns, query])
+
+  const part = (key: string, start: number, end: number) => <div key={key} data-text-start={start}>{render(start, end)}</div>
   const segment = (item: OutputSegment, index: number) => {
-    if (item.kind === 'gap') return <Gap key={`gap-${index}`} count={gapLineCount(rows, item)} onShowAll={() => {
+    if (item.kind === 'gap') return <Gap key={`gap-${index}`} count={gapLineCount(rows, item, lines)} onShowAll={event => {
       // Below a revealed match the lines above the gap move, so the match is what stays.
-      const above = body.current?.children[index - 1]
-      if (index > 1 && above) expandHolding(top(above), () => textTop(body.current, rows[segments[index - 1].from].start))
-      else expand()
+      const offset = index > 1 ? rows[segments[index - 1].from].start : 0
+      const before = offset && body.current ? outputPlaceTop(body.current, offset) : null
+      expand(event, before === null ? undefined : { before, after: () => outputPlaceTop(body.current!, offset) ?? before })
     }} />
-    const last = index > 0 && index === segments.length - 1
-    const clip = index === 0 && item.to === limits.head || last && item.to - item.from === limits.tail
-    return <div key={index === 0 ? 'start' : last ? 'end' : 'match'} data-output-rows className={clip ? 'overflow-clip' : undefined} style={clip ? rowsStyle(item.to - item.from, last) : undefined}>
-      <div>{render(rows[item.from].start, rows[item.to - 1].end)}</div>
-    </div>
+    return part(index === 0 ? 'start' : index === segments.length - 1 ? 'end' : 'match', rows[item.from].start, rows[item.to - 1].end)
   }
-  return <div ref={root} data-output-limited={limited || undefined} data-search-shown-ordinal={shown} className={className} style={style}>
-    <div ref={body}>{limited ? segments.map(segment) : render(0, text.length)}</div>
+  return <div ref={root} data-output-text data-output-limited={limited || undefined} data-search-total={limited && query ? occurrences.length : undefined} data-search-shown-ordinal={shown} className={className} style={style}>
+    <div ref={body}>{limited ? segments.map(segment) : part('all', 0, text.length)}</div>
     {long && all && <CollapseBar onCollapse={collapse} />}
   </div>
-}
-
-/** Marks what lies outside the shown part, so copying, focus and assistive technology skip it. */
-function markHidden(element: Element, from: number, to: number) {
-  for (const child of element.children) {
-    const rect = child.getBoundingClientRect()
-    if (!rect.height) continue
-    if (rect.top >= to - 1 || rect.bottom <= from + 1) child.setAttribute('data-output-hidden', '')
-    else if (rect.bottom > to + 1 || rect.top < from - 1) {
-      // A line the edge cuts through, below a diff's header, goes whole.
-      const [first, ...rest] = child.childElementCount ? [] : child.getClientRects()
-      if (first && rest.every(item => Math.abs(item.top - first.top) < 1)) child.setAttribute('data-output-hidden', '')
-      else markHidden(child, from, to)
-    }
-  }
-}
-
-/**
- * A file, arguments or a diff: whole up to 40 rows, otherwise only its start, by its real height.
- * A search match further down shows in a second window with three rows on each side.
- * The limit is applied before the card measures itself, so the card animates to the limited height.
- */
-export function LimitedBlock({ match, children }: { match?: OutputMatch | null; children: ReactNode }) {
-  const root = useRef<HTMLDivElement>(null)
-  const start = useRef<HTMLDivElement>(null)
-  const box = useRef<HTMLDivElement>(null)
-  const content = useRef<HTMLDivElement>(null)
-  const lineHeight = useRef(16)
-  const windowTop = useRef(0)
-  const [hidden, setHidden] = useState({ long: false, before: 0, after: 0 })
-  const headRows = () => outputLimits({ phone: isPhone(), end: false }).head
-  const { all, expand, expandHolding, collapse } = useShowAll(root, () => headRows() * lineHeight.current)
-  const query = match?.query, ordinal = match?.ordinal
-
-  const measure = useCallback(() => {
-    const rootElement = root.current, boxElement = box.current, element = content.current
-    if (!rootElement || !boxElement || !element) return
-    rootElement.querySelectorAll('[data-output-hidden]').forEach(item => item.removeAttribute('data-output-hidden'))
-    const line = lineHeight.current = parseFloat(getComputedStyle(element).lineHeight) || 16
-    const height = element.offsetHeight, limit = headRows() * line
-    const long = height > OUTPUT_FULL_ROWS * line + 1
-    let from = 0, to = long && !all ? limit : height
-    if (long && !all && query && ordinal !== undefined) {
-      const range = findRenderedMatchRanges(element, query, ordinal)[0]?.getBoundingClientRect()
-      const origin = element.getBoundingClientRect().top
-      if (range && range.bottom - origin > limit) {
-        from = Math.max(limit, range.top - origin - 3 * line)
-        to = Math.min(height, range.bottom - origin + 3 * line)
-      }
-    }
-    const window = from > 0
-    rootElement.dataset.outputLimited = !long || all ? 'none' : window ? 'match' : 'start'
-    rootElement.toggleAttribute('data-output-end', to >= height)
-    boxElement.style.maxHeight = long && !all ? `${to - from}px` : ''
-    element.style.marginTop = window ? `${-from}px` : ''
-    windowTop.current = from
-    if (long && !all) {
-      const view = boxElement.getBoundingClientRect()
-      markHidden(element, view.top, view.top + to - from)
-      if (window && start.current) {
-        start.current.style.maxHeight = `${limit}px`
-        markHidden(start.current, top(start.current), top(start.current) + limit)
-      }
-    }
-    const next = { long, before: window ? Math.round((from - limit) / line) : 0, after: Math.round((height - to) / line) }
-    setHidden(current => current.long === next.long && current.before === next.before && current.after === next.after ? current : next)
-  }, [all, ordinal, query])
-  useLayoutEffect(measure)
-  useEffect(() => {
-    const observer = new ResizeObserver(measure)
-    observer.observe(content.current!)
-    return () => observer.disconnect()
-  }, [measure])
-
-  return <SplitLinesContext.Provider value={true}>
-    <div ref={root} className="foxwarm-output-block">
-      {match && <div ref={start} data-search-exclude className="foxwarm-output-start">{children}</div>}
-      <Gap position="before" about count={hidden.before} onShowAll={expand} />
-      <div ref={box} className="foxwarm-output-box"><div ref={content} className="flow-root">{children}</div></div>
-      <Gap position="after" about count={hidden.after} onShowAll={() => {
-        const from = windowTop.current
-        if (from > 0) expandHolding(top(box.current), () => top(content.current) + from)
-        else expand()
-      }} />
-      {hidden.long && all && <CollapseBar onCollapse={collapse} />}
-    </div>
-  </SplitLinesContext.Provider>
 }
