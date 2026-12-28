@@ -79,12 +79,14 @@ export default function Sidebar({
   const { t } = useI18n()
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
   const nodes = useNodesMenu(nodesMenu, 'below')
+  const runningTerminals = nodesMenu.terminalList?.terminals?.length
   const navEntries: SidebarNavEntry[] = [
     { key: 'management', icon: LayoutDashboard, label: t('sidebar.nav.management'), active: currentView === 'management', onClick: onSelectManagement },
     ...(onSelectProposals ? [{ key: 'proposals', icon: Lightbulb, label: t('sidebar.nav.proposals'), active: currentView === 'proposals', onClick: onSelectProposals, trailing: <ProposalCount count={openProposalCount} /> }] : []),
     {
       key: 'nodes', icon: Server, label: t('sidebar.nav.nodes'), active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
-      trailing: <RunningTerminalCount terminals={nodesMenu.terminalList?.terminals} />,
+      trailing: <RunningTerminalCount terminals={nodesMenu.terminalList?.terminals} icon />,
+      detail: runningTerminals ? t('nodes.terminals.count', { count: runningTerminals }) : undefined,
       decoration: <PendingApprovalsDot total={nodes.pendingTotal} className="-right-1 -top-1" />,
     },
   ]

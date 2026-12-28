@@ -1,7 +1,7 @@
 import { isMember, workAgents } from '../memberAccess'
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
-import { PanelLeftOpen, Plus, Search, LayoutDashboard, Server, Lightbulb, RotateCw } from 'lucide-react'
+import { PanelLeftOpen, Plus, Search, LayoutDashboard, Server, Lightbulb, RotateCw, SquareTerminal } from 'lucide-react'
 import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
 import { SessionListLoading, type Session } from './SessionListCore'
 import type { BoundedListLoadState } from '../boundedSessionList'
@@ -159,13 +159,13 @@ function NodesRailButton({ options }: { options: NodesMenuOptions }) {
   const count = options.terminalList?.terminals?.length || 0
   return (
     <>
-      <button ref={nodes.triggerRef} type="button" onClick={nodes.toggle} data-tooltip aria-label={t('sidebar.nav.nodes')} aria-haspopup="dialog" aria-expanded={nodes.open}
+      <button ref={nodes.triggerRef} type="button" onClick={nodes.toggle} aria-label={t('sidebar.nav.nodes')} {...tooltip({ name: t('sidebar.nav.nodes'), detail: count ? t('nodes.terminals.count', { count }) : undefined })} aria-haspopup="dialog" aria-expanded={nodes.open}
         data-sidebar-nav="nodes" data-active={options.active || undefined}
         className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition ${options.active || nodes.open ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong'}`}>
         <Server className="h-4 w-4" aria-hidden="true" />
         <PendingApprovalsDot total={nodes.pendingTotal} className="right-1 top-1" />
-        {count > 0 ? <span data-running-terminal-count={count} className="pointer-events-none absolute -bottom-0.5 -right-0.5 min-w-[14px] rounded-full bg-fw-neutral-surface px-0.5 text-center text-[10px] font-medium leading-[14px] tabular-nums text-fw-text-muted ring-1 ring-fw-border dark:bg-fw-surface-raised">
-          <span aria-hidden="true">{count}</span><span className="sr-only">{t('nodes.terminals.count', { count })}</span>
+        {count > 0 ? <span data-running-terminal-count={count} aria-hidden="true" className="pointer-events-none absolute -bottom-1 -right-1 flex items-center gap-px rounded-full bg-fw-neutral-surface px-1 text-[10px] font-medium leading-[14px] tabular-nums text-fw-text-muted ring-1 ring-fw-border dark:bg-fw-surface-raised">
+          <SquareTerminal className="h-2.5 w-2.5" />{count}
         </span> : null}
       </button>
       {nodes.element}
