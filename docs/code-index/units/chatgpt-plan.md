@@ -59,4 +59,6 @@ Signing in adds no model: the success panel says the account is signed in and th
 
 ## Tests
 
+The Desktop shells send navigation from the empty sign-in popup to the system browser. The original window polls Main and shows model selection after the callback. If the saved Desktop port is busy, the callback uses the newly bound port. `ChatGptAccountTests` exercises that fallback with embedded Main and a cookie-free browser.
+
 `dotnet/Foxwarm.Tests/ChatGpt` and `packages/webui/test/mainHostChatGpt.e2e.mjs` share the stand-in `Fixtures/chatgpt-peer.mjs`. A Debug Main uses it through `FOXWARM_TEST_CHATGPT_ORIGIN` (loopback only); Release builds ignore the variable. `FOXWARM_SCREENSHOT_DIR` also writes the browser test's screens.

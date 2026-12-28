@@ -61,8 +61,15 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     await press('[data-chatgpt-continue]')
     await see('[data-chatgpt-waiting] [data-chatgpt-open]')
     await shoot('oobe-waiting')
+    const waiting = await page.$eval('[data-chatgpt-open]', node => node.href)
+    assert.equal(new URL(waiting).searchParams.get('redirect_uri'), fixture.origin + '/auth/callback')
     await press('[data-chatgpt-cancel]')
     await see('[data-chatgpt-offer]')
+    await until(async () => !(await fixture.api('GET', '/api/setup/chatgpt')).body.signIn, 'sign-in cancelled')
+    peer.state.decision = 'approve'
+    assert.match(await (await fetch(waiting)).text(), /Sign-in didn't finish/)
+    assert.equal(peer.state.exchanges, 0)
+    const abandoned = peer.state.clients
 
     peer.state.decision = 'decline'
     await press('[data-chatgpt-continue]')
@@ -145,7 +152,7 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     await press('[data-chatgpt-another]')
     await page.waitForFunction(selector => !document.querySelector('[data-chatgpt-dialog]') && !document.querySelector('[data-chatgpt-reconnect]')
       && document.querySelector(selector)?.textContent.includes('other@example.com'), { timeout: 15_000 }, row)
-    assert.equal(peer.state.clients, 2)
+    assert.equal(peer.state.clients - abandoned, 2)
   } finally {
     await close()
   }

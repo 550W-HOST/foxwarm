@@ -490,8 +490,12 @@ public sealed class ChatGptAccountTests
         Assert.True(secrets.Redactor.IsKnownValue((await account.AccessAsync(default)).Token));
     }
 
-    [Fact]
-    public async Task The_public_callback_completes_only_the_waiting_sign_in_and_every_action_needs_an_administrator()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_public_callback_completes_only_the_waiting_sign_in_and_every_action_needs_an_administrator(
+        bool desktop
+    )
     {
         using var temp = new TempDirectory();
         await using var peer = await ChatGptPeer.StartAsync();
@@ -500,15 +504,28 @@ public sealed class ChatGptAccountTests
             HostPaths.ForDataRoot(temp.Path, environment: _ => null),
             peer.Endpoints
         );
-        var settings = (await HttpServerSettings.CaptureAsync(configuration, temp.Path)) with
-        {
-            Port = 0,
-            BindAddress = "127.0.0.1",
-            Address = new("http://127.0.0.1", "", "/", false),
-        };
+        // The sign-in service occupies the port saved on a previous Desktop launch.
+        var occupied = new Uri(peer.Url).Port;
+        if (desktop)
+            await File.WriteAllTextAsync(Path.Combine(temp.Path, "state", "desktop-port"), occupied.ToString());
+        var settings = desktop
+            ? await HttpServerSettings.CaptureDesktopAsync(temp.Path)
+            : (await HttpServerSettings.CaptureAsync(configuration, temp.Path)) with
+            {
+                Port = 0,
+                BindAddress = "127.0.0.1",
+                Address = new("http://127.0.0.1", "", "/", false),
+            };
+        if (desktop)
+            Assert.Equal(occupied, settings.Port);
         await using var host = await MainHost.CreateAsync([], configuration, settings);
         await host.StartAsync();
         var origin = new Uri(host.App.Urls.Single());
+        if (desktop)
+        {
+            Assert.NotEqual(occupied, origin.Port);
+            Assert.Equal(settings.Address.BaseUrl, origin.AbsoluteUri);
+        }
         using var browser = new HttpClient { BaseAddress = origin };
         using var admin = new HttpClient { BaseAddress = origin };
         admin.DefaultRequestHeaders.Authorization = new(
