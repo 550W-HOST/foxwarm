@@ -190,6 +190,18 @@ public abstract partial class ArchiveStoreContractTests
     }
 
     [Fact]
+    public async Task Conversation_does_not_repeat_the_clock_of_a_minute_already_shown()
+    {
+        await using var archive = await CreateAsync();
+        var ask = Said("user", 1, Text("start"));
+        ask["__meta"]!["timestamp"] = 121000;
+        // The second request started right after the question although the row before it is three minutes later.
+        var rows = Conversation(archive.Session("parent"), ask, TimedReply(2, 122000, 300000, Text("first")),
+            TimedReply(3, 123000, 301000, Text("done"))).Page(new(), new(Usage: false))!["rows"]!.AsArray();
+        Assert.Equal([121000], rows.Select(row => SessionWait.Number(row!["marker"])).OfType<double>());
+    }
+
+    [Fact]
     public async Task Conversation_new_request_ends_orphan_batch_and_visible_reply_supersedes_cut()
     {
         await using var archive = await CreateAsync();

@@ -216,12 +216,20 @@ internal sealed class ConversationProjection(
             rows.Add(new(history[^1], "live")
             {
                 Activity = new JsonObject { ["runtimeOnly"] = true }, RuntimeOnly = true,
-                Marker = options.Dividers && (baseline is null || Math.Abs(start - baseline.Value) >= 60000) ? start : null,
+                Marker = options.Dividers && ShowsClock(start, baseline, rows.LastOrDefault(row => row.Marker is not null)?.Marker) ? start : null,
             });
         }
         ConversationTiming.Apply(rows, history, Boundary, timing);
         return rows;
     }
+
+    /// <summary>
+    /// A clock is shown after a gap of a minute, but never the one shown last: a slow or retried
+    /// request can start in that minute although the row before it ended later.
+    /// </summary>
+    private static bool ShowsClock(double start, double? baseline, double? shown) =>
+        (shown is null || Math.Floor(start / 60_000) != Math.Floor(shown.Value / 60_000))
+        && (baseline is null || Math.Abs(start - baseline.Value) >= 60_000);
 
     private void Markers()
     {
@@ -257,6 +265,7 @@ internal sealed class ConversationProjection(
         double? baseline = null;
         // A clipped page already has preceding units outside the evidence window.
         var showed = clipped;
+        double? shown = null;
         foreach (var message in history)
         {
             if (Hidden(message)) continue;
@@ -269,7 +278,7 @@ internal sealed class ConversationProjection(
                 {
                     row.PreviousTime = baseline;
                     row.ClockStart = start;
-                    if (!showed || baseline is null || Math.Abs(start.Value - baseline.Value) >= 60_000) row.Marker = start;
+                    if (ShowsClock(start.Value, showed ? baseline : null, shown)) shown = row.Marker = start;
                     showed = true;
                 }
             }

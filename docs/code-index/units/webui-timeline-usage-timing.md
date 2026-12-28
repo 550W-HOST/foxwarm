@@ -1,6 +1,6 @@
 # Unit: webui-timeline-usage-timing
 
-Files: packages/webui/src/components/timelineTime.ts, packages/webui/src/usageTiming.ts
+Files: packages/webui/src/components/timelineTime.ts, packages/webui/src/usageTiming.ts, packages/webui/test/timelineTime.test.mjs
 Secondary files: dotnet/Foxwarm/Channels/WebUi/ConversationTiming.cs, packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/timelineRows.ts
 
 ## Purpose
@@ -21,7 +21,7 @@ Owns the timing and usage presentation rules for timeline rows: persisted reques
 | `formatCompactDuration` / `formatDetailedDuration` | `usageTiming.ts` | Format compact API durations and exact millisecond details. |
 | `ReadWorkInterval` | `ConversationTiming.cs` | Existing finite execution endpoints shared by duration union and standalone tool clocks. |
 | `GetActivityStart` / `GetLiveRequestStart` | `ConversationTiming.cs` | CTX-local leading input/execution origins and authoritative requesting-model starts; exclude creation/maintenance and unknown earlier work. |
-| `selectTimelineTimeMarker` | `timelineTime.ts` | Reuses the minute/date comparison for committed units and a presentation-only live request. |
+| `selectTimelineTimeMarker` | `timelineTime.ts` | Reuses the minute/date comparison for committed units and a presentation-only live request. The clock shown last is never shown again for the same minute: a slow or retried request can start in it although the row before ended later. `ConversationProjection.ShowsClock` applies the same rule on the server. |
 | `Apply` | `ConversationTiming.cs` | Projected reply/user/display-cut elapsed ranges with reliable leading origins and pre-first-part live work, clipped/unioned measured and live busy evidence with a displayed-divider waiting floor and per-gap noise filtering, runtime-confirmed pending batch receipts with conservative missing-data fallback, untimed canonical compact maintenance, and final error/CTX cuts. |
 | `isCompactCompletionMaintenanceMessage` | `packages/shared/src/sessionContinuation.ts` | Shares exact canonical marker/generated reminder recognition for timing without changing the continuation classifier's legacy/read behavior. |
 
