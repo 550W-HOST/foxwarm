@@ -622,7 +622,20 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     container.scrollBy(0, distance)
     const to = container.scrollTop
     if (to !== from) writtenScrollTopRef.current = to
-    if (Math.abs(to - from) > container.clientHeight) placedScrollRef.current = { from, to, at: performance.now() }
+    if (Math.abs(to - from) > container.clientHeight) {
+      const at = performance.now()
+      placedScrollRef.current = { from, to, at }
+      // Images and open cards can grow during a fling even when paging waits. Give a
+      // late report a frame to clear. If the same touch is still back at the old
+      // position, replace the lost delta once, retaining movement since the write.
+      const touch = touchMotionRef.current
+      if (at < touch.until) requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (touchMotionRef.current !== touch || writtenScrollTopRef.current !== to || shouldAutoScrollRef.current
+          || performance.now() - at >= READER_SCROLL_IDLE_MS || Math.abs(container.scrollTop - from) > container.clientHeight / 2) return
+        container.scrollBy(0, to - from)
+        writtenScrollTopRef.current = container.scrollTop
+      }))
+    }
     return to - from
   }, [])
   // Every other scroll write starts the place anew.
@@ -637,6 +650,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [])
   const isReaderScrolling = useCallback(() => pointerScrollInteractionRef.current || touchScrollStartYRef.current !== null
     || performance.now() < readerScrollUntilRef.current, [])
+  // A touch fling can continue from its old scrollTop even after the browser acknowledged
+  // a large prepend. Fetch ahead, but keep the first mounted row until motion stops. A
+  // stationary finger (or a missed touchend) must not keep the reader at the edge.
+  const touchMotionRef = useRef({ until: 0, speed: 0 })
+  const touchPrependRef = useRef<{ frame: number; key?: string } | null>(null)
+  const clearTouchPrepend = useCallback(() => {
+    if (touchPrependRef.current) window.cancelAnimationFrame(touchPrependRef.current.frame)
+    touchPrependRef.current = null
+    if (touchMotionRef.current.until) touchMotionRef.current = { until: 0, speed: 0 }
+  }, [])
+  useLayoutEffect(() => clearTouchPrepend, [clearTouchPrepend, timelineWindowOwner])
+
   const userInteractionVersionRef = useRef(0)
   const capturedInteractionVersionRef = useRef(0)
   const lastReadingLineRef = useRef<ReadingLine | null>(null)
@@ -1103,6 +1128,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   const handleBottomNavigation = useCallback(() => {
     // The reader may leave the end again before the latest page is here.
+    clearTouchPrepend()
     if (historyMode === 'continuous' && archivePage.hasLater) void loadArchivePage('latest', () => historyFollowing.current ? null : false)
     if (historyMode === 'continuous') {
       setContinuousProtectedRange(null)
@@ -1112,7 +1138,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     pendingScrollToTrueTopRef.current = false
     capturedInteractionVersionRef.current = userInteractionVersionRef.current
     scrollToBottom()
-  }, [archivePage.hasLater, historyFollowing, historyMode, loadArchivePage, markReaderScroll, scrollToBottom])
+  }, [archivePage.hasLater, clearTouchPrepend, historyFollowing, historyMode, loadArchivePage, markReaderScroll, scrollToBottom])
 
   const leaveBottomFollow = useCallback(() => {
     if (historyMode === 'continuous' && continuousWindowKey === null && messages.length) {
@@ -1144,6 +1170,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const cardHeightContext = useMemo(() => ({ before: prepareCardHeight, begin: beginCardHeight, settleDetails: keepReaderInPlace }), [prepareCardHeight, beginCardHeight, keepReaderInPlace])
 
   const scrollToTop = useCallback(() => {
+    clearTouchPrepend()
     const container = messagesContainerRef.current
     if (container) {
       markReaderScroll()
@@ -1163,7 +1190,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       container.scrollTop = 0
       forgetReadingPlace()
     }
-  }, [historyMode, markReaderScroll, messages, setBottomFollow, showFullTimeline])
+  }, [clearTouchPrepend, historyMode, markReaderScroll, messages, setBottomFollow, showFullTimeline])
 
   // Brings a loaded message into the range of history the timeline shows.
   const showHistoryAround = (index: number) => {
@@ -1230,6 +1257,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // has to mount or load first. The ref keeps `jump` stable and its view of the history current.
   const startJumpRef = useRef<(target: ChatJump) => void>(() => {})
   startJumpRef.current = target => {
+    clearTouchPrepend()
     dropJump()
     const index = target.index ?? (target.seq === undefined ? -1 : messages.findIndex(message => message.__meta?.seq === target.seq || message.conversation?.targetSeq === target.seq))
     if (index < 0 && target.rows !== 'all' && !(historyMode === 'continuous' && target.seq !== undefined)) { target.settle?.(false); return }
@@ -1325,6 +1353,30 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return start && end ? { start, end } : null
   }, [readProtectedHistoryRange])
 
+  // A fetched page has a key. For a local expansion, recheck the buffer at the
+  // actual resting position. Frame callbacks also wait while the tab is hidden.
+  const deferTouchPrepend = useCallback((key?: string) => {
+    if (performance.now() >= touchMotionRef.current.until) return false
+    const pending = touchPrependRef.current
+    if (pending) {
+      if (key) pending.key = key
+      return true
+    }
+    const settle = () => {
+      if (performance.now() < touchMotionRef.current.until) {
+        hold.frame = requestAnimationFrame(settle)
+        return
+      }
+      touchPrependRef.current = null
+      if (jumpRef.current || shouldAutoScrollRef.current) return
+      if (!hold.key) handleScrollRef.current()
+      else if (currentHistoryRef.current.messages.some(message => getMessageStableKey(message, 0) === hold.key)) showContinuousWindow(hold.key)
+    }
+    const hold = { key, frame: requestAnimationFrame(settle) }
+    touchPrependRef.current = hold
+    return true
+  }, [showContinuousWindow])
+
   const loadEarlierArchivePage = useCallback(() => {
     // Scroll events before the loading state renders must not mount another piece.
     archiveLoadingRef.current = currentHistoryRef.current.mode === 'continuous'
@@ -1332,9 +1384,19 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return loadArchivePage('earlier', rows => {
       // Back at the end meanwhile, the reader no longer wants a page that would push it out.
       if (historyFollowing.current) return followed ? { start: 0, end: Infinity } : false
-      if (currentHistoryRef.current.mode === 'continuous' && rows.length && !shouldAutoScrollRef.current) return showContinuousWindow(getMessageStableKey(rows[0], 0))
+      if (currentHistoryRef.current.mode === 'continuous' && rows.length && !shouldAutoScrollRef.current) {
+        const key = getMessageStableKey(rows[0], 0)
+        // The detached window is pinned by key. Keep it in the cache across this one
+        // prepend until we can move it and measure the reader in the same commit.
+        if (deferTouchPrepend(key)) {
+          const { start, count } = continuousWindowRangeRef.current
+          const last = currentHistoryRef.current.messages[start + count - 1]
+          return { start: 0, end: last?.conversation?.lastSeq ?? last?.__meta?.seq ?? 0 }
+        }
+        return showContinuousWindow(key)
+      }
     })
-  }, [historyFollowing, loadArchivePage, showContinuousWindow])
+  }, [deferTouchPrepend, historyFollowing, loadArchivePage, showContinuousWindow])
 
   // Rows leaving above a moving reader need a large scroll write, and Safari can return to the old
   // position after it: that lies past the new end, so its bounce runs from there. While the reader
@@ -1404,6 +1466,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
       keepReaderInPlace()
       const scrollTop = container.scrollTop
+      const touch = touchMotionRef.current
+      if (touch.until && scrollTop !== lastNativeScrollTopRef.current && (touchScrollStartYRef.current !== null || performance.now() < touch.until)) {
+        const now = performance.now()
+        const elapsed = Math.max(16, now + READER_SCROLL_IDLE_MS - touch.until)
+        touch.speed = (lastNativeScrollTopRef.current - scrollTop) / elapsed
+        touch.until = now + READER_SCROLL_IDLE_MS
+      }
       if (isReaderScrolling() && scrollTop !== lastNativeScrollTopRef.current) {
         // Momentum sends no input. Positions held before it are where the reader no longer is.
         readerScrollUntilRef.current = performance.now() + READER_SCROLL_IDLE_MS
@@ -1428,8 +1497,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const { start: windowStart, count: windowCount } = continuousWindowRangeRef.current
       const mounted = timelineWindowStateRef.current
       const edgeDistance = pagingIntent === 'earlier' ? scrollTop : distanceFromBottom
-      if (pagingIntent && edgeDistance >= historyPagingDistance(container)) pagesAheadRef.current = 0
-      const pagingDistance = pagesAheadRef.current < HISTORY_PAGES_AHEAD ? historyPagingDistance(container) : HISTORY_PRELOAD_DISTANCE_PX
+      // During a fast upward swipe allow another idle interval of travel, up to twice
+      // the usual lead. Only one fetched page waits for a pause.
+      const lead = historyPagingDistance(container)
+      const extra = pagingIntent === 'earlier' && performance.now() < touch.until ? Math.min(lead, Math.max(0, touch.speed) * READER_SCROLL_IDLE_MS) : 0
+      if (pagingIntent && edgeDistance >= lead + extra) pagesAheadRef.current = 0
+      const pagingDistance = pagesAheadRef.current < HISTORY_PAGES_AHEAD ? lead + extra : HISTORY_PRELOAD_DISTANCE_PX
+      if (touchPrependRef.current?.key) {
+        if (pagingIntent !== 'later') return
+        touchPrependRef.current.key = undefined
+      }
       const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < pagingDistance && !archivePage.loading && !archivePage.error
         && (windowStart > 0 ? !mounted.hiddenBefore : archivePage.hasEarlier)
       const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < pagingDistance && !mounted.hiddenAfter
@@ -1439,6 +1516,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       // earlier Archive page is still requested in the same buffer; it mounts whole on arrival.
       const mountEarlier = mounted.hiddenBefore > 0 && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current
       if ((mountEarlier || mounted.hiddenAfter > 0 && distanceFromBottom < HISTORY_PRELOAD_DISTANCE_PX) && !(earlierContinuous && windowStart === 0)) {
+        if (mountEarlier && deferTouchPrepend()) return
         extendTimelineWindow(mountEarlier ? 'earlier' : 'later')
         return
       }
@@ -1451,13 +1529,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           if (edgeDistance >= HISTORY_PRELOAD_DISTANCE_PX) pagesAheadRef.current += 1
         }
         if (earlierContinuous) {
-          if (windowStart > 0) showContinuousWindow(getMessageStableKey(messages[Math.max(0, windowStart - historyPageSize)], 0))
-          else {
+          if (windowStart > 0) {
+            const key = getMessageStableKey(messages[Math.max(0, windowStart - historyPageSize)], 0)
+            if (!deferTouchPrepend(key)) showContinuousWindow(key)
+          } else {
             void loadEarlierArchivePage()
           }
         } else if (laterContinuous) {
           showNewerHistory(true)
         } else {
+          if (deferTouchPrepend()) return
           // Active context is local: retain its existing native-event geometry priority.
           captureHistoryCommit()
           setShowFullTimeline(true)
@@ -1478,7 +1559,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         captureCurrentViewportState()
       }
       const handleWheel = (event: WheelEvent) => {
-        if (event.deltaY) markReaderScroll()
+        if (event.deltaY) {
+          clearTouchPrepend()
+          markReaderScroll()
+        }
         const readingAwayFromBottom = isAwayFromBottom()
         // Reading navigation away from the actual tail outranks pending reflow.
         if (event.deltaY < 0 || (event.deltaY > 0 && readingAwayFromBottom)) {
@@ -1497,12 +1581,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
       const handleTouchStart = (event: TouchEvent) => {
         placedScrollRef.current = null
+        touchMotionRef.current = { until: performance.now() + READER_SCROLL_IDLE_MS, speed: 0 }
         markReaderScroll()
         touchScrollStartYRef.current = event.touches[0]?.clientY ?? null
       }
       const handleTouchMove = (event: TouchEvent) => {
         const currentY = event.touches[0]?.clientY
         const startY = touchScrollStartYRef.current
+        if (currentY !== startY) touchMotionRef.current.until = performance.now() + READER_SCROLL_IDLE_MS
         if (typeof currentY === 'number' && typeof startY === 'number' && currentY > startY + 2) {
           leaveBottomFollow()
         }
@@ -1541,6 +1627,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
           const leavesBottom = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)
           placedScrollRef.current = null
+          clearTouchPrepend()
           markReaderScroll()
           if (leavesBottom) leaveBottomFollow()
           else markUserViewportInteraction()
@@ -1570,7 +1657,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [captureCurrentViewportState, captureHistoryCommit, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   // A refresh can finish without moving any mounted row. No native scroll
   // event will then deliver the input that arrived while paging was blocked.
@@ -1810,10 +1897,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       if (!container || isScrollReportStale(container) || (!mounted.hiddenBefore && !mounted.hiddenAfter) || pendingViewportRestoreRef.current?.kind === 'state') return
       const { scrollTop, scrollHeight, clientHeight } = container
       // A requested earlier page mounts with every item above the reader when it arrives.
-      if (mounted.hiddenBefore && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current) extendTimelineWindow('earlier')
-      else if (mounted.hiddenAfter && scrollHeight - scrollTop - clientHeight < HISTORY_PRELOAD_DISTANCE_PX) extendTimelineWindow('later')
+      if (mounted.hiddenBefore && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current) {
+        if (!deferTouchPrepend()) extendTimelineWindow('earlier')
+      } else if (mounted.hiddenAfter && scrollHeight - scrollTop - clientHeight < HISTORY_PRELOAD_DISTANCE_PX) extendTimelineWindow('later')
     })
-  }, [extendTimelineWindow, isScrollReportStale])
+  }, [deferTouchPrepend, extendTimelineWindow, isScrollReportStale])
   useEffect(() => () => {
     if (timelineFillFrameRef.current !== null) window.cancelAnimationFrame(timelineFillFrameRef.current)
     timelineFillFrameRef.current = null

@@ -257,6 +257,81 @@ for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'
 
 const firstMounted = page => page.evaluate(() => { const first = document.querySelector('[data-chat-message-anchor-key^="seq-"]'); return first ? Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)) : 0 })
 
+// A touch fling can carry on from the old position after a large scrollBy. Simulate that
+// overwrite while the finger is moving, then hold still at the edge without another scroll.
+for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} waits for touch motion to settle before inserting rows above`, async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?images=none&page=60&view=${view}`)
+  await page.evaluate(() => window.ready())
+  const first = await firstMounted(page)
+  const result = await page.evaluate(async () => {
+    const scroller = document.querySelector('.foxwarm-chat-messages')
+    const touch = (type, y) => scroller.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY: y }] }))
+    const scrollBy = scroller.scrollBy.bind(scroller)
+    let moving = true, overwritten = 0
+    scroller.scrollBy = (x, y) => {
+      const from = scroller.scrollTop
+      scrollBy(x, y)
+      if (moving && y > scroller.clientHeight) {
+        overwritten++
+        requestAnimationFrame(() => { scroller.scrollTop = from })
+      }
+    }
+    touch('touchstart', 100)
+    touch('touchmove', 150)
+    scroller.scrollTop = 80
+    const top = scroller.getBoundingClientRect().top
+    const reading = [...scroller.querySelectorAll('[data-chat-message-anchor-key]')].find(row => row.getBoundingClientRect().bottom > top)
+    window.reading = { row: reading, y: reading.getBoundingClientRect().top + 80 }
+    for (let step = 1; step <= 16; step++) {
+      touch('touchmove', 150 + step * 5)
+      scroller.scrollTop = 80 - step * 5
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    moving = false
+    return { overwritten, pages: window.pages }
+  })
+  assert.equal(result.overwritten, 0)
+  if (view === 'conversation') assert.equal(result.pages, 1, 'one page requested during motion')
+  await page.waitForFunction(before => Number(document.querySelector('[data-chat-message-anchor-key^="seq-"]')?.dataset.chatMessageAnchorKey.split('-').at(-1)) < before, {}, first)
+  const offset = await page.evaluate(() => window.reading.row.isConnected ? window.reading.row.getBoundingClientRect().top - window.reading.y : Infinity)
+  assert.ok(Math.abs(offset) <= 2, `the row moved ${offset}px`)
+  await page.close()
+})
+
+test('touch momentum overwriting a late layout correction retains the movement since the write', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?images=none&view=grouped`)
+  await page.evaluate(() => window.ready())
+  const result = await page.evaluate(async () => {
+    const scroller = document.querySelector('.foxwarm-chat-messages')
+    const frame = () => new Promise(requestAnimationFrame)
+    const touch = (type, y) => scroller.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY: y }] }))
+    touch('touchstart', 200)
+    touch('touchmove', 290)
+    scroller.scrollTop -= 90
+    await frame()
+    const before = scroller.scrollTop
+    const row = [...scroller.querySelectorAll('[data-chat-message-anchor-key]')].find(element => element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+    const y = row.getBoundingClientRect().top
+    const scrollBy = scroller.scrollBy.bind(scroller)
+    let writes = 0
+    scroller.scrollBy = (x, y) => {
+      scrollBy(x, y)
+      if (y > scroller.clientHeight && ++writes === 1) requestAnimationFrame(() => { scroller.scrollTop = before - 35 })
+    }
+    // A previously mounted block above the reader acquires its natural height.
+    scroller.querySelector('.foxwarm-chat-timeline').style.paddingTop = '1800px'
+    for (let i = 0; i < 6; i++) await frame()
+    return { writes, moved: row.getBoundingClientRect().top - y }
+  })
+  assert.equal(result.writes, 2)
+  assert.ok(Math.abs(result.moved - 35) <= 1, `the row moved ${result.moved}px`)
+  await page.close()
+})
+
 // Reaching the top again right after rows landed above: the position is then nearer to where it
 // was before they did than to where they put it, and no scroll event follows at the top.
 for (const [name, toTop] of [
