@@ -908,10 +908,16 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     })
   }, [activeTerminals, allTabs, updateTab])
 
+  // A search is named as the page, without its text, and a terminal without its directory.
+  const shownPage = isMobile && showSessionList || !focusedActiveTab ? undefined
+    : focusedActiveTab.type === 'chat' ? sessionTitle(focusedActiveTab.sessionId)
+    : focusedActiveTab.type === 'search' ? t('historySearch.title')
+    : focusedActiveTab.type === 'terminal' ? t('chat.header.terminal')
+    : focusedActiveTab.title
   useEffect(() => {
-    const baseTitle = webUiTitle(webUiSettings.instanceName)
+    const baseTitle = webUiTitle(webUiSettings.instanceName, shownPage)
     document.title = busyCount > 0 ? `[${busyCount} busy] ${baseTitle}` : baseTitle
-  }, [busyCount, webUiSettings.instanceName])
+  }, [busyCount, shownPage, webUiSettings.instanceName])
 
   useEffect(() => {
     applyCustomTabIcon(webUiSettings.tabIcon)

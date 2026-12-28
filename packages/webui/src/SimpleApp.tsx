@@ -304,9 +304,9 @@ export default function SimpleApp() {
   const title = rootName || t('simple.header.untitled')
   // Topics that finished or wait for the user count in the tab title, as in a mail client.
   useEffect(() => {
-    const base = webUiTitle(branding.instanceName)
+    const base = webUiTitle(branding.instanceName, topicId && rootName ? rootName : undefined)
     document.title = attention > 0 ? `(${attention}) ${base}` : base
-  }, [branding.instanceName, attention])
+  }, [branding.instanceName, attention, topicId, rootName])
   useEffect(() => { applyCustomTabIcon(branding.tabIcon) }, [branding.tabIcon])
 
   // A card's view follows the card: it closes when that work leaves the topic.
