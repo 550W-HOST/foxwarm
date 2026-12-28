@@ -21,8 +21,12 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   const visible = useContext(OverlayOwnerVisible)
   const dialog = useRef<HTMLDivElement>(null)
   const opener = useRef<Element | null>(null)
+  const providerRow = useRef<Element | null>(null)
   // Read while rendering: a field's autoFocus moves focus before any effect runs.
-  if (visible) opener.current ??= document.activeElement
+  if (visible && !opener.current) {
+    opener.current = document.activeElement
+    providerRow.current = document.activeElement?.closest('[data-provider-row]') ?? null
+  }
   useLayoutEffect(() => {
     const element = dialog.current
     if (visible && element && !element.contains(document.activeElement)) element.focus({ preventScroll: true })
@@ -33,7 +37,12 @@ export function ModelDialog({ children, onClose, ...attributes }: {
     // After the whole commit: a discard question that leaves with this dialog closes its native
     // `<dialog>` later, which would move focus again. Focus that something else took stays there.
     queueMicrotask(() => {
-      if (target.isConnected && (!document.activeElement || document.activeElement === document.body)) target.focus({ preventScroll: true })
+      if (document.activeElement && document.activeElement !== document.body) return
+      // Applying can disable or remove the opener (Add models waits for the new preview); the same
+      // provider's settings button is always usable.
+      const usable = target.isConnected && !target.matches(':disabled')
+      const next = usable ? target : providerRow.current?.querySelector<HTMLElement>('[data-provider-settings]')
+      next?.focus({ preventScroll: true })
     })
   }, [])
   useEffect(() => {

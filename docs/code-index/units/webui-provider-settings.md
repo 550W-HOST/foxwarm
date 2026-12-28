@@ -20,7 +20,7 @@ The settings of one provider in Management › Models, opened from its row in th
 This covers every `ModelDialog` (provider settings, model, add provider, cleanup and ChatGPT sign-in).
 
 - Opening moves focus to the dialog itself unless a field in it already took it (`autoFocus`), so it is announced by name and a phone opens no keyboard.
-- Closing returns focus to what had it before, unless something else has taken it, also when a discard question closes together with the dialog.
+- Closing returns focus to what had it before, unless something else has taken it, also when a discard question closes together with the dialog. If applying disabled or removed the control in a provider that opened it (Add models waits for the new preview), focus goes to that provider's settings button.
 - Escape that ends an input method's composition doesn't close the dialog. Tab follows the [modal focus trap](./webui-app.md).
 - In the Overview the model name is a button (accessible name "<model>: model settings") whose click reaches the row, so Tab, Enter and Space open a model like a pointer.
 

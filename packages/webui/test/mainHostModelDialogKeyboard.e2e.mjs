@@ -125,6 +125,25 @@ async function steps(page, pressImeEscape) {
   await page.click('[data-confirm-dialog-confirm]')
   await gone('[data-add-provider-dialog]')
   assert.ok(await focused(add), 'discarding returns to the Add provider button')
+
+  // Adding a model disables its button until the new preview arrives, so focus stays in the provider.
+  const addModels = '[data-provider-add-models="local"]'
+  const confirmAdd = '[data-add-confirm]'
+  await page.waitForSelector(`${addModels}:enabled`)
+  await page.focus(addModels)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-add-model-filter]')
+  await page.focus('[data-add-model-filter]')
+  await page.keyboard.type('third-model')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(`${confirmAdd}:enabled`)
+  await page.focus(confirmAdd)
+  await page.keyboard.press('Enter')
+  await gone('[data-add-provider-dialog]')
+  assert.ok(await focused(PROVIDER), 'adding a model moves focus to the provider\'s settings button')
+  await page.waitForSelector('[data-model-row="local/third-model"]')
+  await page.waitForSelector(`${addModels}:enabled`)
+  assert.ok(await focused(PROVIDER), 'the new preview leaves focus there')
 }
 
 async function fixtureWithModels(name) {
