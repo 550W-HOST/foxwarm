@@ -1716,6 +1716,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         touchMotionRef.current = { until: now + READER_SCROLL_IDLE_MS, speed: 0, sampledAt: now }
         markReaderScroll()
         const y = event.touches[0]?.clientY
+        towardEndRef.current = false
         touchDragRef.current = y === undefined ? null : { origin: y, last: y }
       }
       const handleTouchMove = (event: TouchEvent) => {
@@ -1730,7 +1731,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         drag.last = currentY
         if (currentY > drag.origin + 2) leaveBottomFollow()
         if (currentY < drag.origin - 2 && !shouldAutoScrollRef.current && !isAwayFromBottom()) rejoinBottom()
-        towardEndRef.current = !earlier
+        towardEndRef.current = currentY < drag.origin - 2
         continuousPagingIntentRef.current = earlier ? 'earlier' : 'later'
         const distance = earlier ? container.scrollTop - (space?.top ?? 0) : container.scrollHeight - container.scrollTop - container.clientHeight - (space?.after() ?? 0)
         if (historyMode === 'continuous' && distance < historyPagingDistance(container)) handleScroll()
@@ -3276,7 +3277,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               </div>
             )}
             {!sessionMissing && historyMode === 'continuous' && <div className={`mb-3 flex items-center justify-between gap-3 text-xs text-fw-text-muted ${conversation ? 'h-4' : ''}`} data-continuous-history>
-              <span role="status">{archivePage.loading && archivePage.direction !== 'latest' || !continuousHistoryReady && !earlierHistoryError && !archivePage.error ? t('chat.history.loading') : archivePage.error ? t('chat.history.failed') : archivePage.hasEarlier || continuousWindowStart > 0 ? t('chat.history.scrollUp') : ''}</span>
+              <span>{archivePage.loading && archivePage.direction !== 'latest' || !continuousHistoryReady && !earlierHistoryError && !archivePage.error ? t('chat.history.loading') : archivePage.error ? t('chat.history.failed') : archivePage.hasEarlier || continuousWindowStart > 0 ? t('chat.history.scrollUp') : ''}</span>
               {(archivePage.error || archivePage.hasEarlier) && <button type="button" disabled={archivePage.loading} className="text-fw-accent hover:underline" onClick={() => {
                 const state = captureCurrentViewportState()
                 const interactionVersion = userInteractionVersionRef.current

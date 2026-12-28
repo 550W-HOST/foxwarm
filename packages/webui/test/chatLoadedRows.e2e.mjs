@@ -419,6 +419,25 @@ test('flinging back to the end after a prepend rejoins without moving the native
   await page.close()
 })
 
+test('one pixel of finger reversal at the end does not resume follow', async () => {
+  const page = await open('', true)
+  await page.$eval(SCROLLER, async s => {
+    const touch = y => s.dispatchEvent(Object.assign(new Event(y === 100 ? 'touchstart' : 'touchmove', { bubbles: true }), { touches: [{ clientY: y }] }))
+    touch(100)
+    touch(110)
+    s.scrollTop -= 4
+    await new Promise(requestAnimationFrame)
+    touch(109)
+    s.scrollTop = s.scrollHeight
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  assert.ok(await page.$(bottomButton))
+  await page.$eval(SCROLLER, s => s.dispatchEvent(Object.assign(new Event('touchmove', { bubbles: true }), { touches: [{ clientY: 107 }] })))
+  await page.waitForSelector(bottomButton, { hidden: true, timeout: 2500 })
+  await page.close()
+})
+
 test('passive clamping to the end does not resume follow after an upward gesture', async () => {
   const page = await open()
   await page.mouse.wheel({ deltaY: -320 })
@@ -1088,7 +1107,7 @@ test('a page mounted during touch stays contiguous through commits and refreshes
       await page.waitForFunction(() => window.held.length > 0)
       await page.evaluate(() => window.release())
       await page.waitForFunction(() => window.loaded().whole && window.loaded().count <= 40)
-      if (action === 'delete') assert.equal(await page.$(row(result.cached)), null, 'deleted row did not survive the replacement')
+      assert.equal(await page.$(row(result.cached)), null, `${action}: the old page edge did not survive replacement`)
     }
     await page.close()
   }
