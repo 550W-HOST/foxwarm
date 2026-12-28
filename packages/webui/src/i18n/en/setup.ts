@@ -93,6 +93,7 @@ export default {
   'setup.models.testSucceeded': 'Connected.',
   'setup.models.providerSettings': 'Provider settings',
   'setup.models.removeModel': 'Remove model',
+  'setup.models.openModel': '{name}: model settings',
   'setup.models.ownConnection': 'Own connection',
   'setup.models.ownKey': 'Own key',
   'setup.models.noModelsInProvider': 'No models in this provider.',

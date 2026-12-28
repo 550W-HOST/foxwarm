@@ -83,6 +83,7 @@ const setup: Translation<typeof en> = {
   'setup.models.testSucceeded': '连接正常。',
   'setup.models.providerSettings': 'Provider 设置',
   'setup.models.removeModel': '移除模型',
+  'setup.models.openModel': '{name}：模型设置',
   'setup.models.ownConnection': '独立连接',
   'setup.models.ownKey': '独立密钥',
   'setup.models.noModelsInProvider': '此 Provider 中没有模型。',

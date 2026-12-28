@@ -15,6 +15,15 @@ The settings of one provider in Management › Models, opened from its row in th
 - **Values without a choice** are text, not a disabled Select: ChatGPT's service, and the protocol of a service that offers only one. A Select that is only locked (shared YAML, service list unavailable) stays disabled under the notice that says why.
 - **Closed Advanced** lists every value the draft sets, by name and value, or else names its contents. Its fields stay mounted, so the browser still checks numbers on apply; a refused one opens the section and takes focus.
 
+## Models dialog keyboard
+
+This covers every `ModelDialog` (provider settings, model, add provider, cleanup and ChatGPT sign-in).
+
+- Opening moves focus to the dialog itself unless a field in it already took it (`autoFocus`), so it is announced by name and a phone opens no keyboard.
+- Closing returns focus to what had it before, unless something else has taken it, also when a discard question closes together with the dialog.
+- Escape that ends an input method's composition doesn't close the dialog. Tab follows the [modal focus trap](./webui-app.md).
+- In the Overview the model name is a button (accessible name "<model>: model settings") whose click reaches the row, so Tab, Enter and Space open a model like a pointer.
+
 ## D-setup-chatgpt-web-search
 
 **User decision (2026-12-25).** A ChatGPT provider added from Setup, on first run or from Add provider, is written with `webSearch: true`. The line is in `models.yaml` so the user sees it. There is no implicit backend default: existing providers behave as before, and so does ChatGPT written by hand. Adding models to an existing ChatGPT provider doesn't change it. Every other new provider starts with web search off.
@@ -30,4 +39,4 @@ The settings of one provider in Management › Models, opened from its row in th
 
 ## Tests
 
-`setupModels.test.mjs` covers the YAML edits, `mainHostSetupModelsOverview.e2e.mjs` Advanced, the switch, protocols, save and model override, and `mainHostChatGpt.e2e.mjs` both ChatGPT entries and the `web_search` tool in the request. `FOXWARM_SCREENSHOT_DIR` adds Chinese light and dark screenshots of the switch to the latter.
+`mainHostModelDialogKeyboard.e2e.mjs` covers the dialog keyboard rules with key presses, and in WebKit too when `FOXWARM_WEBKIT_MODULE` names a Playwright module. `setupModels.test.mjs` covers the YAML edits, `mainHostSetupModelsOverview.e2e.mjs` Advanced, the switch, protocols, save and model override, and `mainHostChatGpt.e2e.mjs` both ChatGPT entries and the `web_search` tool in the request. `FOXWARM_SCREENSHOT_DIR` adds Chinese light and dark screenshots of the switch to the latter.

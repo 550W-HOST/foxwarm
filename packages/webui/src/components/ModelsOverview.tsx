@@ -388,7 +388,11 @@ export default function ModelsOverview({
             modelId={leaf.upstreamModelId || leaf.modelId}
             className="absolute -left-6 top-0"
           />
-          {primaryLabel}
+          {/* Its click reaches the row, which opens the model: Tab, Enter and Space work like a pointer. */}
+          <button type="button" data-model-open aria-haspopup="dialog" aria-label={t('setup.models.openModel', { name: primaryLabel })}
+            className="-mx-1 rounded-fw-sm px-1 text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring">
+            {primaryLabel}
+          </button>
         </span>
         {isDefault && (
           <span className="whitespace-nowrap rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
