@@ -369,14 +369,23 @@ test('Find opens from the Session options menu with focus in Search, and Ctrl+F 
     await closed()
     await focused(page, trigger)
 
-    // Ctrl+F takes the selected text, and closing leaves the menu's button alone.
-    await page.evaluate(selector => {
-      document.activeElement.blur()
-      getSelection().selectAllChildren(document.querySelector(selector))
-    }, '[data-tab-id="chat:header-parent"] > span')
+    // Ctrl+F takes text selected in the conversation, and closing leaves the menu's button alone.
+    const text = 'Check the changelog first.'
+    assert.equal((await fixture.api('POST', '/api/sessions/header-parent/message', { text })).status, 202)
+    const selected = await until(() => page.evaluate((selector, text) => {
+      const timeline = document.querySelector(selector)
+      const walker = timeline && document.createTreeWalker(timeline, NodeFilter.SHOW_TEXT)
+      while (walker?.nextNode()) if (walker.currentNode.data.trim() === text) {
+        document.activeElement.blur()
+        getSelection().selectAllChildren(walker.currentNode.parentElement)
+        return getSelection().toString().trim()
+      }
+      return null
+    }, `${chat} [data-chat-timeline="committed"]`, text), 'the sent message')
+    assert.equal(selected, text)
     await ctrlF()
     await searching(page)
-    assert.equal(await page.$eval(input, element => element.value), 'Release coordinator')
+    assert.equal(await page.$eval(input, element => element.value.trim()), text)
     await page.keyboard.press('Escape')
     await closed()
     assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), trigger), false)

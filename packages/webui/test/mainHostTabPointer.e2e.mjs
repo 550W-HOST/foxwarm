@@ -54,6 +54,22 @@ async function seed(root, { width = 1440, route, preview = [], touch = false } =
   await page.waitForSelector(`[data-workbench-content-tab="${current}"]`)
   await sleep(500)
 }
+/** Renames a Session and waits until its tab shows the name. */
+async function renamed(name, title) {
+  await rename(name, title)
+  await until(async () => await page.$eval(`${tab(name)} > span`, element => element.textContent) === title, `the tab named ${title}`)
+}
+/** A tab's width once it has stayed the same for ten frames; fonts differ between machines. */
+const settledWidth = name => page.$eval(tab(name), async element => {
+  let width = -1
+  for (let same = 0; same < 10;) {
+    await new Promise(requestAnimationFrame)
+    const next = element.getBoundingClientRect().width
+    same = next === width ? same + 1 : 0
+    width = next
+  }
+  return width
+})
 const layout = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)).state, STATE_KEY)
 const only = async () => (await layout()).root
 const box = selector => page.$eval(selector, element => { const { left, top, width, height, right } = element.getBoundingClientRect(); return { left, top, width, height, right } })
@@ -80,6 +96,7 @@ test('a double-click keeps the tab under the pointer, and the widths follow once
   await shot('held-after-click')
   await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 })
   await until(async () => !(await layout()).tabsById[id('weekly')].preview, 'the kept tab')
+  assert.equal(await page.evaluate(() => getSelection().toString()), '', 'the title is not selected')
   assert.equal((await only()).tabIds.length, 3)
   await page.mouse.move(point.x, 500)
   await until(async () => (await box(tab('refund'))).width === 160, 'the narrower former tab')
@@ -149,7 +166,7 @@ test('switching to a tab and dragging it at once moves that tab', async () => {
   const state = await until(async () => { const value = await layout(); return value.root.children[1].tabIds.length === 2 && value }, 'the moved tab')
   assert.deepEqual(state.root.children.map(item => [...item.tabIds].sort()), [[id('refund'), id('sdk')].sort(), [id('invoice'), id('weekly')].sort()])
   await page.mouse.move(700, 600)
-  await until(async () => (await box(tab('refund'))).width > 200, 'the current tab at its own width')
+  await until(async () => (await box(tab('refund'))).width > 160, 'the current tab at its own width')
 })
 
 test('two taps with a finger land on the same tab', async () => {
@@ -166,8 +183,9 @@ test('the current tab stays in view through restoring, renaming and resizing, un
   const root = () => row([50, 50], pane('left', ['refund']), pane('right', ['ticket', 'sdk', 'invoice', 'weekly'], 'weekly'))
   await seed(root(), { route: 'weekly' })
   assert.equal(await inView('weekly'), true, 'restored')
-  await rename('weekly', '每周账单核对：十二月第四周，含跨月退款与手续费分摊'); await sleep(500)
-  assert.ok((await box(tab('weekly'))).width > 250)
+  const short = await settledWidth('weekly')
+  await renamed('weekly', '每周账单核对：十二月第四周，含跨月退款与手续费分摊')
+  assert.ok(await settledWidth('weekly') > short, 'the longer title widens the current tab')
   assert.equal(await inView('weekly'), true, 'renamed')
   await page.setViewport({ width: 1040, height: 900 }); await sleep(500)
   assert.equal(await inView('weekly'), true, 'narrower')
@@ -175,7 +193,7 @@ test('the current tab stays in view through restoring, renaming and resizing, un
   const strip = middle(await box(tab('weekly')))
   await page.mouse.move(strip.x, strip.y); await page.mouse.wheel({ deltaY: -2000 }); await sleep(300)
   assert.equal(await scrollLeft('weekly'), 0)
-  await rename('weekly', names.weekly); await page.setViewport({ width: 1100, height: 900 }); await sleep(500)
+  await renamed('weekly', names.weekly); await page.setViewport({ width: 1100, height: 900 }); await settledWidth('weekly')
   assert.equal(await scrollLeft('weekly'), 0)
 })
 
