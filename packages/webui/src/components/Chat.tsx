@@ -1356,14 +1356,20 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // A fetched page has a key. For a local expansion, recheck the buffer at the
   // actual resting position. Frame callbacks also wait while the tab is hidden.
   const deferTouchPrepend = useCallback((key?: string) => {
-    if (performance.now() >= touchMotionRef.current.until) return false
     const pending = touchPrependRef.current
     if (pending) {
       if (key) pending.key = key
       return true
     }
+    if (performance.now() >= touchMotionRef.current.until) return false
+    let checked = 0
     const settle = () => {
-      if (performance.now() < touchMotionRef.current.until) {
+      // A blocked frame says nothing about motion: a queued native scroll can
+      // arrive with it. Give that scroll one frame to renew an overdue hold.
+      const { until } = touchMotionRef.current
+      const now = performance.now()
+      if (now < until || now - until > READER_SCROLL_IDLE_MS / 3 && checked !== until) {
+        if (now >= until) checked = until
         hold.frame = requestAnimationFrame(settle)
         return
       }
@@ -1467,11 +1473,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       keepReaderInPlace()
       const scrollTop = container.scrollTop
       const touch = touchMotionRef.current
-      if (touch.until && scrollTop !== lastNativeScrollTopRef.current && (touchScrollStartYRef.current !== null || performance.now() < touch.until)) {
+      // After a long task, momentum is still touch input even if the previous
+      // deadline passed while the main thread was blocked. Exclude our own write.
+      if (touch.until && scrollTop !== lastNativeScrollTopRef.current && scrollTop !== writtenScrollTopRef.current) {
         const now = performance.now()
         const elapsed = Math.max(16, now + READER_SCROLL_IDLE_MS - touch.until)
         touch.speed = (lastNativeScrollTopRef.current - scrollTop) / elapsed
         touch.until = now + READER_SCROLL_IDLE_MS
+        readerScrollUntilRef.current = touch.until
       }
       if (isReaderScrolling() && scrollTop !== lastNativeScrollTopRef.current) {
         // Momentum sends no input. Positions held before it are where the reader no longer is.
@@ -1604,7 +1613,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const handleTouchEnd = () => {
         touchScrollStartYRef.current = null
       }
-      const handlePointerDown = () => {
+      const handlePointerDown = (event: PointerEvent) => {
+        if (event.pointerType !== 'touch') clearTouchPrepend()
         placedScrollRef.current = null
         markReaderScroll()
         // A fresh pointer gesture supersedes an unfinished earlier wheel leave.

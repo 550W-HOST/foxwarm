@@ -265,7 +265,7 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} waits 
   await page.goto(`${fixtureUrl}/?images=none&page=60&view=${view}`)
   await page.evaluate(() => window.ready())
   const first = await firstMounted(page)
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async momentum => {
     const scroller = document.querySelector('.foxwarm-chat-messages')
     const touch = (type, y) => scroller.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY: y }] }))
     const scrollBy = scroller.scrollBy.bind(scroller)
@@ -285,13 +285,19 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} waits 
     const reading = [...scroller.querySelectorAll('[data-chat-message-anchor-key]')].find(row => row.getBoundingClientRect().bottom > top)
     window.reading = { row: reading, y: reading.getBoundingClientRect().top + 80 }
     for (let step = 1; step <= 16; step++) {
-      touch('touchmove', 150 + step * 5)
+      if (!momentum) touch('touchmove', 150 + step * 5)
+      else if (step === 1) scroller.dispatchEvent(new Event('touchend', { bubbles: true }))
+      else if (step === 5) {
+        // A busy main thread can delay the next native scroll beyond the idle time.
+        const until = performance.now() + 220
+        while (performance.now() < until) {}
+      }
       scroller.scrollTop = 80 - step * 5
       await new Promise(resolve => setTimeout(resolve, 20))
     }
     moving = false
     return { overwritten, pages: window.pages }
-  })
+  }, view === 'grouped')
   assert.equal(result.overwritten, 0)
   if (view === 'conversation') assert.equal(result.pages, 1, 'one page requested during motion')
   await page.waitForFunction(before => Number(document.querySelector('[data-chat-message-anchor-key^="seq-"]')?.dataset.chatMessageAnchorKey.split('-').at(-1)) < before, {}, first)
