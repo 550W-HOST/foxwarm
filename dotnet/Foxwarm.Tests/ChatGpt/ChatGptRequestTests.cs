@@ -47,8 +47,13 @@ public sealed class ChatGptRequestTests
 
         internal int Prepared { get; private set; }
         internal int MaxAttempts { get; set; } = ModelRequestOwner.DefaultMaxAttempts;
+        private readonly List<JsonObject> conversation = [];
 
-        internal async Task<string> AskAsync(params string[] texts)
+        internal Task<string> AskAsync(params string[] texts) => SendAsync(texts, false);
+
+        internal Task<string> ContinueAsync(string text) => SendAsync([text], true);
+
+        private async Task<string> SendAsync(string[] texts, bool commit)
         {
             var owner = new ModelRequestOwner(
                 http,
@@ -67,19 +72,20 @@ public sealed class ChatGptRequestTests
                 websockets: websockets,
                 secrets: Configuration.Secrets
             );
+            var history = commit ? conversation : new List<JsonObject>();
+            foreach (var text in texts)
+                history.Add(new JsonObject
+                {
+                    ["role"] = "user",
+                    ["parts"] = new JsonArray(new JsonObject { ["text"] = text }),
+                });
             var result = await owner.RequestAsync(
                 new(
                     "main/test",
                     owner.Capture(Configuration.Models.Capture(), "chatgpt/gpt-6.3-astra", null),
                     "cache-key",
                     "turn",
-                    RequestHistory.FromMutable(texts
-                    .Select(text => new JsonObject
-                    {
-                        ["role"] = "user",
-                        ["parts"] = new JsonArray(new JsonObject { ["text"] = text }),
-                    })
-                    .ToArray()),
+                    RequestHistory.FromMutable(history.ToArray()),
                     (_, _) => Task.FromResult("Synthetic instructions."),
                     ModelRequestScope.Canonical,
                     "low-level"
@@ -105,7 +111,9 @@ public sealed class ChatGptRequestTests
                 },
                 CancellationToken.None
             );
-            result.FinalizeHistory(null);
+            if (commit)
+                history.Add(result.AssistantMessage!);
+            result.FinalizeHistory(commit ? [result.AssistantMessage!] : null);
             Assert.Null(result.Usage?["cost"]);
             return result.AssistantMessage!["parts"]![0]!["text"]!.GetValue<string>();
         }
@@ -282,6 +290,10 @@ public sealed class ChatGptRequestTests
                     ChatGptFailures.UsageLimit
                 ),
                 (
+                    Failure(403, "subscription_sharing_route_not_supported"),
+                    "permission"
+                ),
+                (
                     Failure(403, "subscription_sharing_user_not_eligible"),
                     ChatGptFailures.NotEligible
                 ),
@@ -406,6 +418,61 @@ public sealed class ChatGptRequestTests
         await rig.Peer.SignInAsync(rig.Account);
         Assert.Equal(1, await rig.Peer.CountAsync("clients"));
         Assert.Equal("Hello from your ChatGPT plan.", await rig.AskAsync("two"));
+    }
+
+    [Fact]
+    public async Task WebSocket_reuses_only_a_live_connection_with_the_current_token()
+    {
+        await using var rig = await Rig.StartAsync(
+            Models.Replace("service: chatgpt", "service: chatgpt\n    providerType: openai-ws")
+        );
+        await rig.ContinueAsync("one");
+        await rig.ContinueAsync("two");
+        Assert.Equal(1, await rig.Peer.CountAsync("upgrades"));
+        await rig.Peer.SetAsync(new()
+        {
+            ["failures"] = new JsonArray(new JsonObject { ["disconnect"] = true }),
+        });
+        await rig.ContinueAsync("three");
+        Assert.Equal(2, await rig.Peer.CountAsync("upgrades"));
+        Assert.Single(rig.Notices);
+        await rig.Account.ReplaceAsync(await rig.Account.AccessAsync(default), default);
+        await rig.ContinueAsync("four");
+        Assert.Equal(3, await rig.Peer.CountAsync("upgrades"));
+        var requests = await rig.Peer.RequestsAsync();
+        Assert.Equal(5, requests.Length);
+        foreach (var index in new[] { 1, 2 })
+        {
+            Assert.NotNull(requests[index]["body"]!["previous_response_id"]);
+            Assert.Single(requests[index]["body"]!["input"]!.AsArray());
+        }
+        foreach (var index in new[] { 3, 4 })
+        {
+            var body = requests[index]["body"]!;
+            Assert.Null(body["previous_response_id"]);
+            Assert.Contains("one", body["input"]!.ToJsonString());
+            Assert.Contains("three", body["input"]!.ToJsonString());
+        }
+        Assert.NotEqual(
+            requests[3]["headers"]!["authorization"]!.ToString(),
+            requests[4]["headers"]!["authorization"]!.ToString()
+        );
+    }
+
+    [Fact]
+    public async Task A_structured_limit_at_WebSocket_upgrade_stops_before_sending_input()
+    {
+        await using var rig = await Rig.StartAsync(
+            Models.Replace("service: chatgpt", "service: chatgpt\n    providerType: openai-ws")
+        );
+        await rig.Peer.SetAsync(new()
+        {
+            ["handshakeFailure"] = Failure(429, "subscription_sharing_usage_limit_exceeded"),
+        });
+        var error = await Assert.ThrowsAsync<ModelRequestException>(() => rig.AskAsync("one"));
+        Assert.Equal(ChatGptFailures.UsageLimit, error.Final.Cause);
+        Assert.Equal(1, await rig.Peer.CountAsync("upgrades"));
+        Assert.Empty(await rig.Peer.RequestsAsync());
     }
 
     [Fact]

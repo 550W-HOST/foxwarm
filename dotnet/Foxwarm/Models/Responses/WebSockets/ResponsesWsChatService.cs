@@ -123,7 +123,8 @@ internal sealed class ResponsesWsChatService(
                                 or ModelRequestScope.CompactPrewarm
                                 or ModelRequestScope.Review,
                         steering: steering,
-                        wireSize: options.WireSize
+                        wireSize: options.WireSize,
+                        chatGptPlan: options.ChatGptPlan
                     )
                     .ConfigureAwait(false);
             }

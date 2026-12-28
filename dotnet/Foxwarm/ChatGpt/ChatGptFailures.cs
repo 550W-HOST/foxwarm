@@ -70,7 +70,12 @@ internal static class ChatGptFailures
             Prefix + "user_not_eligible" => NotEligible,
             Prefix + "invalid_user" => "authentication",
             Prefix + "unsupported_capability" => Unsupported,
-            _ => failure.Cause ?? (status == "401" ? "authentication" : null),
+            _ => failure.Cause ?? status switch
+            {
+                "401" => "authentication",
+                "403" => "permission",
+                _ => null,
+            },
         };
         if (cause is null || cause == failure.Cause)
             return failure;

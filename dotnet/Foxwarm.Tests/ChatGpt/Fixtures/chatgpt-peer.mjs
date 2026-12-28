@@ -27,7 +27,7 @@ export async function createChatGptPeer() {
     ],
     // Errors for the next Responses requests: {status, code, param} or {status, body};
     // with afterOutput, the stream fails after its first text.
-    failures: [], reply: 'Hello from your ChatGPT plan.',
+    failures: [], reply: 'Hello from your ChatGPT plan.', upgrades: 0, handshakeFailure: null,
     authorizations: [], exchanges: 0, refreshes: 0, revocations: 0, clients: 0, requests: [],
   }
   const b64 = value => Buffer.from(value).toString('base64url')
@@ -154,9 +154,21 @@ export async function createChatGptPeer() {
   })
   const websocket = new WebSocketServer({ noServer: true })
   server.on('upgrade', (request, socket, head) => {
+    state.upgrades++
+    if (state.handshakeFailure) {
+      const { status, code } = state.handshakeFailure
+      state.handshakeFailure = null
+      const body = JSON.stringify({ error: { code } })
+      return socket.end(`HTTP/1.1 ${status} Rejected\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`)
+    }
     if (!authorized(request)) return socket.end('HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
     websocket.handleUpgrade(request, socket, head, connection => connection.on('message', data => {
       const { type: _type, ...payload } = JSON.parse(data)
+      if (state.failures[0]?.disconnect) {
+        state.failures.shift()
+        state.requests.push({ transport: 'ws', headers: request.headers, body: payload })
+        return connection.terminate()
+      }
       const result = respond(request.headers, payload, 'ws')
       if (result.error) return connection.send(JSON.stringify({ type: 'error', status: result.error.status, ...result.error.body }))
       for (const event of result.events) connection.send(JSON.stringify(event))
