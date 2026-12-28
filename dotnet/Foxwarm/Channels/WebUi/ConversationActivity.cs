@@ -55,6 +55,8 @@ internal sealed partial class ConversationActivity
                 {
                     var result = new JsonObject();
                     if (Text(body["questionId"]) is string questionId) result["questionId"] = questionId;
+                    // A request for windows that needed no answer: "off" or "all".
+                    if (Text(body["mode"]) is string mode) result["mode"] = mode;
                     if (body["error"] is not null) result["error"] = true;
                     QuestionResults[pair.Item2] = result;
                 }
