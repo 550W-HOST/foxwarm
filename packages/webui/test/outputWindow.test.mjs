@@ -34,6 +34,9 @@ test('rough lines are split where the screen wraps them, and stand for the count
   const measured = measuredRows(rows, offset => Math.floor((offset - 6) / 25) * 16, 16)
   assert.deepEqual(measured.map(row => [row.start, row.end]), [[0, 5], [6, 31], [31, 56], [56, 81], [81, 106], [107, 111]])
   assert.deepEqual(withMeasuredRows(text, rows, { head: measured.slice(0, 2) }).map(row => [row.start, row.end]), [[0, 5], [6, 31], [31, 46], [46, 66], [66, 86], [86, 106], [107, 111]])
+  // Counted rows after measured ones of the same line are measured in turn.
+  const mixed = withMeasuredRows(text, rows, { head: measured.slice(0, 2) })
+  assert.deepEqual(measuredRows(mixed, offset => Math.floor((offset - 6) / 25) * 16, 16), measured)
   assert.deepEqual(withMeasuredRows(text, rows, { tail: measured.slice(-2) }).map(row => [row.start, row.end]).slice(-3), [[66, 81], [81, 106], [107, 111]])
 })
 

@@ -107,9 +107,10 @@ export function withMeasuredRows(text: string, rows: readonly OutputRow[], { hea
 export function measuredRows(rows: readonly OutputRow[], topAt: (offset: number) => number | null, lineHeight: number): OutputRow[] {
   const measured: OutputRow[] = []
   for (let index = 0; index < rows.length;) {
-    const { line, rough, start } = rows[index]
-    let next = index + 1
-    while (next < rows.length && rows[next].line === line) next += 1
+    const { line, start } = rows[index]
+    let next = index + 1, rough = rows[index].rough
+    // A line measured before can go on with counted rows.
+    for (; next < rows.length && rows[next].line === line; next += 1) rough ||= rows[next].rough
     const end = rows[next - 1].end
     if (!rough) measured.push(...rows.slice(index, next))
     else for (let from = start; from < end;) {

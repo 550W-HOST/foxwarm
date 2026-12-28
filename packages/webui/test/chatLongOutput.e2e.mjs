@@ -44,6 +44,7 @@ const more = [
   ['indent', 'edit', { filePath: 'indent.js', oldText: lines(180, n => `    codeRow${n}();`), newText: lines(180, n => `codeRow${n}();`) }, { output: 'ok' }],
   ['words65', 'read', { filePath: 'words.txt' }, { content: `${'w'.repeat(85)} `.repeat(65) }],
   ['kana', 'read', { filePath: 'kana.txt' }, { content: '中文にほんご한국어'.repeat(400) }],
+  ['kanaLong', 'read', { filePath: 'kana-long.txt' }, { content: '中文にほんご한국어'.repeat(900) }],
   ['family', 'read', { filePath: 'family.txt' }, { content: '👨‍👩‍👦'.repeat(9000) }],
   ['blank', 'read', { filePath: 'blank.txt' }, { content: '\n'.repeat(60) }],
 ]
@@ -368,15 +369,22 @@ test('a line without spaces wraps in files, and the conversation never scrolls s
 test('the limit follows the rows on screen, whatever the characters', async () => {
   const page = await open({ more: true })
   const rows = name => page.evaluate(name => { const pre = window.outputOf(name).querySelector('pre'); return Math.round(pre.clientHeight / parseFloat(getComputedStyle(pre).lineHeight)) }, name)
-  for (const name of ['words65', 'kana', 'family', 'blank']) await openCard(page, name)
+  for (const name of ['words65', 'family', 'blank']) await openCard(page, name)
   for (const name of ['words65', 'family', 'blank']) {
     assert.equal((await gaps(page, name)).length, 1, name)
     near(await rows(name), 24, name)
   }
   assert.equal((await copied(page, 'family')).match(/(👨‍👩‍👦)+/u)[0].length % 8, 0, 'no family is split')
-  const kana = await rows('kana')
-  await press(page, 'kana', '[data-output-gap]').catch(() => {})
-  assert.ok(kana === 24 ? await rows('kana') > 40 : kana <= 40, `kana ${kana}, whole ${await rows('kana')}`)
+  // How wide these are depends on the fonts: about 40 and 90 rows, or 24 and 54 where they are missing.
+  for (const [name, length] of [['kana', 3600], ['kanaLong', 8100]]) {
+    await openCard(page, name)
+    const limited = (await gaps(page, name)).length === 1, shown = await rows(name)
+    if (limited) await press(page, name, '[data-output-gap]')
+    const whole = await rows(name)
+    assert.equal(await page.evaluate(name => window.outputOf(name).querySelector('pre').textContent.length, name), length, name)
+    assert.equal(limited, whole > 40, `${name}: ${shown} rows shown of ${whole}`)
+    if (limited) near(shown, 24, name)
+  }
   // Old and new keep their own indentation, opened and side by side.
   await openCard(page, 'indent'); await press(page, 'indent', '[data-output-gap]')
   assert.ok(await page.evaluate(() => { const text = window.card('indent').querySelector('.foxwarm-diff-removed-line').textContent; return text.startsWith('    codeRow1();\n    codeRow2();') && text.trimEnd().endsWith('    codeRow180();') }))
