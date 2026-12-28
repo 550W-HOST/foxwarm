@@ -71,35 +71,33 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
       >
         {usagePercent === null ? '–' : formatCount(usagePercent / 100, { style: 'percent', maximumFractionDigits: 0 })}
       </button>
-      <div className="foxwarm-context-scrollbar-legend">
-        <div className="fw-popover foxwarm-context-scrollbar-tooltip" role="tooltip">
-          {memorySize && <div className={`foxwarm-memory-size mb-1 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
-            <div>{t('contextScrollbar.memory', { size: formatCount(memorySize.bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), tokens: formatCount(memorySize.estimatedTokens) })}</div>
-            {memorySize.overThreshold && <div>{t('contextScrollbar.memoryOver', { percent: formatCount(memorySize.thresholdFraction * 100) })}</div>}
-          </div>}
-          {contextUsage?.estimated && <div>{t('contextScrollbar.estimated')}</div>}
-          {contextUsage && <>
-            <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatCompactCount(contextUsage.usedTokens), capacity: formatCompactCount(contextUsage.capacityTokens) })}</div>
-            <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
-              {reportedContext && <span className="bg-fw-accent" style={{ width: `${usedFraction! * 100}%` }} />}
-              {tooltipLegendStats.map(stat => stat.percentage > 0 && <span key={stat.category} className={`foxwarm-context-scrollbar-category-${stat.category}`} style={{ width: `${stat.percentage}%` }} />)}
-            </div>
-            {measuresCompaction && <div className="foxwarm-context-scrollbar-usage-note" data-context-compaction-note>
-              {contextWindow ? t('contextScrollbar.compactsAtFullWindow', { window: formatCompactCount(contextWindow) }) : t('contextScrollbar.compactsAtFull')}
-            </div>}
-          </>}
-          {tooltipLegendStats.map(stat => (
-            <div key={stat.category} className="foxwarm-context-scrollbar-legend-row">
-              <span className={`foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-${stat.category}`} />
-              <span className="foxwarm-context-scrollbar-legend-label">{t(legendLabels[stat.category])}</span>
-              <span className="foxwarm-context-scrollbar-legend-value">{formatTooltipValue(stat.estimatedTokens, stat.percentage)}</span>
-            </div>
-          ))}
-          <div className="foxwarm-context-scrollbar-legend-row">
-            <span className="foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-free" />
-            <span className="foxwarm-context-scrollbar-legend-label">{t(measuresCompaction ? 'contextScrollbar.legend.untilCompaction' : legendLabels.free)}</span>
-            <span className="foxwarm-context-scrollbar-legend-value">{contextUsage ? formatTooltipValue(contextUsage.freeTokens, (1 - usedFraction!) * 100) : t('contextScrollbar.unknown')}</span>
+      <div className="fw-popover foxwarm-context-scrollbar-tooltip" role="tooltip">
+        {memorySize && <div className={`foxwarm-memory-size mb-1 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
+          <div>{t('contextScrollbar.memory', { size: formatCount(memorySize.bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), tokens: formatCount(memorySize.estimatedTokens) })}</div>
+          {memorySize.overThreshold && <div>{t('contextScrollbar.memoryOver', { percent: formatCount(memorySize.thresholdFraction * 100) })}</div>}
+        </div>}
+        {contextUsage?.estimated && <div>{t('contextScrollbar.estimated')}</div>}
+        {contextUsage && <>
+          <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatCompactCount(contextUsage.usedTokens), capacity: formatCompactCount(contextUsage.capacityTokens) })}</div>
+          <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
+            {reportedContext && <span className="bg-fw-accent" style={{ width: `${usedFraction! * 100}%` }} />}
+            {tooltipLegendStats.map(stat => stat.percentage > 0 && <span key={stat.category} className={`foxwarm-context-scrollbar-category-${stat.category}`} style={{ width: `${stat.percentage}%` }} />)}
           </div>
+          {measuresCompaction && <div className="foxwarm-context-scrollbar-usage-note" data-context-compaction-note>
+            {contextWindow ? t('contextScrollbar.compactsAtFullWindow', { window: formatCompactCount(contextWindow) }) : t('contextScrollbar.compactsAtFull')}
+          </div>}
+        </>}
+        {tooltipLegendStats.map(stat => (
+          <div key={stat.category} className="foxwarm-context-scrollbar-legend-row">
+            <span className={`foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-${stat.category}`} />
+            <span className="foxwarm-context-scrollbar-legend-label">{t(legendLabels[stat.category])}</span>
+            <span className="foxwarm-context-scrollbar-legend-value">{formatTooltipValue(stat.estimatedTokens, stat.percentage)}</span>
+          </div>
+        ))}
+        <div className="foxwarm-context-scrollbar-legend-row">
+          <span className="foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-free" />
+          <span className="foxwarm-context-scrollbar-legend-label">{t(measuresCompaction ? 'contextScrollbar.legend.untilCompaction' : legendLabels.free)}</span>
+          <span className="foxwarm-context-scrollbar-legend-value">{contextUsage ? formatTooltipValue(contextUsage.freeTokens, (1 - usedFraction!) * 100) : t('contextScrollbar.unknown')}</span>
         </div>
       </div>
     </div>

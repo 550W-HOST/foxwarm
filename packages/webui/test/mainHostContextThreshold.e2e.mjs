@@ -68,14 +68,11 @@ try {
   assert.match(wide.free, /^left before compaction119K \(70%\)$/)
   await page.focus(button)
   await page.waitForSelector(`${chat} .foxwarm-context-scrollbar-tooltip`, { visible: true })
-  // The legend stays above the composer.
-  assert.ok(await page.evaluate(chat => {
-    const legend = document.querySelector(`${chat} .foxwarm-context-scrollbar-tooltip`).getBoundingClientRect()
-    return legend.top >= 0 && legend.bottom <= document.querySelector(`${chat} .foxwarm-chat-composer-inner`).getBoundingClientRect().top
-  }, chat))
+  // The legend sits right above its label.
+  assert.equal(await page.evaluate((chat, button) => Math.round(document.querySelector(button).getBoundingClientRect().top - document.querySelector(`${chat} .foxwarm-context-scrollbar-tooltip`).getBoundingClientRect().bottom), chat, button), 6)
   await legendShot('Context usage measured against the automatic compaction threshold')
 
-  // A pane too low for the legend above the composer still shows all of it.
+  // A low pane still shows all of it, whatever the draft's height.
   const paneHeight = () => page.$eval(`${chat} .foxwarm-chat-messages`, el => el.clientHeight)
   const around = 820 - await paneHeight(), editor = `${chat} .cm-content`
   for (const [height, lines] of [[300, 0], [420, 18]]) {

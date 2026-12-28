@@ -947,39 +947,24 @@ html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:wher
     font-variant-numeric: tabular-nums;
   }
 
-  /* From the label up to the top of the pane. The space after the legend holds it above the
-   * composer, and gives way when the pane is too low for both. */
-  .foxwarm-context-scrollbar-legend {
+  .foxwarm-context-scrollbar-tooltip {
     position: absolute;
     right: 0;
     bottom: calc(100% + 6px);
     display: none;
     width: max-content;
-    height: calc(100cqh - 29px);
-    flex-direction: column;
-    pointer-events: none;
-  }
-
-  .foxwarm-context-scrollbar-legend::after {
-    content: "";
-    flex: 0 1 max(0px, var(--chat-composer-offset, 0px) - 17px);
-  }
-
-  .foxwarm-context-scrollbar-tooltip {
-    display: grid;
-    flex: none;
-    gap: 4px;
-    margin-top: auto;
     min-width: 220px;
     max-width: 320px;
     padding: 10px 12px;
     font-size: var(--foxwarm-small-font-size-px);
     line-height: 1.35;
+    pointer-events: none;
   }
 
-  .foxwarm-context-scrollbar-info:hover .foxwarm-context-scrollbar-legend,
-  .foxwarm-context-scrollbar-info:focus-within .foxwarm-context-scrollbar-legend {
-    display: flex;
+  .foxwarm-context-scrollbar-info:hover .foxwarm-context-scrollbar-tooltip,
+  .foxwarm-context-scrollbar-info:focus-within .foxwarm-context-scrollbar-tooltip {
+    display: grid;
+    gap: 4px;
   }
 
   .foxwarm-context-scrollbar-legend-row {
