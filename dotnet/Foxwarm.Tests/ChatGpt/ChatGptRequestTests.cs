@@ -385,6 +385,29 @@ public sealed class ChatGptRequestTests
         Assert.Equal("disconnected", rig.Account.Status()["state"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData("openai-responses")]
+    [InlineData("openai-ws")]
+    public async Task Remote_disconnection_stops_requests_until_the_same_account_signs_in(string type)
+    {
+        await using var rig = await Rig.StartAsync(
+            Models.Replace("service: chatgpt", "service: chatgpt\n    providerType: " + type)
+        );
+        await rig.Peer.PostAsync("disconnect");
+        for (var i = 0; i < 2; i++)
+        {
+            var error = await Assert.ThrowsAsync<ModelRequestException>(() => rig.AskAsync("one"));
+            Assert.Equal(ChatGptFailures.SignIn, error.Final.Cause);
+            Assert.Equal(1, await rig.Peer.CountAsync("refreshes"));
+            Assert.Equal(i + 1, rig.Notices.Count);
+            Assert.True(rig.Notices[^1].Final);
+        }
+        Assert.Equal("disconnected", rig.Account.Status()["state"]!.GetValue<string>());
+        await rig.Peer.SignInAsync(rig.Account);
+        Assert.Equal(1, await rig.Peer.CountAsync("clients"));
+        Assert.Equal("Hello from your ChatGPT plan.", await rig.AskAsync("two"));
+    }
+
     [Fact]
     public async Task A_temporary_usage_outage_is_retried()
     {

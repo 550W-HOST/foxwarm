@@ -167,12 +167,16 @@ internal sealed partial class ChatGptAccount
                 retryRenewalAt = Now + (long)RenewalRetry.TotalMilliseconds;
             throw;
         }
-        var ended = false;
+        string? discard = null;
         lock (gate)
         {
-            // Another sign-in or a sign-out came first: this result is dropped.
-            _ = Current(started);
-            if (reply.Ok && Text(reply.Body["access_token"]) is not null)
+            // The old refresh token may already have been consumed when sign-out revoked it.
+            if (generation != started)
+            {
+                if (reply.Ok)
+                    discard = Text(reply.Body["refresh_token"]);
+            }
+            else if (reply.Ok && Text(reply.Body["access_token"]) is not null)
             {
                 var next = (JsonObject)account.DeepClone();
                 var renewed = Accept(next, reply.Body, old);
@@ -180,24 +184,26 @@ internal sealed partial class ChatGptAccount
                 retryRenewalAt = 0;
                 return;
             }
-            Log("renewal", reply);
-            if (reply.Error is { } code && TerminalErrors.Contains(code))
-            {
-                End("disconnected");
-                ended = true;
-            }
             else
-                retryRenewalAt = Now + (long)RenewalRetry.TotalMilliseconds;
+            {
+                Log("renewal", reply);
+                if (reply.Error is { } code && TerminalErrors.Contains(code))
+                    End("disconnected");
+                else
+                    retryRenewalAt = Now + (long)RenewalRetry.TotalMilliseconds;
+            }
         }
-        if (!ended)
-            throw new HttpRequestException(
-                "ChatGPT sign-in couldn't be renewed (HTTP "
-                    + reply.Status.ToString(CultureInfo.InvariantCulture)
-                    + ").",
-                null,
-                (System.Net.HttpStatusCode)reply.Status
-            );
-        throw SignInAgain();
+        if (discard is not null)
+            await RevokeAsync(discard, clientId).ConfigureAwait(false);
+        lock (gate)
+            _ = Current(started);
+        throw new HttpRequestException(
+            "ChatGPT sign-in couldn't be renewed (HTTP "
+                + reply.Status.ToString(CultureInfo.InvariantCulture)
+                + ").",
+            null,
+            (System.Net.HttpStatusCode)reply.Status
+        );
     }
 
     // Requires the gate. Keeps the registration so the same account can sign in again.

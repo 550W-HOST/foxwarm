@@ -240,56 +240,68 @@ internal sealed partial class ChatGptAccount
             Log("sign-in", reply);
             return "failed";
         }
-        var keys = await SendAsync(
-                HttpMethod.Get,
-                Endpoints.Keys,
-                null,
-                null,
-                CancellationToken.None
-            )
-            .ConfigureAwait(false);
-        var claims = ChatGptIdToken.Validate(
-            idToken,
-            keys.Body,
-            Endpoints.Issuer,
-            clientId,
-            current.Nonce,
-            clock.GetUtcNow()
-        );
-        if (current.Subject is { } expected && expected != Text(claims["sub"]))
-            return "other-account";
+        // OAuth may have issued a renewable session even if the user cancelled while
+        // the code was in flight. Only the sign-in committed under the gate keeps it.
+        var unused = Text(reply.Body["refresh_token"]);
         bool plan;
-        lock (gate)
+        try
         {
-            // Cancelled or replaced while the code was exchanged.
-            if (attempt != current)
-                return "cancelled";
-            var next = new JsonObject
+            var keys = await SendAsync(
+                    HttpMethod.Get,
+                    Endpoints.Keys,
+                    null,
+                    null,
+                    CancellationToken.None
+                )
+                .ConfigureAwait(false);
+            var claims = ChatGptIdToken.Validate(
+                idToken,
+                keys.Body,
+                Endpoints.Issuer,
+                clientId,
+                current.Nonce,
+                clock.GetUtcNow()
+            );
+            if (current.Subject is { } expected && expected != Text(claims["sub"]))
+                return "other-account";
+            lock (gate)
             {
-                ["version"] = 1,
-                ["hostId"] = account["hostId"]?.DeepClone(),
-                ["clientId"] = clientId,
-                ["subject"] = Text(claims["sub"]),
-                ["email"] = Text(claims["email"]),
-            };
-            if (Text(account["clientId"]) == clientId && account["models"] is { } models)
-            {
-                next["models"] = models.DeepClone();
-                next["modelsAt"] = account["modelsAt"]?.DeepClone();
-                next["seen"] = account["seen"]?.DeepClone();
+                // Cancelled or replaced while the code was exchanged.
+                if (attempt != current)
+                    return "cancelled";
+                var next = new JsonObject
+                {
+                    ["version"] = 1,
+                    ["hostId"] = account["hostId"]?.DeepClone(),
+                    ["clientId"] = clientId,
+                    ["subject"] = Text(claims["sub"]),
+                    ["email"] = Text(claims["email"]),
+                };
+                if (Text(account["clientId"]) == clientId && account["models"] is { } models)
+                {
+                    next["models"] = models.DeepClone();
+                    next["modelsAt"] = account["modelsAt"]?.DeepClone();
+                    next["seen"] = account["seen"]?.DeepClone();
+                }
+                var accepted = Accept(next, reply.Body, null);
+                generation++;
+                renewal = null;
+                retryRenewalAt = 0;
+                unrevoked = null;
+                Save(next, accepted);
+                unused = null;
+                if (next["models"] is null)
+                {
+                    catalog = [];
+                    Interlocked.Increment(ref catalogVersion);
+                }
+                plan = Plan(next);
             }
-            var accepted = Accept(next, reply.Body, null);
-            generation++;
-            renewal = null;
-            retryRenewalAt = 0;
-            unrevoked = null;
-            Save(next, accepted);
-            if (next["models"] is null)
-            {
-                catalog = [];
-                Interlocked.Increment(ref catalogVersion);
-            }
-            plan = Plan(next);
+        }
+        finally
+        {
+            if (unused is not null)
+                await RevokeAsync(unused, clientId).ConfigureAwait(false);
         }
         if (!plan)
             return "no-plan";
@@ -297,7 +309,7 @@ internal sealed partial class ChatGptAccount
         {
             await ListModelsAsync(CancellationToken.None).ConfigureAwait(false);
         }
-        catch (ChatGptException error) when (error.Code != "not-eligible")
+        catch (ChatGptException error) when (error.Code == "models")
         {
             // Signed in; the model step loads the list again and shows why it can't.
         }

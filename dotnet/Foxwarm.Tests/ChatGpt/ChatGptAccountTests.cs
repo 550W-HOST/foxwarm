@@ -170,6 +170,8 @@ public sealed class ChatGptAccountTests
         account.CancelSignIn();
         await running;
         Assert.Equal("signed-out", State(account));
+        Assert.Equal(1, await peer.CountAsync("revocations"));
+        Assert.Equal(0, await peer.CountAsync("renewable"));
     }
 
     [Fact]
@@ -269,6 +271,23 @@ public sealed class ChatGptAccountTests
         await peer.SetAsync(new() { ["refreshStatus"] = 0 });
         await peer.SignInAsync(account);
         Assert.Equal("connected", State(account));
+    }
+
+    [Fact]
+    public async Task Sign_out_also_revokes_a_replacement_in_flight()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        var account = peer.Account(temp.Path);
+        await peer.SignInAsync(account);
+        await peer.SetAsync(new() { ["refreshDelayMs"] = 500 });
+        var renewal = account.ReplaceAsync(await account.AccessAsync(default), default);
+        while (await peer.CountAsync("refreshes") == 0)
+            await Task.Delay(10);
+        await account.SignOutAsync();
+        await Assert.ThrowsAsync<ChatGptException>(() => renewal);
+        Assert.Equal("signed-out", State(account));
+        Assert.Equal(0, await peer.CountAsync("renewable"));
     }
 
     [Fact]
@@ -427,7 +446,15 @@ public sealed class ChatGptAccountTests
         // The callback page reports this attempt, not the account that stays connected.
         await peer.SetAsync(new() { ["modelsStatus"] = 200, ["subject"] = "user-2" });
         Assert.False(await CompleteAsync());
+        Assert.Equal("other-account", Failure(account));
         Assert.True(account.Connected);
+        Assert.Equal(1, await peer.CountAsync("revocations"));
+        await peer.SetAsync(new() { ["modelsStatus"] = 401 });
+        await Assert.ThrowsAsync<ChatGptException>(() => account.ListModelsAsync(default));
+        Assert.False(account.Connected);
+        await peer.SetAsync(new() { ["subject"] = "user-1" });
+        Assert.False(await CompleteAsync());
+        Assert.Equal(ChatGptException.SignInRequired, Failure(account));
         Assert.Null(await account.CompleteAsync(new() { ["state"] = "other" }));
     }
 

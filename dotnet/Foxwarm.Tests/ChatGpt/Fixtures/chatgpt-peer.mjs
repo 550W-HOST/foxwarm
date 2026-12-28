@@ -40,7 +40,7 @@ export async function createChatGptPeer() {
   const issue = (grant, nonce) => {
     const now = Math.floor(Date.now() / 1000)
     const tokens = { access_token: 'cgpt-access-' + randomBytes(18).toString('hex'), refresh_token: 'cgpt-refresh-' + randomBytes(18).toString('hex') }
-    access.set(tokens.access_token, { ...grant, expires: now + state.tokenSeconds })
+    access.set(tokens.access_token, { grant, expires: now + state.tokenSeconds })
     refresh.set(tokens.refresh_token, grant)
     return {
       ...tokens, token_type: 'Bearer', expires_in: state.tokenSeconds, earliest_refresh_at: now + state.renewSeconds, scope: grant.scope,
@@ -51,8 +51,8 @@ export async function createChatGptPeer() {
   const send = (response, status, value) => { response.writeHead(status, { 'content-type': 'application/json', 'x-request-id': 'req_fixture' }); response.end(value === undefined ? '' : JSON.stringify(value)) }
   const sleep = ms => new Promise(done => setTimeout(done, ms))
   const authorized = request => {
-    const grant = access.get(String(request.headers.authorization || '').replace(/^Bearer /, ''))
-    return grant && grant.expires > Date.now() / 1000 && grant.scope.split(' ').includes(PLAN) ? grant : null
+    const entry = access.get(String(request.headers.authorization || '').replace(/^Bearer /, ''))
+    return entry && entry.expires > Date.now() / 1000 && entry.grant.scope.split(' ').includes(PLAN) ? entry.grant : null
   }
 
   // Validates one Responses body like the real route; returns an error or the events of a reply.
@@ -82,7 +82,7 @@ export async function createChatGptPeer() {
   const server = createServer(async (request, response) => {
     const target = new URL(request.url, url)
     const route = request.method + ' ' + target.pathname
-    if (route === 'GET /fixture/state') return send(response, 200, state)
+    if (route === 'GET /fixture/state') return send(response, 200, { ...state, renewable: refresh.size })
     if (route === 'POST /fixture/state') { Object.assign(state, JSON.parse(await body(request))); return send(response, 200, {}) }
     if (route === 'POST /fixture/disconnect') { access.clear(); refresh.clear(); return send(response, 200, {}) }
     if (route === 'POST /fixture/expire-access') { access.clear(); return send(response, 200, {}) }
@@ -117,14 +117,25 @@ export async function createChatGptPeer() {
         return send(response, 200, issue({ client: pending.client, scope: pending.scope, subject: pending.subject, email: pending.email }, pending.query.nonce))
       }
       state.refreshes++
-      await sleep(state.refreshDelayMs)
       if (state.refreshStatus) return send(response, state.refreshStatus, { error: state.refreshError ?? 'server_error' })
       const grant = refresh.get(form.refresh_token)
-      if (!grant || grant.client !== form.client_id) return send(response, 400, { error: 'refresh_token_reused' })
+      if (!grant || grant.client !== form.client_id) return send(response, 400, { error: 'invalid_grant' })
       refresh.delete(form.refresh_token)
-      return send(response, 200, issue(grant))
+      const replacement = issue(grant)
+      await sleep(state.refreshDelayMs)
+      return send(response, 200, replacement)
     }
-    if (route === 'POST /api/accounts/oauth/revoke') { state.revocations++; if (state.revokeStatus !== 200) return send(response, state.revokeStatus, {}); access.clear(); refresh.delete(new URLSearchParams(await body(request)).get('token')); response.writeHead(200); return response.end() }
+    if (route === 'POST /api/accounts/oauth/revoke') {
+      state.revocations++
+      if (state.revokeStatus !== 200) return send(response, state.revokeStatus, {})
+      const form = Object.fromEntries(new URLSearchParams(await body(request)))
+      const grant = refresh.get(form.token)
+      if (grant && grant.client === form.client_id && form.token_type_hint === 'refresh_token') {
+        refresh.delete(form.token)
+        for (const [token, entry] of access) if (entry.grant === grant) access.delete(token)
+      }
+      response.writeHead(200); return response.end()
+    }
     if (target.pathname.startsWith('/v1/') && !authorized(request)) return send(response, 401, { detail: { error_code: 'invalid_token' } })
     if (route === 'GET /v1/models') {
       const status = state.modelsStatus

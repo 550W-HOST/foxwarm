@@ -116,6 +116,7 @@ export function ChatGptSignInPanel({ account, onCancel, onUseKey }: { account: C
       : failure === 'no-plan' ? [t('setup.chatgpt.noPlanTitle'), t('setup.chatgpt.noPlanBody', { email })]
       : failure === 'other-account' ? [t('setup.chatgpt.otherTitle'), t('setup.chatgpt.otherBody', { email })]
       : failure === 'not-eligible' ? [t('setup.chatgpt.noPlanTitle'), t('setup.chatgpt.notEligibleBody')]
+      : failure === 'sign-in-required' ? [t('setup.chatgpt.disconnected'), t('setup.chatgpt.disconnectedBody')]
       : failure === 'expired' ? [t('setup.chatgpt.declinedTitle'), t('setup.chatgpt.expiredBody')]
       : failure === 'interrupted' ? [t('setup.chatgpt.declinedTitle'), t('setup.chatgpt.interruptedBody')]
       : [t('setup.chatgpt.declinedTitle'), account.error?.message ?? t('setup.chatgpt.failedBody')]
