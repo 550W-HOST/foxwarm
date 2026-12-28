@@ -21,6 +21,9 @@ export class ChatTimelineSpace {
     if (!content) return
     this.floor = content.getBoundingClientRect().height
     content.style.minHeight = `${this.floor}px`
+    // WebKit may clamp against the previous floor during row removal if
+    // this change and the removal are left to the same layout pass.
+    void content.offsetHeight
   }
 
   layout(content: HTMLElement, earlier: boolean, later: boolean, positioning: boolean) {
