@@ -27,7 +27,9 @@ internal sealed class NodeAppConnection
         AgentsDirectory = owner.Paths.ConnectionAgents(settings);
         CredentialFile = Path.Combine(StateDirectory, owner.Options.CredentialFileName);
         Credentials = owner.Options.Credentials(CredentialFile);
-        Desktop = desktop;
+        Desktop = desktop?.Scope(settings.Access);
+        if (Desktop is not null)
+            Desktop.SaveAccess = access => owner.SaveDesktopAccess(this, access);
         state = NodeAppState.For(
             status ?? (settings.Paused ? NodeAppStatus.Paused : NodeAppStatus.Connecting),
             settings.BaseUrl,

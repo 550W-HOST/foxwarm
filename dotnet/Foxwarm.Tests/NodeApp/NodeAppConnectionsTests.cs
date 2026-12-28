@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.CliNode;
+using Foxwarm.DesktopControl;
 using Foxwarm.NodeApp;
 
 namespace Foxwarm.Tests;
@@ -43,9 +44,12 @@ public sealed partial class NodeAppConnectionsTests
         );
         var settings = NodeAppSettings.Load(path);
         var connection = Assert.Single(settings.Connections);
-        Assert.Equal(new NodeAppConnectionSettings("https://lab.example", "one") { Paused = true }, connection);
-        Assert.True(connection.Root);
-        Assert.Null(connection.Folder);
+        Assert.Equal(
+            ("https://lab.example", "one", true, true, (string?)null, DesktopMode.Off),
+            (connection.BaseUrl, connection.NodeId, connection.Paused, connection.Root, connection.Folder, connection.Access.Mode)
+        );
+        Assert.Empty(connection.Access.Apps);
+        Assert.Empty(connection.Access.Windows);
         Assert.True(settings.LoginStartDefaulted);
         Assert.Equal(7, settings.UpdateCheckedAt);
         Assert.False(settings.DesktopControl);
@@ -56,13 +60,43 @@ public sealed partial class NodeAppConnectionsTests
         var written = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         Assert.Null(written["connection"]);
         Assert.Equal(
-            """[{"id":"c0","baseUrl":"https://lab.example","nodeId":"one","paused":true},{"id":"k3x9qa","baseUrl":"http://127.0.0.1:3002","nodeId":"two","paused":false,"folder":"127.0.0.1-3002"}]""",
+            """[{"id":"c0","baseUrl":"https://lab.example","nodeId":"one","paused":true,"desktopAccess":{"mode":"off","apps":[]}},{"id":"k3x9qa","baseUrl":"http://127.0.0.1:3002","nodeId":"two","paused":false,"desktopAccess":{"mode":"all","apps":[]},"folder":"127.0.0.1-3002"}]""",
             written["connections"]!.ToJsonString()
         );
+        Assert.False(written["desktopControl"]!.GetValue<bool>());
         var reread = NodeAppSettings.Load(path);
         Assert.Equal(["c0", "k3x9qa"], reread.Connections.Select(entry => entry.Id));
         Assert.Equal("127.0.0.1-3002", reread.Connection("k3x9qa")!.Folder);
+        Assert.Equal(DesktopMode.Off, reread.Connection("c0")!.Access.Mode);
+        Assert.Equal(DesktopMode.All, reread.Connection("k3x9qa")!.Access.Mode);
+        Assert.False(reread.DesktopControl);
         Assert.Equal(["c0"], reread.Without("k3x9qa").Connections.Select(entry => entry.Id));
+    }
+
+    [Fact]
+    public void Settings_read_and_write_desktop_access_and_choose_the_new_connection_default()
+    {
+        using var root = new TempDirectory();
+        var path = Path.Combine(root.Path, "settings.json");
+        // New-format entries keep their access even under the old global switch; an old entry follows it.
+        File.WriteAllText(
+            path,
+            """{"desktopControl":true,"connections":[{"id":"c0","baseUrl":"https://lab.example","nodeId":"one"},{"id":"abcdef","baseUrl":"https://other.example","nodeId":"two","folder":"other.example","desktopAccess":{"mode":"selected","apps":[{"id":"app.editor","name":"Editor"}]}}]}"""
+        );
+        var settings = NodeAppSettings.Load(path);
+        Assert.Equal(DesktopMode.All, settings.Connection("c0")!.Access.Mode);
+        var restricted = settings.Connection("abcdef")!;
+        Assert.Equal(DesktopMode.Selected, restricted.Access.Mode);
+        Assert.Equal(new DesktopApp("app.editor", "Editor"), Assert.Single(restricted.Access.Apps));
+        Assert.Empty(restricted.Access.Windows);
+        Assert.False(settings.DesktopControl);
+        var fresh = settings.NewAccess;
+        Assert.Equal(DesktopMode.Selected, fresh.Mode);
+        Assert.Empty(fresh.Apps);
+        Assert.Empty(fresh.Windows);
+
+        Assert.Equal(DesktopMode.All, settings.Without("abcdef").NewAccess.Mode);
+        Assert.Equal(DesktopMode.Off, DesktopAccess.Read(JsonNode.Parse("""{"desktopAccess":{"mode":"unknown"}}""")!.AsObject(), true).Mode);
     }
 
     [Theory]
@@ -183,7 +217,7 @@ public sealed partial class NodeAppConnectionsTests
     [Fact]
     public void One_connection_keeps_the_one_connection_menu()
     {
-        var options = new NodeAppMenuOptions("1.4") { DesktopControl = true };
+        var options = new NodeAppMenuOptions("1.4");
         Assert.Equal(
             [
                 "Connected to lab.example as one",
@@ -193,7 +227,6 @@ public sealed partial class NodeAppConnectionsTests
                 "Stop all commands… [StopAll@c0]",
                 "-",
                 "Pause [Pause@c0]",
-                "Allow desktop control [DesktopControl]",
                 "Open Agent folder [OpenFiles@c0]",
                 "Paste pairing code [PastePairingCode]",
                 "-",
@@ -250,7 +283,7 @@ public sealed partial class NodeAppConnectionsTests
                 Menu("c0", State(NodeAppStatus.Connected), Exec("e1", "npm test")),
                 Menu("k3x9qa", State(NodeAppStatus.Paused, "http://127.0.0.1:3002", "two")),
             ],
-            new NodeAppMenuOptions("1.4") { DesktopControl = false },
+            new NodeAppMenuOptions("1.4"),
             English,
             Now
         );
@@ -278,7 +311,6 @@ public sealed partial class NodeAppConnectionsTests
                 ">Forget this connection… [Forget@k3x9qa]",
                 "-",
                 "Pause all [PauseAll]",
-                "Allow desktop control [DesktopControl]",
                 "Paste pairing code [PastePairingCode]",
                 "-",
                 "Start at login [StartAtLogin]",
@@ -289,7 +321,6 @@ public sealed partial class NodeAppConnectionsTests
             Shape(menu)
         );
         Assert.Equal(["c0", "k3x9qa"], menu.Where(item => item.Kind == NodeAppMenuItemKind.Submenu).Select(item => item.Connection));
-        Assert.False(Assert.Single(menu, item => item.Command == NodeAppCommand.DesktopControl).Checked);
 
         // A removed connection's submenu opens Foxwarm; pasting a new code is the app's item.
         var removed = NodeAppMenu.Build(
@@ -305,6 +336,30 @@ public sealed partial class NodeAppConnectionsTests
         Assert.Single(Shape(removed), text => text.Contains("[PastePairingCode]"));
         // Pause all also pauses the removed connection, which still retries now and then.
         Assert.Contains("Pause all [PauseAll]", Shape(removed));
+    }
+
+    [Fact]
+    public void Each_connection_has_its_own_desktop_control_submenu()
+    {
+        var tools = new DesktopTools(new DesktopToolsTests.FakeDriver());
+        var first = Menu("c0", State(NodeAppStatus.Connected)) with { Desktop = tools };
+        var second = Menu("abcdef", State(NodeAppStatus.Paused, "https://other.example", "two")) with
+        {
+            Desktop = tools.Scope(new(DesktopMode.Selected)),
+        };
+        static NodeAppMenuItem CheckedMode(IReadOnlyList<NodeAppMenuItem> items)
+        {
+            var control = Assert.Single(items, item => item.Children.Any(child => child.Command == NodeAppCommand.DesktopControl));
+            return Assert.Single(control.Children, item => item.Checked);
+        }
+        var options = new NodeAppMenuOptions("1.4");
+        var single = CheckedMode(NodeAppMenu.Build([second], options, English, Now));
+        var menu = NodeAppMenu.Build([first, second], options, English, Now);
+        var rows = menu.Where(item => item.Kind == NodeAppMenuItemKind.Submenu).ToArray();
+        Assert.Equal(first.Id, CheckedMode(rows[0].Children).Connection);
+        Assert.Equal(second.Id, CheckedMode(rows[1].Children).Connection);
+        Assert.Equal(single.Text, CheckedMode(rows[1].Children).Text);
+        Assert.NotEqual(single.Text, CheckedMode(rows[0].Children).Text);
     }
 
     [Fact]

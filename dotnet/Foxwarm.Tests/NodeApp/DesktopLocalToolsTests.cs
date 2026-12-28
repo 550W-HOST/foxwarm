@@ -57,14 +57,14 @@ public sealed class DesktopLocalToolsTests
 
         // Off: status says so, and a screenshot fails with its code, as from a remote Node.
         var status = (await Entry(host, DesktopToolCopy.Status).Execute(null!, new JsonObject(), default))!;
-        Assert.Equal((false, false, "off"), ((bool)status["enabled"]!, (bool)status["ready"]!, status["reason"]!.ToString()));
+        Assert.Equal((false, false, "off", "off"), ((bool)status["enabled"]!, (bool)status["ready"]!, status["reason"]!.ToString(), status["mode"]!.ToString()));
         var off = await Assert.ThrowsAsync<InvalidOperationException>(() => Entry(host, DesktopToolCopy.Screenshot).Execute(null!, new JsonObject(), default));
         Assert.StartsWith("desktop_off: ", off.Message);
 
         // The tray toggle turns them on.
-        tools.Enabled = true;
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.All });
         status = (await Entry(host, DesktopToolCopy.Status).Execute(null!, new JsonObject(), default))!;
-        Assert.Equal((true, true), ((bool)status["enabled"]!, (bool)status["ready"]!));
+        Assert.Equal((true, true, "all"), ((bool)status["enabled"]!, (bool)status["ready"]!, status["mode"]!.ToString()));
         var shot = (await Entry(host, DesktopToolCopy.Screenshot).Execute(null!, new JsonObject(), default))!;
         Assert.Equal("image/png", shot["mimeType"]!.ToString());
         Assert.NotNull(shot["inlineData"]);

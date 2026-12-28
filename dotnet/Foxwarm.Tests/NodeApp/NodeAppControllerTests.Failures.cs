@@ -64,6 +64,8 @@ public sealed partial class NodeAppControllerTests
 
         public IReadOnlyList<DesktopMonitor> Monitors() => [new("DISPLAY1", 0, 0, 1920, 1080, true)];
 
+        public bool IsOpen(DesktopWindow window) => false;
+
         public Task<IReadOnlyList<DesktopWindow>> Windows() => Task.FromResult<IReadOnlyList<DesktopWindow>>([]);
 
         public Task<DesktopImage> CaptureWindow(DesktopWindow window, int width, int height, int maxBytes, CancellationToken token)

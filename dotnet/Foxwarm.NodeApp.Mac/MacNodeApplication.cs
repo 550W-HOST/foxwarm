@@ -263,9 +263,6 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
             case NodeAppCommand.OpenFiles when connection is not null:
                 OpenFolder(connection.AgentsDirectory);
                 break;
-            case NodeAppCommand.DesktopControl:
-                controller.SetDesktopControl(controller.DesktopControl != true);
-                break;
             case NodeAppCommand.StartAtLogin:
                 await ToggleLoginStartAsync();
                 break;

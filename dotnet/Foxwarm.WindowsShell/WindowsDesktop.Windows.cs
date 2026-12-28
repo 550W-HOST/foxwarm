@@ -7,6 +7,9 @@ namespace Foxwarm.WindowsShell;
 
 internal sealed unsafe partial class WindowsDesktop
 {
+    public bool IsOpen(DesktopWindow window) =>
+        GetWindowThreadProcessId((nint)window.Handle, out var pid) != 0 && pid == window.ProcessId;
+
     private static List<nint> TopLevelWindows()
     {
         var handles = new List<nint>();
@@ -34,13 +37,24 @@ internal sealed unsafe partial class WindowsDesktop
             if (hwnd == shell || !IsWindowVisible(hwnd) || !Bounds(hwnd, out var rect))
                 continue;
             var length = GetWindowTextW(hwnd, title, 1024);
-            if (length <= 0 || (Cloaked(hwnd) && OnCurrentDesktop(hwnd)))
+            if (Cloaked(hwnd) && OnCurrentDesktop(hwnd))
                 continue;
+            var caption = new string(title, 0, length);
+            if (length == 0)
+            {
+                // Standard Win32 menus and untitled dialogs have their own HWND and
+                // compositor surface. Do not include arbitrary invisible helper surfaces.
+                var name = new string(title, 0, GetClassNameW(hwnd, title, 1024));
+                caption = name switch { "#32768" => "Menu", "#32770" => "Dialog", _ => "" };
+                if (caption.Length == 0)
+                    continue;
+            }
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0)
                 continue;
-            windows.Add(new DesktopWindow(hwnd, pid, ApplicationName(pid), new string(title, 0, length), IsIconic(hwnd),
-                rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, GetDpiForWindow(hwnd)));
+            var path = ApplicationPath(pid);
+            windows.Add(new DesktopWindow(hwnd, pid, Path.GetFileNameWithoutExtension(path), caption, IsIconic(hwnd),
+                rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, GetDpiForWindow(hwnd), path));
         }
         return Task.FromResult<IReadOnlyList<DesktopWindow>>(windows);
     }
@@ -52,7 +66,7 @@ internal sealed unsafe partial class WindowsDesktop
         return 1;
     }
 
-    private static string ApplicationName(int pid)
+    private static string ApplicationPath(int pid)
     {
         var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
         if (process == 0)
@@ -62,7 +76,7 @@ internal sealed unsafe partial class WindowsDesktop
             var path = stackalloc char[1024];
             var length = 1024;
             return QueryFullProcessImageNameW(process, 0, path, &length)
-                ? Path.GetFileNameWithoutExtension(new string(path, 0, length))
+                ? new string(path, 0, length)
                 : "";
         }
         finally
@@ -103,7 +117,7 @@ internal sealed unsafe partial class WindowsDesktop
     {
         token.ThrowIfCancellationRequested();
         var hwnd = (nint)window.Handle;
-        if (GetForegroundWindow() == hwnd)
+        if (InFront(hwnd))
             return Task.CompletedTask;
         // A background process can request the foreground after receiving the last
         // input. Send a move to the current position, avoiding a spare modifier key.
@@ -113,10 +127,39 @@ internal sealed unsafe partial class WindowsDesktop
         return Task.Delay(100, token);
     }
 
+    // While a native menu tracks input its owner retains the foreground. Only the
+    // active menu thread's popup may stand in for that foreground HWND.
+    private static bool InFront(nint hwnd)
+    {
+        var front = GetForegroundWindow();
+        if (front == hwnd)
+            return true;
+        if (front == 0 || GetWindowThreadProcessId(front, out _) != GetWindowThreadProcessId(hwnd, out _))
+            return false;
+        var name = stackalloc char[16];
+        if (new string(name, 0, GetClassNameW(hwnd, name, 16)) != "#32768")
+            return false;
+        var info = new GuiThreadInfo { Size = sizeof(GuiThreadInfo) };
+        return GetGUIThreadInfo(0, &info) && info.MenuOwner != 0 && info.Active == front;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        internal int Size, Flags;
+        internal nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        internal Rect CaretBounds;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint thread, GuiThreadInfo* info);
+    [DllImport("user32.dll")]
+    private static extern int GetClassNameW(nint hwnd, char* name, int count);
+
     public bool IsForeground(DesktopWindow window, (int X, int Y)? point)
     {
         var hwnd = (nint)window.Handle;
-        if (GetForegroundWindow() != hwnd || IsIconic(hwnd) || !Bounds(hwnd, out var rect))
+        if (!InFront(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd) || !Bounds(hwnd, out var rect))
             return false;
         GetWindowThreadProcessId(hwnd, out var pid);
         if (pid != window.ProcessId || rect.Left != window.Left || rect.Top != window.Top

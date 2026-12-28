@@ -36,6 +36,7 @@ public static class FoxwarmDesktopWindow
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int size, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int position);
     [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
     [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr menu, uint item, out Rect rect);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -150,6 +151,15 @@ switch ($Action) {
         [void][FoxwarmDesktopWindow]::GetMenuString($menu, $i, $text, 64, 0x400)
         $items += $text.ToString()
         if ($state -band 0x8) { $checked += $text.ToString() } # MF_CHECKED
+        $child = [FoxwarmDesktopWindow]::GetSubMenu($menu, $i)
+        if ($child -ne [IntPtr]::Zero) {
+          for ($j = 0; $j -lt [FoxwarmDesktopWindow]::GetMenuItemCount($child); $j++) {
+            if ([FoxwarmDesktopWindow]::GetMenuState($child, $j, 0x400) -band 0x8) {
+              [void][FoxwarmDesktopWindow]::GetMenuString($child, $j, $text, 64, 0x400)
+              $checked += $text.ToString()
+            }
+          }
+        }
       }
     }
     $index = [array]::IndexOf($items, $ExitLabel)

@@ -11,6 +11,16 @@ namespace Foxwarm.MacShell;
 
 internal sealed partial class MacDesktop
 {
+    public bool IsOpen(DesktopWindow window)
+    {
+        const uint IncludingWindow = 8;
+        using var info = Runtime.GetNSObject<NSArray>(CGWindowListCopyWindowInfo(IncludingWindow, (uint)window.Handle), owns: true);
+        return info is { Count: > 0 } && (info.GetItem<NSDictionary>(0)["kCGWindowOwnerPID"] as NSNumber)?.Int32Value == window.ProcessId;
+    }
+
+    private static bool AppLayer(int layer) => (NSWindowLevel)layer is NSWindowLevel.Normal or NSWindowLevel.Floating
+        or NSWindowLevel.ModalPanel or NSWindowLevel.PopUpMenu or NSWindowLevel.Submenu;
+
     public async Task<IReadOnlyList<DesktopWindow>> Windows()
     {
         using var content = await WindowContent();
@@ -24,12 +34,29 @@ internal sealed partial class MacDesktop
         foreach (var source in content.Windows)
         {
             var rect = source.Frame;
-            if (source.WindowLayer != 0 || source.OwningApplication is not { } app || app.ProcessId <= 0
-                || rect.Width < 1 || rect.Height < 1 || string.IsNullOrEmpty(source.Title))
+            if (!AppLayer((int)source.WindowLayer) || source.OwningApplication is not { } app || app.ProcessId <= 0
+                || rect.Width < 1 || rect.Height < 1)
                 continue;
+            var title = source.Title;
+            if (string.IsNullOrEmpty(title))
+            {
+                title = (NSWindowLevel)source.WindowLayer switch
+                {
+                    NSWindowLevel.PopUpMenu or NSWindowLevel.Submenu => "Menu",
+                    NSWindowLevel.ModalPanel => "Dialog",
+                    _ => null,
+                };
+                if (title is null)
+                    continue;
+            }
             using var filter = new SCContentFilter(source);
-            var window = new DesktopWindow(source.WindowId, app.ProcessId, app.ApplicationName, source.Title, null,
-                (int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height, filter.PointPixelScale);
+            // A system file panel can be shared individually. Never grant every
+            // client's file panels through the shared service's bundle identifier.
+            var bundle = app.BundleIdentifier ?? "";
+            if (bundle.Equals("com.apple.appkit.xpc.openAndSavePanelService", StringComparison.OrdinalIgnoreCase))
+                bundle = "";
+            var window = new DesktopWindow(source.WindowId, app.ProcessId, app.ApplicationName, title, null,
+                (int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height, filter.PointPixelScale, bundle);
             // A window on another Space can still be captured; off-screen alone doesn't
             // distinguish that case from a minimized window.
             bool? minimized = onScreen.Contains(source.WindowId) ? false : trusted ? MacWindowAccess.Minimized(window) : null;
@@ -123,7 +150,7 @@ internal sealed partial class MacDesktop
         {
             var info = visible.GetItem<NSDictionary>(i);
             if ((info["kCGWindowOwnerPID"] as NSNumber)?.Int32Value != window.ProcessId
-                || (info["kCGWindowLayer"] as NSNumber)?.Int32Value != 0)
+                || info["kCGWindowLayer"] is not NSNumber layer || !AppLayer(layer.Int32Value))
                 continue;
             return (info["kCGWindowNumber"] as NSNumber)?.Int64Value == window.Handle
                 && info["kCGWindowBounds"] is NSDictionary bounds

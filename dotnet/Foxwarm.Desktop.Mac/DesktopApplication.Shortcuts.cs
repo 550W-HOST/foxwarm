@@ -1,5 +1,7 @@
 using System.Globalization;
 using AppKit;
+using Foxwarm.DesktopControl;
+using Foxwarm.MacShell;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
@@ -47,6 +49,24 @@ internal sealed partial class DesktopApplication
         """;
 
     private NSObject? sideButtons;
+    private SharingUpdater? sharingUpdater;
+
+    private sealed class SharingUpdater(DesktopSharing sharing) : NSMenuDelegate
+    {
+        public override void MenuWillHighlightItem(NSMenu menu, NSMenuItem item) { }
+
+        [Export("menuNeedsUpdate:")]
+        public void MenuNeedsUpdate(NSMenu menu) => MacSharing.Fill(menu, sharing.Menu().Children,
+            item => NSApplication.SharedApplication.BeginInvokeOnMainThread(() => _ = sharing.Run(item, MacSharing.Choose, Confirm)));
+
+        private static Task<bool> Confirm(SharingPrompt prompt)
+        {
+            using var alert = new NSAlert { MessageText = prompt.Title, InformativeText = prompt.Body };
+            alert.AddButton(prompt.Accept).KeyEquivalent = "";
+            alert.AddButton(prompt.Cancel).KeyEquivalent = "\r";
+            return Task.FromResult(alert.RunModal() == 1000);
+        }
+    }
 
     private void BuildMenuBar()
     {
@@ -58,12 +78,9 @@ internal sealed partial class DesktopApplication
         app.AddItem(Item("About Foxwarm", "orderFrontStandardAboutPanel:"));
         app.AddItem(NSMenuItem.SeparatorItem);
         app.AddItem(new NSMenuItem("Open Foxwarm", (_, _) => main?.Show()));
-        app.AddItem(new NSMenuItem("Allow desktop control", (sender, _) =>
-        {
-            desktop.Enabled = !desktop.Enabled;
-            Instances.SetDesktopControl(desktop.Enabled);
-            ((NSMenuItem)sender!).State = desktop.Enabled ? NSCellStateValue.On : NSCellStateValue.Off;
-        }) { State = desktop.Enabled ? NSCellStateValue.On : NSCellStateValue.Off });
+        var sharing = new DesktopSharing(desktop, "Local");
+        sharingUpdater = new SharingUpdater(sharing);
+        app.AddItem(new NSMenuItem(sharing.Menu().Label) { Submenu = new NSMenu { Delegate = sharingUpdater } });
         app.AddItem(NSMenuItem.SeparatorItem);
         app.AddItem(Item("Hide Foxwarm", "hide:", "h"));
         app.AddItem(Item("Hide Others", "hideOtherApplications:", "h", Command | NSEventModifierMask.AlternateKeyMask));

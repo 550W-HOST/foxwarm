@@ -321,8 +321,8 @@ try {
   const children = await descendants(mainPid)
   const menu = await desktop('exit', mainPid)
   assert.deepEqual(menu.items, [shell.trayOpen, shell.traySwitchInstance, shell.trayDesktopControl, null, shell.trayExit])
-  // Desktop control is on by default (D-desktop-local-desktop-tools).
-  assert.deepEqual(menu.checked, [shell.trayDesktopControl])
+  // The check mark is inside the Desktop control submenu.
+  assert.deepEqual(menu.checked, [shell.trayEntireDesktop])
   await stopped('the notification icon Exit item')
   assert.match(await readFile(join(data, 'state/logs/foxwarm.log'), 'utf8'), /Main stopped\./)
   await childrenEnded(children, 'Desktop child processes ended')

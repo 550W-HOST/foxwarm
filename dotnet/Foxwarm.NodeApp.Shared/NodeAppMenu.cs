@@ -1,4 +1,5 @@
 using Foxwarm.CliNode;
+using Foxwarm.DesktopControl;
 
 namespace Foxwarm.NodeApp;
 
@@ -24,7 +25,6 @@ internal enum NodeAppCommand
     // macOS: the standard About panel and the app's own Uninstall (design 5.2).
     About,
     Uninstall,
-    // Allow desktop control: the desktop_* tools on or off.
     DesktopControl,
     // Two or more connections: every connection paused or resumed.
     PauseAll,
@@ -43,6 +43,7 @@ internal enum NodeAppMenuItemKind
 
 internal sealed record NodeAppMenuItem(NodeAppMenuItemKind Kind, string Text = "", NodeAppCommand Command = NodeAppCommand.None)
 {
+    internal (DesktopSharing Menu, SharingItem Item)? Sharing { get; init; }
     internal bool Checked { get; init; }
     // Indented under the Running heading.
     internal bool Indented { get; init; }
@@ -64,8 +65,6 @@ internal sealed record NodeAppMenuItem(NodeAppMenuItemKind Kind, string Text = "
 internal sealed record NodeAppMenuOptions(string Version)
 {
     internal bool StartAtLogin { get; init; }
-    // Allow desktop control, checked or not; null when the host has no desktop tools.
-    internal bool? DesktopControl { get; init; }
     // A newer version from the update check, if any.
     internal string? UpdateVersion { get; init; }
     // macOS: Open logs folder moves into a More submenu with About and Uninstall, since
@@ -74,12 +73,12 @@ internal sealed record NodeAppMenuOptions(string Version)
 }
 
 // One connection as the menu shows it.
-internal sealed record NodeAppMenuConnection(string Id, NodeAppState State, NodeActivity? Activity);
+internal sealed record NodeAppMenuConnection(string Id, NodeAppState State, NodeActivity? Activity, DesktopTools? Desktop = null);
 
 // The tray and menu-bar menu (design 3.1 and 3.2), rebuilt each time it opens. With one
 // connection or none it is the one-connection menu. With several (decision
 // D-node-app-connections) each connection's items move into the submenu of its row, and the
-// app's items (Pause all, Allow desktop control, Paste pairing code and below) stay at the top.
+// app's items (Pause all, Paste pairing code and below) stay at the top.
 internal static class NodeAppMenu
 {
     internal const int CommandLength = 60;
@@ -104,7 +103,7 @@ internal static class NodeAppMenu
                 Commands(items, single, strings, now);
                 items.Add(NodeAppMenuItem.Separator);
                 PauseOrResume(items, single, strings);
-                DesktopControl(items, options, strings);
+                DesktopControl(items, single, strings);
                 items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuOpenFiles], NodeAppCommand.OpenFiles, single.Id));
                 if (!pasteListed)
                     items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuPastePairingCode], NodeAppCommand.PastePairingCode));
@@ -119,6 +118,7 @@ internal static class NodeAppMenu
             Commands(children, connection, strings, now);
             children.Add(NodeAppMenuItem.Separator);
             PauseOrResume(children, connection, strings);
+            DesktopControl(children, connection, strings);
             children.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuOpenFiles], NodeAppCommand.OpenFiles, connection.Id));
             children.Add(NodeAppMenuItem.Separator);
             children.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuForget], NodeAppCommand.Forget, connection.Id));
@@ -136,7 +136,6 @@ internal static class NodeAppMenu
             items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuPauseAll], NodeAppCommand.PauseAll));
         else if (connections.Any(connection => connection.State.Status == NodeAppStatus.Paused))
             items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuResumeAll], NodeAppCommand.ResumeAll));
-        DesktopControl(items, options, strings);
         items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuPastePairingCode], NodeAppCommand.PastePairingCode));
         AppItems(items, options, strings, forget: null);
         return items;
@@ -287,15 +286,15 @@ internal static class NodeAppMenu
             items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuResume], NodeAppCommand.Resume, connection.Id));
     }
 
-    private static void DesktopControl(List<NodeAppMenuItem> items, NodeAppMenuOptions options, NodeAppStrings strings)
+    private static void DesktopControl(List<NodeAppMenuItem> items, NodeAppMenuConnection connection, NodeAppStrings strings)
     {
-        if (options.DesktopControl is { } desktop)
-            items.Add(
-                NodeAppMenuItem.Action(strings[NodeAppText.MenuDesktopControl], NodeAppCommand.DesktopControl) with
-                {
-                    Checked = desktop,
-                }
-            );
+        if (connection.Desktop is not { } tools)
+            return;
+        var menu = new DesktopSharing(tools, connection.State.Host, strings.Language == NodeAppLanguage.SimplifiedChinese);
+        NodeAppMenuItem Row(SharingItem item) => item.Disabled ? NodeAppMenuItem.Line(item.Label)
+            : item.Children.Count > 0 ? new NodeAppMenuItem(NodeAppMenuItemKind.Submenu, item.Label) { Children = item.Children.Select(Row).ToArray() }
+            : NodeAppMenuItem.Action(item.Label, NodeAppCommand.DesktopControl, connection.Id) with { Checked = item.Checked, Sharing = (menu, item) };
+        items.Add(Row(menu.Menu()));
     }
 
     // Start at login, the logs, updates, Forget (one connection), More (macOS) and Quit.

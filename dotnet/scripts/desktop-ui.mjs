@@ -27,6 +27,7 @@ export const macShell = {
 export const windowsShell = {
   trayOpen: 'Open',
   traySwitchInstance: 'Switch instance…',
-  trayDesktopControl: 'Allow desktop control',
+  trayDesktopControl: 'Desktop control',
+  trayEntireDesktop: 'Entire desktop',
   trayExit: 'Exit',
 }

@@ -10,12 +10,14 @@ The Foxwarm Node app on Windows and macOS offers five Node tools. They aren't in
 ## Find and check
 
 1. Once per task: `ctl tool search desktop --source node --node-id <node> --schema`.
-2. In a script: `return call_tool("node:<node>/desktop_status", {})`. If `ready` is false, tell the person why. `off` means Allow desktop control is off in the Node or Desktop app menu. `locked`, `secure_desktop` and `disconnected` need the person at the computer. Never try to unlock the computer or answer an administrator prompt.
+2. In a script: `return call_tool("node:<node>/desktop_status", {})`. If `ready` is false, tell the person why. `off` means the person needs to turn on Desktop control in the Node or Desktop app menu. `locked`, `secure_desktop` and `disconnected` need the person at the computer. Never try to unlock the computer or answer an administrator prompt.
 3. On macOS, ask the person to grant the app the missing permissions in System Settings › Privacy & Security: Screen & System Audio Recording (`screen_recording_required`), Accessibility (`accessibility_required`), or both (`screen_recording_and_accessibility_required`). With only `accessibility_required`, use screenshots and marks to guide the person; don't send input. For all other not-ready reasons, stop.
 
 ## Look, then act and look again
 
-For a specific window, list the open windows and find its ID:
+Check `mode`. In `selected` mode only shared windows are available. If the target is missing, ask the person to share it under Desktop control → Share… on that computer. Display screenshots and marks require `all` mode.
+
+For a specific window, list the available windows and find its ID:
 
     return call_tool("node:<node>/desktop_windows", {})
 

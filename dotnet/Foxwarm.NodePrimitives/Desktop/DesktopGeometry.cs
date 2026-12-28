@@ -17,7 +17,7 @@ internal sealed record DesktopDisplay(string Id, DesktopMonitor Monitor)
 // Use both the owning process and native window number. Titles and positions can change.
 internal sealed record DesktopWindow(
     long Handle, int ProcessId, string Application, string Title, bool? Minimized,
-    int Left, int Top, int Width, int Height, double Scale
+    int Left, int Top, int Width, int Height, double Scale, string AppId = ""
 ) : DesktopTarget($"w{ProcessId:x}-{Handle:x}", Left, Top, Width, Height);
 
 internal static class DesktopDisplays

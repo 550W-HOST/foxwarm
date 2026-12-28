@@ -13,16 +13,16 @@ internal static class DesktopToolCopy
     internal const string Annotate = "desktop_annotate";
 
     internal const string StatusDescription =
-        "Report whether this computer's desktop can be observed and controlled now, and list its displays. Returns platform, enabled (Allow desktop control is on in the Foxwarm menu on this computer), ready, and when not ready a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop, or on macOS screen_recording_required, accessibility_required or screen_recording_and_accessibility_required, which the person grants in System Settings › Privacy & Security. With only accessibility missing, screenshots and marks still work but input does not. Each display has an id (d1 is the primary display), its position and its size in screen coordinates (points on macOS).";
+        "Report whether this computer's desktop can be observed and controlled now. Returns platform, mode, ready and, when not ready, a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop, or on macOS screen_recording_required, accessibility_required or screen_recording_and_accessibility_required, which the person grants in System Settings › Privacy & Security. mode is off, selected (only windows and apps the person has shared; list them with desktop_windows) or all (the entire desktop). With only accessibility missing, screenshots still work but input does not. In all mode, each display has an id (d1 is the primary display), its position and its size in screen coordinates (points on macOS).";
 
     internal const string WindowsDescription =
-        "List the open windows you can use on this computer. Returns each window's ID, application, title and, when known, whether it is minimized.";
+        "List the open windows you can use on this computer. Returns each window's ID, application, title and, when known, whether it is minimized. In selected mode, only shared windows are listed; if there are none, ask the person to share one from the Foxwarm menu on that computer.";
 
     internal const string ScreenshotDescription =
         "Capture one window, even if other windows cover it, or a whole display. Returns the image, its width and height, and a frame for desktop_action. A minimized window can't be captured. Some Windows dialogs have to be brought to the front to be captured; the result then has foreground: true. A display capture also returns the cursor position when the pointer is on it. In run_script, return the result or a dict containing it to see the image.";
 
     internal const string ScreenshotWindow =
-        "Window ID from desktop_windows. Don't combine with display.";
+        "Window ID from desktop_windows. Don't combine with display. Required in selected mode.";
 
     internal const string ScreenshotDisplay =
         "Display ID from desktop_status. Defaults to the primary display when window is omitted.";
@@ -58,7 +58,7 @@ internal static class DesktopToolCopy
     internal const string ActionWait = "wait: milliseconds to pause, 1 to 2000; at most 5000 per group.";
 
     internal const string AnnotateDescription =
-        "Draw marks over this computer's desktop to point something out to the person at it, such as the button to click. Marks are click-through and never take focus or input. Each call replaces the marks shown on this desktop; they disappear after 60 seconds, and an empty marks list removes them at once. Coordinates are pixels of the screenshot named by frame. Returns shown, the number of marks drawn.";
+        "Draw marks over this computer's desktop to point something out to the person at it, such as the button to click. Marks are click-through and never take focus or input. Each call replaces the marks shown on this desktop; they disappear after 60 seconds, and an empty marks list removes them at once. Coordinates are pixels of the screenshot named by frame. Returns shown, the number of marks drawn. Works only in all mode.";
 
     internal const string AnnotateFrame =
         "Frame from a display screenshot. Required unless marks is empty. Take a new screenshot after the display layout changes.";

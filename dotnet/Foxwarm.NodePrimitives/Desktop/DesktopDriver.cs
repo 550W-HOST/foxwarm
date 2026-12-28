@@ -89,6 +89,9 @@ internal interface IDesktopDriver
 
     Task<IReadOnlyList<DesktopWindow>> Windows();
 
+    // A temporarily hidden or untitled window can still own a local grant.
+    bool IsOpen(DesktopWindow window);
+
     Task<DesktopImage> CaptureWindow(DesktopWindow window, int width, int height, int maxBytes, CancellationToken token);
 
     // Ask the OS to bring the target to the front. Verify the actual result independently,

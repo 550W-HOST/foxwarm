@@ -3,12 +3,8 @@ using Foxwarm.Nodes;
 
 namespace Foxwarm.DesktopControl;
 
-// The desktop_* Node tools over a platform
-// driver. On by default like the rest of the app's access; the menu's toggle turns off only
-// these tools and stops a running action. Screenshots and input share one lane, so input
-// never interleaves; an action group is validated completely before its first input, and
-// pressed buttons and keys are released when it ends for any reason. Scope() gives another
-// caller (one connection of the Node app) the same desktop, lane and toggle with its own frames.
+// Connections share the desktop and serialize input, but each has its own grants,
+// cancellation and screenshot frames. A group is validated before its first input.
 internal sealed class DesktopTools : INodeHostTools
 {
     internal const int MaxDelay = 1000;
@@ -18,75 +14,91 @@ internal sealed class DesktopTools : INodeHostTools
     // Pause after each action so the application can react before the next one.
     internal const int Settle = 50;
 
-    // What every scope shares: the desktop, its input lane and Allow desktop control.
-    private sealed class Desktop(IDesktopDriver driver)
-    {
-        internal readonly IDesktopDriver Driver = driver;
-        internal readonly SemaphoreSlim Lane = new(1, 1);
-        internal readonly object Gate = new();
-        internal bool Enabled = true;
-        // Cancelled when desktop control is turned off.
-        internal CancellationTokenSource EnabledToken = new();
-        // Counts the times desktop control was turned off; frames of an earlier count are gone.
-        internal int Epoch;
-    }
-
-    private readonly Desktop shared;
     private readonly IDesktopDriver driver;
     private readonly SemaphoreSlim lane;
-    private readonly object gate;
-    // This scope's screenshots, valid while frameEpoch is the shared Epoch.
+    private readonly object gate = new();
     private readonly LinkedList<DesktopFrame> frames = new();
-    private int frameEpoch;
+    private DesktopAccess access;
+    private CancellationTokenSource lifetime = new();
 
-    internal DesktopTools(IDesktopDriver driver)
-        : this(new Desktop(driver)) { }
+    internal DesktopTools(IDesktopDriver driver, DesktopAccess? initial = null) : this(driver, new SemaphoreSlim(1, 1), initial) { }
 
-    private DesktopTools(Desktop shared)
+    private DesktopTools(IDesktopDriver driver, SemaphoreSlim lane, DesktopAccess? initial)
     {
-        this.shared = shared;
-        driver = shared.Driver;
-        lane = shared.Lane;
-        gate = shared.Gate;
-        frameEpoch = shared.Epoch;
+        access = initial ?? new(DesktopMode.All);
+        this.driver = driver;
+        this.lane = lane;
     }
 
-    // Another caller of the same desktop: the input lane and the toggle are shared, so input of
-    // two callers never interleaves; screenshot frames are the scope's own, so one caller's
-    // screenshots don't push out another's.
-    internal DesktopTools Scope() => new(shared) { Delay = Delay };
+    internal DesktopTools Scope(DesktopAccess? initial = null) => new(driver, lane, initial) { Delay = Delay };
 
     // Test hook: replaces Task.Delay between input steps.
     internal Func<int, CancellationToken, Task> Delay { get; init; } = Task.Delay;
 
-    internal bool Enabled
+    internal bool Enabled => Access.Mode != DesktopMode.Off;
+
+    internal DesktopAccess Access
     {
-        get
+        get { lock (gate) return access; }
+    }
+
+    internal Action<DesktopAccess>? SaveAccess { get; set; }
+
+    internal void ChangeAccess(Func<DesktopAccess, DesktopAccess> change)
+    {
+        CancellationTokenSource? stopped = null;
+        bool clear;
+        lock (gate)
         {
-            lock (gate)
-                return shared.Enabled;
-        }
-        set
-        {
-            CancellationTokenSource? stopped = null;
-            lock (gate)
+            var next = change(access);
+            if (next == access)
+                return;
+            clear = access.Mode == DesktopMode.All && next.Mode != DesktopMode.All;
+            if (next.Mode != access.Mode || next.Windows.Count < access.Windows.Count || next.Apps.Count < access.Apps.Count)
             {
-                if (shared.Enabled == value)
-                    return;
-                shared.Enabled = value;
-                if (!value)
-                {
-                    stopped = shared.EnabledToken;
-                    shared.EnabledToken = new();
-                    // Turning it off forgets the frames of every scope.
-                    shared.Epoch++;
-                }
+                stopped = lifetime;
+                lifetime = new();
+                frames.Clear();
             }
-            stopped?.Cancel();
-            stopped?.Dispose();
-            if (!value)
-                driver.Overlay.Clear();
+            access = next;
         }
+        stopped?.Cancel();
+        stopped?.Dispose();
+        if (clear)
+            driver.Overlay.Clear();
+        SaveAccess?.Invoke(Access);
+    }
+
+    internal async Task<IReadOnlyList<DesktopWindow>> Choices(CancellationToken token)
+    {
+        await lane.WaitAsync(token);
+        try
+        {
+            Ready();
+            return await OpenWindows(token);
+        }
+        finally { lane.Release(); }
+    }
+
+    internal DesktopAccess CurrentSharing(IReadOnlyList<DesktopWindow>? windows = null)
+    {
+        lock (gate)
+        {
+            if (access.Windows.Count > 0)
+                access = access with
+                {
+                    Windows = access.Windows.Where(driver.IsOpen)
+                        .Select(grant => windows?.FirstOrDefault(w => grant.Id == w.Id) ?? grant).ToArray(),
+                };
+            return access;
+        }
+    }
+
+    private async Task<IReadOnlyList<DesktopWindow>> OpenWindows(CancellationToken token)
+    {
+        var windows = await driver.Windows().WaitAsync(token);
+        CurrentSharing(windows);
+        return windows;
     }
 
     public JsonArray Definitions() => DesktopToolCopy.Definitions();
@@ -116,16 +128,28 @@ internal sealed class DesktopTools : INodeHostTools
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             // Turned off from the menu while the call waited or captured.
-            throw Unavailable(DesktopUnavailable.Off);
+            throw AccessChanged();
         }
+    }
+
+    private HostToolException AccessChanged() => Enabled
+        ? new("desktop_access_changed", "Desktop sharing changed. Check desktop_windows before continuing.")
+        : Unavailable(DesktopUnavailable.Off);
+
+    private void EntireDesktop()
+    {
+        if (Access.Mode != DesktopMode.All)
+            throw new HostToolException("window_required", "Only selected windows are shared. Use desktop_windows and capture a shared window.");
     }
 
     private const string NoDisplay = "No display is available on this computer.";
 
     private JsonObject Status()
     {
-        var result = new JsonObject { ["platform"] = driver.Platform, ["enabled"] = Enabled };
-        var state = Enabled ? driver.Check() : DesktopUnavailable.Off;
+        var current = Access;
+        var enabled = current.Mode != DesktopMode.Off;
+        var result = new JsonObject { ["platform"] = driver.Platform, ["enabled"] = enabled, ["mode"] = current.ModeName };
+        var state = enabled ? driver.Check() : DesktopUnavailable.Off;
         IReadOnlyList<DesktopDisplay> displays = state == DesktopUnavailable.Off ? [] : DesktopDisplays.Assign(driver.Monitors());
         // Without a display nothing can be captured: not ready, as the screenshot reports.
         var noDisplay = state == DesktopUnavailable.None && displays.Count == 0;
@@ -140,7 +164,7 @@ internal sealed class DesktopTools : INodeHostTools
             result["reason"] = Reason(DesktopUnavailable.NoInteractiveDesktop);
             result["message"] = NoDisplay;
         }
-        if (state != DesktopUnavailable.Off)
+        if (current.Mode == DesktopMode.All)
             result["displays"] = new JsonArray(
                 displays
                     .Select(display => (JsonNode)new JsonObject
@@ -164,9 +188,10 @@ internal sealed class DesktopTools : INodeHostTools
         try
         {
             Ready();
-            var windows = await driver.Windows().WaitAsync(call.Token);
+            var windows = await OpenWindows(call.Token);
+            var allowed = Access;
             var entries = new JsonArray();
-            foreach (var window in windows)
+            foreach (var window in windows.Where(allowed.Allows))
             {
                 var entry = new JsonObject
                 {
@@ -188,9 +213,9 @@ internal sealed class DesktopTools : INodeHostTools
 
     private async Task<DesktopWindow> Window(string id, CancellationToken token, DesktopWindow? previous = null)
     {
-        var windows = await driver.Windows().WaitAsync(token);
-        var window = windows.FirstOrDefault(item => item.Id == id)
-            ?? throw new HostToolException("window_unavailable", "This window is no longer available. Check desktop_windows.");
+        var windows = await OpenWindows(token);
+        var window = windows.FirstOrDefault(item => item.Id == id && Access.Allows(item))
+            ?? throw new HostToolException("window_unavailable", "This window is closed or outside the shared windows. Check desktop_windows.");
         if (window.Minimized == true)
             throw new HostToolException("window_minimized", "Restore this window before taking a screenshot or sending input.");
         if (previous is not null && (previous.Width != window.Width || previous.Height != window.Height || previous.Scale != window.Scale))
@@ -232,6 +257,7 @@ internal sealed class DesktopTools : INodeHostTools
             }
             else
             {
+                EntireDesktop();
                 var displays = DesktopDisplays.Assign(driver.Monitors());
                 if (displays.Count == 0)
                     throw new HostToolException("desktop_unavailable", NoDisplay);
@@ -246,7 +272,7 @@ internal sealed class DesktopTools : INodeHostTools
                 target = display;
             }
             call.Token.ThrowIfCancellationRequested();
-            var frame = Remember(target, image.Width, image.Height);
+            var frame = Remember(target, image.Width, image.Height, call.Token);
             var kind = target is DesktopWindow ? "window" : "display";
             var result = new JsonObject
             {
@@ -300,6 +326,7 @@ internal sealed class DesktopTools : INodeHostTools
     private async Task<JsonObject> Annotate(JsonObject args, CancellationToken token)
     {
         using var call = Call(token);
+        EntireDesktop();
         if (args["marks"] is not JsonArray marks || marks.Count > DesktopAnnotations.MaxMarks)
             throw new DesktopArgumentException("marks must be an array of at most " + DesktopAnnotations.MaxMarks + " marks.");
         var frame = marks.Count == 0 ? null : RequireFrame(args);
@@ -386,11 +413,8 @@ internal sealed class DesktopTools : INodeHostTools
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            // Turned off from the menu while the group ran.
-            throw new HostToolException(
-                "desktop_off",
-                "Desktop control was turned off on this computer during this action. " + Performed(performed)
-            );
+            var error = AccessChanged();
+            throw new HostToolException(error.Code, error.Message + " " + Performed(performed));
         }
         finally
         {
@@ -477,26 +501,17 @@ internal sealed class DesktopTools : INodeHostTools
     {
         lock (gate)
         {
-            if (!shared.Enabled)
+            if (!Enabled)
                 throw Unavailable(DesktopUnavailable.Off);
-            return CancellationTokenSource.CreateLinkedTokenSource(token, shared.EnabledToken.Token);
+            return CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
         }
     }
 
-    // Under the gate: drops frames from before desktop control was last turned off.
-    private void Current()
-    {
-        if (frameEpoch == shared.Epoch)
-            return;
-        frames.Clear();
-        frameEpoch = shared.Epoch;
-    }
-
-    private DesktopFrame Remember(DesktopTarget target, int width, int height)
+    private DesktopFrame Remember(DesktopTarget target, int width, int height, CancellationToken token)
     {
         lock (gate)
         {
-            Current();
+            token.ThrowIfCancellationRequested();
             string id;
             do
                 id = "f" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3)).ToLowerInvariant();
@@ -513,7 +528,6 @@ internal sealed class DesktopTools : INodeHostTools
     {
         lock (gate)
         {
-            Current();
             return frames.FirstOrDefault(frame => frame.Id == id);
         }
     }
@@ -539,7 +553,7 @@ internal sealed class DesktopTools : INodeHostTools
         state switch
         {
             DesktopUnavailable.Off =>
-                "Desktop control is turned off on this computer. The person using it can turn it on again with Allow desktop control in the Foxwarm menu.",
+                "Desktop control is turned off on this computer. The person using it can turn it on again under Desktop control in the Foxwarm menu.",
             DesktopUnavailable.NoInteractiveDesktop =>
                 "This Node has no interactive desktop: it runs in a service session or without a signed-in user.",
             DesktopUnavailable.Disconnected => "The user's session on this computer is disconnected.",
