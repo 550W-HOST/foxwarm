@@ -26,7 +26,7 @@ internal static class NodeRoutes
         {
             context.Response.Headers.CacheControl = "no-store";
             static IResult Error(int status, string code, string message) => Results.Json(
-                new JsonObject { ["code"] = code, ["error"] = message }, statusCode: status);
+                new JsonObject { ["code"] = code, ["error"] = message }, MainJsonContext.Default.JsonObject, statusCode: status);
             if (context.Features.Get<BrowserPrincipal>() is not { Administrator: true })
                 return Error(403, "DESKTOP_SHARING_FORBIDDEN", "Only an administrator can manage desktop sharing.");
             if (operation is null)
@@ -38,7 +38,7 @@ internal static class NodeRoutes
             try
             {
                 return Results.Json(await sessions.DesktopSharingAsync(
-                    Uri.UnescapeDataString(nodeId), operation, args ?? new(), context.RequestAborted));
+                    Uri.UnescapeDataString(nodeId), operation, args ?? new(), context.RequestAborted), MainJsonContext.Default.JsonObject);
             }
             catch (CodeServiceException error) { return Error(error.Status, error.Code, error.Message); }
         }

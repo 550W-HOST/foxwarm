@@ -408,7 +408,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 definitions.Add(definition?.DeepClone());
         definitions.Add(WaitToolDefinitions.Definition());
         definitions.Add(AskUserToolDefinitions.Definition());
-        definitions.Add(AskUserToolDefinitions.DesktopAccess());
+        definitions.Add((JsonNode)AskUserToolDefinitions.DesktopAccess());
         foreach (var definition in KnowledgeToolDefinitions.Definitions())
             definitions.Add(definition);
         foreach (var definition in ObservationToolDefinitions.Definitions())
