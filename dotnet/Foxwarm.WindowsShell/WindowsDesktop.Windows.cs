@@ -7,7 +7,7 @@ namespace Foxwarm.WindowsShell;
 
 internal sealed unsafe partial class WindowsDesktop
 {
-    public Task<IReadOnlyList<DesktopWindow>> Windows()
+    private static List<nint> TopLevelWindows()
     {
         var handles = new List<nint>();
         var context = GCHandle.Alloc(handles);
@@ -20,6 +20,12 @@ internal sealed unsafe partial class WindowsDesktop
         {
             context.Free();
         }
+        return handles;
+    }
+
+    public Task<IReadOnlyList<DesktopWindow>> Windows()
+    {
+        var handles = TopLevelWindows();
         var windows = new List<DesktopWindow>();
         var title = stackalloc char[1024];
         var shell = GetShellWindow();
@@ -28,7 +34,7 @@ internal sealed unsafe partial class WindowsDesktop
             if (hwnd == shell || !IsWindowVisible(hwnd) || !Bounds(hwnd, out var rect))
                 continue;
             var length = GetWindowTextW(hwnd, title, 1024);
-            if (length <= 0)
+            if (length <= 0 || (Cloaked(hwnd) && OnCurrentDesktop(hwnd)))
                 continue;
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0)
@@ -75,7 +81,15 @@ internal sealed unsafe partial class WindowsDesktop
             throw new HostToolException("window_capture_unavailable", "Window capture requires Windows 10 version 1903 or later.");
         try
         {
-            var pixels = WindowsWindowCapture.Capture((nint)window.Handle, window.Width, window.Height, token);
+            byte[] pixels;
+            try
+            {
+                pixels = WindowsWindowCapture.Capture((nint)window.Handle, window.Width, window.Height, token);
+            }
+            catch (WindowsWindowCapture.UnsupportedWindow) when (GetWindow((nint)window.Handle, 4) != 0) // GW_OWNER
+            {
+                return Task.FromResult(CaptureDialog(window, width, height, maxBytes, token));
+            }
             var image = WindowsImageEncoder.Encode(pixels, window.Width, window.Height, window.Width * 3, width, height, maxBytes);
             return Task.FromResult(image);
         }
@@ -91,6 +105,10 @@ internal sealed unsafe partial class WindowsDesktop
         var hwnd = (nint)window.Handle;
         if (GetForegroundWindow() == hwnd)
             return Task.CompletedTask;
+        // A background process can request the foreground after receiving the last
+        // input. Send a move to the current position, avoiding a spare modifier key.
+        if (Cursor() is { } point)
+            Move(point.X, point.Y);
         SetForegroundWindow(hwnd);
         return Task.Delay(100, token);
     }

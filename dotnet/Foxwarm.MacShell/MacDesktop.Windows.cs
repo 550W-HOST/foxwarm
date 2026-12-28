@@ -95,7 +95,7 @@ internal sealed partial class MacDesktop
         NSApplication.SharedApplication.InvokeOnMainThread(() =>
             NSRunningApplication.GetRunningApplication(window.ProcessId)?.Activate(NSApplicationActivationOptions.Default));
         MacWindowAccess.Raise(window);
-        for (var i = 0; i < 10 && !IsForeground(window, null); i++)
+        for (var i = 0; i < 40 && !IsForeground(window, null); i++)
             await Task.Delay(50, token);
     }
 

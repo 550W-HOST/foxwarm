@@ -70,7 +70,7 @@ internal readonly record struct DesktopInput(DesktopInputKind Kind)
 }
 
 // A captured, scaled and encoded screenshot.
-internal sealed record DesktopImage(byte[] Data, string MimeType, int Width, int Height);
+internal sealed record DesktopImage(byte[] Data, string MimeType, int Width, int Height, bool Foreground = false);
 
 // The platform half of the desktop tools: OS state, displays, capture and input injection.
 // The shared DesktopTools owns validation, frames, serialization and cancellation, and calls

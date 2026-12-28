@@ -57,6 +57,8 @@ internal static unsafe class WindowsWindowCapture
         }
     }
 
+    internal sealed class UnsupportedWindow() : IOException("Windows Graphics Capture does not support this window.");
+
     internal static byte[] Capture(nint window, int width, int height, CancellationToken token)
     {
         var initialized = RoInitialize(1); // RO_INIT_MULTITHREADED
@@ -68,7 +70,10 @@ internal static unsafe class WindowsWindowCapture
             var iid = new Guid("79c3f95b-31f7-4ec2-a464-632ef5d30760");
             nint raw;
             // IGraphicsCaptureItemInterop::CreateForWindow
-            Check(((delegate* unmanaged<nint, nint, Guid*, nint*, int>)factory[3])(factory.Ptr, window, &iid, &raw));
+            var created = ((delegate* unmanaged<nint, nint, Guid*, nint*, int>)factory[3])(factory.Ptr, window, &iid, &raw);
+            if (created == unchecked((int)0x80070057))
+                throw new UnsupportedWindow();
+            Check(created);
             using var item = new Com(raw);
             Size size;
             Check(((delegate* unmanaged<nint, Size*, int>)item[7])(item.Ptr, &size));

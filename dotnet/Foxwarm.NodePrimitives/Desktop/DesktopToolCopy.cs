@@ -19,7 +19,7 @@ internal static class DesktopToolCopy
         "List the open windows you can use on this computer. Returns each window's ID, application, title and, when known, whether it is minimized.";
 
     internal const string ScreenshotDescription =
-        "Capture one window, even if other windows cover it, or a whole display. Returns the image, its width and height, and a frame for desktop_action. A minimized window can't be captured. A display capture also returns the cursor position when the pointer is on it. In run_script, return the result or a dict containing it to see the image.";
+        "Capture one window, even if other windows cover it, or a whole display. Returns the image, its width and height, and a frame for desktop_action. A minimized window can't be captured. Some Windows dialogs have to be brought to the front to be captured; the result then has foreground: true. A display capture also returns the cursor position when the pointer is on it. In run_script, return the result or a dict containing it to see the image.";
 
     internal const string ScreenshotWindow =
         "Window ID from desktop_windows. Don't combine with display.";
@@ -31,7 +31,7 @@ internal static class DesktopToolCopy
         "Milliseconds to wait before capturing, 0 to 1000, for example to let a window finish drawing. Defaults to 0.";
 
     internal const string ActionDescription =
-        "Send 1 to 8 mouse and keyboard actions in order. The whole group is checked before any input and stops at the first failure; nothing is undone or retried. With a window's frame, that window is brought to the front, and input is sent only while it stays there. performed counts the actions sent, not their effect: take a new screenshot to check the result before continuing or retrying. Before typing, make sure the right field has focus.";
+        "Send 1 to 8 mouse and keyboard actions in order. The whole group is checked before any input and stops at the first failure; nothing is undone or retried. With a window's frame, that window is brought to the front first, and input is sent only while it stays there. If it can't be brought to the front, nothing is sent. performed counts the actions sent, not their effect: take a new screenshot to check the result before continuing or retrying. Before typing, make sure the right field has focus.";
 
     internal const string ActionFrame =
         "Frame from desktop_screenshot. Coordinates are pixels from the image's top left. Take a new screenshot after the window is resized or the display layout changes.";

@@ -23,6 +23,8 @@ Capture that window even if others cover it. If it is minimized, ask the person 
 
     return call_tool("node:<node>/desktop_screenshot", {"window": "w123-4"})
 
+Dialogs can have their own window ID. List windows again, capture the dialog and act on its frame. On Windows some dialogs require bringing them to the front for capture (`foreground: true`); if blocked, ask the person to uncover the dialog. Menus and dropdowns may be missing from the window image. Use keyboard navigation on the owner window instead of repeating the click.
+
 A window action brings the window to the front, uses the real mouse and keyboard, and leaves it there. Tell the person if this will interrupt their work.
 
 Note its `frame`. Coordinates are pixels of that image (origin top left), whatever the display's real resolution. Then act and return the next screenshot in the same script:

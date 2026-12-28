@@ -206,7 +206,7 @@ internal sealed class DesktopTools : INodeHostTools
         string? windowId = null;
         if (args.ContainsKey("window"))
         {
-            if (args.ContainsKey("display"))
+            if (args["display"] is not null)
                 throw new DesktopArgumentException("Specify either window or display, not both.");
             if (args["window"] is not JsonValue id || !id.TryGetValue(out windowId) || string.IsNullOrWhiteSpace(windowId))
                 throw new DesktopArgumentException("window must be a window ID from desktop_windows.");
@@ -258,6 +258,8 @@ internal sealed class DesktopTools : INodeHostTools
             };
             if (target is DesktopDisplay && driver.Cursor() is { } cursor && frame.ToImage(cursor.X, cursor.Y) is { } pointer)
                 result["cursor"] = new JsonObject { ["x"] = pointer.X, ["y"] = pointer.Y };
+            if (image.Foreground)
+                result["foreground"] = true;
             result["mimeType"] = image.MimeType;
             result["inlineData"] = new JsonObject
             {
@@ -338,6 +340,8 @@ internal sealed class DesktopTools : INodeHostTools
                 window = await Window(original.Id, call.Token, original);
                 await driver.Activate(window, call.Token);
                 call.Token.ThrowIfCancellationRequested();
+                if (!driver.IsForeground(window, null))
+                    throw new HostToolException("window_activation_failed", "The window could not be brought to the front. No actions were sent.");
                 frame = frame with { Target = window };
             }
             for (var index = 0; index < actions.Count; index++)
@@ -355,7 +359,7 @@ internal sealed class DesktopTools : INodeHostTools
                     if (window is not null && !CanSend(window, input))
                         throw new HostToolException(
                             "window_not_foreground",
-                            "The window could not be brought to the front, moved, lost focus or is covered at the input point. "
+                            "The window moved, lost focus or is covered at the input point. "
                                 + Performed(index) + " Check the window and take a new screenshot."
                         );
                     if (!driver.Send(input))
@@ -401,6 +405,9 @@ internal sealed class DesktopTools : INodeHostTools
 
     private bool CanSend(DesktopWindow window, DesktopInput input)
     {
+        // A key or button press can itself dismiss a dialog. Always finish the release.
+        if (input.Kind is DesktopInputKind.KeyUp or DesktopInputKind.ButtonUp)
+            return true;
         // A menu or another app may appear after a pointer move, before the click or wheel.
         // Releases still run in finally if focus changes while a button or key is held.
         if (input.Kind == DesktopInputKind.Move)

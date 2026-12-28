@@ -649,6 +649,16 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
+    public async Task Null_display_does_not_conflict_with_a_window()
+    {
+        var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
+        var result = await Call(Tools(driver), DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id, ["display"] = null });
+        Assert.Equal(window.Id, result["window"]!.ToString());
+    }
+
+    [Fact]
     public async Task Window_screenshot_returns_the_image_carrier_without_display_or_cursor()
     {
         var driver = new FakeDriver { Pointer = (400, 300) };
@@ -802,6 +812,10 @@ public sealed class DesktopToolsTests
         var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
         JsonObject Click() => new() { ["type"] = "click", ["x"] = 100, ["y"] = 200 };
 
+        driver.Foreground = (_, _) => false;
+        Assert.Equal("window_activation_failed", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Sent);
+
         // An unrelated window covers the destination before the move.
         driver.Foreground = (_, point) => point != (110, 220);
         Assert.Equal("window_not_foreground", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
@@ -816,11 +830,20 @@ public sealed class DesktopToolsTests
             Assert.Equal([DesktopInput.MoveTo(110, 220)], driver.Events);
         }
 
+        // A shortcut that closes the window on key-down still finishes its releases.
+        driver.Sent.Clear();
+        driver.Foreground = (_, _) => !driver.Sent.Contains(DesktopInput.KeyDown("f4"));
+        var closed = await Call(tools, DesktopToolCopy.Action, Action(frame,
+            new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("alt", "f4") }));
+        Assert.Equal(1, (int)closed["performed"]!);
+        Assert.Equal(DesktopInput.KeyUp("alt"), driver.Events.Last());
+
         // A focus loss during the click releases the held button and stops the group.
         driver.Sent.Clear();
         driver.Foreground = (_, _) => !driver.Sent.Any(input => input.Kind == DesktopInputKind.ButtonDown);
         var lost = await Fails(tools, DesktopToolCopy.Action, Action(frame, Click(), Click()));
         Assert.Equal("window_not_foreground", lost.Code);
+        Assert.Contains("actions[0] was performed.", lost.Message);
         Assert.Equal(
             [DesktopInput.MoveTo(110, 220), DesktopInput.Down(DesktopButton.Left), DesktopInput.Up(DesktopButton.Left)],
             driver.Events

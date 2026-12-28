@@ -22,6 +22,14 @@ internal static class MacWindowAccess
 
     internal static void Raise(DesktopWindow window)
     {
+        using var app = new Reference(AXUIElementCreateApplication(window.ProcessId));
+        if (app.Value != 0)
+        {
+            AXUIElementSetMessagingTimeout(app.Value, 0.25f);
+            using var frontmost = new NSString("AXFrontmost");
+            using var yes = NSNumber.FromBoolean(true);
+            AXUIElementSetAttributeValue(app.Value, frontmost.Handle, yes.Handle);
+        }
         using var element = Find(window);
         if (element.Value == 0)
             return;
@@ -78,6 +86,8 @@ internal static class MacWindowAccess
     private static extern int AXUIElementSetMessagingTimeout(nint element, float timeout);
     [DllImport(Accessibility)]
     private static extern int AXUIElementCopyAttributeValue(nint element, nint name, out nint value);
+    [DllImport(Accessibility)]
+    private static extern int AXUIElementSetAttributeValue(nint element, nint name, nint value);
     [DllImport(Accessibility)]
     private static extern int AXUIElementPerformAction(nint element, nint action);
     [DllImport(Accessibility, EntryPoint = "AXValueGetValue")]
