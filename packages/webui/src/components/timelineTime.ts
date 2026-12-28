@@ -15,18 +15,14 @@ const sameLocalDay = (left: number, right: number): boolean => {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
-const minuteOf = (time: number): number => Math.floor(time / 60_000)
-
 /**
- * Minute/date comparison, also used by a presentation-only live request surface. `shown` is the
- * last clock shown: a slow or retried request can start in that minute although the row before
- * it ended later, and the same clock isn't shown twice.
+ * Minute/date comparison, also used by a presentation-only live request surface. Only time going
+ * on shows a clock: a slow or retried request can have started before the row above it ended.
  */
-export const selectTimelineTimeMarker = (current: number, previous: number | null, shown: number | null = null): TimelineTimeMarker | null => {
-  if (shown !== null && minuteOf(current) === minuteOf(shown)) return null
+export const selectTimelineTimeMarker = (current: number, previous: number | null): TimelineTimeMarker | null => {
   if (previous === null) return { timestamp: current }
   const gap = current - previous
-  return Math.abs(gap) >= 60_000 || gap !== 0 && !sameLocalDay(current, previous) ? { timestamp: current } : null
+  return gap >= 60_000 || gap > 0 && !sameLocalDay(current, previous) ? { timestamp: current } : null
 }
 
 /** Compare the next request start with the preceding persisted end; grouped rows have no separate time line. */
@@ -36,7 +32,7 @@ export const deriveTimelineTimeMarkers = (
   getVisibleUnitStart?: (message: Message, defaultStart: number | null) => number | null,
 ): Array<TimelineTimeMarker | null> => {
   let previous: number | null = null
-  let shown: number | null = null
+  let showedClock = false
   return messages.map(message => {
     if (message.__meta?.temporary || message.__meta?.synthetic) return null
     const end = validTimestamp(message.__meta?.contextBlock
@@ -48,8 +44,12 @@ export const deriveTimelineTimeMarkers = (
     const eligible = isVisibleUnitStart ? isVisibleUnitStart(message) : message.role !== 'tool' && !isGroupedEvent(message)
     let marker: TimelineTimeMarker | null = null
     if (eligible && current !== null) {
-      marker = selectTimelineTimeMarker(current, shown === null ? null : previous, shown)
-      shown = marker?.timestamp ?? shown
+      if (!showedClock || previous === null) {
+        marker = { timestamp: current }
+      } else {
+        marker = selectTimelineTimeMarker(current, previous)
+      }
+      showedClock = true
     }
     previous = end
     return marker

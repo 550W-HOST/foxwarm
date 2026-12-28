@@ -190,7 +190,7 @@ public abstract partial class ArchiveStoreContractTests
     }
 
     [Fact]
-    public async Task Conversation_does_not_repeat_the_clock_of_a_minute_already_shown()
+    public async Task Conversation_shows_no_clock_for_a_request_that_started_before_the_row_above_ended()
     {
         await using var archive = await CreateAsync();
         var ask = Said("user", 1, Text("start"));
@@ -199,6 +199,29 @@ public abstract partial class ArchiveStoreContractTests
         var rows = Conversation(archive.Session("parent"), ask, TimedReply(2, 122000, 300000, Text("first")),
             TimedReply(3, 123000, 301000, Text("done"))).Page(new(), new(Usage: false))!["rows"]!.AsArray();
         Assert.Equal([121000], rows.Select(row => SessionWait.Number(row!["marker"])).OfType<double>());
+    }
+
+    [Fact]
+    public async Task Conversation_projects_the_same_clocks_when_the_window_moves_on()
+    {
+        await using var archive = await CreateAsync();
+        const long noon = 720 * 60_000;
+        JsonObject At(int seq, int seconds)
+        {
+            var said = Said("user", seq, Text("note " + seq));
+            said["__meta"]!["timestamp"] = noon + seconds * 1000;
+            return said;
+        }
+        // Two slow replies follow rows of the minute they started in; then the window moves by one row.
+        JsonObject[] Rows(int count) => [At(1, -5), At(2, 1), At(3, 2), At(4, 3), TimedReply(5, noon + 4000, noon + 180_000, Text("slow")),
+            TimedReply(6, noon + 5000, noon + 181_000, Text("slow too")), .. Enumerable.Range(7, count - 6).Select(i => At(i, 180 + i))];
+        Dictionary<string, double?> Clocks(string session, int count) => Conversation(archive.Session(session), Rows(count))
+            .Page(new(), new(Usage: false))!["rows"]!.AsArray().ToDictionary(row => SessionWait.Text(row!["key"])!, row => SessionWait.Number(row!["marker"]));
+        var before = Clocks("before", 43);
+        var after = Clocks("after", 44);
+        var shared = before.Keys.Intersect(after.Keys).ToArray();
+        Assert.Contains(shared, key => key.StartsWith("6:"));
+        Assert.Equal(shared.Select(key => before[key]), shared.Select(key => after[key]));
     }
 
     [Fact]

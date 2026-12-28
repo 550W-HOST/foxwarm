@@ -1559,7 +1559,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
 
       setShowScrollTopButton(scrollTop > 200)
-      if (scrollTop < lastNativeScrollTopRef.current && isReaderScrolling()) {
+      if (mobileUi && scrollTop < lastNativeScrollTopRef.current && isReaderScrolling()) {
         setHeadingUp(true)
         window.clearTimeout(headingUpTimerRef.current)
         headingUpTimerRef.current = window.setTimeout(() => setHeadingUp(false), 2000)
@@ -1732,7 +1732,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, mobileUi, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   // A refresh can finish without moving any mounted row. No native scroll
   // event will then deliver the input that arrived while paging was blocked.

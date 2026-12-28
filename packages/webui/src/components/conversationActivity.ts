@@ -110,7 +110,7 @@ export function displayMessages(page: ConversationPage, query: string, aroundSeq
 export function conversationMarker(row: DisplayPosition): TimelineTimeMarker | null {
   const time = row.inlineTime ?? row.marker ?? row.clockStart
   if (time === undefined || !Number.isFinite(new Date(time).getTime())) return null
-  const crossesDay = row.previousTime !== undefined && new Date(time).toDateString() !== new Date(row.previousTime).toDateString()
+  const crossesDay = row.previousTime !== undefined && time > row.previousTime && new Date(time).toDateString() !== new Date(row.previousTime).toDateString()
   if (row.inlineTime !== undefined) return crossesDay ? { timestamp: time, dateOnly: true } : null
   return crossesDay || row.marker !== undefined ? { timestamp: time } : null
 }
