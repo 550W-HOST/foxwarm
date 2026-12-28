@@ -104,6 +104,7 @@ internal sealed unsafe partial class WindowsDesktop
             {
                 return Task.FromResult(CaptureDialog(window, width, height, maxBytes, token));
             }
+            IncludePopups(window, pixels, window.Width * 3);
             var image = WindowsImageEncoder.Encode(pixels, window.Width, window.Height, window.Width * 3, width, height, maxBytes);
             return Task.FromResult(image);
         }
@@ -166,7 +167,10 @@ internal sealed unsafe partial class WindowsDesktop
             || rect.Right - rect.Left != window.Width || rect.Bottom - rect.Top != window.Height || GetDpiForWindow(hwnd) != window.Scale)
             return false;
         // GA_ROOT includes controls in the window, but not separately owned popups.
-        return point is not { } p || GetAncestor(WindowFromPoint(new Point { X = p.X, Y = p.Y }), 2) == hwnd;
+        if (point is not { } p)
+            return true;
+        var hit = GetAncestor(WindowFromPoint(new Point { X = p.X, Y = p.Y }), 2);
+        return hit == hwnd || OwnsPopup(hwnd, hit);
     }
 
     [DllImport("user32.dll")]

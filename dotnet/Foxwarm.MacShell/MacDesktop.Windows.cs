@@ -100,7 +100,31 @@ internal sealed partial class MacDesktop
         {
             // SCScreenshotManager can wait indefinitely after the window is minimized.
             using var image = await SCScreenshotManager.CaptureImageAsync(filter, config).WaitAsync(TimeSpan.FromSeconds(3), token);
-            return Encode(image, maxBytes);
+            var popups = new List<long>();
+            if (!InFront(window, null, popups) || popups.Count == 0)
+                return Encode(image, maxBytes);
+            using var colors = CGColorSpace.CreateDeviceRGB();
+            using var canvas = new CGBitmapContext(IntPtr.Zero, width, height, 8, width * 4, colors, CGImageAlphaInfo.PremultipliedLast);
+            canvas.DrawImage(new CGRect(0, 0, width, height), image);
+            var sx = (double)width / window.Width;
+            var sy = (double)height / window.Height;
+            foreach (var number in popups.AsEnumerable().Reverse())
+            {
+                var popup = content.Windows.FirstOrDefault(item => item.WindowId == number && item.OwningApplication?.ProcessId == window.ProcessId);
+                if (popup is null)
+                    continue;
+                var rect = popup.Frame;
+                if (!rect.IntersectsWith(source.Frame))
+                    continue;
+                using var layer = new SCContentFilter(popup);
+                config.Width = (nuint)Math.Max(1, (int)Math.Round(rect.Width * sx));
+                config.Height = (nuint)Math.Max(1, (int)Math.Round(rect.Height * sy));
+                using var overlay = await SCScreenshotManager.CaptureImageAsync(layer, config).WaitAsync(TimeSpan.FromSeconds(3), token);
+                canvas.DrawImage(new CGRect((rect.X - window.Left) * sx, height - (rect.Y + rect.Height - window.Top) * sy,
+                    rect.Width * sx, rect.Height * sy), overlay);
+            }
+            using var composed = canvas.ToImage() ?? throw new IOException("Could not compose the menu image.");
+            return Encode(composed, maxBytes);
         }
         catch (TimeoutException)
         {
@@ -126,11 +150,22 @@ internal sealed partial class MacDesktop
             await Task.Delay(50, token);
     }
 
-    public bool IsForeground(DesktopWindow window, (int X, int Y)? point)
+    public DesktopControlResult Control(DesktopWindow window, (int X, int Y) point, string? value, bool execute)
+    {
+        var menus = new List<long>();
+        if (InFront(window, null, menus) && menus.Count > 0)
+            return DesktopControlResult.Unavailable;
+        return MacWindowAccess.Control(window, point, value, execute);
+    }
+
+    public bool IsForeground(DesktopWindow window, (int X, int Y)? point) => InFront(window, point, []);
+
+    private static bool InFront(DesktopWindow window, (int X, int Y)? point, List<long> menus)
     {
         // Quartz returns front-to-back order. Check the frontmost application's first
         // ordinary window, not just its PID: another document may now have focus.
         var active = false;
+        long hit = window.Handle;
         NSApplication.SharedApplication.InvokeOnMainThread(() =>
         {
             if (NSWorkspace.SharedWorkspace.FrontmostApplication?.ProcessIdentifier != window.ProcessId)
@@ -138,8 +173,7 @@ internal sealed partial class MacDesktop
             if (point is { } p)
             {
                 var height = CGDisplay.GetBounds((int)CGDisplay.MainDisplayID).Height;
-                if (NSWindow.WindowNumberAtPoint(new CGPoint(p.X, height - p.Y), 0) != window.Handle)
-                    return;
+                hit = NSWindow.WindowNumberAtPoint(new CGPoint(p.X, height - p.Y), 0);
             }
             active = true;
         });
@@ -152,7 +186,13 @@ internal sealed partial class MacDesktop
             if ((info["kCGWindowOwnerPID"] as NSNumber)?.Int32Value != window.ProcessId
                 || info["kCGWindowLayer"] is not NSNumber layer || !AppLayer(layer.Int32Value))
                 continue;
-            return (info["kCGWindowNumber"] as NSNumber)?.Int64Value == window.Handle
+            var number = (info["kCGWindowNumber"] as NSNumber)?.Int64Value ?? 0;
+            if (number != window.Handle && (NSWindowLevel)layer.Int32Value is NSWindowLevel.PopUpMenu or NSWindowLevel.Submenu)
+            {
+                menus.Add(number);
+                continue;
+            }
+            return number == window.Handle && (hit == window.Handle || menus.Contains(hit))
                 && info["kCGWindowBounds"] is NSDictionary bounds
                 && (bounds["X"] as NSNumber)?.Int32Value == window.Left
                 && (bounds["Y"] as NSNumber)?.Int32Value == window.Top

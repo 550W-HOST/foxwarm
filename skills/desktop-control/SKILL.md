@@ -25,9 +25,11 @@ Capture that window even if others cover it. If it is minimized, ask the person 
 
     return call_tool("node:<node>/desktop_screenshot", {"window": "w123-4"})
 
-Dialogs can have their own window ID. List windows again, capture the dialog and act on its frame. On Windows some dialogs require bringing them to the front for capture (`foreground: true`); if blocked, ask the person to uncover the dialog. Menus and dropdowns may be missing from the window image. Use keyboard navigation on the owner window instead of repeating the click.
+Dialogs can have their own window ID. List windows again, capture the dialog and act on its frame. On Windows some dialogs require bringing them to the front for capture (`foreground: true`); if blocked, ask the person to uncover the dialog. Capture the owner again to see native menus and dropdowns. The image clips them to the window. If an item is missing, use keyboard navigation on the owner instead of repeating the click.
 
-A window action brings the window to the front, uses the real mouse and keyboard, and leaves it there. Tell the person if this will interrupt their work.
+For a window, use `set_value {x, y, text}` to replace the whole contents of an editable field (empty text clears it). Password fields are unsupported. On `no_text_field`, check the target and choose whether to click and type instead. `type` inserts text at the current focus and always uses the foreground.
+
+A group of plain left clicks on recognized controls and `set_value` actions can run in the background. Otherwise the group brings the window to the front and leaves it there. Tell the person if this will interrupt their work. Check `method` on the receipt. `verified: true` means the controls confirmed the result. If absent, check a fresh screenshot before doing anything else. Never retry automatically after `control_failed`.
 
 Note its `frame`. Coordinates are pixels of that image (origin top left), whatever the display's real resolution. Then act and return the next screenshot in the same script:
 
@@ -59,7 +61,7 @@ Tell the person what you marked. They can click through the marks. You can also 
 ## Working well
 
 - Use the frame of the screenshot you just looked at. `frame_expired`, `display_changed` or `window_changed`: take a new screenshot. A moved window keeps its local coordinates. If a window closes or is recreated, list windows again.
-- `window_not_foreground`: the window could not be activated, moved during input, lost focus or was covered at the action point. Check what happened before continuing. Ask the person to bring it to the front if needed. Do not repeat a possibly completed action.
+- `window_activation_failed`: the target could not be activated. `window_not_foreground`: the window moved during input, lost focus or was covered at the action point. Check what happened before continuing. Ask the person to bring it to the front if needed. Do not repeat a possibly completed action.
 - Put several actions in one group only when you don't need to see the screen between them, such as click a field, select all, type. Otherwise act one step at a time.
 - Click a field and check in the screenshot that it has focus before typing. `type` sends literal text, including CJK and emoji; press Enter or Tab with `keypress`.
 - Keyboard shortcuts are often more reliable than small targets: `{"type": "keypress", "keys": ["ctrl", "s"]}`. On Windows the Windows key is `win`. On macOS use `cmd` for Command and `option` for Option.

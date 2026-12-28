@@ -355,6 +355,8 @@ internal sealed class DesktopTools : INodeHostTools
         var actions = DesktopActions.Parse(args["actions"], frame, driver.CanPress);
         await lane.WaitAsync(call.Token);
         var performed = 0;
+        var background = false;
+        var verified = true;
         var pressedKeys = new List<string>();
         var pressedButtons = new List<DesktopButton>();
         try
@@ -365,17 +367,38 @@ internal sealed class DesktopTools : INodeHostTools
             if (frame.Target is DesktopWindow original)
             {
                 window = await Window(original.Id, call.Token, original);
-                await driver.Activate(window, call.Token);
-                call.Token.ThrowIfCancellationRequested();
-                if (!driver.IsForeground(window, null))
-                    throw new HostToolException("window_activation_failed", "The window could not be brought to the front. No actions were sent.");
                 frame = frame with { Target = window };
+                background = CanRunInBackground(window, frame, actions, call.Token);
+                if (!background)
+                {
+                    await driver.Activate(window, call.Token);
+                    call.Token.ThrowIfCancellationRequested();
+                    if (!driver.IsForeground(window, null))
+                        throw new HostToolException("window_activation_failed", "The window could not be brought to the front. No actions were sent.");
+                }
             }
             for (var index = 0; index < actions.Count; index++)
             {
                 if (index > 0)
                     await Delay(Settle, call.Token);
-                foreach (var step in DesktopActions.Plan(actions[index], frame))
+                var action = actions[index];
+                if (window is not null && (background || action.Type == DesktopActionType.SetValue))
+                {
+                    call.Token.ThrowIfCancellationRequested();
+                    if (!background && !driver.IsForeground(window, null))
+                        throw new HostToolException("window_not_foreground", "The window lost focus. " + Performed(index));
+                    var outcome = Control(window, frame, action, execute: true);
+                    if (outcome == DesktopControlResult.Unavailable && action.Type == DesktopActionType.SetValue)
+                        throw NoTextField(index);
+                    if (outcome is not (DesktopControlResult.Sent or DesktopControlResult.Verified))
+                        throw new HostToolException("control_failed", "Could not confirm delivery of actions[" + index + "]. "
+                            + Performed(index) + " Take a screenshot before trying again.");
+                    verified &= outcome == DesktopControlResult.Verified;
+                    performed = index + 1;
+                    continue;
+                }
+                verified = false;
+                foreach (var step in DesktopActions.Plan(action, frame))
                 {
                     call.Token.ThrowIfCancellationRequested();
                     if (step.Input is not { } input)
@@ -423,9 +446,37 @@ internal sealed class DesktopTools : INodeHostTools
         }
         var result = new JsonObject { ["frame"] = frame.Id, ["performed"] = performed };
         if (frame.Target is DesktopWindow)
-            result["method"] = "foreground";
+            result["method"] = background ? "background" : "foreground";
+        if (verified)
+            result["verified"] = true;
         return result;
     }
+
+    private bool CanRunInBackground(DesktopWindow window, DesktopFrame frame, IReadOnlyList<DesktopAction> actions, CancellationToken token)
+    {
+        var background = actions.All(action => action.Type == DesktopActionType.SetValue ||
+            action is { Type: DesktopActionType.Click, Button: DesktopButton.Left, Modifiers.Count: 0 });
+        for (var index = 0; index < actions.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var action = actions[index];
+            if (!background && action.Type != DesktopActionType.SetValue)
+                continue;
+            if (Control(window, frame, action, execute: false) != DesktopControlResult.Available)
+            {
+                if (action.Type == DesktopActionType.SetValue)
+                    throw NoTextField(index, preflight: true);
+                background = false;
+            }
+        }
+        return background;
+    }
+
+    private DesktopControlResult Control(DesktopWindow window, DesktopFrame frame, DesktopAction action, bool execute) =>
+        driver.Control(window, frame.ToScreen(action.X, action.Y), action.Type == DesktopActionType.SetValue ? action.Text : null, execute);
+
+    private static HostToolException NoTextField(int index, bool preflight = false) =>
+        new("no_text_field", "No editable, non-password field was recognized at actions[" + index + "]. " + Performed(preflight ? 0 : index));
 
     private bool CanSend(DesktopWindow window, DesktopInput input)
     {
