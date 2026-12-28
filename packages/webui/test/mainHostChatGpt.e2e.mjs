@@ -121,6 +121,13 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     assert.equal(await page.$eval(`${card} h3 a`, link => link.href), 'https://chatgpt.com/settings/usage')
     await shoot('chat-limit')
 
+    const rejected = { status: 401, code: 'subscription_sharing_invalid_user' }
+    peer.state.failures = [rejected, rejected]
+    await say('Try verifying the account.')
+    await shows("ChatGPT couldn't verify your sign-in.")
+    await see(`${card} [data-event-action="open-model-settings"]`)
+    assert.equal((await fixture.api('GET', '/api/setup/chatgpt')).body.state, 'connected')
+
     // Management shows the account, announces a new model and keeps the models across a sign-out.
     peer.state.models.unshift({ ...peer.state.models[0], slug: 'gpt-6.4-astra', display_name: 'GPT-6.4 Astra' })
     await page.evaluate(() => { location.hash = 'setup' })
@@ -130,6 +137,11 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     const row = '[data-provider-row="chatgpt"]'
     assert.match(await page.$eval(row, node => node.textContent), /you@example\.com/)
     await shoot('manage-connected')
+    peer.state.modelsStatus = 401
+    await press('[data-provider-test="chatgpt"]')
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes("ChatGPT's model list couldn't be loaded"), { timeout: 15_000 }, row)
+    assert.equal((await fixture.api('GET', '/api/setup/chatgpt')).body.state, 'connected')
+    peer.state.modelsStatus = 200
     await press('[data-chatgpt-new-models] button')
     await see('[data-chatgpt-models] [data-add-model-row="gpt-6.4-astra"]')
     await page.keyboard.press('Escape')

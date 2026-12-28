@@ -248,7 +248,10 @@ export default function ModelsOverview({
           body: JSON.stringify(body),
         })
         const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || t('setup.error.connection', { status: res.status }))
+        if (!res.ok) {
+          if (svcId === CHATGPT_SERVICE && data.code === 'models') throw new Error(t('setup.chatgpt.modelsFailed'))
+          throw new Error(data.error || t('setup.error.connection', { status: res.status }))
+        }
         const listed: unknown[] = Array.isArray(data.models) ? data.models : []
         const ids = listed
           .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))

@@ -9,6 +9,7 @@ namespace Foxwarm.ChatGpt;
 internal static class ChatGptFailures
 {
     internal const string SignIn = "chatgpt-sign-in";
+    internal const string Verification = "chatgpt-verification";
     internal const string UsageLimit = "chatgpt-usage-limit";
     internal const string NotEligible = "chatgpt-not-eligible";
     internal const string Unsupported = "chatgpt-unsupported";

@@ -175,6 +175,27 @@ public sealed class ChatGptAccountTests
     }
 
     [Fact]
+    public async Task Cancelling_a_returning_sign_in_revokes_only_the_unaccepted_session()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        var account = peer.Account(temp.Path);
+        await peer.SignInAsync(account);
+        var original = await account.AccessAsync(default);
+        await peer.SetAsync(new() { ["exchangeDelayMs"] = 500 });
+        var returning = peer.SignInAsync(account);
+        while (await peer.CountAsync("exchanges") < 2)
+            await Task.Delay(10);
+        account.CancelSignIn();
+        await returning;
+        Assert.Equal(1, await peer.CountAsync("clients"));
+        Assert.Equal(1, await peer.CountAsync("renewable"));
+        Assert.Equal(original, await account.AccessAsync(default));
+        Assert.NotEmpty(await account.ListModelsAsync(default));
+        Assert.NotEqual(original, await account.ReplaceAsync(original, default));
+    }
+
+    [Fact]
     public async Task Identity_without_the_plan_asks_for_consent_again_and_another_account_needs_its_own_registration()
     {
         using var temp = new TempDirectory();
@@ -410,7 +431,6 @@ public sealed class ChatGptAccountTests
                 await Assert.ThrowsAsync<ChatGptException>(() => account.ReplaceAsync(old, default))
             ).Code
         );
-        account.MarkDisconnected(old);
         Assert.Equal("connected", State(account));
         Assert.Equal("other@example.com", account.Status()["email"]!.GetValue<string>());
         // The first account's models are gone although the second one's couldn't be listed.
@@ -449,13 +469,35 @@ public sealed class ChatGptAccountTests
         Assert.Equal("other-account", Failure(account));
         Assert.True(account.Connected);
         Assert.Equal(1, await peer.CountAsync("revocations"));
-        await peer.SetAsync(new() { ["modelsStatus"] = 401 });
-        await Assert.ThrowsAsync<ChatGptException>(() => account.ListModelsAsync(default));
-        Assert.False(account.Connected);
-        await peer.SetAsync(new() { ["subject"] = "user-1" });
+        await peer.SetAsync(new()
+        {
+            ["subject"] = "user-1",
+            ["modelsStatus"] = 401,
+            ["refreshStatus"] = 400,
+            ["refreshError"] = "invalid_grant",
+        });
         Assert.False(await CompleteAsync());
         Assert.Equal(ChatGptException.SignInRequired, Failure(account));
+        Assert.False(account.Connected);
         Assert.Null(await account.CompleteAsync(new() { ["state"] = "other" }));
+    }
+
+    [Fact]
+    public async Task A_second_model_list_rejection_keeps_the_renewed_credentials()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await ChatGptPeer.StartAsync();
+        var account = peer.Account(temp.Path);
+        await peer.SignInAsync(account);
+        await peer.SetAsync(new() { ["modelsStatus"] = 401 });
+        var error = await Assert.ThrowsAsync<ChatGptException>(() => account.ListModelsAsync(default));
+        Assert.Equal("models", error.Code);
+        Assert.True(account.Connected);
+        Assert.Equal(1, await peer.CountAsync("refreshes"));
+        Assert.Equal(3, await peer.CountAsync("lists"));
+        await peer.SetAsync(new() { ["modelsStatus"] = 200 });
+        Assert.NotEmpty(await peer.Account(temp.Path).ListModelsAsync(default));
+        Assert.Equal(1, await peer.CountAsync("refreshes"));
     }
 
     [Fact]

@@ -41,7 +41,7 @@ export function getSessionNotice(message: Message): SessionNotice | null {
     if (notice && retry?.cause === 'chatgpt-usage-limit') {
       return { ...notice, summary: finalFailureSummary(retry), action: 'manage-chatgpt-usage' }
     }
-    if (notice && retry?.cause === 'chatgpt-sign-in') {
+    if (notice && (retry?.cause === 'chatgpt-sign-in' || retry?.cause === 'chatgpt-verification')) {
       return { ...notice, summary: finalFailureSummary(retry), action: 'open-model-settings' }
     }
     if (notice?.source === 'session' && notice.severity === 'error' && cause === 'no-model') {
@@ -88,6 +88,7 @@ export function finalFailureSummary(retry?: FinalFailure): string {
     case 'context-length-exceeded': return t('timeline.notice.cause.contextLengthExceeded')
     case 'chatgpt-usage-limit': return t('timeline.notice.cause.chatgptUsageLimit', { link: t('timeline.notice.checkChatgptUsage') })
     case 'chatgpt-sign-in': return t('timeline.notice.cause.chatgptSignIn')
+    case 'chatgpt-verification': return t('timeline.notice.cause.chatgptVerification')
     case 'chatgpt-not-eligible': return t('timeline.notice.cause.chatgptNotEligible')
     case 'chatgpt-unsupported': return t('timeline.notice.cause.chatgptUnsupported')
     case 'missing-api-key': return t('timeline.notice.cause.missingApiKey')

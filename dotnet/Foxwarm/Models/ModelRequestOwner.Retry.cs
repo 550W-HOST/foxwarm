@@ -90,7 +90,6 @@ internal sealed partial class ModelRequestOwner
     )
     {
         var spec = run.Spec;
-        var catalog = run.Captured.Catalog;
         var failure = failed.Failure;
         var bodyLimit = failed.BodyLimit;
         var planAccess = send.PlanAccess;
@@ -127,10 +126,10 @@ internal sealed partial class ModelRequestOwner
                 );
             else
             {
-                catalog.ChatGpt?.MarkDisconnected(planAccess);
+                // A second admission failure doesn't invalidate a successful OAuth renewal.
                 failure = new ModelAttemptFailure(
                     failure.Message, failure.Kind, false, false, failure.Status,
-                    cause: Foxwarm.ChatGpt.ChatGptFailures.SignIn
+                    cause: Foxwarm.ChatGpt.ChatGptFailures.Verification
                 );
             }
         }

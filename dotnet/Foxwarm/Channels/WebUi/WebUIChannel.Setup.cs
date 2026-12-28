@@ -332,7 +332,7 @@ internal sealed partial class WebUIChannel
                 catch (SetupProviderRequestException error)
                 {
                     return Results.Json(
-                        new JsonObject { ["error"] = error.Message },
+                        new JsonObject { ["error"] = error.Message, ["code"] = error.Code },
                         statusCode: error.StatusCode
                     );
                 }

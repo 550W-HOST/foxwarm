@@ -160,6 +160,7 @@ const zh: Translation<typeof en> = {
   'timeline.notice.cause.chatgptUsageLimit': 'ChatGPT 套餐的用量已到上限，这次没有完成。可以{link}，恢复后再试。',
   'timeline.notice.checkChatgptUsage': '在 ChatGPT 查看用量',
   'timeline.notice.cause.chatgptSignIn': 'ChatGPT 已断开。请在模型设置里重新登录，或换一个模型。',
+  'timeline.notice.cause.chatgptVerification': 'ChatGPT 没有通过这次登录验证，请稍后再试。如果一直出现，请在模型设置中退出 ChatGPT 后重新登录。',
   'timeline.notice.cause.chatgptNotEligible': '这个 ChatGPT 账号不能在 Foxwarm 里使用套餐。请换一个模型。',
   'timeline.notice.cause.chatgptUnsupported': 'ChatGPT 套餐不支持这次请求里的某项内容。请换一个模型。',
   'timeline.notice.cause.missingApiKey': '这个模型服务还没有填写 API 密钥。请在模型设置里填写。',

@@ -102,7 +102,9 @@ internal sealed partial class SessionOwner
             error is ModelRequestException request
             && (
                 request.Final.Platform is not null
-                || request.Final.Cause is ChatGpt.ChatGptFailures.UsageLimit or ChatGpt.ChatGptFailures.SignIn
+                || request.Final.Cause is ChatGpt.ChatGptFailures.UsageLimit
+                    or ChatGpt.ChatGptFailures.SignIn
+                    or ChatGpt.ChatGptFailures.Verification
             )
         )
             message["__meta"]!["retry"] = request.Final.ToJson();

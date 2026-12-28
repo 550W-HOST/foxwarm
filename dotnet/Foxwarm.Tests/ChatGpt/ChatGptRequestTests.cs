@@ -350,8 +350,10 @@ public sealed class ChatGptRequestTests
         Assert.Equal("own-key", request["headers"]!["session_id"]!.GetValue<string>());
     }
 
-    [Fact]
-    public async Task The_settings_check_renews_a_rejected_token_once_and_then_disconnects()
+    [Theory]
+    [InlineData("openai-responses")]
+    [InlineData("openai-ws")]
+    public async Task The_settings_check_renews_once_and_keeps_the_new_token(string type)
     {
         await using var rig = await Rig.StartAsync();
         var settings = (
@@ -377,6 +379,7 @@ public sealed class ChatGptRequestTests
                 {
                     providerKey = "chatgpt",
                     service = "chatgpt",
+                    providerType = type,
                     model = "gpt-6.3-astra",
                 }
             );
@@ -393,8 +396,17 @@ public sealed class ChatGptRequestTests
         );
         check = await CheckAsync();
         Assert.False(check.Ok);
-        Assert.Contains("Sign in again", check.Text);
-        Assert.Equal("disconnected", rig.Account.Status()["state"]!.GetValue<string>());
+        Assert.Contains("couldn't verify your sign-in", JsonNode.Parse(check.Text)!["error"]!.GetValue<string>());
+        Assert.All(await rig.Peer.RequestsAsync(), request =>
+            Assert.Equal(type == "openai-ws" ? "ws" : "http", request["transport"]!.GetValue<string>())
+        );
+        Assert.True(rig.Account.Connected);
+        Assert.Equal(2, await rig.Peer.CountAsync("refreshes"));
+        Assert.True((await CheckAsync()).Ok);
+        Assert.Equal(2, await rig.Peer.CountAsync("refreshes"));
+        await rig.Peer.PostAsync("disconnect");
+        Assert.False((await CheckAsync()).Ok);
+        Assert.False(rig.Account.Connected);
     }
 
     [Theory]
@@ -519,7 +531,7 @@ public sealed class ChatGptRequestTests
     [Theory]
     [InlineData("openai-responses")]
     [InlineData("openai-ws")]
-    public async Task A_rejected_token_is_renewed_once_and_a_second_rejection_disconnects(
+    public async Task A_second_rejection_after_renewal_stops_only_this_request(
         string type
     )
     {
@@ -536,16 +548,11 @@ public sealed class ChatGptRequestTests
             }
         );
         var error = await Assert.ThrowsAsync<ModelRequestException>(() => rig.AskAsync("one"));
-        Assert.Equal(ChatGptFailures.SignIn, error.Final.Cause);
+        Assert.Equal(ChatGptFailures.Verification, error.Final.Cause);
         Assert.Equal(1, await rig.Peer.CountAsync("refreshes"));
         Assert.Equal(2, (await rig.Peer.RequestsAsync()).Length);
-        Assert.Equal("disconnected", rig.Account.Status()["state"]!.GetValue<string>());
-
-        // Nothing more is sent until the user signs in again.
-        error = await Assert.ThrowsAsync<ModelRequestException>(() => rig.AskAsync("one"));
-        Assert.Equal(ChatGptFailures.SignIn, error.Final.Cause);
-        Assert.Equal(2, (await rig.Peer.RequestsAsync()).Length);
-        await rig.Peer.SignInAsync(rig.Account);
+        Assert.True(rig.Account.Connected);
         Assert.Equal("Hello from your ChatGPT plan.", await rig.AskAsync("one"));
+        Assert.Equal(1, await rig.Peer.CountAsync("refreshes"));
     }
 }

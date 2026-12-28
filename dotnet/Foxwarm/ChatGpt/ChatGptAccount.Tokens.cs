@@ -95,14 +95,6 @@ internal sealed partial class ChatGptAccount
             return Current(rejected.Generation);
     }
 
-    /// <summary>OpenAI refused a token it had just issued: the connection has ended.</summary>
-    internal void MarkDisconnected(ChatGptAccess rejected)
-    {
-        lock (gate)
-            if (generation == rejected.Generation && tokens?.Access == rejected.Token)
-                End("disconnected");
-    }
-
     // Requires the gate. The token now, if the sign-in is still the one the caller started with.
     private ChatGptAccess Current(long expected) =>
         tokens is null || !Plan(account) ? throw SignInAgain()
@@ -290,11 +282,6 @@ internal sealed partial class ChatGptAccount
         {
             access = await ReplaceAsync(access, token).ConfigureAwait(false);
             reply = await ListAsync().ConfigureAwait(false);
-            if (reply.Status == 401)
-            {
-                MarkDisconnected(access);
-                throw SignInAgain();
-            }
         }
         if (!reply.Ok || reply.Body["models"] is not JsonArray rows)
         {

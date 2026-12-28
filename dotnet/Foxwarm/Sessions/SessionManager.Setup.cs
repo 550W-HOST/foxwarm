@@ -183,7 +183,7 @@ internal sealed partial class SessionManager
         catch (Exception error) when (error is Foxwarm.ChatGpt.ChatGptException or HttpRequestException)
         {
             throw new SetupProviderRequestException(
-                "request",
+                error is Foxwarm.ChatGpt.ChatGptException known ? known.Code : "request",
                 error is HttpRequestException ? "ChatGPT can't be reached. Try again." : error.Message,
                 400
             );
@@ -444,10 +444,10 @@ internal sealed partial class SessionManager
                 {
                     if (rejectedAccess is null)
                         throw new ChatGptTokenRejectedException(planAccess);
-                    models.ConfigurationOwner?.ChatGpt?.MarkDisconnected(planAccess);
+                    const string cause = Foxwarm.ChatGpt.ChatGptFailures.Verification;
                     throw new SetupProviderRequestException(
-                        "request",
-                        Foxwarm.ChatGpt.ChatGptAccount.SignInAgain().Message,
+                        cause,
+                        ModelAttemptFailure.ConfigurationExplanation(cause, model),
                         400
                     );
                 }

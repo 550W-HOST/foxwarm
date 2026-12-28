@@ -44,12 +44,13 @@ The one-shot CLI rejects ChatGPT models: two processes renewing one sign-in coul
 | `chatgpt-usage-limit` | plan or app limit reached | stop; the card's first action is ChatGPT's usage page |
 | `chatgpt-not-eligible` | account can't use its plan here | stop |
 | `chatgpt-unsupported` | request feature refused; `param` is kept | stop |
-| `authentication` | 401 or `invalid_user` | renew and resend once: immediately if nothing was output, otherwise through the ordinary retry; a second rejection ends the connection. Setup's connection test does the same |
+| `authentication` | 401 or `invalid_user` | renew and resend once: immediately if nothing was output, otherwise through the ordinary retry |
+| `chatgpt-verification` | admission still refused after renewal | end this request and keep the renewed credentials. Setup's connection test does the same. The model list reports a load failure, including on a daily refresh. A second 401 does not establish revocation |
 | `chatgpt-sign-in` | no usable sign-in | stop without sending |
 
 Temporary outages (`usage_unavailable`, `user_unavailable`, 503) keep the [ordinary retries](../threads/model-routing.md).
 
-For `subscription_sharing_usage_limit_exceeded`, stop the current request, including a timer turn, title or compaction request. The limit can belong to the app or the plan. The code supplies neither a reset time nor a recovery signal. A separate trigger may try again so scheduled work resumes naturally; a global pause would require manual intervention. Foreground and compaction errors link to ChatGPT usage. Automatic titles remain best effort.
+For `subscription_sharing_usage_limit_exceeded`, stop the current request, including a timer turn, title or compaction request. Each ToolScript model call is a separate request, even in an explicit loop; returning its result to a model can also start another request. The limit can belong to the app or the plan. The code supplies neither a reset time nor a recovery signal. A separate trigger may try again so scheduled work resumes naturally; a global pause would require manual intervention. Foreground and compaction errors link to ChatGPT usage. Automatic titles remain best effort.
 
 ## WebUI
 

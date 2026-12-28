@@ -158,6 +158,7 @@ export default {
   'timeline.notice.cause.chatgptUsageLimit': "You've reached a ChatGPT plan usage limit, so this didn't finish. {link} and try again once it resets.",
   'timeline.notice.checkChatgptUsage': 'Check your usage in ChatGPT',
   'timeline.notice.cause.chatgptSignIn': 'ChatGPT is disconnected. Sign in again in model settings, or choose another model.',
+  'timeline.notice.cause.chatgptVerification': "ChatGPT couldn't verify your sign-in. Try again later. If this keeps happening, sign out of ChatGPT in model settings and sign in again.",
   'timeline.notice.cause.chatgptNotEligible': "This ChatGPT account can't use its plan in Foxwarm. Choose another model.",
   'timeline.notice.cause.chatgptUnsupported': "The ChatGPT plan doesn't support something in this request. Choose another model.",
   'timeline.notice.cause.missingApiKey': 'This model service has no API key yet. Add one in model settings.',
