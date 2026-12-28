@@ -337,6 +337,70 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} waits 
   await page.close()
 })
 
+for (const rewrite of [false, true]) test(rewrite ? 'a rewrite while a page waits rechecks the top edge' : 'a bounce at the top does not postpone the earlier page until the next swipe', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?images=none&page=60`)
+  await page.evaluate(() => window.ready())
+  const before = await firstMounted(page)
+  await page.evaluate(async rewrite => {
+    const s = document.querySelector('.foxwarm-chat-messages')
+    const touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
+    touch('touchstart', 100)
+    touch('touchmove', 150)
+    s.scrollTop = 90
+    for (let i = 1; i <= 20; i++) {
+      touch('touchmove', 150 + i * 5)
+      s.scrollTop = Math.max(0, 90 - i * 5)
+      if (rewrite && i === 10) {
+        const id = 'fixture/chat-scroll'
+        window.conversation.version = 2
+        window.socket.emit({ type: 'session-state', sessionId: id, session: { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: 601, latestMessageSeq: 900, historyVersion: 2 } })
+      }
+      await new Promise(resolve => setTimeout(resolve, 16))
+    }
+    touch('touchend')
+    if (!rewrite) {
+      // A one-pixel bounce keeps issuing scroll events after the finger lifts.
+      const end = performance.now() + 500
+      while (performance.now() < end && s.scrollTop <= 1) {
+        s.scrollTop = s.scrollTop ? 0 : 1
+        await new Promise(requestAnimationFrame)
+      }
+    }
+  }, rewrite)
+  if (rewrite) await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages').scrollTop > 1, { timeout: 2500 })
+  assert.ok(await firstMounted(page) < before)
+  if (!rewrite) assert.equal(await page.evaluate(() => window.pages), 1)
+  await page.close()
+})
+
+test('a fast fling that kept a layout correction does not receive it twice', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?images=none&view=grouped`)
+  await page.evaluate(() => window.ready())
+  const writes = await page.evaluate(async () => {
+    const s = document.querySelector('.foxwarm-chat-messages')
+    const frame = () => new Promise(requestAnimationFrame)
+    for (const [type, y] of [['touchstart', 100], ['touchmove', 300], ['touchend', 0]]) {
+      s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
+    }
+    for (let i = 0; i < 3; i++) { s.scrollTop -= 300; await frame() }
+    let writes = 0
+    const scrollBy = s.scrollBy.bind(s)
+    s.scrollBy = (x, y) => {
+      scrollBy(x, y)
+      if (y > s.clientHeight && ++writes === 1) requestAnimationFrame(() => { s.scrollTop -= 600 })
+    }
+    s.querySelector('.foxwarm-chat-timeline').style.paddingTop = s.clientHeight * 1.1 + 'px'
+    for (let i = 0; i < 5; i++) await frame()
+    return writes
+  })
+  assert.equal(writes, 1)
+  await page.close()
+})
+
 test('touch momentum overwriting a late layout correction retains the movement since the write', async () => {
   const page = await browser.newPage()
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })

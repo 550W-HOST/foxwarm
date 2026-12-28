@@ -625,13 +625,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (Math.abs(to - from) > container.clientHeight) {
       const at = performance.now()
       placedScrollRef.current = { from, to, at }
-      // Images and open cards can grow during a fling even when paging waits. Give a
-      // late report a frame to clear. If the same touch is still back at the old
-      // position, replace the lost delta once, retaining movement since the write.
+      // Images and open cards can grow during a fling even when paging waits.
+      // Compare both possible landing positions at the velocity before the write:
+      // a fast fling can take the reader back to the old position on its own.
       const touch = touchMotionRef.current
+      const speed = touch.speed
       if (at < touch.until) requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (touchMotionRef.current !== touch || writtenScrollTopRef.current !== to || shouldAutoScrollRef.current
-          || performance.now() - at >= READER_SCROLL_IDLE_MS || Math.abs(container.scrollTop - from) > container.clientHeight / 2) return
+        const elapsed = performance.now() - at
+        if (touchMotionRef.current !== touch || writtenScrollTopRef.current !== to || shouldAutoScrollRef.current || elapsed >= READER_SCROLL_IDLE_MS) return
+        const max = container.scrollHeight - container.clientHeight
+        const error = (start: number) => Math.abs(container.scrollTop - Math.max(0, Math.min(max, start - speed * elapsed)))
+        // Retry once only when the lost-write prediction is clearly closer.
+        if (2 * error(from) >= error(to)) return
         container.scrollBy(0, to - from)
         writtenScrollTopRef.current = container.scrollTop
       }))
@@ -652,13 +657,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     || performance.now() < readerScrollUntilRef.current, [])
   // A touch fling can continue from its old scrollTop even after the browser acknowledged
   // a large prepend. Fetch ahead, but keep the first mounted row until motion stops. A
-  // stationary finger (or a missed touchend) must not keep the reader at the edge.
-  const touchMotionRef = useRef({ until: 0, speed: 0 })
+  // stationary finger must not keep the reader at the edge indefinitely.
+  const touchMotionRef = useRef({ until: 0, speed: 0, sampledAt: 0 })
   const touchPrependRef = useRef<{ frame: number; key?: string } | null>(null)
   const clearTouchPrepend = useCallback(() => {
     if (touchPrependRef.current) window.cancelAnimationFrame(touchPrependRef.current.frame)
     touchPrependRef.current = null
-    if (touchMotionRef.current.until) touchMotionRef.current = { until: 0, speed: 0 }
+    if (touchMotionRef.current.until) touchMotionRef.current = { until: 0, speed: 0, sampledAt: 0 }
   }, [])
   useLayoutEffect(() => clearTouchPrepend, [clearTouchPrepend, timelineWindowOwner])
 
@@ -1361,22 +1366,36 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       if (key) pending.key = key
       return true
     }
-    if (performance.now() >= touchMotionRef.current.until) return false
+    const motion = touchMotionRef.current
+    if (!motion.until || touchScrollStartYRef.current === null && performance.now() >= motion.until && (messagesContainerRef.current?.scrollTop ?? 0) >= 0) return false
     let checked = 0
+    let edgeSince = 0
     const settle = () => {
       // A blocked frame says nothing about motion: a queued native scroll can
       // arrive with it. Give that scroll one frame to renew an overdue hold.
       const { until } = touchMotionRef.current
       const now = performance.now()
-      if (now < until || now - until > READER_SCROLL_IDLE_MS / 3 && checked !== until) {
+      const top = messagesContainerRef.current?.scrollTop ?? 0
+      const down = touchScrollStartYRef.current !== null
+      // A bounce repeatedly crosses zero. Prefer its next non-negative frame,
+      // but bound the wait even if successive swipes keep the spring moving.
+      edgeSince = top <= 1 ? edgeSince || now : 0
+      const atEdge = edgeSince && (down ? now >= until && now - edgeSince >= 1000
+        : now - edgeSince >= (top < 0 ? 500 : READER_SCROLL_IDLE_MS))
+      if (!atEdge && (down || top < 0 || now < until || now - until > READER_SCROLL_IDLE_MS / 3 && checked !== until)) {
         if (now >= until) checked = until
         hold.frame = requestAnimationFrame(settle)
         return
       }
       touchPrependRef.current = null
       if (jumpRef.current || shouldAutoScrollRef.current) return
-      if (!hold.key) handleScrollRef.current()
-      else if (currentHistoryRef.current.messages.some(message => getMessageStableKey(message, 0) === hold.key)) showContinuousWindow(hold.key)
+      if (hold.key && currentHistoryRef.current.messages.some(message => getMessageStableKey(message, 0) === hold.key)) showContinuousWindow(hold.key)
+      else {
+        // A rewrite may have dropped the fetched page. Recheck the edge just as
+        // for a local expansion, without starting the same hold again.
+        touchMotionRef.current.until = 0
+        handleScrollRef.current()
+      }
     }
     const hold = { key, frame: requestAnimationFrame(settle) }
     touchPrependRef.current = hold
@@ -1477,7 +1496,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       // deadline passed while the main thread was blocked. Exclude our own write.
       if (touch.until && scrollTop !== lastNativeScrollTopRef.current && scrollTop !== writtenScrollTopRef.current) {
         const now = performance.now()
-        const elapsed = Math.max(16, now + READER_SCROLL_IDLE_MS - touch.until)
+        const elapsed = Math.max(16, now - touch.sampledAt)
+        touch.sampledAt = now
         touch.speed = (lastNativeScrollTopRef.current - scrollTop) / elapsed
         touch.until = now + READER_SCROLL_IDLE_MS
         readerScrollUntilRef.current = touch.until
@@ -1590,7 +1610,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
       const handleTouchStart = (event: TouchEvent) => {
         placedScrollRef.current = null
-        touchMotionRef.current = { until: performance.now() + READER_SCROLL_IDLE_MS, speed: 0 }
+        const now = performance.now()
+        touchMotionRef.current = { until: now + READER_SCROLL_IDLE_MS, speed: 0, sampledAt: now }
         markReaderScroll()
         touchScrollStartYRef.current = event.touches[0]?.clientY ?? null
       }
