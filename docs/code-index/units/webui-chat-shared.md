@@ -18,7 +18,7 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 - `renderAssistantMarkdownSegments` / `renderAssistantMarkdownSegmentsWithSanitizer` — render assistant Markdown into sanitized HTML, interactive display-LaTeX, and Mermaid segments without introducing a second parser; an optional `FileLinkRenderer` decides per link destination whether it stays an ordinary link, renders as text, or becomes a Code link ([reply file links](./webui-tool-timeline.md#d-webui-code-file-links))
 - `SpecialBlock` / `MermaidDiagram` — reusable per-block rendered/raw/copy surface and lazy strict Mermaid renderer
 - `renderCachedAssistantMarkdownSegments` — the same output reused across mounts; see [D-webui-assistant-markdown-cache](#d-webui-assistant-markdown-cache)
-- `MarkdownHtmlSegment` — memoized sanitized-HTML leaf whose stable token key lets unchanged streamed blocks retain DOM identity
+- `MarkdownHtmlSegment` — memoized sanitized-HTML leaf whose stable token key lets unchanged streamed blocks retain DOM identity. Before replacing an existing leaf, read its parent's height to settle earlier mutations in the same commit. Otherwise WebKit can lay out a size container while the old paragraph is absent and clamp a reader inside a long reply to the temporary end. New leaves need no measurement. The work-clock case in `chatScroll.e2e.mjs` exercises this with an earlier text change and a growing paragraph.
 - `handleMarkdownLinkClick` — click handler that intercepts links with a confirmation dialog; in app windows it names a new window or the browser ([app windows](./webui-app.md#app-windows-and-new-window-copy))
 - `IconToggleButton`, `MiniToggleButton` — small toggle button components
 - `copyTextToClipboard` — clipboard utility with fallback

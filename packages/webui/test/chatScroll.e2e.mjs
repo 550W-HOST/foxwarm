@@ -20,6 +20,8 @@ before(async () => {
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
+    import { flushSync } from 'react-dom'
+    import { MarkdownContent } from './src/components/AssistantMarkdown'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
     import { activityRow, appendConversationRows, conversationKey, conversationResponse, conversationTail, createConversationStore, detailMessage, imageRow, textRow, userRow } from './test/conversationFixture.mjs'
@@ -174,7 +176,26 @@ before(async () => {
       return { late, frames: samples.length, travel: Math.round(samples.reduce((sum, { moved }) => sum + (moved || 0), 0)),
         jumps: samples.filter(({ moved }) => moved === null || Math.abs(moved) > limit || moved * direction < -2).map(item => ({ ...item, moved: item.moved && Math.round(item.moved) })) }
     }
-    createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Chat scroll fixture" timelineView={view} />)
+    // WebKit can clamp the scroller to the height without the growing paragraph when
+    // another text node (the work clock) changed earlier in the same commit.
+    const root = createRoot(document.getElementById('root'))
+    if (params.has('clock')) {
+      const render = second => flushSync(() => root.render(
+        <div id="reader" style={{ containerType: 'size', height: 540, overflow: 'auto', overflowAnchor: 'none' }}>
+          <div style={{ height: 1500 }}>Worked for {second}s</div>
+          <MarkdownContent streaming text={'First block.\\n\\n' + 'A long reply. '.repeat(600) + second} />
+        </div>
+      ))
+      render(1)
+      window.advanceClock = () => {
+        const reader = document.getElementById('reader')
+        const first = reader.querySelector('p')
+        reader.scrollTop = reader.scrollHeight - reader.clientHeight - 100
+        const before = reader.scrollTop
+        render(2)
+        return { before, after: reader.scrollTop, kept: first === reader.querySelector('p'), updated: reader.textContent.trimEnd().endsWith('2') }
+      }
+    } else root.render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Chat scroll fixture" timelineView={view} />)
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-scroll-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   // Without the browser's scroll anchoring, as in Safari before 27.
@@ -254,6 +275,16 @@ for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'
     await page.close()
   })
 }
+
+test('a work clock tick and a growing Markdown paragraph keep the reader inside the reply', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?clock`)
+  const { before, after, kept, updated } = await page.evaluate(() => window.advanceClock())
+  assert.ok(before > 1500 && kept && updated)
+  assert.equal(after, before)
+  await page.close()
+})
 
 const firstMounted = page => page.evaluate(() => { const first = document.querySelector('[data-chat-message-anchor-key^="seq-"]'); return first ? Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)) : 0 })
 
