@@ -128,8 +128,9 @@ const inferExecOutputFilePath = (command?: string, output?: string): string | nu
   return null
 }
 
-export const ExecOutputText = memo(function ExecOutputText({ text, command }: { text: string; command?: string }) {
-  const filePath = useMemo(() => inferExecOutputFilePath(command, text), [command, text])
-  if (!filePath || hasAnsiEscape(text)) return <>{parseAnsi(text)}</>
+/** `source` is the whole output when `text` is a part of it; the language comes from the whole. */
+export const ExecOutputText = memo(function ExecOutputText({ text, command, source = text }: { text: string; command?: string; source?: string }) {
+  const filePath = useMemo(() => inferExecOutputFilePath(command, source), [command, source])
+  if (!filePath || hasAnsiEscape(source)) return <>{parseAnsi(text)}</>
   return <SyntaxHighlightedText text={text} filePath={filePath} />
 })

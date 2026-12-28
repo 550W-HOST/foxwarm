@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react'
+import { createContext, memo, useContext, type ReactNode } from 'react'
 import { inferSimpleLanguage, type SimpleLanguage } from '../utils/languages'
 import { tokenizeYaml } from './yamlTokens'
 
@@ -75,20 +75,29 @@ function classifyToken(language: SimpleLanguage, value: string): TokenKind {
   return 'keyword'
 }
 
+/** Set where a part of the text can be hidden (LimitedOutput): each line is then its own element. */
+export const SplitLinesContext = createContext(false)
+
+/** Whole lines, and long ones in pieces. */
+const linePieces = (text: string) => text.match(/[^\n]{0,200}\n|[^\n]{1,200}/gu) ?? []
+
 /**
  * Lexically highlighted text in the language of `filePath`, or of `language` when given. Memoized:
  * a long source or argument text is tokenized again only when it changes.
  */
 export const SyntaxHighlightedText = memo(function SyntaxHighlightedText({ text, filePath, language: explicit }: { text: string; filePath?: string; language?: SimpleLanguage }): ReactNode {
+  const splitLines = useContext(SplitLinesContext)
+  const plain = (value: string, key: number): ReactNode => splitLines ? linePieces(value).map((piece, index) => <span key={`${key}-${index}`}>{piece}</span>) : value
+  const token = (value: string, kind: TokenKind, key: number): ReactNode => splitLines && value.includes('\n')
+    ? linePieces(value).map((piece, index) => <span key={`${key}-${index}`} className={tokenClass[kind]}>{piece}</span>)
+    : <span key={key} className={tokenClass[kind]}>{value}</span>
   const language = explicit ?? inferSimpleLanguage(filePath)
   if (language === 'yaml' && text) {
-    return <>{tokenizeYaml(text).map((token, index) => token.kind
-      ? <span key={index} className={tokenClass[token.kind]}>{token.text}</span>
-      : token.text)}</>
+    return <>{tokenizeYaml(text).map((item, index) => item.kind ? token(item.text, item.kind, index) : plain(item.text, index))}</>
   }
   const regex = buildCodeRegex(language)
 
-  if (!regex || !text) return <>{text}</>
+  if (!regex || !text) return <>{plain(text, 0)}</>
 
   const nodes: ReactNode[] = []
   let lastIndex = 0
@@ -97,14 +106,14 @@ export const SyntaxHighlightedText = memo(function SyntaxHighlightedText({ text,
   while ((match = regex.exec(text)) !== null) {
     const value = match[0]
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index))
+      nodes.push(plain(text.slice(lastIndex, match.index), nodes.length))
     }
-    nodes.push(<span key={`${match.index}-${nodes.length}`} className={tokenClass[classifyToken(language, value)]}>{value}</span>)
+    nodes.push(token(value, classifyToken(language, value), nodes.length))
     lastIndex = match.index + value.length
 
     if (value.length === 0) regex.lastIndex++
   }
 
-  if (lastIndex < text.length) nodes.push(text.slice(lastIndex))
+  if (lastIndex < text.length) nodes.push(plain(text.slice(lastIndex), nodes.length))
   return <>{nodes}</>
 })

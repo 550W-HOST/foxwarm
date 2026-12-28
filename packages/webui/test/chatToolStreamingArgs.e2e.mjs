@@ -197,7 +197,7 @@ test('streaming calls show the arguments read so far instead of raw JSON', async
 
   const write = await (await liveCard(1)).evaluate(card => {
     const args = card.querySelector('.foxwarm-tool-call-args')
-    return { text: args.querySelector('pre').textContent, keywords: [...args.querySelectorAll('.text-fw-syntax-keyword')].map(node => node.textContent), links: args.querySelectorAll('a, button').length, path: args.querySelector('pre').previousElementSibling?.textContent }
+    return { text: args.querySelector('pre').textContent, keywords: [...args.querySelectorAll('.text-fw-syntax-keyword')].map(node => node.textContent), links: args.querySelectorAll('a, button:not([data-output-gap])').length, path: args.querySelector('pre').previousElementSibling?.textContent }
   })
   assert.equal(write.path, 'src/stats.py')
   assert.ok(write.keywords.includes('def') && write.keywords.includes('for'), JSON.stringify(write))
@@ -255,7 +255,7 @@ test('finalized argument YAML is highlighted; a parse error keeps its raw text',
   assert.equal(final.copy, 1)
   assert.equal(final.input, "args:\n  nodes:\n    - dev\n    - lab-b\n  limits:\n    count: 20\n    since: '2026-12-01'\n  filters:\n    - kind: exec\n      failed: true\n  note: |-\n    first line\n    second line")
   assert.deepEqual(final.keys, ['args', 'nodes', 'limits', 'count', 'since', 'filters', 'kind', 'failed', 'note'])
-  assert.ok(final.strings.includes('dev') && final.strings.includes("'2026-12-01'") && final.strings.some(text => text.includes('first line\n    second line')), JSON.stringify(final.strings))
+  assert.ok(final.strings.includes('dev') && final.strings.includes("'2026-12-01'") && final.strings.join('').includes('first line\n    second line'), JSON.stringify(final.strings))
   assert.deepEqual(final.literals, ['true'])
   assert.deepEqual(final.options, [{ text: 'mode: foreground', key: 'mode' }, { text: 'timeoutSecs: 60', key: 'timeoutSecs' }])
 
@@ -269,7 +269,7 @@ test('finalized argument YAML is highlighted; a parse error keeps its raw text',
   const bad = await page.evaluate(() => {
     const card = [...document.querySelectorAll('.foxwarm-tool-card')].find(item => item.textContent.includes('ls -la /work'))
     const args = card.querySelector('.foxwarm-tool-call-args')
-    return { text: args.textContent, highlighted: args.querySelectorAll('[class*="text-fw-syntax"]').length }
+    return { text: args.querySelector('pre').textContent, highlighted: args.querySelectorAll('[class*="text-fw-syntax"]').length }
   })
   assert.deepEqual(bad, { text: '{"command": "ls -la /work', highlighted: 0 })
   if (shots) { await scrollTo('Collect tool usage per Node'); await shot('final-dark') }

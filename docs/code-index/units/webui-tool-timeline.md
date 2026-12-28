@@ -74,7 +74,7 @@ Unified `edit` patches use the existing summaries, hunks and Code actions; batch
 - `./ImageParts` — renders image message parts
 - `./SyntaxHighlightedText` — code syntax highlighting component
 - `./downloadShared` — `buildPathDownloadUrl`, `requestPathDownloadUrl`, `triggerBrowserDownload`
-- `./DiffPreview` — renders diff/patch previews
+- `./DiffPreview` — diffs, limited by [long output](./webui-long-output.md)
 - `./ThreadLineButton` — collapsible thread line toggle
 
 ## Behavior

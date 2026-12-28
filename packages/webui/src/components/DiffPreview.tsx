@@ -34,7 +34,6 @@ const DiffPreview = memo(function DiffPreview({ oldText, oldTextEnd, replacedLin
     const newDiv = diffNewScrollRefs.current
     if (newDiv) {
       newDiv.scrollLeft = oldDiv.scrollLeft
-      newDiv.scrollTop = oldDiv.scrollTop
     }
     setTimeout(() => {
       diffLastScrollSide.current = null
@@ -48,7 +47,6 @@ const DiffPreview = memo(function DiffPreview({ oldText, oldTextEnd, replacedLin
     const oldDiv = diffOldScrollRefs.current
     if (oldDiv) {
       oldDiv.scrollLeft = newDiv.scrollLeft
-      oldDiv.scrollTop = newDiv.scrollTop
     }
     setTimeout(() => {
       diffLastScrollSide.current = null
@@ -185,13 +183,13 @@ const DiffPreview = memo(function DiffPreview({ oldText, oldTextEnd, replacedLin
       <div className="grid grid-cols-2">
         <div className="bg-fw-surface-sunken dark:bg-fw-canvas">
           <div className="foxwarm-diff-removed-header bg-fw-diff-removed-surface text-fw-diff-removed-text font-semibold px-2 py-1 border-b border-fw-border-strong">- {t('timeline.diff.old')}</div>
-          <div ref={diffOldScrollRefs} onScroll={handleOldScroll} className="p-2 whitespace-pre overflow-auto max-h-[80vh]">
+          <div ref={diffOldScrollRefs} onScroll={handleOldScroll} className="p-2 whitespace-pre overflow-x-auto overflow-y-hidden">
             <div className="inline-block min-w-full">{oldElements}</div>
           </div>
         </div>
         <div className="bg-fw-surface-sunken dark:bg-fw-canvas border-l border-fw-border-strong">
           <div className="foxwarm-diff-added-header bg-fw-diff-added-surface text-fw-diff-added-text font-semibold px-2 py-1 border-b border-fw-border-strong">+ {t('timeline.diff.new')}</div>
-          <div ref={diffNewScrollRefs} onScroll={handleNewScroll} className="p-2 whitespace-pre overflow-auto max-h-[80vh]">
+          <div ref={diffNewScrollRefs} onScroll={handleNewScroll} className="p-2 whitespace-pre overflow-x-auto overflow-y-hidden">
             <div className="inline-block min-w-full">{newElements}</div>
           </div>
         </div>

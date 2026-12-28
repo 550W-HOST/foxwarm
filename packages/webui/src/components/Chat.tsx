@@ -22,7 +22,8 @@ import TimelineSelectionBar from './SelectionActionBar'
 import { formatQuoteReference, messageQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
-import { findRenderedMatchRanges, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SearchField, type SessionSearchMatch } from './chatSessionSearch'
+import { findRenderedMatchRanges, renderedOrdinal } from './renderedMatches'
+import { findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SearchField, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
 import { beginJump, formatReference, useMessageRevealRequests } from '../globalSearch'
 import { useSessionFind } from './useSessionFind'
@@ -1172,7 +1173,28 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     captureCurrentViewportState()
   }, [captureCurrentViewportState, leaveBottomFollow])
 
-  const cardHeightContext = useMemo(() => ({ before: prepareCardHeight, begin: beginCardHeight, settleDetails: keepReaderInPlace }), [prepareCardHeight, beginCardHeight, keepReaderInPlace])
+  const conversationView = useCallback(() => {
+    const container = messagesContainerRef.current
+    if (!container) return null
+    const { top, bottom } = container.getBoundingClientRect()
+    return { top, bottom: bottom - (parseFloat(chatRootRef.current?.style.getPropertyValue('--chat-composer-offset') || '') || 0) }
+  }, [])
+  const moveCardView = useCallback((distance: number) => {
+    const container = messagesContainerRef.current
+    // At the bottom, a shorter output leaves the reader there.
+    if (!container || shouldAutoScrollRef.current && distance <= 0) return
+    forgetReadingPlace()
+    if (shouldAutoScrollRef.current) leaveBottomFollow()
+    scrollTimelineBy(container, distance)
+    forgetReadingPlace()
+    captureCurrentViewportState()
+  }, [captureCurrentViewportState, forgetReadingPlace, leaveBottomFollow, scrollTimelineBy])
+  const [outputRevision, setOutputRevision] = useState(0)
+  const outputChanged = useCallback(() => setOutputRevision(revision => revision + 1), [])
+
+  const cardHeightContext = useMemo(() => ({
+    before: prepareCardHeight, begin: beginCardHeight, settleDetails: keepReaderInPlace, view: conversationView, moveView: moveCardView, outputChanged,
+  }), [prepareCardHeight, beginCardHeight, keepReaderInPlace, conversationView, moveCardView, outputChanged])
 
   const scrollToTop = useCallback(() => {
     clearTouchPrepend()
@@ -2116,8 +2138,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const timeline = committedTimelineRef.current
     const surface = timeline ? findSearchSurface(timeline, selectedSearchMatch) : null
     // The whole-Session count is of messages, so every match in the current one is marked.
-    const ranges = surface ? findRenderedMatchRanges(surface, selectedSearchMatch.query, findWholeSession ? undefined : selectedSearchMatch.ordinal) : []
-    const range = ranges[findWholeSession ? selectedSearchMatch.ordinal : 0]
+    const ordinal = surface ? renderedOrdinal(surface, selectedSearchMatch.ordinal) : 0
+    const ranges = surface ? findRenderedMatchRanges(surface, selectedSearchMatch.query, findWholeSession ? undefined : ordinal) : []
+    const range = ranges[findWholeSession ? ordinal : 0]
     if (!range) return
     searchRangeRef.current = range
     if (registry && typeof Highlight === 'function') {
@@ -2135,7 +2158,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       registry.set(searchHighlightName, highlight)
     }
     return () => { registry?.delete(searchHighlightName) }
-  }, [findWholeSession, jumpRevision, searchHighlightName, searchMatchId, searchMatches, searchOpen, selectedSearchMatch, showFullTimeline, timelineMessages])
+  }, [findWholeSession, jumpRevision, outputRevision, searchHighlightName, searchMatchId, searchMatches, searchOpen, selectedSearchMatch, showFullTimeline, timelineMessages])
 
   useLayoutEffect(() => {
     if (!pendingScrollToTrueTopRef.current) return
