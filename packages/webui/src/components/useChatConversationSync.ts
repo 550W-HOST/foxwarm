@@ -22,10 +22,9 @@ import { buildReferencedAttachmentParts } from '../attachmentRefs'
 import { MessageSendError, createPreviewImages, isImageInput, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
 import { findOwnAuthor } from './ownMessage'
 import { classifySendError, type SendResult } from '../sendFailure'
-import { modelReplyId } from '../chatViewportState'
 import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
-import { SESSION_STATE_UNAVAILABLE, webUiRealtime } from '../realtime'
+import { SESSION_STATE_UNAVAILABLE, webUiRealtime, type WebUiRealtimeMessage } from '../realtime'
 import {
   advanceHistorySeqFrontier,
   buildOptimisticUserMessage,
@@ -186,7 +185,9 @@ type ConfirmedSessionSettings = Partial<Pick<ChatSessionRecord,
 >>
 
 /** One mounted Chat's history, queue, draft and send lifetime; viewport and physical transport stay separate. */
-export function useChatConversationSync(sessionId: string, webUiIdentityMode: boolean, conversation: boolean, initialArchiveSeq: number | undefined, following: { readonly current: Following }) {
+export function useChatConversationSync(sessionId: string, webUiIdentityMode: boolean, projection: string | null, expanded: boolean, initialArchiveSeq: number | undefined, following: { readonly current: Following }) {
+  const conversation = projection !== null
+  const conversationFrame = useRef<(frame: WebUiRealtimeMessage) => void>(() => {})
   const prepared = useMemo(() => conversation ? null : peekPreparedChatHistory(sessionId), [sessionId, conversation])
   const preparedResponseRef = useRef(prepared)
   const [timelineState, dispatchTimeline] = useReducer(timelineReducer, { messages: prepared?.messages || [], queuedMessages: prepared?.queuedMessages || [] })
@@ -216,7 +217,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   archiveMessagesRef.current = windowed?.rows ?? NO_MESSAGES
   const [archivePage, setArchivePage] = useState({ loaded: false, loading: false, error: false, direction: 'initial' as ArchivePageDirection })
   const archiveRequestRef = useRef<AbortController | null>(null)
-  const [conversationRevision, refreshConversation] = useReducer((n: number) => n + 1, 0)
   // The last turn jump's seq, so Retry after a failed 'around' load repeats it.
   const lastAroundSeqRef = useRef<number | undefined>(undefined)
   const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => ReaderRange | null | false | void, aroundSeq?: number): Promise<Message[]> => {
@@ -511,21 +511,33 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       const id = getClientMessageId(row.message)
       if (id) confirmed.add(id)
     }
-    for (const id of confirmed) pendingSentMessageIdsRef.current.delete(id)
-    setMessages(current => current.filter(message => message.__meta?.temporary
-      ? !confirmed.has(getClientMessageId(message) ?? '') : (message.__meta?.seq ?? 0) > data.latestSeq))
+    for (const message of tail.queuedMessages) {
+      const id = getClientMessageId(message)
+      if (id) confirmed.add(id)
+    }
+    if (confirmed.size) {
+      for (const id of confirmed) {
+        pendingSentMessageIdsRef.current.delete(id)
+        acceptedLocalQueueRef.current.delete(id)
+      }
+      setMessages(current => current.filter(message => !confirmed.has(getClientMessageId(message) ?? '')))
+      setLocalQueuedSends(current => current.filter(message => !confirmed.has(getClientMessageId(message) ?? '')))
+    }
     const fresh = started === historyStateEventVersionRef.current || !sessionStateInitializedRef.current
     if (fresh) applySessionState(tail.session)
-    if (fresh || tail.queueLength === sessionQueueLengthRef.current) setQueuedMessages(tail.queuedMessages)
-    if (!fresh && (tail.session.messageCount !== sessionMessageCountRef.current || tail.queueLength !== sessionQueueLengthRef.current
-      || data.historyVersion !== sessionHistoryVersionRef.current || data.latestSeq < sessionLatestSeqRef.current)) refreshConversation()
+    if (fresh) setQueuedMessages(tail.queuedMessages)
+    if (streamingAssistantDraftRef.current) {
+      const next = data.rows.reduce<StreamingAssistantDraft | null>((draft, row) => row.message
+        ? reconcileCommittedModelDraft(draft, row.message) : draft, streamingAssistantDraftRef.current)
+      if (next !== streamingAssistantDraftRef.current) {
+        streamingAssistantDraftRef.current = next
+        setStreamingAssistantDraft(next)
+      }
+    }
   }, [applySessionState, setMessages, setQueuedMessages])
 
   const fetchHistory = useCallback(async (requestedMode: HistoryFetchMode = 'full') => {
-    if (conversation) {
-      if (requestedMode !== 'bootstrap') refreshConversation()
-      return true
-    }
+    if (conversation) return true
     let mode = requestedMode
     if (mode === 'reconcile') {
       if (!historyBootstrapStartedRef.current) return true
@@ -927,6 +939,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
   const subscribeRealtime = useCallback(() => {
     let unsubscribe = () => {}
+    let previousState: ChatSessionRecord | undefined
+    if (!expanded && conversation) setToolScriptProgress({})
     unsubscribe = webUiRealtime.subscribeSession(sessionId, {
       onOpen: () => {
         setConnectionState('connected')
@@ -965,6 +979,26 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           } else clearPendingControl()
           return
         }
+        if (data.type === 'conversation-start' || data.type === 'conversation-patch') {
+          const previousRuntime = previousState?.runtimeState
+          const state = { ...(data.type === 'conversation-patch' ? previousState : undefined), ...data.state,
+            latestMessageSeq: data.latestSeq, historyVersion: data.historyVersion }
+          for (const key of data.removed ?? []) delete state[key]
+          if (data.keepReasoning) state.runtimeState.activity.reasoning = previousRuntime?.activity?.reasoning
+          if (data.keepTool) state.runtimeState.activity.tool = previousRuntime?.activity?.tool
+          if (data.keepPreview) state.runtimeState.tool.argsPreview = previousRuntime?.tool?.argsPreview
+          previousState = state
+          historyStateEventVersionRef.current += 1
+          setSessionMissing(false)
+          if (data.type === 'conversation-start' && Array.isArray(data.queuedMessages)
+            && (!sessionStateInitializedRef.current || sessionLatestSeqRef.current === data.latestSeq))
+            setQueuedMessages(data.queuedMessages)
+          applySessionState(state)
+          const reconnect = reconnectAwaitingStateRef.current
+          reconnectAwaitingStateRef.current = false
+          conversationFrame.current({ ...data, state, reconnect })
+          return
+        }
         if (data.type === 'session-state') {
           historyStateEventVersionRef.current += 1
           const hadSessionState = sessionStateInitializedRef.current
@@ -976,12 +1010,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           const nextHistoryVersion = typeof data.session?.historyVersion === 'number' ? data.session.historyVersion : 0
           setSessionMissing(false)
           applySessionState(data.session)
-          if (conversation) {
-            if (reconnectAwaitingStateRef.current || hadSessionState && (nextQueueLength !== previousQueueLength
-              || nextMessageCount !== previousMessageCount || nextHistoryVersion !== previousHistoryVersion)) refreshConversation()
-            reconnectAwaitingStateRef.current = false
-            return
-          }
           if (!hadSessionState) return
           if (!fullHistoryLoadedRef.current) {
             if (reconnectAwaitingStateRef.current && historyInFlightRef.current === null) scheduleHistoryRefresh()
@@ -1056,6 +1084,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         if (data.type === 'session-event') {
           if (data.event?.type === 'tool-call-snapshot' || data.event?.type === 'tool-call-state') {
             setToolCallActivity(previous => applyToolCallActivity(previous, data.event as ToolCallActivityEvent))
+            if (conversation && data.event.status === 'finished') setToolScriptProgress(previous => {
+              if (!previous[data.event.callId]) return previous
+              const next = { ...previous }
+              delete next[data.event.callId]
+              return next
+            })
             return
           }
           const sessionEvent = data.event as SessionStreamEvent
@@ -1080,12 +1114,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
         if (data.type === 'history-append') {
           const incomingMessages = Array.isArray(data.messages) ? data.messages as Message[] : []
-          if (conversation) {
-            setMessages(current => mergeHistoryMessages(current, incomingMessages.filter(message => message.role === 'user' || modelReplyId(message))))
-            setQueuedMessages(data.queuedMessages ?? [])
-            refreshConversation()
-            return
-          }
           const seqs = incomingMessages.map(message => message.__meta?.seq).filter((seq): seq is number => Number.isSafeInteger(seq))
           const startSeq = seqs.length ? Math.min(...seqs) : 0
           const endSeq = seqs.length ? Math.max(...seqs) : 0
@@ -1179,12 +1207,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
               })
             }
           }
-          if (conversation && !incomingMessage.__meta?.temporary && !isCommandResponse) {
-            if (incomingMessage.role === 'user' || modelReplyId(incomingMessage))
-              setMessages(current => reconcileHistoryMessage(current, incomingMessage))
-            refreshConversation()
-            return
-          }
           if (sessionQueueLengthRef.current > 0 || queuedMessagesRef.current.length > 0) {
             queueRefreshNeededRef.current = true
             scheduleHistoryRefresh()
@@ -1229,9 +1251,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           console.error('Failed to process realtime message:', e)
         }
       },
-    })
+    }, projection ? { projection, expanded } : undefined)
     return unsubscribe
-  }, [applySessionState, clearStreamingAssistantDraft, clearPendingControl, fetchHistory, following, scheduleAtomicRecovery, scheduleHistoryRefresh, sessionId])
+  }, [applySessionState, clearStreamingAssistantDraft, clearPendingControl, fetchHistory, following, scheduleAtomicRecovery, scheduleHistoryRefresh, sessionId, projection, expanded])
 
   useEffect(() => {
     setStateUnavailableReason(null)
@@ -1381,10 +1403,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           openParentSessionId: typeof posted.openParentSessionId === 'string' ? posted.openParentSessionId : null,
           openAgentId: typeof posted.openAgentId === 'string' ? posted.openAgentId : null,
         }
-      if (!appendOptimistic && !isSlashCommand) {
+      if (!appendOptimistic && !isSlashCommand && pendingSentMessageIdsRef.current.has(clientMessageId)) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
-        queueRefreshNeededRef.current = true
-        scheduleHistoryRefresh()
+        if (!conversation) {
+          queueRefreshNeededRef.current = true
+          scheduleHistoryRefresh()
+        }
       }
     } catch (e) {
       console.error('Failed to send message:', e)
@@ -1418,7 +1442,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
     setLoading(false)
     return { accepted: true, ...opened }
-  }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
+  }, [conversation, loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
 
   /** Changes the delivery of, or removes, one of the user's queued messages; the queue then refreshes. */
@@ -1439,10 +1463,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     } catch (error) {
       setMessages(prev => [...prev, createLocalSessionNotice(t('chat.queue.changeFailed'), (error instanceof Error && error.message) || t('chat.queue.changeFailedStatus', { status: 0 }))])
     } finally {
-      queueRefreshNeededRef.current = true
-      scheduleHistoryRefresh()
+      if (!conversation) {
+        queueRefreshNeededRef.current = true
+        scheduleHistoryRefresh()
+      }
     }
-  }, [scheduleHistoryRefresh, sessionId])
+  }, [conversation, scheduleHistoryRefresh, sessionId])
 
   // Confirmed settings do not advance history/runtime authority or invalidate an active draft.
   const mergeConfirmedSettings = useCallback((settings: ConfirmedSessionSettings) => {
@@ -1487,7 +1513,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   }, [archivePage, initialArchiveSeq, loadedWindow?.hasEarlier, loadedWindow?.hasLater, !windowed])
 
   return {
-    continuousMessages, acceptConversation, historyStateEventVersionRef, conversationRevision,
+    continuousMessages, acceptConversation, historyStateEventVersionRef, conversationFrame,
     windowedHistory: !conversation && (!!windowed || !!prepared?.windowedHistory),
     continuousHistoryReady: isFullHistoryLoaded && !(archivePage.loading && archivePage.direction === 'initial'),
     archivePage: page,

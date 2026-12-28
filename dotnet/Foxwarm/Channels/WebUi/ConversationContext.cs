@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 using static Foxwarm.Channels.WebUi.ConversationMessage;
@@ -10,7 +11,36 @@ namespace Foxwarm.Channels.WebUi;
 // because the selected model and its compaction threshold can change independently.
 internal static class ConversationContext
 {
-    internal static JsonObject Project(IEnumerable<JsonObject> history, string memory, CancellationToken token, JsonObject? pruning = null)
+    // History roots share immutable records across snapshots, appends and forks.
+    // Cache just their numeric contributions. Pairing, memory and rewrite boundaries
+    // belong to the individual snapshot and are folded again in its own order.
+    private sealed record Weight(string Category, double Full, double Content, double Reasoning, double Calls,
+        double? Responses, bool HasCall, double? Measured, bool Estimated, double? Compaction, long? Seq);
+    private static readonly ConditionalWeakTable<HistoryMessage, Weight> Weights = new();
+    private static readonly Weight Ignored = new("", 0, 0, 0, 0, null, false, null, false, null, null);
+
+    private static Weight Measure(HistoryMessage record)
+    {
+        var message = record.ToJson();
+        var meta = message["__meta"] as JsonObject;
+        if (meta?["temporary"]?.GetValue<bool>() == true || meta?["synthetic"] is not null) return Ignored;
+        var model = record.Role == "model";
+        var usage = model ? meta?["usage"] as JsonObject : null;
+        var parts = Parts(message).ToArray();
+        int Estimate(string mode = "all") => record.IsModelVisible ? Tokens(string.Join('\n', Lines(parts, mode))) : 0;
+        var full = Estimate();
+        var category = model ? Retry(message) ? "system" : "model" : Category(message, parts);
+        var reasoning = !model ? 0 : Number(usage?["reasoningTokens"]) is >= 0 and double count
+            ? count : parts.Sum(part => Tokens(Text(part["thinking"]) ?? ""));
+        return new Weight(category, full, model ? Estimate("content") : full, reasoning, model ? Estimate("calls") : 0,
+            record.Role == "tool" && parts.Any(part => part["functionResponse"] is not null) ? Estimate("responses") : null,
+            model && parts.Any(part => part["functionCall"] is not null), Measured(usage),
+            Text(usage?["contextTokensSource"]) is "estimated" or "reported-input-plus-estimate",
+            message["compaction"] is JsonObject || ConversationTiming.IsCompactCompletionMaintenance(message)
+                ? Scale(1, message["compaction"]?["estimatedTokens"]) : null, record.Sequence);
+    }
+
+    internal static JsonObject Project(SessionHistory history, string memory, CancellationToken token, JsonObject? pruning = null)
     {
         var totals = new Dictionary<string, double>
         {
@@ -26,32 +56,18 @@ internal static class ConversationContext
         foreach (var message in history)
         {
             token.ThrowIfCancellationRequested();
-            var meta = message["__meta"] as JsonObject;
-            if (meta?["temporary"]?.GetValue<bool>() == true || meta?["synthetic"] is not null) continue;
-            var role = Text(message["role"]);
-            var model = role == "model";
-            var usage = model ? meta?["usage"] as JsonObject : null;
-            var parts = Parts(message).ToArray();
-            var visible = message["modelVisible"]?.GetValue<bool>() != false;
-            int Estimate(string mode = "all") => visible ? Tokens(string.Join('\n', Lines(parts, mode))) : 0;
-            var full = Estimate();
-            if (model)
-            {
-                totals["reasoning"] += Number(usage?["reasoningTokens"]) is >= 0 and double reasoning
-                    ? reasoning : parts.Sum(part => Tokens(Text(part["thinking"]) ?? ""));
-                totals[Retry(message) ? "system" : "model"] += Estimate("content");
-                totals["tools"] += Estimate("calls");
-            }
-            else if (paired && role == "tool" && parts.Any(part => part["functionResponse"] is not null))
-                totals["tools"] += Estimate("responses");
-            else
-                totals[Category(message, parts)] += full;
-            paired = model && parts.Any(part => part["functionCall"] is not null);
+            var weight = Weights.GetValue(message, Measure);
+            if (ReferenceEquals(weight, Ignored)) continue;
+            if (paired && weight.Responses is double responses) totals["tools"] += responses;
+            else totals[weight.Category] += weight.Content;
+            totals["reasoning"] += weight.Reasoning;
+            totals["tools"] += weight.Calls;
+            paired = weight.HasCall;
 
-            if (Measured(usage) is double value)
+            if (weight.Measured is double value)
             {
                 measured = value;
-                estimated = Text(usage?["contextTokensSource"]) is "estimated" or "reported-input-plus-estimate";
+                estimated = weight.Estimated;
                 after = 0;
                 rewritten = null;
             }
@@ -59,15 +75,15 @@ internal static class ConversationContext
             {
                 // Only the latest rewrite counts. A completion excludes its new
                 // marker; a pruning estimate includes the row at its boundary.
-                if (message["compaction"] is JsonObject || ConversationTiming.IsCompactCompletionMaintenance(message))
+                if (weight.Compaction is double ratio)
                 {
-                    rewritten = Scale(anchor + after, message["compaction"]?["estimatedTokens"]);
+                    rewritten = (anchor + after) * ratio;
                     estimated = true;
                 }
-                after += full;
-                rewritten += full;
+                after += weight.Full;
+                rewritten += weight.Full;
             }
-            if (boundary.HasValue && Number(meta?["seq"]) == boundary && measured.HasValue)
+            if (boundary.HasValue && weight.Seq == boundary && measured.HasValue)
             {
                 rewritten = Scale(measured.Value + after, pruning);
                 estimated = true;

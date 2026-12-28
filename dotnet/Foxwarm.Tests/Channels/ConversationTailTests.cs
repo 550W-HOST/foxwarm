@@ -14,13 +14,13 @@ public sealed class ConversationTailTests
         var measured = Row("""{"role":"model","__meta":{"usage":{"inputTokens":80,"cachedTokens":15,"outputTokens":5,"reasoningTokens":4}},"parts":[{"text":"ok","thinking":"short"}]}""");
         var extra = Row("""{"role":"user","parts":[{"text":"abcdef"}]}""");
         var completion = Row("""{"role":"user","parts":[{"text":"xyz"}],"compaction":{"estimatedTokens":{"before":200,"after":100}}}""");
-        var context = ConversationContext.Project([measured, extra, completion, extra], "", default);
+        var context = ConversationContext.Project(SessionHistory.FromJson([measured, extra, completion, extra]), "", default);
         Assert.Equal(54d, context["usedTokens"]!.GetValue<double>());
         Assert.True(context["estimated"]!.GetValue<bool>());
         Assert.Equal(4d, context["legendStats"]!.AsArray().Single(item => item!["category"]!.GetValue<string>() == "reasoning")!["estimatedTokens"]!.GetValue<double>());
         completion["compaction"] = new JsonObject();
-        Assert.Null(ConversationContext.Project([measured, completion], "", default)["usedTokens"]);
-        Assert.Equal(100d, ConversationContext.Project([measured, completion, measured], "", default)["usedTokens"]!.GetValue<double>());
+        Assert.Null(ConversationContext.Project(SessionHistory.FromJson([measured, completion]), "", default)["usedTokens"]);
+        Assert.Equal(100d, ConversationContext.Project(SessionHistory.FromJson([measured, completion, measured]), "", default)["usedTokens"]!.GetValue<double>());
     }
 
     [Fact]
@@ -29,7 +29,7 @@ public sealed class ConversationTailTests
         var measured = Row("""{"role":"model","__meta":{"seq":7,"usage":{"contextTokens":8000}},"parts":[{"text":"done"}]}""");
         var extra = Row("""{"role":"user","__meta":{"seq":8},"parts":[{"text":"abcdef"}]}""");
         var estimate = Row("""{"seq":7,"before":6000,"after":1500}""");
-        JsonObject Usage(params JsonObject[] rows) => ConversationContext.Project(rows, "", default, estimate);
+        JsonObject Usage(params JsonObject[] rows) => ConversationContext.Project(SessionHistory.FromJson(rows), "", default, estimate);
         Assert.Equal(2000d, Usage(measured)["usedTokens"]!.GetValue<double>());
         Assert.True(Usage(measured)["estimated"]!.GetValue<bool>());
         Assert.Equal(2002d, Usage(measured, extra)["usedTokens"]!.GetValue<double>());
@@ -38,6 +38,23 @@ public sealed class ConversationTailTests
         var newer = Row("""{"role":"model","__meta":{"seq":9,"usage":{"contextTokens":3100}},"parts":[]}""");
         Assert.Equal(3100d, Usage(measured, extra, newer)["usedTokens"]!.GetValue<double>());
         Assert.False(Usage(measured, extra, newer)["estimated"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Shared_history_keeps_its_own_pairing_memory_and_rewrite_boundary()
+    {
+        var source = SessionHistory.FromJson([
+            Row("""{"role":"model","parts":[{"functionCall":{"name":"read"}}],"__meta":{"seq":1,"usage":{"contextTokens":200}}}"""),
+            Row("""{"role":"tool","parts":[{"text":"description"},{"functionResponse":{"name":"read","response":"result"}}],"__meta":{"seq":2}}"""),
+        ]);
+        var original = ConversationContext.Project(source, "", default);
+        var changed = source.Replace(0, HistoryMessage.FromJson(Row("""{"role":"user","parts":[{"text":"question"}]}""")));
+        var fork = ConversationContext.Project(changed, "memory", default);
+        Assert.Null(fork["usedTokens"]);
+        Assert.True(JsonNode.DeepEquals(fork, ConversationContext.Project(SessionHistory.FromJson(changed.Materialize()), "memory", default)));
+        var pruned = ConversationContext.Project(source, "", default, Row("""{"seq":2,"before":100,"after":50}"""));
+        Assert.Equal(original["usedTokens"]!.GetValue<double>() / 2, pruned["usedTokens"]!.GetValue<double>());
+        Assert.True(JsonNode.DeepEquals(original, ConversationContext.Project(source, "", default)));
     }
 
     [Fact]

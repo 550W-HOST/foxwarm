@@ -21,7 +21,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, appendConversationRows, conversationKey, conversationResponse, conversationTail, createConversationStore, detailMessage, imageRow, previewMessage, questionRow, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, appendConversationRows, conversationKey, conversationLatestPage, conversationResponse, conversationSuffix, conversationTail, createConversationStore, detailMessage, imageRow, previewMessage, questionRow, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const merged = new URLSearchParams(location.search).has('merged')
@@ -177,11 +177,21 @@ before(async () => {
     }
     class Socket {
       static CLOSED = 3
-      constructor() { window.socket = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      constructor() { window.socket = this; this.readyState = 0; this.conversation = null; this.technical = false; this.feed = null; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
       close() { this.readyState = Socket.CLOSED }
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { [id]: id } })
+        this.conversation = (payload.conversations || []).find(watch => watch.sessionId === id) || null
+        this.technical = !!payload.sessionIds?.includes(id)
+        this.feed = null
+        if (this.technical) this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+        if (this.conversation) {
+          this.feed = { projection: this.conversation.projection, latest: all.length, version: window.conversation.version,
+            rows: conversationLatestPage(window.conversation).rows }
+          this.emit({ type: 'conversation-start', sessionId: id, projection: this.feed.projection, state: { ...session },
+            latestSeq: all.length, historyVersion: window.conversation.version })
+        }
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
       }) }
     }
@@ -193,8 +203,21 @@ before(async () => {
       appendConversationRows(window.conversation, [userRow(row.__meta.seq, row.__meta.timestamp, text)])
       window.conversation.latestSeq = row.__meta.seq
       session.messageCount = active.length; session.latestMessageSeq = all.length
-      window.socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
-      window.socket.emit({ type: 'message', sessionId: id, message: row })
+      const socket = window.socket
+      if (socket.conversation && socket.feed) {
+        const page = conversationLatestPage(window.conversation)
+        const suffix = conversationSuffix(socket.feed.rows, page.rows)
+        socket.emit({ type: 'conversation-patch', sessionId: id, projection: socket.feed.projection, state: { ...session },
+          baseSeq: socket.feed.latest, latestSeq: all.length, historyVersion: window.conversation.version,
+          tail: tail(), ...suffix, hasEarlier: page.hasEarlier,
+          turns: [{ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: text }] })
+        socket.feed.latest = all.length
+        socket.feed.version = window.conversation.version
+        socket.feed.rows = page.rows
+      } else if (socket.technical) {
+        socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+        socket.emit({ type: 'message', sessionId: id, message: row })
+      }
     }
     createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView={view} showCommentary={!work} onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
   `

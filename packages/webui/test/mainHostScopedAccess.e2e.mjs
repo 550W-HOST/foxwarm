@@ -81,11 +81,12 @@ async function install(next) {
   return result
 }
 async function rotate() { aliceToken = 'synthetic-alice-' + (Number(aliceToken.split('-').at(-1)) + 1); await install(config()) }
-async function ws(token, id) {
+async function ws(token, id, projection) {
   const socket = new WebSocket(host.origin.replace('http:', 'ws:') + '/nested/app/api/webui/stream', { headers: { authorization: 'Bearer ' + token } })
   const result = { socket, frames: [], closed: false }; sockets.push(result)
   socket.on('message', raw => result.frames.push(JSON.parse(String(raw)))); socket.on('close', () => { result.closed = true }); socket.on('error', () => {})
-  await once(socket, 'open'); socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 1, sessionListActive: false, sessionListIds: [], sessionIds: [id] }))
+  await once(socket, 'open'); socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 1, sessionListActive: false, sessionListIds: [], sessionIds: projection ? [] : [id],
+    ...(projection ? { conversations: [{ sessionId: id, projection, expanded: false }] } : {}) }))
   return result
 }
 async function sse(token, id) {
@@ -143,13 +144,21 @@ try {
   assert.ok(requests.some(request => request.input.some(row => row.content?.some?.(part => part.text?.includes('channelType="webui" sender="alice"')))))
 
   // A real held input body, held multipart upload, WS and SSE are all in flight at rotation.
+  const projection = 'commentary=1&communications=all&usage=1'
+  const display = await ws(aliceToken, 'chat', projection)
+  await until(() => display.frames.some(frame => frame.type === 'conversation-start'), 'scoped Conversation state')
+  assert.doesNotMatch(JSON.stringify(display.frames), /PRIVATE-PROMPT-SNAPSHOT|parentSessionId/)
+  for (const rejected of [await ws(aliceToken, 'unshared', projection), await ws(aliceToken, 'chat', projection + '&aroundSeq=1')]) {
+    await until(() => rejected.closed, 'invalid Conversation subscription')
+    assert.ok(rejected.frames.every(frame => !frame.type.startsWith('conversation-')))
+  }
   const aliceWs = await ws(aliceToken, 'chat'), bobWs = await ws('synthetic-bob', 'chat')
   await until(() => aliceWs.frames.some(frame => frame.type === 'subscriptions-applied') && bobWs.frames.some(frame => frame.type === 'subscriptions-applied'), 'WS snapshots')
   const aliceSse = await sse(aliceToken, 'chat'), bobSse = await sse('synthetic-bob', 'chat')
   const heldInput = heldBody(route('chat') + '/message', aliceToken, 'application/json', '{"text":"NEVER-ADMITTED')
   const heldUpload = heldBody('/api/upload?sessionId=chat', aliceToken, 'multipart/form-data; boundary=held', '--held\r\nContent-Disposition: form-data; name="sessionId"\r\n\r\nchat\r\n--held\r\nContent-Disposition: form-data; name="file"; filename="held.txt"\r\nContent-Type: text/plain\r\n\r\npartial')
   const oldToken = aliceToken; await rotate()
-  await until(() => aliceWs.closed && aliceSse.closed && heldInput.closed && heldUpload.closed, 'selective transport and body revocation')
+  await until(() => display.closed && aliceWs.closed && aliceSse.closed && heldInput.closed && heldUpload.closed, 'selective transport and body revocation')
   assert(!bobWs.closed); assert(!bobSse.closed)
   bobWs.socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 2, sessionListActive: false, sessionListIds: [], sessionIds: ['chat'] }))
   await until(() => bobWs.frames.some(frame => frame.type === 'subscriptions-applied' && frame.revision === 2), 'unrelated WS remains functional')

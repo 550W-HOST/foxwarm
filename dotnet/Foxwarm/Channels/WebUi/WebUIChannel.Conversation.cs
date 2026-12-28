@@ -6,7 +6,7 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
-    private JsonObject ConversationTail(SessionSnapshot snapshot, JsonObject session, WebUiRequest? viewer, string? confirm, CancellationToken token)
+    internal static JsonObject ConversationTail(SessionManager sessions, SessionSnapshot snapshot, JsonObject session, WebUiRequest? viewer, string? confirm, CancellationToken token)
     {
         var external = ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope);
         var memory = viewer is null ? SessionWait.Text(snapshot.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "" : "";
@@ -14,7 +14,6 @@ internal sealed partial class WebUIChannel
         if (!string.IsNullOrEmpty(confirm) && (snapshot.Queue.Any(item => item.ClientMessageId == confirm)
             || snapshot.History.Any(item => item.Data.TryGetProperty("__meta", out var meta) && HistoryMessage.Text(meta, "clientMessageId") == confirm)))
             confirmed.Add(JsonValue.Create(confirm));
-        var history = snapshot.History.Select(item => item.ToJson());
         var tail = new JsonObject
         {
             ["session"] = viewer?.Session(session) ?? session,
@@ -24,7 +23,7 @@ internal sealed partial class WebUIChannel
             ["controls"] = ConversationControls.Project(snapshot.History),
             ["confirmedIds"] = confirmed,
         };
-        if (!external) tail["context"] = ConversationContext.Project(history, memory, token, snapshot.AuthorityEnvelope["pruningEstimate"] as JsonObject);
+        if (!external) tail["context"] = ConversationContext.Project(snapshot.History, memory, token, snapshot.AuthorityEnvelope["pruningEstimate"] as JsonObject);
         if (viewer is null) tail["memorySize"] = MemorySize.Measure(memory, sessions.Models.Capture()).ToJson();
         return tail;
     }
@@ -97,7 +96,7 @@ internal sealed partial class WebUIChannel
                 hosted.ExecutionNode(snapshot.AuthorityEnvelope), hosted.RuntimeSnapshot());
             session["currentNode"] = hosted.PresentedNode(snapshot.AuthorityEnvelope);
             SessionDisplayFields.OverlayHistory(session, hosted.BuildDto());
-            page["tail"] = ConversationTail(snapshot, session, viewer, confirm, token);
+            page["tail"] = ConversationTail(sessions, snapshot, session, viewer, confirm, token);
         }
         await sessions.Images.ExternalizeTreeAsync(page, strict: false, token);
         if (await CatalogRouteAsync(request) != canonical)

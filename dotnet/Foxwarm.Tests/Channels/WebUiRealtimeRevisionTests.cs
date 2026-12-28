@@ -139,8 +139,10 @@ public sealed class WebUiRealtimeRevisionTests
         }
     }
 
-    [Fact]
-    public async Task StalledSocketIsDroppedAndReconnectGetsCurrentToolSnapshot()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StalledSocketIsDroppedAndReconnectGetsCurrentToolSnapshot(bool conversation)
     {
         using var temp = new TempDirectory();
         var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
@@ -153,23 +155,28 @@ public sealed class WebUiRealtimeRevisionTests
         var paused = Signal();
         slow.BeforeSend = async (frame, token) =>
         {
-            if (SessionWait.Text(frame["type"]) == "session-state")
+            if (SessionWait.Text(frame["type"]) == (conversation ? "conversation-start" : "session-state"))
             {
                 paused.TrySetResult();
                 await Task.Delay(Timeout.Infinite, token);
             }
         };
         var running = new WebUiRealtime(runtime, backlogLimit: 8192).RunAsync(slow, deadline.Token);
-        slow.SetSessionUnion(1, [owner.Id]);
+        if (conversation) slow.SetConversation(1, owner.Id);
+        else slow.SetSessionUnion(1, [owner.Id]);
         await paused.Task.WaitAsync(deadline.Token);
         owner.BeginTool(new JsonObject { ["id"] = "retained", ["name"] = "read" });
-        owner.Emit(SessionEventKind.CommandReply, new JsonObject { ["text"] = new string('x', 8192) });
+        owner.Emit(SessionEventKind.CommandReply, new JsonObject
+        {
+            ["__meta"] = new JsonObject { ["temporary"] = true }, ["text"] = new string('x', 8192),
+        });
         await running.WaitAsync(TimeSpan.FromSeconds(2));
         using var fresh = new ProbeSocket();
         var next = new WebUiRealtime(runtime).RunAsync(fresh, deadline.Token);
         try
         {
-            fresh.SetSessionUnion(1, [owner.Id]);
+            if (conversation) fresh.SetConversation(1, owner.Id);
+            else fresh.SetSessionUnion(1, [owner.Id]);
             await Until(() => fresh.Frames.Any(frame => SessionWait.Text(frame["type"]) == "subscriptions-applied"), deadline.Token);
             Assert.Contains(fresh.Frames, frame => SessionWait.Text(frame["event"]?["type"]) == "tool-call-snapshot" && frame.ToJsonString().Contains("retained"));
         }
@@ -289,6 +296,61 @@ public sealed class WebUiRealtimeRevisionTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Queued_conversation_projection_cannot_outlive_its_revision_or_grant(bool unsubscribe)
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "current", null, null);
+        var runtime = new SessionRuntime(manager);
+        var visible = new List<string> { owner.Id };
+        var principal = new BrowserPrincipal("identity", "synthetic", "member", visible, "synthetic");
+        using var access = new WebUiAccess(runtime, new AccessConfiguration(new JsonObject()));
+        var viewer = new WebUiRequest(access, principal, "synthetic", false, () => true);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ProbeSocket();
+        var held = Signal();
+        var release = Signal();
+        var server = new WebUiRealtime(runtime)
+        {
+            BeforeQueuedSend = async (frame, token) =>
+            {
+                if (SessionWait.Text(frame["type"]) != "session-event" || frame["projection"] is null) return;
+                held.TrySetResult();
+                await release.Task.WaitAsync(token);
+            },
+        };
+        var running = server.RunAsync(socket, deadline.Token, viewer, principal);
+        try
+        {
+            bool Received(string type, long revision) => socket.Frames.Any(frame => SessionWait.Text(frame["type"]) == type
+                && frame["revision"]?.GetValue<long>() == revision);
+            socket.SetConversation(1, owner.Id);
+            await Until(() => Received("subscriptions-applied", 1), deadline.Token);
+            owner.BeginDraft("private-request");
+            await held.Task.WaitAsync(deadline.Token);
+            if (unsubscribe)
+            {
+                socket.SetSessionUnion(2, []);
+                await Until(() => Received("subscriptions-accepted", 2), deadline.Token);
+            }
+            else visible.Clear();
+            release.SetResult();
+            if (unsubscribe) await Until(() => Received("subscriptions-applied", 2), deadline.Token);
+            else await running.WaitAsync(deadline.Token);
+            Assert.DoesNotContain(socket.Frames, frame => frame.ToJsonString().Contains("private-request"));
+        }
+        finally
+        {
+            deadline.Cancel();
+            await running;
+        }
+    }
+
     private static TaskCompletionSource Signal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -349,6 +411,17 @@ public sealed class WebUiRealtimeRevisionTests
                     }.ToJsonString()
                 )
             );
+
+        internal void SetConversation(long revision, string id) => incoming.Writer.TryWrite(Encoding.UTF8.GetBytes(
+            new JsonObject
+            {
+                ["type"] = "set-subscriptions", ["revision"] = revision, ["sessionListActive"] = false,
+                ["sessionIds"] = new JsonArray(), ["sessionListIds"] = new JsonArray(),
+                ["conversations"] = new JsonArray(new JsonObject
+                {
+                    ["sessionId"] = id, ["projection"] = "commentary=1&communications=all&usage=1", ["expanded"] = false,
+                }),
+            }.ToJsonString()));
 
         public void SetSessionUnion(long revision, string[] ids) =>
             incoming.Writer.TryWrite(

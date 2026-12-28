@@ -1,6 +1,6 @@
 # Unit: WebUI realtime event publisher
 
-Files: `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`
+Files: `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`, `dotnet/Foxwarm/Channels/WebUi/ConversationFeed.cs`, `dotnet/Foxwarm/Channels/WebUi/ConversationStream.cs`, `dotnet/Foxwarm.Tests/Channels/ConversationStreamTests.cs`
 Secondary files: `dotnet/Foxwarm/Channels/WebUi/WebUiContract.cs`
 
 ## Purpose
@@ -32,6 +32,14 @@ Administrator list subscribers also receive `timers-changed` after each committe
 The administrator-only file-backed Logs topic shares the same physical socket and sender, with an independent logical lifetime, reconnect cursor and bounded outbound backlog. It never enters the Session initialization pending list or restarts for an unrelated revision. The [managed Main Logs unit](./dotnet-webui-logs.md) owns reader/tail/producer behavior and queue accounting. Existing Session/list revision and queue policies remain unchanged.
 
 The administrator-only `overview` topic follows the same lifetime rules: `overview: {id}` starts it behind the applied barrier, the same ID survives revisions, and replacement, omission or disconnect stops it, with stale queued frames dropped at the send gate. Its frames come from the Main-owned [live overview feed](./live-overview.md), which checks this socket's outbound backlog (512 KiB, like Logs) before each send and answers a full backlog with a gap and a fresh snapshot.
+
+### Conversation subscriptions
+
+[2026-12-27, user decision] Conversation transfers what the collapsed timeline can show. Distinct option sets have distinct feeds, alongside any explicit technical subscription. Folded subscriptions never enqueue a canonical message or queue append. A commit or state change queues a small marker. At that queue position, the pump captures the owner, reads a fresh snapshot, projects the [display page](./dotnet-webui-history-list.md#d-conversation-display-pages), and sends the changed suffix. Later markers already covered by that snapshot can do nothing. The first comparison uses the immutable subscription snapshot; later comparisons use the last projected window. Rewrites reset the comparison. This is per-connection presentation state, never a durable replay log. All work and writes use the current revision, admitted owner, viewer and existing byte limits.
+
+`ConversationWatch.Read` accepts only the display policy, Session identity and live disclosure flag. `ConversationFeed.Start` establishes the sequence barrier. `Update` advances it even across invisible work. A state-only change can revise a running clock, a question, a queue preview or permissions at an unchanged message sequence. The browser needs the same existing short activity and argument previews as before; unchanged previews are inherited only from the preceding state of this projection. The Session list remains independent.
+
+`ConversationStream` keeps the draft order and sequence watermark. Text, tool identities, image status and placeholder positions survive. Hidden reasoning and argument increments extend the next visible coverage range without masking unrelated gaps. Disclosing the live activity replaces that stream with the owner's detailed draft and progress events. Its committed history still uses display rows and separately requested details. Control replies, temporary notifications and tool activity IDs are shared. Session SSE keeps its full event contract.
 
 ## Tests
 

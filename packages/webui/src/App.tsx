@@ -1147,7 +1147,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
     const paneId = focusedPaneId || paneIds[0]
     const controller = new AbortController()
-    const request = {sessionId,paneId,fromTabId:route.tabId,controller}
+    // The previous navigation can already have written its URL while React is
+    // still rendering that route. Its hashchange must not cancel this request.
+    const request = { sessionId, paneId, fromTabId: getHashState().tabId, controller }
     pendingChatRef.current = request
     setPendingChatNavigation({sessionId,paneId,title:sessionTitle(sessionId),showLoader:false})
     const loader = window.setTimeout(() => { if (pendingChatRef.current === request) setPendingChatNavigation(value => value ? {...value,showLoader:true} : value) },120)

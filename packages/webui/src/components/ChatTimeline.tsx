@@ -107,6 +107,7 @@ import {
 } from './timelineRows'
 
 interface ChatTimelineProps {
+  onExpandedLive?: (expanded: boolean) => void
   sessionId: string
   messages: Message[]
   reasoningPresentation?: ReasoningPresentation
@@ -1561,7 +1562,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   return { entries, keys }
 }
 
-const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, contextMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, beforeQueue, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
+const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onExpandedLive, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, contextMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, beforeQueue, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
   const { locale } = useI18n()
   const plainActivity = usePlainPresentation()
   const childView = useChildView()
@@ -1641,6 +1642,15 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, openToolBatch, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
+  // A streamed answer or a queued input can follow the open work row.
+  const live = onExpandedLive && rows.findLast(row => row.activity?.draft || row.activity?.dynamic)
+  const liveOpen = !!live
+    && (childMode ? activitiesOpen !== flippedActivities.has(live.key) : expandedToolGroups.has(live.key))
+  useLayoutEffect(() => {
+    if (!onExpandedLive) return
+    onExpandedLive(liveOpen)
+    return () => onExpandedLive(false)
+  }, [liveOpen, onExpandedLive])
   const dynamicTiming = rows.some(row => row.activity?.dynamic)
   useEffect(() => {
     if (!dynamicTiming) return

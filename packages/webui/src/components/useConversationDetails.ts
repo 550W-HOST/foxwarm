@@ -5,12 +5,38 @@ import type { Message } from './chatShared'
 import { conversationUrl } from './useConversationPages'
 
 type Direction = 'initial' | 'earlier' | 'later'
-type Details = { messages: Message[]; steps: PlainActivityStep[]; prev?: string; next?: string; through?: string; throughSeq: number }
-const empty: Details = { messages: [], steps: [], throughSeq: 0 }
+type Batch = { messages: Message[]; steps: PlainActivityStep[]; prev?: string; next?: string; through?: string; throughSeq: number }
+const empty: Batch = { messages: [], steps: [], throughSeq: 0 }
+
+function join(batches: Batch[]): Batch {
+  const end = batches.at(-1)
+  if (!end) return empty
+  const steps = new Map<string, PlainActivityStep>()
+  for (const batch of batches) for (const step of batch.steps) steps.set(step.key, step)
+  return { ...end, prev: batches[0].prev, messages: batches.flatMap(batch => batch.messages), steps: [...steps.values()] }
+}
+
+/** Protect the reader’s batch. Chat settles its held element after the new layout. */
+function readingPlace(root: HTMLElement | null) {
+  const scroller = root?.closest<HTMLElement>('.foxwarm-chat-messages')
+  if (!root || !scroller) return
+  const box = scroller.getBoundingClientRect()
+  const selection = window.getSelection()
+  const protectedSeqs = new Set<number>()
+  for (const item of root.querySelectorAll<HTMLElement>('[data-detail-seq]')) {
+    const rect = item.getBoundingClientRect()
+    const visible = rect.bottom > box.top && rect.top < box.bottom
+    if (visible || item.contains(document.activeElement) || selection && !selection.isCollapsed && selection.containsNode(item, true))
+      protectedSeqs.add(Number(item.dataset.detailSeq))
+  }
+  return { protectedSeqs, atEnd: root.getBoundingClientRect().bottom <= box.bottom + 100 }
+}
 
 /** Only an open disclosure holds technical messages. Its cursor and lifetime are independent of outer pages. */
-export function useConversationDetails(sessionId: string, row: DisplayPosition | undefined, expanded: boolean, prepare: () => void, root: RefObject<HTMLDivElement>, around?: number) {
-  const [page, setPage] = useState(empty)
+export function useConversationDetails(sessionId: string, row: DisplayPosition | undefined, expanded: boolean,
+  prepare: () => void, root: RefObject<HTMLDivElement>, around?: number) {
+  const [batches, setBatches] = useState<Batch[]>([])
+  const page = useMemo(() => join(batches), [batches])
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState<Direction | null>(null)
   const request = useRef<AbortController | null>(null)
@@ -19,7 +45,8 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
   prepareRef.current = prepare
   const displayed = useRef(page)
   displayed.current = page
-  const read = useCallback(async (direction: Direction, previous: Details) => {
+  const loadingEarlier = useRef(false)
+  const read = useCallback(async (direction: Direction, previous: Batch) => {
     if (request.current) return
     const controller = request.current = new AbortController()
     const params = new URLSearchParams(query)
@@ -46,18 +73,21 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
         response = await fetchPage()
       }
       if (!response.ok) throw new Error('Missing activity')
-      const next: Details = { ...empty, ...await response.json() }
+      const next: Batch = { ...empty, ...await response.json() }
       if (controller.signal.aborted) return
       if (direction === 'initial') {
         if (!around && previous === empty) prepareRef.current()
-        setPage(next)
-      } else if (direction === 'earlier') {
-        setPage({ ...previous, prev: next.prev, messages: [...next.messages, ...previous.messages], steps: [...next.steps, ...previous.steps] })
+        setBatches([next])
       } else {
-        const steps = new Map(previous.steps.map(step => [step.key, step]))
-        for (const step of next.steps) steps.set(step.key, step)
-        setPage({ ...next, prev: previous.prev, through: next.through ?? previous.through,
-          messages: [...previous.messages, ...next.messages], steps: [...steps.values()] })
+        loadingEarlier.current = direction === 'earlier'
+        setBatches(current => {
+          if (direction === 'earlier') return [next, ...current]
+          const last = current.at(-1)!
+          // Small live appends form one page. A late receipt updates its call by key.
+          if (!last.next && last.messages.length + last.steps.length + next.messages.length + next.steps.length <= 40)
+            return [...current.slice(0, -1), { ...join([last, next]), through: next.through ?? last.through }]
+          return [...current, next]
+        })
       }
     } catch {
       if (!controller.signal.aborted) setFailed(direction)
@@ -69,15 +99,41 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
     setFailed(null)
     setLoading(false)
     if (expanded) void read('initial', displayed.current)
-    else setPage(empty)
+    else if (displayed.current !== empty) setBatches([])
     return () => { request.current?.abort(); request.current = null }
   }, [expanded, read])
   useEffect(() => {
-    if (!expanded || loading || failed || page === empty || page.next || page.throughSeq >= lastSeq) return
-    if (page.through) void read('later', page)
-  }, [expanded, loading, failed, lastSeq, page, read])
-  // The outer gallery indexes parts by object identity. Match a tool image in this
-  // separate HTTP response to the same source sequence and occurrence in its receipt.
+    if (!expanded || loading || failed || !page.through || page.next || page.throughSeq >= lastSeq) return
+    if (readingPlace(root.current)?.atEnd === false) {
+      setBatches(current => [...current.slice(0, -1), { ...current.at(-1)!, next: page.through }])
+    } else void read('later', page)
+  }, [expanded, loading, failed, lastSeq, page, read, root])
+  useEffect(() => {
+    if (!expanded || loading || batches.length <= 3) return
+    const scroller = root.current?.closest('.foxwarm-chat-messages')
+    if (!scroller) return
+    let timer: number
+    const release = () => {
+      const place = readingPlace(root.current)
+      if (!place || request.current) return
+      const protectedBatch = (batch: Batch) => batch.messages.some(message => place.protectedSeqs.has(message.__meta?.seq ?? 0))
+        || batch.steps.some(step => place.protectedSeqs.has(step.seq))
+      const first = batches[0], last = batches.at(-1)!
+      if (!loadingEarlier.current && !protectedBatch(first)) {
+        setBatches(batches.slice(1))
+      } else if (loadingEarlier.current && !protectedBatch(last)) {
+        const retained = batches.slice(0, -1)
+        const edge = retained.at(-1)!
+        retained[retained.length - 1] = { ...edge, next: edge.through }
+        setBatches(retained)
+      }
+    }
+    const schedule = () => { window.clearTimeout(timer); timer = window.setTimeout(release, 180) }
+    schedule()
+    scroller.addEventListener('scroll', schedule)
+    return () => { window.clearTimeout(timer); scroller.removeEventListener('scroll', schedule) }
+  }, [batches, expanded, loading, root])
+  // Tool images refer to the same gallery entries as their outer receipt.
   const attachments = row?.attachments
   const content = useMemo(() => {
     if (!row?.activity?.dynamic && page.steps.some(step => step.state === 'running')) {

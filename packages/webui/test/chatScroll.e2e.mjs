@@ -24,7 +24,7 @@ before(async () => {
     import { MarkdownContent } from './src/components/AssistantMarkdown'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, appendConversationRows, conversationKey, conversationResponse, conversationTail, createConversationStore, detailMessage, imageRow, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, appendConversationRows, conversationKey, conversationLatestPage, conversationResponse, conversationSuffix, conversationTail, createConversationStore, detailMessage, imageRow, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const params = new URLSearchParams(location.search)
@@ -85,15 +85,29 @@ before(async () => {
     }
     class Socket {
       static CLOSED = 3
-      constructor() { window.socket = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      constructor() { window.socket = this; this.readyState = 0; this.conversation = null; this.technical = false; this.feed = null; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
       close() { this.readyState = Socket.CLOSED }
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
-      send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
+      send(raw) { const payload = JSON.parse(raw); if (payload.type !== 'set-subscriptions') return; queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { [id]: id } })
+        this.conversation = (payload.conversations || []).find(watch => watch.sessionId === id) || null
+        this.technical = !!payload.sessionIds?.includes(id)
+        this.feed = null
+        if (this.technical) this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+        if (this.conversation) {
+          this.feed = { projection: this.conversation.projection, latest: all.length, version: window.conversation.version,
+            rows: conversationLatestPage(window.conversation).rows }
+          this.emit({ type: 'conversation-start', sessionId: id, projection: this.feed.projection, state: { ...session },
+            latestSeq: all.length, historyVersion: window.conversation.version })
+        }
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
         if (live && !window.streaming) this.stream()
       }) }
-        // An answer in steps: text streams, becomes a message, and a call and its result follow.
+      streamEvent(payload) {
+        if (this.conversation) this.emit({ ...payload, projection: this.conversation.projection })
+        if (this.technical) this.emit(payload)
+      }
+      // An answer in steps: text streams, becomes a message, and a call and its result follow.
       stream() {
         let step = 0, sequence = 0, text = ''
         const commit = message => {
@@ -121,16 +135,28 @@ before(async () => {
               activity.activity.detailCount = (activity.activity.detailCount || 0) + 1
               window.conversation.details[window.liveActivityKey].push(detailMessage(seq, time, 'tool', row.parts))
             }
-            window.conversation.latestSeq = Math.max(window.conversation.latestSeq, seq)
           }
-          this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
-          this.emit({ type: 'message', sessionId: id, message: row })
+          window.conversation.latestSeq = Math.max(window.conversation.latestSeq, seq)
+          if (this.conversation && this.feed) {
+            const page = conversationLatestPage(window.conversation)
+            const suffix = conversationSuffix(this.feed.rows, page.rows)
+            this.emit({ type: 'conversation-patch', sessionId: id, projection: this.feed.projection, state: { ...session },
+              baseSeq: this.feed.latest, latestSeq: all.length, historyVersion: window.conversation.version,
+              tail: tail(), ...suffix, hasEarlier: page.hasEarlier })
+            this.feed.latest = all.length
+            this.feed.version = window.conversation.version
+            this.feed.rows = page.rows
+          }
+          if (this.technical) {
+            this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+            this.emit({ type: 'message', sessionId: id, message: row })
+          }
         }
         window.streaming = setInterval(() => {
           sequence += 1
           if (sequence < 25) {
             text += 'Streaming part ' + sequence + ' with a few words. ' + (sequence % 5 ? '' : '\\n\\n')
-            this.emit({ type: 'model-stream-snapshot', sessionId: id, draft: { streamId: 'live-' + step, iteration: step, sequence, startedAt: Date.now(), llmRequestId: 'r' + step, reasoning: '', text, toolCalls: [] } })
+            this.streamEvent({ type: 'model-stream-snapshot', sessionId: id, draft: { streamId: 'live-' + step, iteration: step, sequence, startedAt: Date.now(), llmRequestId: 'r' + step, reasoning: '', text, toolCalls: [] } })
           } else if (sequence === 25) commit({ role: 'model', parts: [{ text }, { functionCall: { id: 'live-' + step, name: 'exec', args: { command: 'live ' + step } } }] })
           else if (sequence === 30) commit({ role: 'tool', parts: [{ functionResponse: { tool_use_id: 'live-' + step, name: 'exec', response: { output: 'Done\\n'.repeat(step % 6 + 1) } } }] })
           else if (sequence === 33) { step += 1; sequence = 0; text = '' }
@@ -250,6 +276,7 @@ for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'
     await page.setViewport(touch ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1200, height: 900 })
     await page.goto(`${fixtureUrl}/?live&view=${view}`, { waitUntil: 'load' })
     await page.evaluate(() => window.ready())
+    const tails = await page.evaluate(() => window.tailReads)
     const client = await page.createCDPSession()
     if (!touch) await page.mouse.move(500, 400)
     // The end follows the reply until the reader leaves it.
@@ -267,7 +294,7 @@ for (const [view, input] of [['conversation', 'wheel'], ['conversation', 'touch'
     }
     if (view === 'conversation') {
       assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation does not read raw history')
-      assert.ok(await page.evaluate(() => window.tailReads) > 1, 'committed messages refreshed the display tail')
+      assert.equal(await page.evaluate(() => window.tailReads), tails, 'committed messages arrive without another tail read')
       if (!touch) assert.ok(await page.evaluate(() => window.pages) > 0, 'older pages arrived meanwhile')
     } else {
       assert.ok(await page.evaluate(() => window.rawReads) > 0, 'a technical view reads raw history')

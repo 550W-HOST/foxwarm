@@ -110,13 +110,22 @@ before(async () => {
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { 'fixture/stream': 'fixture/stream' } })
+        this.view = payload.conversations?.find(view => view.sessionId === 'fixture/stream')
+        if (window.__draft) this.sendDraft()
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
       }) }
+      sendDraft() {
+        const toolCalls = this.view && !this.view.expanded
+          ? window.__draft.toolCalls.map(({ index, id, name }) => ({ index, id, name })) : window.__draft.toolCalls
+        this.emit({ type: 'model-stream-snapshot', sessionId: 'fixture/stream', projection: this.view?.projection,
+          draft: { ...window.__draft, toolCalls } })
+      }
     }
     window.WebSocket = Socket
-    window.__stream = (sequence, toolCalls) => window.__socket.emit({ type: 'model-stream-snapshot', sessionId: 'fixture/stream', draft: {
-      streamId: 'live', iteration: 2, sequence, startedAt: Date.now(), llmRequestId: 'request-live', reasoning: '', text: '', toolCalls,
-    } })
+    window.__stream = (sequence, toolCalls) => {
+      window.__draft = { streamId: 'live', iteration: 2, sequence, startedAt: Date.now(), llmRequestId: 'request-live', reasoning: '', text: '', toolCalls }
+      window.__socket.sendDraft()
+    }
     setLocalePreference('en').then(() => createRoot(document.getElementById('root')).render(<Chat sessionId="fixture/stream" canonicalSessionId="fixture/stream" sessionDisplayName="Streaming" timelineView={params.get('view') || 'detailed'} fullWidth />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-tool-streaming-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })

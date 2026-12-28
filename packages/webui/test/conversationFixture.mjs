@@ -191,3 +191,23 @@ export function conversationResponse(input, state, tail) {
   }
   return Response.json(page)
 }
+
+/** Deep-copied latest display page; an update compares against the previous copy, like the feed. */
+export function conversationLatestPage(state) {
+  const page = conversationPage(state, new URL('http://fixture.local/history/conversation'))
+  if (page.status) return page
+  return { ...page, rows: JSON.parse(JSON.stringify(page.rows)) }
+}
+
+/** Changed suffix of two tail pages, mirroring ConversationFeed.Suffix. */
+export function conversationSuffix(previousRows, rows) {
+  let skip = 0, after
+  if (previousRows?.length && rows.length) {
+    let start = 0
+    while (start < previousRows.length && previousRows[start]?.key !== rows[0]?.key) start++
+    while (skip < rows.length && start + skip < previousRows.length
+      && JSON.stringify(rows[skip]) === JSON.stringify(previousRows[start + skip])) skip++
+    if (skip > 0) after = rows[skip - 1].key
+  }
+  return { ...(after !== undefined ? { after } : {}), rows: rows.slice(skip) }
+}

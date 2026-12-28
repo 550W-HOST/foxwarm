@@ -5,6 +5,8 @@ import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import WebSocket from 'ws'
+import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 
 // A scripted Responses provider for real-Main tests. `prompts` replaces the handler for the next turn.
@@ -71,8 +73,10 @@ for (const acp of [false, true]) test(`Conversation hands input and streamed tex
     const page = await host.openApp()
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
     await page.waitForSelector('[data-chat-session-id="handoff"] .cm-content')
+    const reads = []
     await page.setRequestInterception(true)
     page.on('request', async request => {
+      if (new URL(request.url()).pathname.endsWith('/history/conversation')) reads.push(request.url())
       if (/\/history\/conversation$|\/messages?$/.test(new URL(request.url()).pathname)) await sleep(200)
       await request.continue().catch(() => {})
     })
@@ -106,6 +110,7 @@ for (const acp of [false, true]) test(`Conversation hands input and streamed tex
     await sleep(350)
     const { y, missing } = await page.evaluate(() => ({ y: window.watch.y, missing: window.watch.missing }))
     assert.deepEqual([...new Set(missing)], [])
+    assert.deepEqual(reads, [], 'normal commits reach the display without rereading history')
     assert.ok(y.length > 2 && y.every(Number.isFinite) && Math.max(...y) - Math.min(...y) <= 2, JSON.stringify(y))
   } finally {
     release()
@@ -166,8 +171,24 @@ test('Conversation keeps the top live activity row and queued input order throug
       const spread = Math.max(...edge.y) - Math.min(...edge.y)
       assert.ok(spread <= 2, `Line 8 moved ${spread}px: ${JSON.stringify(edge.y)}`)
     }
-    model.prompts(async ({ text, done }) => done([await text('RUNNING-REPLY ' + 'words of it. '.repeat(40), 24, 90)]))
+    let prompt = 0
+    model.prompts(async ({ text, done }) => done([await text(++prompt === 1
+      ? 'RUNNING-REPLY ' + 'words of it. '.repeat(40) : 'QUEUE-ANSWER', 24, 90)]))
     await bottom()
+    await page.evaluate(() => {
+      const log = window.__handoff = { seen: [], violations: [] }
+      const sample = () => {
+        if (window.__handoff !== log) return
+        const text = document.querySelector('.foxwarm-chat-messages').textContent
+        for (const token of ['MAIN-ASK', 'RUNNING-REPLY', 'QUEUED-ONE', 'QUEUE-ANSWER']) {
+          const count = text.split(token).length - 1
+          if (count && !log.seen.includes(token)) log.seen.push(token)
+          if (log.seen.includes(token) && count !== 1) log.violations.push([token, count])
+        }
+        requestAnimationFrame(sample)
+      }
+      sample()
+    })
     const send = async value => {
       await page.click('.foxwarm-chat-root .cm-content')
       await page.keyboard.type(value)
@@ -192,9 +213,113 @@ test('Conversation keeps the top live activity row and queued input order throug
     })
     assert.ok(order.reply && order.running && order.queued && order.runningLabel, JSON.stringify(order))
     assert.ok(order.replyBeforeRunning && order.runningBeforeQueued && order.queuedBeforeFooter, JSON.stringify(order))
+    await page.waitForFunction(() => window.__handoff.seen.length === 4 && !document.querySelector('[data-processing-runtime-state]'))
+    const log = await page.evaluate(() => { const value = window.__handoff; window.__handoff = null; return value })
+    assert.deepEqual(log.seen, ['MAIN-ASK', 'RUNNING-REPLY', 'QUEUED-ONE', 'QUEUE-ANSWER'])
+    assert.deepEqual(log.violations, [])
   } finally {
     await host.cleanup()
     model.server.close()
     model.server.closeAllConnections()
+  }
+})
+
+test('a Conversation subscription projects committed activity, streams visible text and omits hidden payloads', async () => {
+  const projection = 'commentary=1&communications=all&usage=1'
+  const args = { summary: 'Inspect a sample', command: `printf '%s%s' 'HIDDEN-' 'RESULT' # ${'sample text '.repeat(640)}HIDDEN-ARGUMENT` }
+  const thought = '**Inspect the sample**\n' + 'background '.repeat(60) + 'HIDDEN-REASONING'
+  const complete = 'Inspection finished.'
+  let release
+  const pause = new Promise(resolve => { release = resolve })
+  let started = false
+  const model = createServer(async (request, response) => {
+    let raw = ''; for await (const chunk of request) raw += chunk
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    const emit = value => response.write('data: ' + JSON.stringify(value) + '\n\n')
+    const finished = responsesHistory(JSON.parse(raw)).some(item => item.type === 'function_call_output')
+    const item = finished ? { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: complete }] } : functionCall('sample-call', 'exec', args)
+    const output = []
+    if (!finished) {
+      const reasoning = { type: 'reasoning', status: 'completed', summary: [{ type: 'summary_text', text: thought }] }
+      emit({ type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', summary: [] } })
+      emit({ type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 0, delta: thought })
+      emit({ type: 'response.output_item.done', output_index: 0, item: reasoning })
+      output.push(reasoning)
+    }
+    emit({ type: 'response.output_item.added', output_index: output.length, item: finished ? { ...item, content: [] } : { ...item, arguments: '' } })
+    if (finished) emit({ type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: complete })
+    else {
+      emit({ type: 'response.function_call_arguments.delta', output_index: output.length, delta: item.arguments })
+      started = true
+      await pause
+    }
+    emit({ type: 'response.output_item.done', output_index: output.length, item })
+    output.push(item)
+    emit({ type: 'response.completed', response: { output, usage: { input_tokens: 100, output_tokens: 20 } } })
+    response.end()
+  }).listen(0, '127.0.0.1')
+  await once(model, 'listening')
+  const host = await createHostFixture('conversation-wire'), sockets = []
+  try {
+    await writeFile(host.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: {
+      providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'synthetic', models: ['wire'],
+    } } }))
+    await host.start()
+    const { sessionId } = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'wire' })).body
+    const route = `/api/sessions/${encodeURIComponent(sessionId)}`
+    async function subscribe(view, expanded = false) {
+      const socket = new WebSocket(host.origin.replace('http:', 'ws:') + '/api/webui/stream', { headers: { authorization: `Bearer ${host.token}` } })
+      sockets.push(socket)
+      const frames = []
+      socket.on('message', value => frames.push(JSON.parse(String(value))))
+      await once(socket, 'open')
+      socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 1, sessionListActive: false, sessionListIds: [], sessionIds: view ? [] : [sessionId],
+        conversations: view ? [{ sessionId, projection: view, expanded }] : [] }))
+      await until(() => frames.some(frame => frame.type === 'subscriptions-applied'), 'subscription snapshots')
+      return frames
+    }
+    const display = await subscribe(projection), technical = await subscribe()
+    assert.equal((await host.api('POST', route + '/message', { text: 'Inspect a sample' })).status, 202)
+    await until(() => started, 'first model request')
+    await until(() => JSON.stringify(technical).includes('HIDDEN-ARGUMENT'), 'technical parameter stream')
+    const joined = await subscribe(projection), expanded = await subscribe(projection, true)
+    assert.match(JSON.stringify(expanded), /HIDDEN-ARGUMENT/)
+    release()
+    await until(() => display.some(frame => frame.rows?.some(row => row.message?.parts[0]?.text === complete))
+      && !display.findLast(frame => frame.state)?.state.busy, 'committed Conversation answer')
+    for (const frames of [display, joined]) {
+      assert.doesNotMatch(JSON.stringify(frames), /HIDDEN-(ARGUMENT|RESULT|REASONING)/)
+      assert.ok(frames.every(frame => !['history-append', 'message'].includes(frame.type)))
+      const summaries = new Map()
+      for (const frame of frames.filter(frame => frame.state)) {
+        const runtime = frame.state.runtimeState
+        for (const [key, value] of [['keepReasoning', runtime?.activity?.reasoning], ['keepTool', runtime?.activity?.tool], ['keepPreview', runtime?.tool?.argsPreview]]) {
+          if (frame[key]) { assert.ok(summaries.has(key)); assert.equal(value, undefined) }
+          else if (value) {
+            assert.ok(value.length <= 200)
+            assert.notEqual(value, summaries.get(key))
+            summaries.set(key, value)
+          } else summaries.delete(key)
+        }
+      }
+    }
+    const cold = (await host.api('GET', route + '/history/conversation?' + projection)).body
+    let rows = []
+    for (const frame of display) if (frame.rows) {
+      const start = frame.after ? rows.findIndex(row => row.key === frame.after) + 1 : 0
+      if (frame.after) assert.ok(start, `overlap ${frame.after}`)
+      rows = [...rows.slice(0, start), ...frame.rows]
+    }
+    assert.deepEqual(rows, cold.rows)
+    assert.ok(rows.some(row => row.activity?.called === 1))
+    assert.ok(display.some(frame => frame.turns?.some(turn => turn.kind === 'user')))
+    assert.match(JSON.stringify(technical), /HIDDEN-REASONING/)
+    assert.ok(technical.some(frame => frame.message?.parts?.some(part => JSON.stringify(part.functionResponse ?? {}).includes('HIDDEN-RESULT'))))
+  } finally {
+    release()
+    for (const socket of sockets) socket.terminate()
+    await host.cleanup()
+    model.close()
+    model.closeAllConnections()
   }
 })

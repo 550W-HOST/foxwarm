@@ -74,6 +74,30 @@ function fakeClock() {
   }
 }
 
+test('Conversation projections share one feed per option set without taking the technical transcript', async () => {
+  const { WebUiRealtimeTransport } = await loadTransport()
+  const socket = new FakeSocket()
+  const transport = new WebUiRealtimeTransport({ createSocket: () => socket })
+  const read = [], alternate = [], full = []
+  const projection = 'commentary=1&communications=all&usage=1'
+  const other = projection.replace('usage=1', 'usage=0')
+  const open = (list, projection, expanded = false) => transport.subscribeSession('alias', { onMessage: frame => list.push(frame.type) }, projection ? { projection, expanded } : undefined)
+  open(read, projection)
+  const close = open([], projection, true)
+  open(alternate, other)
+  open(full)
+  socket.open(); socket.receive({ type: 'connected' })
+  assert.deepEqual(socket.sent.at(-1).conversations, [{ sessionId: 'alias', projection, expanded: true }, { sessionId: 'alias', projection: other, expanded: false }])
+  socket.receive({ type: 'subscriptions-accepted', revision: 4, sessionResolutions: { alias: 'main' } })
+  socket.receive({ type: 'message', sessionId: 'main', message: { role: 'tool' } })
+  socket.receive({ type: 'conversation-patch', projection, sessionId: 'main' })
+  assert.deepEqual(read, ['conversation-patch'])
+  assert.deepEqual(alternate, [])
+  assert.deepEqual(full, ['message'])
+  close()
+  assert.equal(socket.sent.at(-1).conversations[0].expanded, false)
+})
+
 test('one realtime transport multiplexes every page subscription onto one socket', async () => {
   const { WebUiRealtimeTransport } = await loadTransport()
   const sockets = []

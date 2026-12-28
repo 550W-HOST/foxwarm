@@ -72,7 +72,7 @@ History search source messages and exact/earlier/later viewer windows use the [H
 
 Queued content is returned as a separate render-only array in the normal history payload. It is not a second queue API and is never mixed into committed messages.
 
-Current WebSocket clients also receive one queue-origin `history-append` delta containing the canonical appended rows and the same bounded queue-preview representation. Legacy SSE retains individual `message` frames. Queue previews remain presentation-only and inline attachment bodies are omitted.
+Technical WebSocket subscriptions also receive one queue-origin `history-append` delta containing the canonical appended rows and the same bounded queue-preview representation. Legacy SSE retains individual `message` frames. Queue previews remain presentation-only and inline attachment bodies are omitted.
 
 ## Tests
 

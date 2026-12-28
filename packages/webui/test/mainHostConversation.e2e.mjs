@@ -8,7 +8,7 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // A silent hour used to open on part of a single disclosure. Every page of older
 // history changed that one counter and the reader never saw where the hour went.
-async function seed(host) {
+async function seed(host, interval = 15000) {
   await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'] } } }))
   await host.start()
   const { body, status } = await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'work' })
@@ -20,7 +20,7 @@ async function seed(host) {
   const start = Date.UTC(2026, 3, 1, 14)
   const history = []
   for (let i = 0; i < 240; i++) {
-    const id = `job-${i}`, at = start + i * 15000
+    const id = `job-${i}`, at = start + i * interval
     const llmRequestTiming = { startedAt: at, completedAt: at + 5000, durationMs: 5000 }
     const executionTiming = { startedAt: at + 5000, completedAt: at + 15000, durationMs: 10000 }
     history.push({ role: 'model', parts: [{ functionCall: { id, name: 'exec', args: { command: `echo detail-${i}` } } }],
@@ -35,6 +35,49 @@ async function seed(host) {
   await host.start()
   return sessionId
 }
+
+test('reading a long disclosure keeps the visible card while recycling distant batches in both directions', async () => {
+  const host = await createHostFixture('conversation-detail-window')
+  try {
+    const id = await seed(host, 1000)
+    const page = await host.openApp()
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+    await page.waitForSelector(toggle)
+    await page.$eval(toggle, button => button.click())
+    const cards = `${details} .foxwarm-tool-card`
+    const count = expected => page.waitForFunction((selector, n) => document.querySelectorAll(selector).length === n, {}, cards, expected)
+    const later = () => page.$eval(`${details} > button:last-child`, button => button.click())
+    await count(20)
+    await later(); await count(40)
+    await later(); await count(60)
+    const read = async index => {
+      const { x, y, deltaY } = await page.evaluate((selector, index) => {
+        window.reading = document.querySelectorAll(selector)[index]
+        const box = window.reading.closest('.foxwarm-chat-messages').getBoundingClientRect()
+        const y = box.top + box.height / 2
+        return { x: box.left + box.width / 2, y, deltaY: window.reading.getBoundingClientRect().top - y }
+      }, cards, index)
+      await page.mouse.move(x, y)
+      await page.mouse.wheel({ deltaY })
+      await page.waitForFunction(y => Math.abs(window.reading.getBoundingClientRect().top - y) < 2, {}, y)
+    }
+    const top = () => page.evaluate(() => window.reading.isConnected && window.reading.getBoundingClientRect().top)
+    await page.waitForFunction(() => !document.querySelector('[data-timeline-activity]').style.height)
+    await read(48)
+    const before = await top()
+    await later()
+    await page.waitForSelector(`${details} > button:first-child`)
+    await count(60)
+    assert.ok(Math.abs(before - await top()) <= 2)
+    await read(10)
+    const previous = await top()
+    await page.$eval(`${details} > button:first-child`, button => button.click())
+    await page.waitForSelector(`${details} > button:first-child`, { hidden: true })
+    await count(60)
+    assert.ok(Math.abs(previous - await top()) <= 2)
+    assert.ok(await page.$(`${details} [data-detail-seq="1"]`))
+  } finally { await host.cleanup() }
+})
 
 const row = '[data-timeline-activity]'
 const toggle = '[data-activity-toggle="top"]'

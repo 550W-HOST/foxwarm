@@ -21,7 +21,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    import { activityRow, appendConversationRows, conversationResponse, conversationTail, createConversationStore, textRow, userRow } from './test/conversationFixture.mjs'
+    import { activityRow, appendConversationRows, conversationLatestPage, conversationResponse, conversationSuffix, conversationTail, createConversationStore, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     localStorage.setItem('foxwarm.turnRail.range', 'all')
@@ -45,26 +45,41 @@ before(async () => {
     const all = Array.from({ length: short ? 4 : tiny ? 300 : ${LAST} }, (_, index) => message(index + 1))
     // All tools of a turn own one display position, even the 500-message run.
     const display = createConversationStore([], { latestSeq: all.length })
-    const addDisplayRows = raw => {
+    const addDisplayRows = (raw, live = false) => {
       const { seq, timestamp } = raw.__meta, at = seq % 100
       if (folded ? at > 1 : seq > 1200 && seq <= 1700) {
         if (folded ? at === 2 : seq === 1201) {
+          if (live && folded) {
+            const row = activityRow({ seq, lastSeq: seq, timestamp, activity: { called: 1, detailCount: 1 } })
+            display.details[row.key] = [raw]
+            appendConversationRows(display, [row])
+            return
+          }
           const count = folded ? 98 : 500
           const row = activityRow({ seq, lastSeq: seq + count - 1, timestamp, activity: { called: count / 2, detailCount: count } })
           display.details[row.key] = all.slice(seq - 1, seq - 1 + count)
           appendConversationRows(display, [row])
+        } else if (live && folded && at !== 0) {
+          const row = display.rows.at(-1)
+          if (row?.kind === 'activity') {
+            row.lastSeq = seq
+            row.activity.detailCount += 1
+            if (at % 2 === 0) row.activity.called += 1
+            display.details[row.key].push(raw)
+          }
         }
         return
       }
       appendConversationRows(display, [raw.role === 'user' ? userRow(seq, timestamp, raw.parts[0].text) : textRow(seq, timestamp, 0, raw.parts[0])])
     }
-    all.forEach(addDisplayRows)
+    all.forEach(row => addDisplayRows(row))
     const active = short ? [...all] : [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
     window.conversation = display
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, get historyVersion() { return display.version } }
     const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(row => row.role === 'user')?.__meta.timestamp ?? null })
     window.requests = []; window.disclosures = []; window.tailReads = 0; window.rawReads = 0; window.turnReads = 0; window.failTurns = false; window.failPages = false
-    // Pages matching holdPages answer once released, with the rows there were when asked.
+    window.skipPatches = 0
+    // Pages matching holdPages answer once released, with the rows there are when answered.
     window.holdPages = null; window.held = []
     window.release = () => { window.holdPages = null; for (const resolve of window.held.splice(0)) resolve() }
     const json = async body => { await new Promise(resolve => setTimeout(resolve, 20)); return Response.json(body) }
@@ -80,11 +95,10 @@ before(async () => {
         }
         window.requests.push(url.search)
         if (url.searchParams.get('tail') === '1') window.tailReads += 1
-        if (window.failPages) return new Response('', { status: 503 })
-        const response = conversationResponse(url, window.conversation, tail)
         if (window.holdPages !== null && url.search.includes(window.holdPages)) await new Promise(resolve => window.held.push(resolve))
+        if (window.failPages) return new Response('', { status: 503 })
         await new Promise(resolve => setTimeout(resolve, 20))
-        return response
+        return conversationResponse(url, window.conversation, tail)
       }
 
       if (url.pathname.endsWith('/history')) {
@@ -99,26 +113,57 @@ before(async () => {
     }
     class Socket {
       static CLOSED = 3
-      constructor() { window.socket = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      constructor() { window.socket = this; this.readyState = 0; this.conversation = null; this.technical = false; this.feed = null; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
       close() { this.readyState = Socket.CLOSED }
       emit(payload) { if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(payload) }) }
-      state() { this.emit({ type: 'session-state', sessionId: id, session: { ...session } }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { [id]: id } })
+        this.conversation = (payload.conversations || []).find(watch => watch.sessionId === id) || null
+        this.technical = !!payload.sessionIds?.includes(id)
+        this.feed = null
+        if (this.technical) this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+        if (this.conversation) {
+          this.feed = { projection: this.conversation.projection, latest: all.length, version: display.version,
+            rows: conversationLatestPage(display).rows }
+          this.emit({ type: 'conversation-start', sessionId: id, projection: this.feed.projection, state: { ...session },
+            latestSeq: all.length, historyVersion: display.version })
+        }
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
-        this.state()
       }) }
+      state() {
+        if (this.conversation) this.updateConversation({ rewrite: display.version !== this.feed.version })
+        else if (this.technical) this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+      }
+      updateConversation({ row = null, rewrite = false } = {}) {
+        if (!this.conversation || !this.feed || this.readyState !== 1) return
+        const page = conversationLatestPage(display)
+        const suffix = conversationSuffix(rewrite ? null : this.feed.rows, page.rows)
+        const turns = row?.role === 'user' ? [{ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: row.parts[0].text }] : []
+        const patch = {
+          type: 'conversation-patch', sessionId: id, projection: this.feed.projection, state: { ...session },
+          baseSeq: this.feed.latest, latestSeq: all.length, historyVersion: display.version,
+          tail: tail(), ...suffix, hasEarlier: page.hasEarlier, ...(turns.length ? { turns } : {}),
+        }
+        this.feed.latest = all.length
+        this.feed.version = display.version
+        this.feed.rows = page.rows
+        if (window.skipPatches > 0) { window.skipPatches -= 1; return }
+        this.emit(patch)
+      }
     }
     window.WebSocket = Socket
     window.commit = async count => {
       for (let index = 0; index < count; index += 1) {
         const row = message(all.length + 1)
         all.push(row); active.push(row)
-        addDisplayRows(row)
+        addDisplayRows(row, true)
         window.conversation.latestSeq = row.__meta.seq
         session.messageCount = active.length; session.latestMessageSeq = all.length
-        window.socket.state()
-        window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: display.version, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+        if (window.socket.conversation) window.socket.updateConversation({ row })
+        else if (window.socket.technical) {
+          window.socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+          window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: display.version, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+        }
         if (index % 10 === 9) await new Promise(requestAnimationFrame)
       }
     }
@@ -271,7 +316,7 @@ test('following a long run of new messages drops the oldest rows and keeps every
   await page.evaluate(() => window.commit(600))
   await page.waitForSelector(row(LAST + 600))
   await atBottom(page)
-  assert.ok(await page.evaluate(() => window.tailReads) > reads, 'a committed message refreshes the display tail')
+  assert.equal(await page.evaluate(() => window.tailReads), reads, 'committed messages arrive without another tail read')
   const now = await loaded(page)
   assert.ok(now.whole && now.count <= LIMIT && now.last === LAST + 600, JSON.stringify(now))
   await pause(300)
@@ -381,7 +426,8 @@ test('a follower who scrolls up while the missed messages load stays there', asy
 
 test('messages arriving while the bottom button loads the end do not stop it', async () => {
   const page = await open()
-  await scroll(page, -300, at => at.seq <= LAST - 20)
+  await scroll(page, -700, at => at.seq <= LAST - 330)
+  await page.waitForFunction(seq => window.loaded().last < seq, { timeout: 5000 }, LAST)
   await pause(400)
   await page.evaluate(() => { window.holdPages = '' })
   await page.evaluate(() => window.commit(250))
@@ -464,17 +510,21 @@ test('a failed page does not collect new messages aside', async () => {
   await page.close()
 })
 
-test('a tail read retries on its own and does not push the loaded rows while pending', async () => {
+test('a dropped frame triggers a compensating read and holds the loaded rows while pending', async () => {
   const page = await open('/?short')
   const tops = () => page.$$eval('[data-chat-message-anchor-key]', rows => rows.slice(0, 4).map(row => row.getBoundingClientRect().top))
   const initial = await tops()
-  await page.evaluate(() => { window.failPages = true; return window.commit(1) })
-  await page.waitForSelector('.foxwarm-chat-messages [role=alert] button')
-  await page.evaluate(() => { window.failPages = false; window.holdPages = '' })
+  await page.evaluate(() => { window.skipPatches = 1; return window.commit(1) })
+  assert.equal((await loaded(page)).last, 4, 'the skipped frame is not shown yet')
+  await page.evaluate(() => { window.holdPages = ''; return window.commit(1) })
   await page.waitForFunction(() => window.held.length)
   assert.deepEqual(await tops(), initial)
+  assert.equal((await loaded(page)).last, 4)
   await page.evaluate(() => window.release())
   await shown(page, 5)
+  await shown(page, 6)
+  const now = await loaded(page)
+  assert.ok(now.whole && now.last === 6, JSON.stringify(now))
   assert.deepEqual(await tops(), initial)
   await page.close()
 })
@@ -501,6 +551,18 @@ test('an upward scroll at the edge during a refresh still asks for one earlier p
   await page.evaluate(() => window.release())
   await page.waitForFunction(seq => window.loaded().first < seq, { timeout: 5000 }, first)
   assert.equal(await page.evaluate(() => window.requests.filter(url => url.includes('before=')).length), 1)
+  await page.close()
+})
+
+test('a failed gap read retries while the old display remains readable', async () => {
+  const page = await open('/?short')
+  const reads = await page.evaluate(() => window.tailReads)
+  await page.evaluate(() => { window.skipPatches = 1; window.failPages = true; return window.commit(2) })
+  await page.waitForFunction(n => window.tailReads > n && document.querySelector('.foxwarm-chat-messages')?.textContent.includes('Retry'), {}, reads)
+  assert.equal((await loaded(page)).last, 4)
+  await page.evaluate(() => { window.failPages = false })
+  await shown(page, 6)
+  assert.ok((await loaded(page)).whole)
   await page.close()
 })
 

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
-import { modelReplyId } from '../chatViewportState'
 import { conversationOpening, takePreparedConversation } from '../preparedChatHistory'
 import type { useChatConversationSync } from './useChatConversationSync'
 import { getClientMessageId } from '../chatHistoryState'
 import type { Following, ReaderRange } from '../continuousHistory'
+import type { ConversationTurn } from '../conversationTurns'
 import type { Message } from './chatShared'
 import { displayMessages, type ConversationPage } from './conversationActivity'
 
@@ -48,20 +48,20 @@ export function conversationUrl(sessionId: string, query: string, details = fals
 }
 
 export function useConversationPages(sessionId: string, query: string | null, initialSeq: number | undefined,
-  following: { readonly current: Following }, sync: ReturnType<typeof useChatConversationSync>, runtimeKey: string,
-  readerSeq: { readonly current: () => number | undefined }, connected: boolean) {
-  const { messages: active, acceptConversation, historyStateEventVersionRef, conversationRevision, sessionRecord, sessionMissing } = sync
+  following: { readonly current: Following }, sync: ReturnType<typeof useChatConversationSync>,
+  readerSeq: { readonly current: () => number | undefined }) {
+  const { messages: active, acceptConversation, historyStateEventVersionRef, conversationFrame, sessionRecord, sessionMissing } = sync
+  const [turns, setTurns] = useState<ConversationTurn[]>([])
+  const [turnGap, setTurnGap] = useState(0)
+  const [recover, setRecover] = useState(false)
   const version = sessionRecord?.historyVersion
   const [tail, setTail] = useState<ConversationPage['tail']>()
   const owner = useMemo(() => ({ page: empty, request: null as AbortController | null, around: undefined as number | undefined,
-    revision: conversationRevision, runtime: runtimeKey, query, failedAt: 0, lastAttempt: 0, connected }), [sessionId, query === null, sessionMissing])
+    query, failedAt: 0, frontier: 0, version: 0, missed: 0 }), [sessionId, query === null, sessionMissing])
   const [published, setPublished] = useState({ owner, page: empty, status: idle })
   const { page, status } = published.owner === owner ? published : { page: empty, status: idle }
   const initial = useRef(initialSeq)
   initial.current = initialSeq
-  const latest = sessionRecord?.latestMessageSeq ?? 0
-  const latestRef = useRef(latest)
-  latestRef.current = latest
   const versionRef = useRef(version)
   versionRef.current = version
   const loadArchivePage = useCallback(async (direction: Direction = 'initial', beforePublish?: (rows: Message[]) => ReaderRange | null | false | void, aroundSeq?: number): Promise<Message[]> => {
@@ -72,6 +72,7 @@ export function useConversationPages(sessionId: string, query: string | null, in
     }
     const controller = owner.request = new AbortController()
     const previous = owner.page
+    const missed = owner.missed
     if (direction === 'around') owner.around = aroundSeq ?? owner.around
     const readerAnchor = () => following.current ? undefined : readerSeq.current()
     const reproject = previous !== empty && (owner.query !== query || versionRef.current !== undefined && versionRef.current > previous.version)
@@ -79,12 +80,6 @@ export function useConversationPages(sessionId: string, query: string | null, in
     const started = historyStateEventVersionRef.current
     if (reproject && (direction === 'earlier' || direction === 'later')) direction = 'initial'
     const params = direction === 'earlier' || direction === 'later' ? new URLSearchParams(query) : conversationOpening(sessionId, query, anchor)
-    if (direction === 'latest' && !beforePublish && !following.current) {
-      // A burst may have added more than a page. Leave room for overlap while
-      // staying within one bounded read; never bridge a gap by guessing.
-      const gap = latestRef.current - previous.latestSeq
-      if (gap >= CONVERSATION_PAGE) params.set('limit', String(Math.min(100, gap + CONVERSATION_PAGE)))
-    }
     const cursor = direction === 'earlier' ? previous.rows[0] : direction === 'later' ? previous.rows.at(-1) : undefined
     if (cursor) {
       params.set(direction === 'earlier' ? 'before' : 'after', cursor.conversation!.key)
@@ -119,24 +114,50 @@ export function useConversationPages(sessionId: string, query: string | null, in
         data = await response.json() as ConversationPage
       }
       if (controller.signal.aborted) return []
-      if (data.tail) {
+      const currentPage = owner.page
+      if (data.historyVersion < owner.version || missed !== owner.missed && data.latestSeq <= owner.frontier) {
+        // An in-place edit, queue update or clock transition can have the same
+        // seq as the old response. Do not retire a pending repair on that basis.
+        publish(currentPage, false)
+        setRecover(true)
+        return []
+      }
+      if (data.tail && data.latestSeq >= owner.frontier) {
         setTail(data.tail)
         acceptConversation(data, prepared ? 0 : started)
+        setRecover(false)
+      } else if (data.tail && (direction === 'latest' || direction === 'initial')) {
+        // HTTP started before the subscription barrier, or a newer patch has already landed.
+        if (currentPage !== empty && currentPage !== previous) {
+          publish(currentPage, false)
+          if (currentPage.hasLater && beforePublish && following.current) setRecover(true)
+          return []
+        }
+        setRecover(true)
       }
       const rows = displayMessages(data, query, anchor)
       const current = direction === 'latest' && !following.current ? readerSeq.current() : undefined
       const reader = direction === 'initial' ? null : beforePublish?.(rows) ?? (current && { start: current, end: current })
-      if (reader === false) { publish(previous, false); return [] }
+      if (reader === false) { publish(currentPage, false); return [] }
       const next = { rows, version: data.historyVersion, latestSeq: data.latestSeq, hasEarlier: data.hasEarlier, hasLater: data.hasLater }
+      // The last older-page read can be overtaken by a commit. Keep the
+      // exclusive later cursor until we have actually bridged that gap.
+      if (direction === 'later' && next.latestSeq < currentPage.latestSeq) {
+        next.hasLater = true
+        next.latestSeq = currentPage.latestSeq
+      }
       owner.query = query
       owner.failedAt = 0
-      if (!reproject && direction === 'latest' && !beforePublish && previous.hasLater && previous.version === next.version) publish({ ...previous, latestSeq: next.latestSeq }, false)
-      else publish(reproject || direction === 'latest' && beforePublish ? next : combine(previous, next, direction, reader || null, following.current), false)
+      if (next.version !== currentPage.version) { setTurns([]); setTurnGap(0) }
+      else if (currentPage !== empty && data.tail && data.latestSeq > currentPage.latestSeq) setTurnGap(data.latestSeq)
+      if (direction === 'latest' && !beforePublish && currentPage.hasLater && !following.current && next.version === currentPage.version)
+        publish({ ...currentPage, latestSeq: next.latestSeq }, false)
+      else publish(reproject || direction === 'latest' && (beforePublish || currentPage.hasLater) ? next : combine(currentPage, next, direction, reader || null, following.current), false)
       return rows
     } catch {
       if (!controller.signal.aborted) {
         owner.failedAt = Date.now()
-        publish(previous, false, direction !== 'around' || beforePublish?.([]) !== false)
+        publish(owner.page, false, direction !== 'around' || beforePublish?.([]) !== false)
       }
       return []
     } finally {
@@ -145,47 +166,79 @@ export function useConversationPages(sessionId: string, query: string | null, in
   }, [owner, query, sessionId, following, readerSeq, acceptConversation, historyStateEventVersionRef, sessionMissing])
 
   useEffect(() => {
-    if (query === null || sessionMissing) setTail(undefined)
+    if (query === null || sessionMissing) { setTail(undefined); setTurns([]) }
     if (query !== null) void loadArchivePage()
     return () => { owner.request?.abort(); owner.request = null }
   }, [loadArchivePage, owner, query, sessionMissing])
 
+  conversationFrame.current = frame => {
+    if (query === null || frame.projection !== query) return
+    const previous = owner.page
+    owner.frontier = frame.latestSeq
+    owner.version = frame.historyVersion
+    if (frame.type === 'conversation-start') {
+      // Mount and prefetch can race the registration barrier. Reconnect also
+      // covers queue edits with an unchanged history high-water mark.
+      if (frame.reconnect || previous !== empty && (previous.latestSeq < frame.latestSeq || previous.version !== frame.historyVersion)) setRecover(true)
+      return
+    }
+    if (frame.turns?.length) setTurns(current => [...current, ...frame.turns].slice(-500))
+    const data: ConversationPage = { ...frame, rows: frame.rows ?? [], historyVersion: frame.historyVersion,
+      latestSeq: frame.latestSeq, hasEarlier: !!frame.hasEarlier, hasLater: false,
+      tail: frame.tail && { ...frame.tail, session: frame.state } }
+    if (previous === empty || owner.query !== query || previous.version !== data.historyVersion) {
+      if (owner.request && (frame.rows || frame.tail)) owner.missed++
+      if (previous !== empty || !owner.request) setRecover(true)
+      return
+    }
+    if (data.latestSeq < previous.latestSeq) return
+    if (frame.rows && data.latestSeq > previous.latestSeq && frame.after && frame.baseSeq !== previous.latestSeq) { setRecover(true); return }
+    if (frame.rows && frame.after && !previous.hasLater && !previous.rows.some(row => row.conversation!.key === frame.after)) {
+      setRecover(true)
+      return
+    }
+    if (data.tail) {
+      setTail(data.tail)
+      acceptConversation(data, historyStateEventVersionRef.current)
+    }
+    if (!frame.rows) return
+    let next: Window
+    if (previous.hasLater) {
+      // A detached page is not adjacent to a suffix. Keep its reader and its
+      // exclusive cursor; traversal will read the gap from the same authority.
+      next = { ...previous, latestSeq: data.latestSeq }
+    } else if (frame.after) {
+      const index = previous.rows.findIndex(row => row.conversation!.key === frame.after)
+      const rows = [...previous.rows.slice(0, index + 1), ...displayMessages(data, query)]
+      const seq = following.current ? undefined : readerSeq.current()
+      next = trimmed({ ...previous, rows, latestSeq: data.latestSeq }, seq && rows[Math.max(0, rows.length - budget)].conversation!.seq >= seq ? 'first' : 'last')
+    } else {
+      const rows = displayMessages(data, query)
+      next = combine(previous, { rows, version: data.historyVersion, latestSeq: data.latestSeq, hasEarlier: data.hasEarlier, hasLater: false },
+        'latest', null, following.current)
+    }
+    owner.page = next
+    setPublished(old => old.owner === owner ? { ...old, page: next } : old)
+  }
+
   useEffect(() => {
-    const reconnected = connected && !owner.connected
-    owner.connected = connected
     if (query === null || sessionMissing || status.loading || owner.request) return
     const retry = status.error && (status.direction === 'latest' || status.direction === 'initial') && owner.failedAt > 0
-    const rewritten = version !== undefined && version > page.version
-    if (!retry && (!status.loaded || !rewritten && owner.revision === conversationRevision && (page.hasLater || latest <= page.latestSeq && owner.runtime === runtimeKey))) return
-    const delay = retry && !reconnected && latest <= owner.lastAttempt ? 1000 : 40
+    if (!retry && !recover) return
     const timer = setTimeout(() => {
       // Reader paging may have started before its loading render reached this effect.
       if (owner.request) return
-      owner.revision = conversationRevision
-      owner.runtime = runtimeKey
-      owner.lastAttempt = latest
-      void loadArchivePage(rewritten || retry && status.direction === 'initial' ? 'initial' : 'latest')
-    }, delay)
+      setRecover(false)
+      void loadArchivePage(page === empty || owner.version !== page.version ? 'initial' : 'latest')
+    }, retry && !recover ? 1000 : 0)
     return () => clearTimeout(timer)
-  }, [connected, latest, loadArchivePage, owner, page, query, runtimeKey, status, version, conversationRevision])
+  }, [loadArchivePage, owner, page, query, recover, sessionMissing, status])
 
   const continuousMessages = useMemo(() => {
     const ids = new Set(page.rows.map(getClientMessageId).filter(Boolean))
-    // An append can acknowledge the optimistic send or trim the streaming draft
-    // before the display page arrives. Keep its visible parts in that same slot.
-    const pending = active.filter(message => {
-      const meta = message.__meta
-      if (ids.has(getClientMessageId(message))) return false
-      if (meta?.temporary) return true
-      if (page === empty || page.hasLater || !meta?.seq || meta.seq <= page.latestSeq) return false
-      // A reconnect can deliver a whole missed window. It has no individual
-      // optimistic row to hand off; let the contiguous display page own it.
-      if (latest - page.latestSeq > CONVERSATION_PAGE) return false
-      return message.role === 'user' || !!modelReplyId(message) && !meta.noticeType
-    })
+    const pending = active.filter(message => message.__meta?.temporary && (!page.hasLater || !message.__meta.optimistic) && !ids.has(getClientMessageId(message)))
     return pending.length ? [...page.rows, ...pending] : page.rows
-  }, [page, active, latest])
-  const covered = active.findLast(message => message.__meta?.seq)?.__meta?.seq ?? 0
-  return { tail, latestSeq: Math.max(page.latestSeq, covered), continuousMessages, continuousHistoryReady: status.loaded || status.error, loadArchivePage,
+  }, [page, active])
+  return { turns, turnGap, latestSeq: page.latestSeq, tail, continuousMessages, continuousHistoryReady: status.loaded || status.error, loadArchivePage,
     archivePage: { ...status, hasEarlier: page.hasEarlier, hasLater: page.hasLater || status.loading && status.direction === 'around' } }
 }

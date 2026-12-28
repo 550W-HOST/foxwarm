@@ -33,7 +33,8 @@ const readTurns = (data: { turns?: unknown }): ConversationTurn[] => Array.isArr
 const readTailPage = (data: { turns?: unknown; latestSeq?: unknown; hasEarlier?: unknown }): TurnIndexPage =>
   ({ turns: readTurns(data), latestSeq: Number(data.latestSeq) || 0, hasEarlier: data.hasEarlier === true })
 
-export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion: number | undefined, unloadedThrough: number): ConversationTurnsState {
+export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion: number,
+  { turns: pushed, latestSeq, turnGap }: { turns: ConversationTurn[]; latestSeq: number; turnGap: number }): ConversationTurnsState {
   const [index, setIndex] = useState<TurnIndex | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   // The earlier-page load in flight for the current index, the strongest request it serves
@@ -58,14 +59,11 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
     }
   }, [enabled, sessionId, windowVersion])
 
-  // An append can cross the refresh threshold before its display page arrives.
-  // The gap on that page belongs to the same read. After a failed read, wait
-  // for the next hundred messages, even if the page keeps moving.
-  const latest = Math.max(getLatestCommittedMessageSeq(messages), unloadedThrough)
+  // The next hundred starts at the last attempt if refresh failed. HTTP
+  // recovery can also bridge a smaller gap without receiving turn events.
+  const latest = Math.max(latestSeq, getLatestCommittedMessageSeq(messages))
   const behind = enabled && index?.sessionId === sessionId ? Math.max(0, Math.floor((latest - (index.failedAt ?? index.latestSeq)) / 100)) : 0
-  // A detached page omits the live end. A burst can also outrun a whole
-  // display page before the next index read. Fill either gap on the rail.
-  const gap = !behind && enabled && index?.sessionId === sessionId && index.failedAt === undefined && index.latestSeq < unloadedThrough ? unloadedThrough : 0
+  const gap = !behind && enabled && index?.sessionId === sessionId && index.failedAt === undefined && index.latestSeq < turnGap ? turnGap : 0
   useEffect(() => {
     if (!behind && !gap) return
     const controller = new AbortController()
@@ -114,16 +112,16 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
 
   const turns = useMemo(() => {
     if (!enabled || !index || index.sessionId !== sessionId) return null
-    const live = messages.flatMap(message => {
+    const live = [...pushed.filter(turn => turn.seq > index.latestSeq), ...messages.flatMap(message => {
       const seq = message.__meta?.seq
       if (typeof seq !== 'number' || seq <= index.latestSeq) return []
       const turn = getConversationTurn(message)
       return turn ? [turn] : []
-    })
+    })]
     if (live.length === 0) return index.turns
     const seen = new Set(index.turns.map(turn => turn.seq))
     return [...index.turns, ...live.filter(turn => !seen.has(turn.seq) && seen.add(turn.seq)).sort((a, b) => a.seq - b.seq)]
-  }, [enabled, index, messages, sessionId])
+  }, [enabled, index, messages, sessionId, pushed])
   const current = !!index && index.sessionId === sessionId
   return { turns, failed: failed === sessionId, hasEarlier: current && enabled && index.hasEarlier, loadEarlier }
 }

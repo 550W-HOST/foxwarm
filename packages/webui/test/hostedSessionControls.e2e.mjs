@@ -63,7 +63,7 @@ before(async () => {
         if (text === '/stop' && controlRequestId) queueMicrotask(() => {
           emit({type:'session-event', event:{type:'session-control-feedback', requestId:controlRequestId, feedback:{action:'stop', status:'accepted', message:'Accepted'}}})
           stopping = true
-          emit({type:'session-state', session:session()})
+          emitState()
         })
         return Response.json({accepted:true})
       }
@@ -75,20 +75,29 @@ before(async () => {
     class Socket {
       static CLOSED = 3
       static current
-      constructor() { Socket.current = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      constructor() { Socket.current = this; this.readyState = 0; this.conversation = null; this.technical = false; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
       close() { this.readyState = Socket.CLOSED }
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { 'fixture/status': 'fixture/status' } })
+        this.conversation = (payload.conversations || []).find(watch => watch.sessionId === 'fixture/status') || null
+        this.technical = !!payload.sessionIds?.includes('fixture/status')
+        if (this.technical) this.emit({ type: 'session-state', sessionId: 'fixture/status', session: session() })
+        if (this.conversation) this.emit({ type: 'conversation-start', sessionId: 'fixture/status', projection: this.conversation.projection, state: session(), latestSeq: 1, historyVersion: 1 })
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
       }) }
     }
     window.WebSocket = Socket
     const emit = event => Socket.current.emit({ ...event, sessionId: 'fixture/status' })
+    const emitState = () => {
+      if (Socket.current?.conversation) Socket.current.emit({ type: 'conversation-patch', sessionId: 'fixture/status',
+        projection: Socket.current.conversation.projection, state: session(), baseSeq: 1, latestSeq: 1, historyVersion: 1 })
+      else emit({ type: 'session-state', session: session() })
+    }
     window.setProcessing = value => {
       stopping = false
       processing = value
-      emit({type:'session-state', session:session()})
+      emitState()
     }
     const root = createRoot(document.getElementById('root'))
     window.refreshTargets = refreshNodeDirectory
