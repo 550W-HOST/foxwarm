@@ -393,6 +393,17 @@ internal sealed class DesktopTools : INodeHostTools
                     var outcome = Control(window, frame, action, execute: true);
                     if (outcome == DesktopControlResult.Unavailable && action.Type == DesktopActionType.SetValue)
                         throw NoTextField(index);
+                    if (outcome == DesktopControlResult.SentWithoutReply)
+                    {
+                        return new JsonObject
+                        {
+                            ["frame"] = frame.Id,
+                            ["method"] = "background",
+                            ["performed"] = index + 1,
+                            ["message"] = "The control did not reply after the click. " + Performed(index + 1)
+                                + " Take a screenshot to check the result before continuing or retrying.",
+                        };
+                    }
                     if (outcome is not (DesktopControlResult.Sent or DesktopControlResult.Verified))
                         throw new HostToolException("control_failed", "Could not confirm delivery of actions[" + index + "]. "
                             + Performed(index) + " Take a screenshot before trying again.");

@@ -860,6 +860,20 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
+    public async Task Press_without_a_reply_counts_once_and_stops_the_group()
+    {
+        var (driver, tools, frame) = await ControlWindow();
+        driver.OnControl = (_, _, value, execute) => !execute ? DesktopControlResult.Available
+            : value is null ? DesktopControlResult.SentWithoutReply : DesktopControlResult.Verified;
+        var receipt = await Call(tools, DesktopToolCopy.Action, Action(frame, Replace("draft"), ClickControl(), ClickControl()));
+        Assert.Equal(("background", 2), (receipt["method"]!.ToString(), receipt["performed"]!.GetValue<int>()));
+        Assert.False(receipt.ContainsKey("verified"));
+        Assert.NotNull(receipt["message"]);
+        Assert.Equal(2, driver.ControlCalls.Count(call => call.Execute));
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
     public async Task Control_failure_stops_the_group_without_retrying_or_sending_global_input()
     {
         var (driver, tools, frame) = await ControlWindow();

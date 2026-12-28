@@ -27,6 +27,7 @@ internal sealed unsafe partial class WindowsDesktop
                 return Result.Unavailable;
             var methods = *(void***)automation;
             if (((delegate* unmanaged<void*, int, int>)methods[59])(automation, 0) < 0 // AutoSetFocus
+                || (execute && value is null && ((delegate* unmanaged<void*, int, int>)methods[63])(automation, 500) < 0) // TransactionTimeout (ms)
                 || ((delegate* unmanaged<void*, nint, void**, int>)methods[6])(automation, hwnd, &root) < 0
                 || ((delegate* unmanaged<void*, void**, int>)methods[16])(automation, &walker) < 0)
                 return Result.Unavailable;
@@ -113,7 +114,12 @@ internal sealed unsafe partial class WindowsDesktop
                 if (!execute)
                     return Result.Available;
                 // Invoke, Toggle and Select each occupy slot 3 in their pattern.
-                return ((delegate* unmanaged<void*, int>)operations[3])(pattern) >= 0 ? Result.Sent : Result.Failed;
+                return ((delegate* unmanaged<void*, int>)operations[3])(pattern) switch
+                {
+                    >= 0 => Result.Sent,
+                    unchecked((int)0x80131505) or unchecked((int)0x800705B4) => Result.SentWithoutReply, // UIA_E_TIMEOUT, ERROR_TIMEOUT
+                    _ => Result.Failed,
+                };
             }
             int password, readOnly;
             if (((delegate* unmanaged<void*, int*, int>)methods[35])(element, &password) < 0 || password != 0

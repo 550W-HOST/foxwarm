@@ -121,7 +121,13 @@ internal static class MacWindowAccess
                 continue;
             if (!execute)
                 return Result.Available;
-            return AXUIElementPerformAction(element.Value, press.Handle) == 0 ? Result.Sent : Result.Failed;
+            AXUIElementSetMessagingTimeout(element.Value, 0.5f);
+            return AXUIElementPerformAction(element.Value, press.Handle) switch
+            {
+                0 => Result.Sent,
+                -25204 => Result.SentWithoutReply, // kAXErrorCannotComplete
+                _ => Result.Failed,
+            };
         }
         return Result.Unavailable;
     }
