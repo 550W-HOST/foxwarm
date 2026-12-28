@@ -77,11 +77,14 @@ before(async () => {
     window.conversation = display
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, get historyVersion() { return display.version } }
     const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(row => row.role === 'user')?.__meta.timestamp ?? null })
-    window.requests = []; window.disclosures = []; window.tailReads = 0; window.rawReads = 0; window.turnReads = 0; window.failTurns = false; window.failPages = false
+    window.requests = []; window.disclosures = []; window.tailReads = 0; window.rawReads = 0; window.turnReads = 0; window.pageResponses = 0; window.failTurns = false; window.failPages = false
     window.skipPatches = 0
     // Pages matching holdPages answer once released, with the rows there are when answered.
     window.holdPages = null; window.held = []
     window.release = () => { window.holdPages = null; for (const resolve of window.held.splice(0)) resolve() }
+    // Pages matching lagPages take their answer first, then wait until releaseLag for it to return.
+    window.lagPages = new URLSearchParams(location.hash.slice(1)).get('lag') || null; window.lagging = []
+    window.releaseLag = () => { window.lagPages = null; for (const resolve of window.lagging.splice(0)) resolve() }
     const json = async body => { await new Promise(resolve => setTimeout(resolve, 20)); return Response.json(body) }
     window.fetch = async input => {
       const url = new URL(String(input), location.href), latestSeq = all.length
@@ -97,7 +100,14 @@ before(async () => {
         if (url.searchParams.get('tail') === '1') window.tailReads += 1
         if (window.holdPages !== null && url.search.includes(window.holdPages)) await new Promise(resolve => window.held.push(resolve))
         if (window.failPages) return new Response('', { status: 503 })
+        if (window.lagPages !== null && url.search.includes(window.lagPages)) {
+          const response = conversationResponse(url, window.conversation, tail)
+          await new Promise(resolve => window.lagging.push(resolve))
+          window.pageResponses += 1
+          return response
+        }
         await new Promise(resolve => setTimeout(resolve, 20))
+        window.pageResponses += 1
         return conversationResponse(url, window.conversation, tail)
       }
 
@@ -814,5 +824,75 @@ for (const [query, last] of [['/?folded-short', 300], ['/?short', 4]]) test(`a s
   await page.evaluate(() => window.commit(100))
   await shown(page, last + 100)
   await atBottom(page)
+  await page.close()
+})
+
+test('an earlier page landing at the 160-row budget with new commits keeps the display sequence contiguous', async () => {
+  const page = await open()
+  const earlier = () => page.evaluate(() => window.requests.filter(query => query.includes('before=')).length)
+  for (let expected = 1; expected <= 3; expected += 1) {
+    const start = (await loaded(page)).count
+    for (let step = 0; step < 60 && await earlier() < expected; step += 1) { await page.mouse.wheel({ deltaY: -700 }); await pause(40) }
+    assert.equal(await earlier(), expected, 'an earlier page was asked for')
+    await page.waitForFunction(count => window.loaded().count >= count, { timeout: 5000 }, Math.min(LIMIT, start + 40))
+  }
+  const full = await loaded(page)
+  assert.equal(full.count, LIMIT)
+  assert.ok(full.whole, JSON.stringify(full))
+  await page.evaluate(() => { window.holdPages = 'before=' })
+  for (let step = 0; step < 60 && !await page.evaluate(() => window.held.length); step += 1) { await page.mouse.wheel({ deltaY: -300 }); await pause(40) }
+  await page.waitForFunction(() => window.held.length === 1, { timeout: 5000 })
+  assert.equal(await earlier(), 4, 'the next earlier page is in flight')
+  const before = await loaded(page), at = await place(page)
+  assert.ok(at.seq > before.first + 3, `the reader is inside the window: ${JSON.stringify(at)} in ${JSON.stringify(before)}`)
+  const answers = await page.evaluate(() => window.pageResponses)
+  await page.evaluate(() => window.commit(2))
+  await page.evaluate(() => window.release())
+  await page.waitForFunction(n => window.pageResponses > n, { timeout: 5000 }, answers)
+  await pause(150)
+  const after = await loaded(page)
+  assert.ok(after.whole, JSON.stringify(after))
+  assert.ok(after.count <= LIMIT, JSON.stringify(after))
+  await page.close()
+})
+
+test('a jump around the last input keeps a reply committed before its delayed response returns', async () => {
+  const page = await open()
+  const rail = '.foxwarm-turn-rail-focus'
+  const count = await page.$eval(rail, element => Number(/of (\d+)/.exec(element.getAttribute('aria-label'))[1]))
+  await page.focus(rail)
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  await shown(page, 1)
+  await page.evaluate(() => window.commit(1))
+  await page.waitForFunction((selector, n) => document.querySelector(selector)?.getAttribute('aria-label')?.includes(`of ${n}:`), {}, rail, count + 1)
+  await page.evaluate(() => { window.lagPages = 'aroundSeq=' })
+  await page.focus('.foxwarm-turn-rail-focus')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => window.lagging.length === 1, { timeout: 5000 })
+  const around = await page.evaluate(() => window.requests.at(-1))
+  assert.match(around, /aroundSeq=2401/, 'the jump asks for the last input')
+  await page.evaluate(() => window.commit(1))
+  await page.evaluate(() => window.releaseLag())
+  await shown(page, 2401)
+  await shown(page, 2402)
+  assert.match(await page.$eval(SCROLLER, element => element.textContent), /Reply at 2402\./)
+  await page.close()
+})
+
+test('the first page displays its original rows and a patch arriving during its delayed response', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1200, height: 900 })
+  await page.goto(fixtureUrl + '/?short#lag=tail%3D1', { waitUntil: 'load' })
+  await page.waitForFunction(() => window.lagging.length === 1, { timeout: 5000 })
+  await page.evaluate(() => window.commit(1))
+  await page.evaluate(() => window.releaseLag())
+  await shown(page, 4)
+  await shown(page, 5)
+  const now = await loaded(page)
+  assert.ok(now.whole && now.first === 1 && now.last === 5, JSON.stringify(now))
+  assert.equal(await page.evaluate(() => window.requests.length), 1, 'the first response is kept without a second HTTP read')
+  assert.equal(await page.evaluate(() => window.rawReads), 0)
   await page.close()
 })

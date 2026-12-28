@@ -296,6 +296,191 @@ public sealed class WebUiRealtimeRevisionTests
         }
     }
 
+    [Fact]
+    public async Task A_new_subscription_replays_the_clock_stop_that_never_reached_the_socket()
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "finishing", null, null);
+        await ForkClearLifecycleTests.AppendAsync(owner, new JsonObject
+        {
+            ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = "Start a turn" }),
+        });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ProbeSocket();
+        var held = Signal();
+        var release = Signal();
+        var server = new WebUiRealtime(new SessionRuntime(manager))
+        {
+            BeforeQueuedSend = async (frame, token) =>
+            {
+                if (frame["rows"] is not JsonArray || frame["state"]?["busy"]?.GetValue<bool>() != false) return;
+                held.TrySetResult();
+                await release.Task.WaitAsync(token);
+            },
+        };
+        var running = server.RunAsync(socket, deadline.Token);
+        try
+        {
+            socket.SetConversation(1, owner.Id);
+            await Until(() => socket.Frames.Any(frame => SessionWait.Text(frame["type"]) == "subscriptions-applied"), deadline.Token);
+            owner.Entry.WithState(state => { state.Busy = true; state.BusyStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); });
+            owner.BeginModelAttempt();
+            await Until(() => socket.Frames.Any(frame => frame["rows"]?.AsArray().Any(row => SessionWait.Text(row?["kind"]) == "live") == true), deadline.Token);
+            owner.Entry.WithState(state => { state.Busy = false; state.BusyStartedAt = null; });
+            owner.PublishStateChanged();
+            await held.Task.WaitAsync(deadline.Token);
+            socket.SetConversation(2, owner.Id, expanded: true);
+            await Until(() => socket.Frames.Count(frame => SessionWait.Text(frame["type"]) == "conversation-start") == 2, deadline.Token);
+            var recovered = socket.Frames.Last(frame => SessionWait.Text(frame["type"]) == "conversation-start");
+            Assert.Equal(1, recovered["latestSeq"]!.GetValue<long>());
+            Assert.NotNull(recovered["after"]);
+            Assert.Empty(recovered["rows"]!.AsArray());
+        }
+        finally
+        {
+            release.TrySetResult();
+            deadline.Cancel();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task Cold_replacement_while_writing_the_last_snapshot_cannot_ack_a_stale_baseline()
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "changing", null, null);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ProbeSocket();
+        var held = Signal();
+        var release = Signal();
+        socket.BeforeSend = async (frame, token) =>
+        {
+            if (SessionWait.Text(frame["type"]) != "model-stream-snapshot") return;
+            held.TrySetResult();
+            await release.Task.WaitAsync(token);
+        };
+        var running = new WebUiRealtime(new SessionRuntime(manager)).RunAsync(socket, deadline.Token);
+        try
+        {
+            socket.SetConversation(1, owner.Id);
+            await held.Task.WaitAsync(deadline.Token);
+            manager.IdleReleaseDelay = TimeSpan.Zero;
+            Assert.Equal(1, manager.ReleaseIdleOwners());
+            var replacement = Assert.IsType<SessionOwner>(await manager.GetExistingAsync(owner.Id));
+            replacement.PublishStateChanged();
+            release.SetResult();
+            await running.WaitAsync(deadline.Token);
+            Assert.False(deadline.IsCancellationRequested);
+            Assert.DoesNotContain(socket.Frames, frame => SessionWait.Text(frame["type"]) == "subscriptions-applied");
+        }
+        finally
+        {
+            deadline.Cancel();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task Moving_a_watched_session_reopens_its_alias_under_the_new_canonical_key()
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var owner = await manager.CreateNamedAsync("main", "moving", null, null);
+        var requestedId = owner.Id;
+        var server = new WebUiRealtime(new SessionRuntime(manager));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using (var first = new ProbeSocket())
+        {
+            var connected = server.RunAsync(first, deadline.Token);
+            first.SetConversation(1, requestedId);
+            await Until(() => first.Frames.Any(frame => SessionWait.Text(frame["type"]) == "subscriptions-applied"), deadline.Token);
+            await manager.MoveIdentityAsync(owner, new JsonObject { ["newAgentName"] = "destination", ["createAgent"] = true });
+            await connected.WaitAsync(deadline.Token);
+            Assert.False(deadline.IsCancellationRequested);
+        }
+        using var next = new ProbeSocket();
+        var running = server.RunAsync(next, deadline.Token);
+        try
+        {
+            next.SetConversation(1, requestedId);
+            await Until(() => next.Frames.Any(frame => SessionWait.Text(frame["type"]) == "subscriptions-applied"), deadline.Token);
+            Assert.NotEqual(requestedId, owner.Id);
+            Assert.Contains(next.Frames, frame => SessionWait.Text(frame["sessionResolutions"]?[requestedId]) == owner.Id);
+            owner.BeginDraft("moved-stream");
+            await Until(() => next.Frames.Any(frame => SessionWait.Text(frame["sessionId"]) == owner.Id
+                && frame.ToJsonString().Contains("moved-stream")), deadline.Token);
+        }
+        finally
+        {
+            deadline.Cancel();
+            await running;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Conversation_follows_rehydrated_owner_without_a_new_subscription(bool expanded)
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ProbeSocket();
+        var running = new WebUiRealtime(new SessionRuntime(manager)).RunAsync(socket, deadline.Token);
+        try
+        {
+            async Task<WeakReference> OpenAndRelease()
+            {
+                var original = await manager.CreateNamedAsync("main", "quiet", null, null);
+                socket.SetConversation(1, original.Id, expanded);
+                await Until(() => socket.Frames.Any(frame => SessionWait.Text(frame["type"]) == "subscriptions-applied"), deadline.Token);
+                manager.IdleReleaseDelay = TimeSpan.Zero;
+                Assert.Equal(1, manager.ReleaseIdleOwners());
+                return new WeakReference(original);
+            }
+            var retired = await OpenAndRelease();
+            for (var attempt = 0; attempt < 10 && retired.IsAlive; attempt++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                await Task.Delay(50, deadline.Token);
+            }
+            Assert.False(retired.IsAlive);
+            for (var turn = 1; turn <= 2; turn++)
+            {
+                if (turn > 1) Assert.Equal(1, manager.ReleaseIdleOwners());
+                Assert.Null(manager.Find("quiet"));
+                var current = Assert.IsType<SessionOwner>(await manager.GetExistingAsync("quiet"));
+                var text = $"after release {turn}";
+                var message = new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = text }) };
+                await current.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+                    LocalSessionTurnHost.PrepareCanonicalAppend(state, [message], [], true, false,
+                        () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+                current.PublishStateChanged();
+                await Until(() => socket.Frames.Any(frame => frame["rows"]?.ToJsonString().Contains(text) == true), deadline.Token);
+            }
+            var live = manager.Find("quiet")!;
+            live.BeginDraft("resumed-stream");
+            await Until(() => socket.Frames.Any(frame => frame.ToJsonString().Contains("resumed-stream")), deadline.Token);
+            Assert.Single(socket.Frames, frame => SessionWait.Text(frame["type"]) == "subscriptions-accepted");
+        }
+        finally
+        {
+            deadline.Cancel();
+            await running;
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -412,14 +597,14 @@ public sealed class WebUiRealtimeRevisionTests
                 )
             );
 
-        internal void SetConversation(long revision, string id) => incoming.Writer.TryWrite(Encoding.UTF8.GetBytes(
+        internal void SetConversation(long revision, string id, bool expanded = false) => incoming.Writer.TryWrite(Encoding.UTF8.GetBytes(
             new JsonObject
             {
                 ["type"] = "set-subscriptions", ["revision"] = revision, ["sessionListActive"] = false,
                 ["sessionIds"] = new JsonArray(), ["sessionListIds"] = new JsonArray(),
                 ["conversations"] = new JsonArray(new JsonObject
                 {
-                    ["sessionId"] = id, ["projection"] = "commentary=1&communications=all&usage=1", ["expanded"] = false,
+                    ["sessionId"] = id, ["projection"] = "commentary=1&communications=all&usage=1", ["expanded"] = expanded,
                 }),
             }.ToJsonString()));
 

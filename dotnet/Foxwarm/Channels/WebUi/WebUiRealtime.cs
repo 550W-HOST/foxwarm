@@ -274,6 +274,15 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             if (invalidate)
                 Invalidated();
         }
+        // A move changes the canonical key used by every pending frame. A new
+        // registration resolves aliases again, including for administrator sockets.
+        void IdentityMoved(string previous)
+        {
+            lock (gate)
+                if (!sessionIds.Contains(previous)) return;
+            try { _ = lifetime.CancelAsync(); }
+            catch (ObjectDisposedException) { } // The socket already finished closing.
+        }
         void Invalidated()
         {
             lock (gate)
@@ -312,6 +321,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         runtime.Changed += Changed;
         runtime.Manager.Seen.Changed += Seen;
         runtime.TopologyChanged += Invalidated;
+        runtime.Manager.IdentityMoved += IdentityMoved;
         runtime.Manager.Timers.Changed += TimersChanged;
         runtime.Manager.Webhooks.Changed += WebhooksChanged;
         runtime.Manager.Usage.Changed += UsageChanged;
@@ -357,20 +367,30 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     }
                     var frame = item.Data;
                     SessionOwner? expectedOwner = null;
+                    ConversationFeed? projected = null;
                     if (SessionCatalog.Text(frame["projection"]) is { } projection && SessionCatalog.Text(frame["sessionId"]) is { } session)
                     {
                         ConversationFeed? feed;
                         lock (gate) feed = item.Revision == revision ? feeds.GetValueOrDefault(session)?.FirstOrDefault(view => view.Query == projection) : null;
-                        if (feed?.Owner is not { } owner || !ReferenceEquals(runtime.Owner(session), owner)) continue;
+                        if (feed is null) continue; // Superseded revision.
+                        // An idle release can replace the resident owner under the same
+                        // canonical ID. Bind only for this read and its actual send.
+                        scoped?.Require(session);
+                        var owner = runtime.Manager.FindCanonical(session);
+                        if (owner is null)
+                        {
+                            lifetime.Cancel(); // Re-register to reconcile the changed identity.
+                            return;
+                        }
                         expectedOwner = owner;
                         if (SessionCatalog.Text(frame["type"]) == "conversation-update")
                         {
-                            if (scoped?.Allows(session) == false) continue;
                             try
                             {
-                                var patch = await feed.Update(runtime.Manager, scoped, frame.ContainsKey("replace"), lifetime.Token);
+                                var patch = await feed.Update(runtime.Manager, owner, scoped, frame.ContainsKey("replace"), lifetime.Token);
                                 if (patch is null) continue;
                                 frame = patch;
+                                projected = feed;
                             }
                             catch (Exception error) when (!lifetime.IsCancellationRequested)
                             {
@@ -390,7 +410,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                         item.LogsId,
                         queued: true,
                         expectedOverviewId: item.OverviewId,
-                        expectedOwner: expectedOwner
+                        expectedOwner: expectedOwner,
+                        projected: projected
                     );
                     // Logs starts behind the existing applied barrier, never in pending
                     // Session initialization. An unchanged logical ID survives revisions.
@@ -460,6 +481,12 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 {
                     // Revoking a bound Session also invalidates the socket. Stop
                     // the receive loop instead of leaving it without an output pump.
+                    lifetime.Cancel();
+                    return;
+                }
+                catch (Exception error) when (!lifetime.IsCancellationRequested)
+                {
+                    LogUnavailable(error);
                     lifetime.Cancel();
                     return;
                 }
@@ -619,6 +646,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     if (!initializing) { pending.Clear(); pendingBytes = 0; }
                     initializing = true;
                     full = nextFull;
+                    foreach (var (id, views) in nextFeeds)
+                        if (feeds.TryGetValue(id, out var prior))
+                            foreach (var view in views)
+                                if (prior.FirstOrDefault(old => old.Query == view.Query) is { } previousView)
+                                    view.ContinueFrom(previousView);
                     feeds = nextFeeds;
                     sessionIds = requestedSessions.Select(Resolve).ToHashSet(StringComparer.Ordinal);
                     listIds = listCanonical.ToHashSet(StringComparer.Ordinal);
@@ -676,6 +708,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             runtime.Changed -= Changed;
             runtime.Manager.Seen.Changed -= Seen;
             runtime.TopologyChanged -= Invalidated;
+            runtime.Manager.IdentityMoved -= IdentityMoved;
             runtime.Manager.Timers.Changed -= TimersChanged;
             runtime.Manager.Webhooks.Changed -= WebhooksChanged;
             runtime.Manager.Usage.Changed -= UsageChanged;
@@ -832,6 +865,13 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 {
                     if (revision != requested || attempt.IsCancellationRequested)
                         return;
+                    // A move can also commit between catalog resolution and cold
+                    // admission, before this revision installed its canonical set.
+                    if (existing.Any(id => !sessionIds.Contains(id)))
+                    {
+                        _ = lifetime.CancelAsync();
+                        return;
+                    }
                     sessionIds = existing.ToHashSet(StringComparer.Ordinal);
                 }
                 var sessionMap = new JsonObject();
@@ -903,7 +943,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     if (technical) await Send(draft!, requested);
                     foreach (var feed in requestedFeeds.GetValueOrDefault(id) ?? [])
                     {
-                        await Send(feed.Start(owner, scoped), requested, expectedOwner: owner);
+                        var start = await feed.Start(runtime.Manager, owner, scoped, attempt.Token);
+                        await Send(start, requested, expectedOwner: owner, projected: feed);
                         var visible = feed.Expanded ? WebUiContract.Draft(owner) : feed.Stream.Draft(owner);
                         await Send(feed.Frame(visible), requested, expectedOwner: owner);
                     }
@@ -914,6 +955,14 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 {
                     if (revision != requested || attempt.IsCancellationRequested)
                         return;
+                    // A cold replacement after the last snapshot and before the
+                    // barrier would otherwise lose its buffered commits.
+                    if (admittedOwners.Values.Any(owner => owner is not null && requestedFeeds.ContainsKey(owner.Id)
+                        && !ReferenceEquals(runtime.Manager.FindCanonical(owner.Id), owner)))
+                    {
+                        _ = lifetime.CancelAsync();
+                        return;
+                    }
                     pendingBytes = 0; // Transfer the retained events to the sender under the same gate.
                     foreach (var item in pending)
                         if (
@@ -977,11 +1026,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             string? expectedLogsId = null,
             bool queued = false,
             string? expectedOverviewId = null,
-            SessionOwner? expectedOwner = null
+            SessionOwner? expectedOwner = null,
+            ConversationFeed? projected = null
         )
         {
             scoped?.Require();
-            if (expectedOwner is not null && scoped?.Allows(expectedOwner.Id) == false) return;
             if (scoped is not null && SessionCatalog.Text(data["sessionId"]) is { } scopedId)
             {
                 scoped.Require(scopedId);
@@ -1025,8 +1074,16 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                             || (queued && Notice(data) && !listActive)
                         )
                             return;
-                    if (expectedOwner is not null && (!ReferenceEquals(runtime.Owner(expectedOwner.Id), expectedOwner)
-                        || scoped?.Allows(expectedOwner.Id) == false)) return;
+                    if (expectedOwner is not null && SessionCatalog.Text(data["sessionId"]) is { } bound)
+                    {
+                        scoped?.Require(bound);
+                        if (!ReferenceEquals(runtime.Manager.FindCanonical(bound), expectedOwner))
+                        {
+                            // A suffix may already have advanced. Never silently skip it.
+                            lifetime.Cancel();
+                            return;
+                        }
+                    }
                     scoped?.Require();
                     // Nor its Sessions' visibility: one may have left this viewer's scope since.
                     if (scoped is not null && data["seen"] is JsonObject seen)
@@ -1042,12 +1099,10 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                         }
                     }
                     if (socket.State == WebSocketState.Open)
-                        await socket.SendAsync(
-                            bytes,
-                            WebSocketMessageType.Text,
-                            true,
-                            lifetime.Token
-                        );
+                    {
+                        await socket.SendAsync(bytes, WebSocketMessageType.Text, true, lifetime.Token);
+                        projected?.Written();
+                    }
                 }
                 finally
                 {

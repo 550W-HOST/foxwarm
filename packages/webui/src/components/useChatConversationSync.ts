@@ -937,11 +937,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }, delay)
   }, [fetchHistory, scheduleAtomicRecovery])
 
+  const expandedRef = useRef(expanded)
+  expandedRef.current = expanded
+  const subscription = useRef<ReturnType<typeof webUiRealtime.subscribeSession>>()
   const subscribeRealtime = useCallback(() => {
-    let unsubscribe = () => {}
     let previousState: ChatSessionRecord | undefined
-    if (!expanded && conversation) setToolScriptProgress({})
-    unsubscribe = webUiRealtime.subscribeSession(sessionId, {
+    const unsubscribe = webUiRealtime.subscribeSession(sessionId, {
       onOpen: () => {
         setConnectionState('connected')
         setReconnectCountdown(0)
@@ -1251,16 +1252,17 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           console.error('Failed to process realtime message:', e)
         }
       },
-    }, projection ? { projection, expanded } : undefined)
+    }, projection ? { projection, expanded: expandedRef.current } : undefined)
     return unsubscribe
-  }, [applySessionState, clearStreamingAssistantDraft, clearPendingControl, fetchHistory, following, scheduleAtomicRecovery, scheduleHistoryRefresh, sessionId, projection, expanded])
+  }, [applySessionState, clearStreamingAssistantDraft, clearPendingControl, fetchHistory, following, scheduleAtomicRecovery, scheduleHistoryRefresh, sessionId, projection])
 
   useEffect(() => {
     setStateUnavailableReason(null)
     historyBootstrapStartedRef.current = false
-    const unsubscribe = subscribeRealtime()
+    const unsubscribe = subscription.current = subscribeRealtime()
 
     return () => {
+      subscription.current = undefined
       unsubscribe()
       if (historyRefreshTimeoutRef.current !== null) {
         window.clearTimeout(historyRefreshTimeoutRef.current)
@@ -1273,6 +1275,11 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       historyTrailingRefreshRef.current = false
     }
   }, [subscribeRealtime])
+
+  useEffect(() => {
+    if (!expanded && conversation) setToolScriptProgress({})
+    subscription.current?.setExpanded(expanded)
+  }, [expanded, conversation])
 
   const sendSessionCommand = useCallback(async (command: string): Promise<boolean> => {
     if (sessionMissing) return false

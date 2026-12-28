@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
@@ -36,14 +37,24 @@ internal sealed partial record ConversationWatch(string Id, string Query, bool E
 // advances the baseline. Stream deltas and temporary commands never read history.
 internal sealed class ConversationFeed(ConversationWatch watch)
 {
+    // Retained projections inherit only the state that crossed the socket write
+    // barrier. A queued or superseded projection may already be further ahead.
+    private sealed record Baseline(JsonObject? Rows, JsonObject State, JsonArray Queue,
+        ConditionalWeakTable<SessionOwner, SessionSnapshot>? Opening, long Latest, long Version);
+    private sealed class Delivery { internal Baseline? Sent; }
+    private Delivery delivery = new();
+    internal void ContinueFrom(ConversationFeed previous) => delivery = previous.delivery;
+    internal void Written() => delivery.Sent = new(lastRows, lastState!, queue, opening, latest, version);
+
     internal readonly ConversationStream Stream = new();
     internal string Query => watch.Query;
     internal bool Expanded => watch.Expanded;
-    internal SessionOwner? Owner { get; private set; }
     private JsonObject? lastRows;
     private JsonObject? lastState;
     private JsonArray queue = [];
-    private SessionSnapshot? opening;
+    // Never keep a resident owner or its active context alive for an idle tab.
+    // A cold replacement has no opening snapshot: its first page stands alone.
+    private ConditionalWeakTable<SessionOwner, SessionSnapshot>? opening;
     private long latest;
     private long version;
 
@@ -53,13 +64,20 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         return data;
     }
 
-    internal JsonObject Start(SessionOwner owner, WebUiRequest? viewer)
+    internal async Task<JsonObject> Start(SessionManager sessions, SessionOwner owner, WebUiRequest? viewer, CancellationToken token)
     {
-        Owner = owner;
-        opening = owner.Entry.Snapshot();
-        queue = WebUiContract.QueuedPreview(opening);
-        latest = opening.NextMessageSeq - 1;
-        version = opening.HistoryVersion;
+        if (delivery.Sent is { } previous)
+        {
+            (lastRows, lastState, queue, opening, latest, version) = previous;
+            // Registration carries a complete state, including for a second pane
+            // joining the same projection, plus any rows missed by the old pane.
+            return (await Update(sessions, owner, viewer, false, token, registering: true))!;
+        }
+        var snapshot = owner.Entry.Snapshot();
+        opening = new() { { owner, snapshot } };
+        queue = WebUiContract.QueuedPreview(snapshot);
+        latest = snapshot.NextMessageSeq - 1;
+        version = snapshot.HistoryVersion;
         var session = owner.BuildDto();
         lastState = viewer?.Session(session) ?? session;
         // Queue edits do not advance the history sequence. A new revision can
@@ -73,9 +91,8 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         return start;
     }
 
-    private JsonObject Read(SessionSnapshot snapshot, JsonObject? state, CancellationToken token)
+    private JsonObject Read(SessionOwner owner, SessionSnapshot snapshot, JsonObject? state, CancellationToken token)
     {
-        var owner = Owner!;
         var history = new ConversationHistory(owner.Archive, snapshot);
         var page = history.Page(new(Plain: Query.EndsWith("&plain=1", StringComparison.Ordinal)), watch.Options(owner), token, new ConversationTimingContext
         {
@@ -85,9 +102,8 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         return page;
     }
 
-    internal async Task<JsonObject?> Update(SessionManager sessions, WebUiRequest? viewer, bool replace, CancellationToken token)
+    internal async Task<JsonObject?> Update(SessionManager sessions, SessionOwner owner, WebUiRequest? viewer, bool replace, CancellationToken token, bool registering = false)
     {
-        var owner = Owner!;
         var snapshot = owner.Entry.Snapshot();
         var dto = owner.BuildDto();
         var state = viewer?.Session(dto) ?? dto;
@@ -96,7 +112,7 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         var changed = replace || rewrite || latest != next;
         var preview = WebUiContract.QueuedPreview(snapshot);
         var queueChanged = !JsonNode.DeepEquals(queue, preview) || !JsonNode.DeepEquals(state["queueLength"], lastState?["queueLength"]);
-        if (!changed && !queueChanged && JsonNode.DeepEquals(state, lastState)) return null;
+        if (!registering && !changed && !queueChanged && JsonNode.DeepEquals(state, lastState)) return null;
         queue = preview;
         var patch = Frame(new JsonObject
         {
@@ -105,7 +121,13 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         });
         // A status transition frequently keeps exactly the same visible summary.
         // Carry it only across adjacent frames of this viewer's own projection.
-        if (patch["state"]?["runtimeState"] is JsonObject runtime && lastState?["runtimeState"] is JsonObject previous)
+        if (registering)
+        {
+            patch["type"] = "conversation-start";
+            patch["queuedMessages"] = queue.DeepClone();
+            if (viewer is not null) WebUiSessionImages.Project(patch, owner.Id, archive: false);
+        }
+        else if (patch["state"]?["runtimeState"] is JsonObject runtime && lastState?["runtimeState"] is JsonObject previous)
         {
             if (runtime["activity"] is JsonObject activity && previous["activity"] is JsonObject prior)
             {
@@ -126,7 +148,7 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         // Identity, settings and topology usually do not change during a turn.
         // Keep runtime state as one observation, and patch the other top-level
         // fields against the same socket revision's registration snapshot.
-        if (lastState is not null)
+        if (!registering && lastState is not null)
         {
             var fields = patch["state"]!.AsObject();
             foreach (var (key, old) in lastState)
@@ -143,7 +165,7 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         // own reading edge, which may be a long way from the tail.
         if (rewrite)
         {
-            opening = snapshot;
+            opening = new() { { owner, snapshot } };
             lastRows = null;
         }
         else if (changed || queueChanged)
@@ -152,13 +174,15 @@ internal sealed class ConversationFeed(ConversationWatch watch)
             tail.Remove("session");
             patch["tail"] = tail;
         }
-        if (!rewrite && (changed || TimingChanged(lastState, state)))
+        if (!rewrite && (changed || TimingChanged(lastState, state)
+            || registering && !JsonNode.DeepEquals(lastState?["runtimeState"]?["retry"], state["runtimeState"]?["retry"])))
         {
             // No second read at subscription time: most panes never change. A first
             // update reconstructs its baseline from the immutable opening snapshot.
-            lastRows ??= Read(opening!, lastState, token);
+            if (opening is not null && opening.TryGetValue(owner, out var baseline))
+                lastRows = Read(owner, baseline, lastState, token);
             opening = null;
-            var page = Read(snapshot, state, token);
+            var page = Read(owner, snapshot, state, token);
             Suffix(patch, lastRows, page);
             lastRows = page;
             if (next > latest)

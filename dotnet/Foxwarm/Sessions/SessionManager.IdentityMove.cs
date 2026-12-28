@@ -31,6 +31,8 @@ internal sealed partial class SessionManager
         );
     }
 
+    internal event Action<string>? IdentityMoved;
+
     private readonly SemaphoreSlim identityMoveGate = new(1, 1);
     private readonly SemaphoreSlim identityStartupGate = new(1, 1);
     private readonly Dictionary<string, IdentityMoveOperation> identityMoveClaims = new(
@@ -768,6 +770,7 @@ internal sealed partial class SessionManager
         );
         try
         {
+            IdentityMoved?.Invoke(record.OldId);
             Catalog.NotifyIdentityChanged();
             await PendingBindingChecks().ConfigureAwait(false);
             owner.PublishStateChanged();

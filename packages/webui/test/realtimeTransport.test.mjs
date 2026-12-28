@@ -94,6 +94,13 @@ test('Conversation projections share one feed per option set without taking the 
   assert.deepEqual(read, ['conversation-patch'])
   assert.deepEqual(alternate, [])
   assert.deepEqual(full, ['message'])
+  const count = socket.sent.length
+  close.setExpanded(false)
+  assert.equal(socket.sent.length, count + 1)
+  assert.equal(socket.sent.at(-1).conversations[0].expanded, false)
+  close.setExpanded(true)
+  assert.equal(socket.sent.length, count + 2)
+  assert.equal(socket.sent.at(-1).conversations[0].expanded, true)
   close()
   assert.equal(socket.sent.at(-1).conversations[0].expanded, false)
 })

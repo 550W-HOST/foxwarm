@@ -109,15 +109,23 @@ export class WebUiRealtimeTransport {
     }
   }
 
-  subscribeSession(sessionId: string, handlers: WebUiRealtimeHandlers, view?: View): () => void {
+  subscribeSession(sessionId: string, handlers: WebUiRealtimeHandlers, view?: View) {
     const subscriptionId = this.nextSubscriptionId++
     this.sessionSubscriptions.set(subscriptionId, { sessionId, view, handlers, registeredGeneration: 0 })
     this.subscriptionChanged()
     handlers.onStatus?.(this.status)
-    return () => {
+    const unsubscribe = () => {
       if (!this.sessionSubscriptions.delete(subscriptionId)) return
       this.subscriptionChanged()
     }
+    return Object.assign(unsubscribe, {
+      setExpanded: (expanded: boolean) => {
+        const current = this.sessionSubscriptions.get(subscriptionId)?.view
+        if (!current || current.expanded === expanded) return
+        current.expanded = expanded
+        this.subscriptionChanged()
+      },
+    })
   }
 
   subscribeLogs(handlers: WebUiRealtimeHandlers): () => void {

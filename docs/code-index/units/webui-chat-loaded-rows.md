@@ -1,11 +1,19 @@
 # Unit: WebUI Chat Loaded Rows
 
-Files: packages/webui/src/components/useConversationPages.ts, packages/webui/src/components/useConversationDetails.ts, packages/webui/src/continuousHistory.ts, packages/webui/test/continuousHistory.test.mjs, packages/webui/test/chatLoadedRows.e2e.mjs, packages/webui/test/mainHostConversationHandoff.e2e.mjs
+Files: packages/webui/src/components/conversationWindow.ts, packages/webui/test/conversationWindow.test.mjs, packages/webui/src/components/useConversationPages.ts, packages/webui/src/components/useConversationDetails.ts, packages/webui/src/continuousHistory.ts, packages/webui/test/continuousHistory.test.mjs, packages/webui/test/chatLoadedRows.e2e.mjs, packages/webui/test/mainHostConversationHandoff.e2e.mjs
 Secondary files: packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/Chat.tsx, packages/webui/src/useConversationTurns.ts
 
 History responsibility within [WebUI Chat](./webui-chat.md).
 
 ## Loaded rows
+
+### HTTP and live projection order
+
+Each display read fixes the projection, history version, window and cursor it started with. HTTP supplies that range; a live frame supplies a replacement after a row key, or a complete tail page. Apply the range to its starting window, then apply later suffixes in wire order, and only then trim. Keep serving live updates while a read is in flight. The read retains a merged suffix, not a queue of messages. A newer history version invalidates old cursors. A detached window keeps its later edge until traversal bridges it; an attached one must contain a continuous suffix. An unknown join key or a missing sequence calls for a fresh baseline without hiding readable rows. Equal message sequences can still change receipts, clocks and controls.
+
+Opening, jumping, scrolling in either direction, refresh and recovery use this same rule. Never postpone first paint until commits stop. A fresh subscription reconciles against what actually reached the socket, including state-only changes; reconnect establishes a new baseline. Detail requests run one at a time per disclosure and postpone batch eviction until the request ends, so both directions retain their join edge.
+
+### Window limits
 
 [2026-12-27, user decision] Conversation pages by complete [server display rows](./dotnet-webui-history-list.md), including a whole activity as one position even if it owns hundreds of sources. The browser requests 40 rows, shows an 80-row window and keeps another page on each side (about 160). Protect the reader and the 500px buffer, including the [downward scroll hold](./webui-chat-viewport.md#who-writes-the-scroll-position). Raw ACP pages in Detailed and Grouped keep their 100/200/400 limits.
 
@@ -16,7 +24,7 @@ History responsibility within [WebUI Chat](./webui-chat.md).
 - `useConversationDetails` loads one disclosure independently. An unrelated commit or paging elsewhere preserves the mounted batches. A growing disclosure appends after the last fragment actually loaded; in plain mode a late result can update the last call by step key. On a rewrite or display change, request the first visible detail sequence and release old contents when its replacement arrives. This also applies to plain steps. Account for scrollTop already clamped by a shorter page before correcting the reading position. After scrolling settles, keep about three batches. Only drop a batch outside the viewport, selection and focus. Preserve its cursor and a visible reading anchor; readers away from the live end get a later-page action. Its technical pages or plain steps stay in source order, without a second scroller. The initial response remeasures the card before painting, a failure keeps its retry in place, and closing releases the request and content.
 - What needs more than the loaded rows doesn't take them from here: jumps load the pages around an unloaded message, Find over the whole Session asks the server, and the turn scrollbar has its own index. A patch can carry new turns even when their source is folded or detached. That index rereads its tail page every 100 messages. A failed refresh waits for 100 more messages from the attempted frontier; the arrival of the same display page or a moving gap cannot trigger a second read in that interval. Earlier turns stay unless the new page doesn't reach back to them (`mergeTurnPages`); then they load again on request.
 
-`chatLoadedRows.e2e.mjs` reads far up and back with commits and a reconnect in between, follows a long run, jumps to dropped rows, and holds, fails or overtakes pages at each of these points.
+`conversationWindow.test.mjs` checks a seeded interleaving of page reads, state transitions, replacement suffixes and different delivery schedules against independently sampled row slices. `chatLoadedRows.e2e.mjs` reads far up and back with commits and a reconnect in between, follows a long run, jumps to dropped rows, and holds, fails or overtakes pages at each of these points.
 
 ## Windowed ACP history
 
