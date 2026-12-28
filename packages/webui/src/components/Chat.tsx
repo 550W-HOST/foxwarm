@@ -896,13 +896,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // ResizeObserver runs. That part of the upward motion already happened.
     const clamped = change < 0 && container.scrollTop + container.clientHeight >= container.scrollHeight - 1
       ? Math.max(0, lastNativeScrollTopRef.current - container.scrollTop) : 0
+    const remaining = clamped ? Math.min(0, change + clamped) : change
     if (space) {
-      space.absorb(change)
+      space.absorb(remaining)
       // readingPlaceChange took the new coordinates before the spacer moved.
-      if (change) for (const item of place) item.y -= change
+      if (remaining) for (const item of place) item.y -= remaining
+      if (clamped) lastNativeScrollTopRef.current = container.scrollTop
       return
     }
-    const moved = change && scrollTimelineBy(container, clamped ? Math.min(0, change + clamped) : change)
+    const moved = remaining && scrollTimelineBy(container, remaining)
     if (!moved && !clamped) return
     lastNativeScrollTopRef.current += moved - clamped
     // Text above the reader inside a long row changes that row's offset.
