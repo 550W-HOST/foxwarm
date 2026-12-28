@@ -15,6 +15,9 @@ internal sealed class DesktopSharingText(bool chinese)
     internal string ThisWindow => chinese ? "这个窗口" : "This window";
     internal string AllWindows(string app) => chinese ? $"{app} 的所有窗口" : $"All windows of {app}";
     internal string NoWindows => chinese ? "没有可用窗口" : "No windows available";
+    internal string ScreenRecordingRequired =>
+        chinese ? "请先允许录制屏幕和系统音频" : "Allow Screen & System Audio Recording first";
+    internal string ListWindowsFailed => chinese ? "暂时无法列出窗口" : "Can't list windows right now";
     internal string Empty => chinese ? "尚未共享" : "Nothing shared";
     internal string AppTitle(string app, string server) =>
         chinese ? $"与 {server} 共享 {app} 的所有窗口？" : $"Share all windows of {app} with {server}?";

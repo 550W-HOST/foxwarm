@@ -14,6 +14,26 @@ internal static class MacWindowAccess
     private const string Accessibility = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
     private const string Core = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
 
+    internal static bool HasSheet(DesktopWindow window)
+    {
+        using var element = Find(window);
+        using var sheets = element.Attribute("AXSheets");
+        if (sheets.Value != 0 && CFArrayGetCount(sheets.Value) > 0)
+            return true;
+        using var children = element.Attribute("AXChildren");
+        if (children.Value == 0)
+            return false;
+        var count = CFArrayGetCount(children.Value);
+        for (nint i = 0; i < count; i++)
+        {
+            var child = new Reference(CFArrayGetValueAtIndex(children.Value, i));
+            using var role = child.Attribute("AXRole");
+            if (role.Text == "AXSheet")
+                return true;
+        }
+        return false;
+    }
+
     internal static bool? Minimized(DesktopWindow window)
     {
         using var element = Find(window);

@@ -15,7 +15,7 @@ The Foxwarm Node app on Windows and macOS offers five Node tools. They aren't in
 
 ## Look, then act and look again
 
-Check `mode`. In `selected` mode only shared windows are available. If the target is missing, ask the person to share it under Desktop control → Share… on that computer. Display screenshots and marks require `all` mode.
+Check `mode`. In `selected` mode only shared windows are available. If the target is missing, ask the person to share it under Desktop control → Share… on that computer. When launching an app with `exec` in `selected` mode, ask the person to share it before taking screenshots. Display screenshots and marks require `all` mode.
 
 For a specific window, list the available windows and find its ID:
 
@@ -25,7 +25,7 @@ Capture that window even if others cover it. If it is minimized, ask the person 
 
     return call_tool("node:<node>/desktop_screenshot", {"window": "w123-4"})
 
-Dialogs can have their own window ID. List windows again, capture the dialog and act on its frame. On Windows some dialogs require bringing them to the front for capture (`foreground: true`); if blocked, ask the person to uncover the dialog. Capture the owner again to see native menus and dropdowns. The image clips them to the window. If an item is missing, use keyboard navigation on the owner instead of repeating the click.
+When only one window is shared, its separate dialogs and menus are not listed. On `window_blocked_by_dialog`, ask the person to share the app if the dialog is missing. Dialogs can have their own window ID. List windows again, capture the dialog and act on its frame. On Windows some dialogs require bringing them to the front for capture (`foreground: true`); if blocked, ask the person to uncover the dialog. Capture the owner again to see native menus and dropdowns. The image clips them to the window. If an item is missing, use keyboard navigation on the owner instead of repeating the click.
 
 For a window, use `set_value {x, y, text}` to replace the whole contents of an editable field (empty text clears it). Password fields are unsupported. On `no_text_field`, check the target and choose whether to click and type instead. `type` inserts text at the current focus and always uses the foreground.
 

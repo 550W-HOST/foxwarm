@@ -96,6 +96,9 @@ public sealed partial class NodeAppConnectionsTests
         Assert.Empty(fresh.Windows);
 
         Assert.Equal(DesktopMode.All, settings.Without("abcdef").NewAccess.Mode);
+        Assert.Equal(DesktopMode.Selected, settings.Without("c0").Without("abcdef").NewAccess.Mode);
+        File.WriteAllText(path, """{"desktopControl":false}""");
+        Assert.Equal(DesktopMode.Selected, NodeAppSettings.Load(path).NewAccess.Mode);
         Assert.Equal(DesktopMode.Off, DesktopAccess.Read(JsonNode.Parse("""{"desktopAccess":{"mode":"unknown"}}""")!.AsObject(), true).Mode);
     }
 

@@ -291,7 +291,8 @@ internal static class NodeAppMenu
         if (connection.Desktop is not { } tools)
             return;
         var menu = new DesktopSharing(tools, connection.State.Host, strings.Language == NodeAppLanguage.SimplifiedChinese);
-        NodeAppMenuItem Row(SharingItem item) => item.Disabled ? NodeAppMenuItem.Line(item.Label)
+        NodeAppMenuItem Row(SharingItem item) => item.IsSeparator ? NodeAppMenuItem.Separator
+            : item.Disabled ? NodeAppMenuItem.Line(item.Label)
             : item.Children.Count > 0 ? new NodeAppMenuItem(NodeAppMenuItemKind.Submenu, item.Label) { Children = item.Children.Select(Row).ToArray() }
             : NodeAppMenuItem.Action(item.Label, NodeAppCommand.DesktopControl, connection.Id) with { Checked = item.Checked, Sharing = (menu, item) };
         items.Add(Row(menu.Menu()));

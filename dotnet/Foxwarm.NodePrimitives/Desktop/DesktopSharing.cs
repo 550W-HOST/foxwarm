@@ -11,7 +11,10 @@ internal sealed record SharingItem(string Label)
     internal Func<DesktopAccess, DesktopAccess>? Change { get; init; }
     internal SharingPrompt? Prompt { get; init; }
     internal bool Picker { get; init; }
+    internal bool IsSeparator { get; init; }
     internal bool Disabled => !Picker && Change is null && Children.Count == 0;
+
+    internal static SharingItem Separator { get; } = new("") { IsSeparator = true };
 }
 
 // Both hosts use the same choices. List windows only when Share is opened, after
@@ -37,12 +40,14 @@ internal sealed class DesktopSharing(DesktopTools tools, string server, bool chi
         };
         if (access.Mode == DesktopMode.Selected)
         {
+            items.Add(SharingItem.Separator);
             items.Add(new(text.Choose) { Picker = true });
             var stop = new List<SharingItem>();
             foreach (var app in access.Apps)
                 stop.Add(new(text.StopApp(app.Name)) { Change = current => current.StopApp(app.Id) });
+            var titles = WindowTitles(access.Windows);
             foreach (var window in access.Windows)
-                stop.Add(new(text.StopWindow(Short(window.Title))) { Change = current => current.StopWindow(window.Id) });
+                stop.Add(new(text.StopWindow(titles[window.Id])) { Change = current => current.StopWindow(window.Id) });
             if (stop.Count == 0)
                 stop.Add(new(text.Empty));
             else if (stop.Count > 1)
@@ -58,14 +63,36 @@ internal sealed class DesktopSharing(DesktopTools tools, string server, bool chi
         return line.Length <= 65 ? line : line[..(char.IsHighSurrogate(line[63]) ? 63 : 64)] + "…";
     }
 
+    // Windows of the same application with the same title get (2), (3), … appended.
+    private static IReadOnlyDictionary<string, string> WindowTitles(IReadOnlyList<DesktopWindow> windows)
+    {
+        var counts = new Dictionary<(string App, string Title), int>();
+        var titles = new Dictionary<string, string>();
+        foreach (var window in windows)
+        {
+            var app = window.AppId.Length > 0 ? window.AppId : window.Application;
+            var key = (app, window.Title);
+            counts.TryGetValue(key, out var count);
+            count++;
+            counts[key] = count;
+            titles[window.Id] = Short(window.Title) + (count > 1 ? " (" + count + ")" : "");
+        }
+        return titles;
+    }
+
     private async Task<IReadOnlyList<SharingItem>> Picker()
     {
         IReadOnlyList<DesktopWindow> windows;
         try { windows = await tools.Choices(default); }
-        catch (HostToolException error) { return [new(error.Message)]; }
+        catch (HostToolException error) when (error.Code is "screen_recording_required" or "screen_recording_and_accessibility_required")
+        {
+            return [new(text.ScreenRecordingRequired)];
+        }
+        catch (HostToolException) { return [new(text.ListWindowsFailed)]; }
         if (windows.Count == 0)
             return [new(text.NoWindows)];
         var access = tools.Access;
+        var titles = WindowTitles(windows);
         SharingItem Row(DesktopWindow window, bool grouped)
         {
             var choices = new List<SharingItem>
@@ -80,7 +107,7 @@ internal sealed class DesktopSharing(DesktopTools tools, string server, bool chi
                     Change = current => current.Share(window, true),
                 });
             var prefix = grouped || window.Application.Length == 0 ? "" : window.Application + " — ";
-            return new(prefix + Short(window.Title)) { Children = choices };
+            return new(prefix + titles[window.Id]) { Children = choices };
         }
         if (windows.Count <= 12)
             return windows.Select(w => Row(w, false)).ToArray();

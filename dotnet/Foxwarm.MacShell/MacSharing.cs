@@ -11,6 +11,11 @@ internal static class MacSharing
         menu.RemoveAllItems();
         foreach (var item in items)
         {
+            if (item.IsSeparator)
+            {
+                menu.AddItem(NSMenuItem.SeparatorItem);
+                continue;
+            }
             var row = new NSMenuItem(item.Label, (_, _) => select(item))
             {
                 Enabled = !item.Disabled,

@@ -201,10 +201,18 @@ internal sealed class DesktopNative : IDisposable
         else if (selected == 3)
             switchInstance();
         else if (menu.Find(selected) is { } item)
-            _ = sharing.Run(item, items => WindowsSharing.Choose(hwnd, items), prompt =>
+            _ = sharing.Run(item, items => WindowsSharing.Choose(hwnd, items), async prompt =>
             {
-                open();
-                return main.ConfirmAsync(prompt.Title, prompt.Body, prompt.Accept, prompt.Cancel);
+                // WinUI ContentDialog needs a visible XamlRoot. Don't restore other
+                // instance windows when the only entry point was the tray.
+                var hidden = !main.AppWindow.IsVisible;
+                main.Show();
+                try { return await main.ConfirmAsync(prompt.Title, prompt.Body, prompt.Accept, prompt.Cancel); }
+                finally
+                {
+                    if (hidden)
+                        main.AppWindow.Hide();
+                }
             });
     }
 

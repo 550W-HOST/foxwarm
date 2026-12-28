@@ -7,7 +7,7 @@ internal enum DesktopMode { Off, Selected, All }
 internal sealed record DesktopApp(string Id, string Name);
 
 // One connection's choices. Window IDs live only as long as their native windows;
-// app IDs are executable paths on Windows and bundle identifiers on macOS.
+// app IDs are package identities or executable paths on Windows and bundle identifiers on macOS.
 internal sealed record DesktopAccess(DesktopMode Mode)
 {
     internal IReadOnlyList<DesktopApp> Apps { get; init; } = [];
@@ -15,6 +15,19 @@ internal sealed record DesktopAccess(DesktopMode Mode)
 
     internal bool Allows(DesktopWindow window) => Mode == DesktopMode.All || Mode == DesktopMode.Selected &&
         (Windows.Any(w => w.Id == window.Id) || Apps.Any(app => Matches(app.Id, window.AppId)));
+
+    // Squirrel installs each release under a sibling app-<version> directory.
+    // Keep the installation root and executable name, and no other aliases.
+    internal static string WindowsAppId(string path)
+    {
+        var end = path.LastIndexOf('\\');
+        if (end <= 0)
+            return path;
+        var start = path.LastIndexOf('\\', end - 1) + 1;
+        var folder = path.AsSpan(start, end - start);
+        return folder.StartsWith("app-", StringComparison.OrdinalIgnoreCase) && Version.TryParse(folder[4..], out _)
+            ? path[..start] + "app-*" + path[end..] : path;
+    }
 
     private static bool Matches(string id, string other) => string.Equals(id, other,
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);

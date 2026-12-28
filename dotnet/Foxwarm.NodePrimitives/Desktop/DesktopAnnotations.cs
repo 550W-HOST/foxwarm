@@ -72,9 +72,10 @@ internal sealed record DesktopAnnotations(DesktopMonitor Monitor, double Scale, 
 internal sealed class DesktopOverlay(Action<Action> post, Func<DesktopAnnotations, Action> show)
 {
     private Action? close;
+    private DesktopTools? owner;
     private Timer? expiry;
 
-    internal Task Replace(DesktopAnnotations? annotations, CancellationToken token)
+    internal Task Replace(DesktopTools source, DesktopAnnotations? annotations, CancellationToken token)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         post(() =>
@@ -90,6 +91,7 @@ internal sealed class DesktopOverlay(Action<Action> post, Func<DesktopAnnotation
                 if (annotations is not null)
                 {
                     var current = close = show(annotations);
+                    owner = source;
                     expiry = new Timer(_ => post(() =>
                     {
                         if (ReferenceEquals(current, close))
@@ -106,7 +108,11 @@ internal sealed class DesktopOverlay(Action<Action> post, Func<DesktopAnnotation
         return done.Task;
     }
 
-    internal void Clear() => post(Hide);
+    internal void Clear(DesktopTools source) => post(() =>
+    {
+        if (owner == source)
+            Hide();
+    });
 
     private void Hide()
     {
@@ -114,5 +120,6 @@ internal sealed class DesktopOverlay(Action<Action> post, Func<DesktopAnnotation
         expiry = null;
         close?.Invoke();
         close = null;
+        owner = null;
     }
 }

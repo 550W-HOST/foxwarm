@@ -7,6 +7,8 @@ internal sealed class WindowsSharing
     private readonly Dictionary<uint, SharingItem> actions = [];
     internal WindowsMenuItem Build(SharingItem item)
     {
+        if (item.IsSeparator)
+            return WindowsMenuItem.Line;
         uint id = (uint)actions.Count + 10;
         actions.Add(id, item);
         return new(id, item.Label)

@@ -49,7 +49,7 @@ internal sealed partial record NodeAppSettings
     // Old versions have one global switch. They must never widen a restricted connection.
     internal bool LegacyDesktopControl { get; init; } = true;
     internal bool DesktopControl => Connections.Count == 0 ? LegacyDesktopControl : Connections.All(c => c.Access.Mode == DesktopMode.All);
-    internal DesktopAccess NewAccess => new(Connections.Count == 0 || DesktopControl ? DesktopMode.All : DesktopMode.Selected);
+    internal DesktopAccess NewAccess => new(DesktopControl ? DesktopMode.All : DesktopMode.Selected);
 
     internal NodeAppConnectionSettings? Connection(string id) => Connections.FirstOrDefault(connection => connection.Id == id);
 
@@ -65,7 +65,11 @@ internal sealed partial record NodeAppSettings
         return this with { Connections = connections };
     }
 
-    internal NodeAppSettings Without(string id) => this with { Connections = Connections.Where(connection => connection.Id != id).ToList() };
+    internal NodeAppSettings Without(string id) => this with
+    {
+        Connections = Connections.Where(connection => connection.Id != id).ToList(),
+        LegacyDesktopControl = DesktopControl,
+    };
 
     internal static NodeAppSettings Load(string path)
     {

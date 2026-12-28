@@ -65,7 +65,7 @@ internal sealed class DesktopTools : INodeHostTools
         stopped?.Cancel();
         stopped?.Dispose();
         if (clear)
-            driver.Overlay.Clear();
+            driver.Overlay.Clear(this);
         SaveAccess?.Invoke(Access);
     }
 
@@ -339,7 +339,7 @@ internal sealed class DesktopTools : INodeHostTools
                 Ready();
                 CheckDisplay(frame);
             }
-            await driver.Overlay.Replace(annotations, call.Token);
+            await driver.Overlay.Replace(this, annotations, call.Token);
             return new JsonObject { ["shown"] = marks.Count };
         }
         finally
@@ -368,6 +368,7 @@ internal sealed class DesktopTools : INodeHostTools
             {
                 window = await Window(original.Id, call.Token, original);
                 frame = frame with { Target = window };
+                CheckDialog(window, 0);
                 background = CanRunInBackground(window, frame, actions, call.Token);
                 if (!background)
                 {
@@ -382,6 +383,8 @@ internal sealed class DesktopTools : INodeHostTools
                 if (index > 0)
                     await Delay(Settle, call.Token);
                 var action = actions[index];
+                if (window is not null)
+                    CheckDialog(window, index);
                 if (window is not null && (background || action.Type == DesktopActionType.SetValue))
                 {
                     call.Token.ThrowIfCancellationRequested();
@@ -450,6 +453,13 @@ internal sealed class DesktopTools : INodeHostTools
         if (verified)
             result["verified"] = true;
         return result;
+    }
+
+    private void CheckDialog(DesktopWindow window, int performed)
+    {
+        if (driver.BlockedByDialog(window))
+            throw new HostToolException("window_blocked_by_dialog", "A dialog of this app is blocking the window. "
+                + "If it isn't in desktop_windows, ask the person to share the app. " + Performed(performed));
     }
 
     private bool CanRunInBackground(DesktopWindow window, DesktopFrame frame, IReadOnlyList<DesktopAction> actions, CancellationToken token)

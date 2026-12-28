@@ -7,6 +7,11 @@ namespace Foxwarm.WindowsShell;
 
 internal sealed unsafe partial class WindowsDesktop
 {
+    public bool BlockedByDialog(DesktopWindow window) => IsOpen(window) && !IsWindowEnabled((nint)window.Handle);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(nint hwnd);
+
     public bool IsOpen(DesktopWindow window) =>
         GetWindowThreadProcessId((nint)window.Handle, out var pid) != 0 && pid == window.ProcessId;
 
@@ -30,6 +35,7 @@ internal sealed unsafe partial class WindowsDesktop
     {
         var handles = TopLevelWindows();
         var windows = new List<DesktopWindow>();
+        var applications = new Dictionary<int, DesktopApp>();
         var title = stackalloc char[1024];
         var shell = GetShellWindow();
         foreach (var hwnd in handles)
@@ -52,9 +58,9 @@ internal sealed unsafe partial class WindowsDesktop
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0)
                 continue;
-            var path = ApplicationPath(pid);
-            windows.Add(new DesktopWindow(hwnd, pid, Path.GetFileNameWithoutExtension(path), caption, IsIconic(hwnd),
-                rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, GetDpiForWindow(hwnd), path));
+            var app = WindowApplication(hwnd, pid, applications);
+            windows.Add(new DesktopWindow(hwnd, pid, app.Name, caption, IsIconic(hwnd),
+                rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, GetDpiForWindow(hwnd), app.Id));
         }
         return Task.FromResult<IReadOnlyList<DesktopWindow>>(windows);
     }
@@ -64,25 +70,6 @@ internal sealed unsafe partial class WindowsDesktop
     {
         ((List<nint>)GCHandle.FromIntPtr(data).Target!).Add(hwnd);
         return 1;
-    }
-
-    private static string ApplicationPath(int pid)
-    {
-        var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
-        if (process == 0)
-            return "";
-        try
-        {
-            var path = stackalloc char[1024];
-            var length = 1024;
-            return QueryFullProcessImageNameW(process, 0, path, &length)
-                ? new string(path, 0, length)
-                : "";
-        }
-        finally
-        {
-            CloseHandle(process);
-        }
     }
 
     // WGC excludes the invisible resize border included by GetWindowRect.

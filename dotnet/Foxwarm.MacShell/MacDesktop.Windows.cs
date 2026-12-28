@@ -11,6 +11,8 @@ namespace Foxwarm.MacShell;
 
 internal sealed partial class MacDesktop
 {
+    public bool BlockedByDialog(DesktopWindow window) => MacWindowAccess.HasSheet(window);
+
     public bool IsOpen(DesktopWindow window)
     {
         const uint IncludingWindow = 8;

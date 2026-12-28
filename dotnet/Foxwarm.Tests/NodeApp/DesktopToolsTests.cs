@@ -66,6 +66,9 @@ public sealed class DesktopToolsTests
             }
         }
 
+        internal bool Blocked { get; set; }
+        public bool BlockedByDialog(DesktopWindow window) => Blocked;
+
         public bool IsOpen(DesktopWindow window)
         {
             lock (gate)
@@ -367,6 +370,9 @@ public sealed class DesktopToolsTests
         var receipt = await Call(tools, DesktopToolCopy.Annotate, request);
         Assert.Equal(4, (int)receipt["shown"]!);
         var layer = Assert.IsType<DesktopAnnotations>(driver.Visible);
+        second.ChangeAccess(a => a with { Mode = DesktopMode.Selected });
+        Assert.Same(layer, driver.Visible);
+        second.ChangeAccess(a => a with { Mode = DesktopMode.All });
         Assert.Equal(driver.Displays[1], layer.Monitor);
         Assert.Equal(new DesktopMark("circle", 960, 540), layer.Marks[0]);
         Assert.Equal(new DesktopMark("box", 0, 0, 1919, 1079), layer.Marks[1]);
@@ -833,6 +839,27 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
+    public async Task Modal_dialog_stops_background_and_foreground_actions_before_input()
+    {
+        var (driver, tools, frame) = await ControlWindow();
+        driver.Blocked = true;
+        foreach (var action in new[] { Replace("blocked"), new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("escape") } })
+            Assert.Equal("window_blocked_by_dialog", (await Fails(tools, DesktopToolCopy.Action, Action(frame, action))).Code);
+        Assert.Empty(driver.ControlCalls);
+        Assert.Empty(driver.Activated);
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
+    public void Windows_application_grants_follow_versioned_release_directories_only()
+    {
+        var first = DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-1.2.3\edit.exe");
+        Assert.Equal(first, DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-2.4\edit.exe"));
+        Assert.NotEqual(first, DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-release\edit.exe"));
+        Assert.NotEqual(first, DesktopAccess.WindowsAppId(@"C:\Programs\Other\app-1.2.3\edit.exe"));
+    }
+
+    [Fact]
     public async Task Control_failure_stops_the_group_without_retrying_or_sending_global_input()
     {
         var (driver, tools, frame) = await ControlWindow();
@@ -1149,11 +1176,11 @@ public sealed class DesktopToolsTests
         await Select(1, false);
         Assert.Equal(DesktopMode.All, tools.Access.Mode);
         await Select(1, true);
-        await Select(3, false);
+        await Select(4, false);
         Assert.Single(tools.Access.Windows);
-        await Select(3, false, 1);
+        await Select(4, false, 1);
         Assert.Empty(tools.Access.Apps);
-        await Select(3, true, 1);
+        await Select(4, true, 1);
         await Select(0, false);
         await Select(1, true);
         Assert.Single(tools.Access.Windows);
