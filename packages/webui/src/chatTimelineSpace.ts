@@ -77,14 +77,16 @@ export class ChatTimelineSpace {
     const needsOrigin = this.earlier ? this.top < RESERVE / 4 : this.top < 0 || this.top > 0 && distance < scroller.clientHeight
     const outside = distance < -scroller.clientHeight || pastEnd > scroller.clientHeight
     if ((!needsOrigin && !outside) || this.frame) return
-    let idleFrame = false
+    let idleFrames = 0
+    let lastTop = scroller.scrollTop
     const settle = () => {
       this.frame = 0
       // A long task can exhaust the idle deadline before the next native
-      // scroll is dispatched. Give queued input a frame to renew the hold.
-      const idle = !moving()
-      if (!idle || !idleFrame) {
-        idleFrame = idle
+      // scroll is dispatched. Let the delayed frame and the next complete
+      // frame deliver queued input before accepting the apparent stop.
+      idleFrames = moving() || lastTop !== scroller.scrollTop ? 0 : idleFrames + 1
+      lastTop = scroller.scrollTop
+      if (idleFrames < 3) {
         this.frame = requestAnimationFrame(settle)
         return
       }

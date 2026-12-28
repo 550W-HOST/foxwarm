@@ -374,6 +374,7 @@ test('a held touch and a long frame during momentum both postpone calibration at
     const until = performance.now() + 250
     while (performance.now() < until) {}
     await frame()
+    await frame()
     const stalled = origin()
     s.scrollTop -= 40
     await frame()
