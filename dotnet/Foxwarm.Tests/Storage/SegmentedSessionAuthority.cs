@@ -222,7 +222,7 @@ internal sealed class SegmentedSessionAuthority(
             archive.RollbackInsertedMessages(inserted);
             throw;
         }
-        Notify(stagedSnapshot, records, []);
+        Notify(stagedSnapshot, records);
         await PublishAsync(stagedSnapshot);
     }
 
@@ -251,7 +251,7 @@ internal sealed class SegmentedSessionAuthority(
             archive.RollbackInsertedBlocks(newBlocks);
             throw;
         }
-        Notify(stagedSnapshot, records, newBlocks);
+        Notify(stagedSnapshot, records);
         await PublishAsync(stagedSnapshot);
     }
 
@@ -346,13 +346,12 @@ internal sealed class SegmentedSessionAuthority(
 
     private void Notify(
         SessionSnapshot snapshot,
-        IReadOnlyList<ArchiveMessageRecord> messages,
-        IReadOnlyList<ArchiveBlockRecord> blocks
+        IReadOnlyList<ArchiveMessageRecord> messages
     )
     {
         try
         {
-            callbacks.ArchiveCommitted?.Invoke(snapshot, messages, blocks);
+            callbacks.ArchiveCommitted?.Invoke(snapshot, messages);
         }
         catch { }
     }

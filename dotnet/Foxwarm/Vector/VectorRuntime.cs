@@ -40,6 +40,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
     private readonly VectorTable table = new();
     private readonly TimeProvider clock;
     private Task startup = Task.CompletedTask;
+    private volatile Lazy<Task<HashSet<string>>>? startupFactIds;
     private bool stopping;
     private VectorMaintenance? maintenance;
     internal VectorLexicalRuntime Lexical { get; }
@@ -93,6 +94,8 @@ internal sealed partial class VectorRuntime : IVectorOwner
         );
         table.MutationCompleted = maintenance.RecordMutation;
         maintenance.Start();
+        // Share one projected scan across pending Sessions, including concurrent force requests.
+        startupFactIds = new(() => table.FactIdsAsync());
         startup = StartupAsync();
     }
 
@@ -133,7 +136,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
                 var checkpoint = Archive(entry.SessionId).VectorCheckpoint();
                 if (
                     entry.MessageSeq <= checkpoint.RawLastIndexedSeq
-                    && entry.BlockId <= checkpoint.LastIndexedBlockId
+                    && entry.BlockId <= checkpoint.CompleteBlockId
                 )
                     continue;
                 try
@@ -149,6 +152,10 @@ internal sealed partial class VectorRuntime : IVectorOwner
         catch
         {
             Warn("VECTOR_BACKFILL_FAILED");
+        }
+        finally
+        {
+            startupFactIds = null;
         }
     }
 
@@ -226,11 +233,11 @@ internal sealed partial class VectorRuntime : IVectorOwner
         {
             ["lastIndexedSeq"] = checkpoint.RawLastIndexedSeq,
             ["tailStartSeq"] = checkpoint.RawTailStartSeq,
-            ["lastIndexedBlockId"] = checkpoint.LastIndexedBlockId,
+            ["lastIndexedBlockId"] = checkpoint.CompleteBlockId,
             ["latestLocalMessageSeq"] = maxima.MaxSeq,
             ["latestLocalBlockId"] = maxima.MaxBlockId,
             ["pendingMessageCount"] = Math.Max(0, maxima.MaxSeq - checkpoint.RawLastIndexedSeq),
-            ["pendingBlockCount"] = Math.Max(0, maxima.MaxBlockId - checkpoint.LastIndexedBlockId),
+            ["pendingBlockCount"] = Math.Max(0, maxima.MaxBlockId - checkpoint.CompleteBlockId),
             ["maxLatencyDeadline"] = deadline,
             ["lexical"] = config.LexicalIndex ? Lexical.Status(id) : null,
         };
@@ -244,7 +251,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
             batches[id] = state = new()
             {
                 Seq = checkpoint.RawLastIndexedSeq,
-                Block = checkpoint.LastIndexedBlockId,
+                Block = checkpoint.CompleteBlockId,
             };
         }
         return state;
@@ -301,7 +308,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
             if (stopping)
                 return;
             var checkpoint = Archive(id).VectorCheckpoint();
-            if (seq <= checkpoint.RawLastIndexedSeq && block <= checkpoint.LastIndexedBlockId)
+            if (seq <= checkpoint.RawLastIndexedSeq && block <= checkpoint.CompleteBlockId)
                 return;
             var state = State(id);
             if (seq > state.Seq)
@@ -325,14 +332,14 @@ internal sealed partial class VectorRuntime : IVectorOwner
         var checkpoint = Archive(id).VectorCheckpoint();
         if (
             state.Seq <= checkpoint.RawLastIndexedSeq
-            && state.Block <= checkpoint.LastIndexedBlockId
+            && state.Block <= checkpoint.CompleteBlockId
         )
         {
             CancelDeadline(state);
             batches.Remove(id);
             return;
         }
-        if (BatchDue(state.Seq - checkpoint.RawLastIndexedSeq, state.Tokens, state.Block > checkpoint.LastIndexedBlockId))
+        if (BatchDue(state.Seq - checkpoint.RawLastIndexedSeq, state.Tokens, state.Block > checkpoint.CompleteBlockId))
             _ = ObserveAsync(StartRun(id, state), id);
         else
             Arm(id, state);
@@ -377,9 +384,9 @@ internal sealed partial class VectorRuntime : IVectorOwner
                         var checkpoint = Archive(id).VectorCheckpoint();
                         if (
                             !succeeded
-                            || indexed < seq
+                            || (indexed < seq || checkpoint.CompleteBlockId < block)
                                 && state.Seq <= seq
-                                && checkpoint.LastIndexedBlockId >= block
+                                && state.Block <= block
                         )
                         {
                             CancelDeadline(state);
@@ -412,7 +419,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
             var checkpoint = Archive(id).VectorCheckpoint();
             if (
                 state.Seq <= checkpoint.RawLastIndexedSeq
-                && state.Block <= checkpoint.LastIndexedBlockId
+                && state.Block <= checkpoint.CompleteBlockId
             )
             {
                 CancelDeadline(state);
@@ -429,11 +436,10 @@ internal sealed partial class VectorRuntime : IVectorOwner
         using var lease = await operations.EnterAsync();
         var archive = Archive(id);
         var checkpoint = archive.VectorCheckpoint();
-        if (seqHint <= checkpoint.RawLastIndexedSeq && blockHint <= checkpoint.LastIndexedBlockId)
+        if (seqHint <= checkpoint.RawLastIndexedSeq && blockHint <= checkpoint.CompleteBlockId)
             return checkpoint.RawLastIndexedSeq;
         var stats = archive.LocalVectorStats();
-        var blocks = archive.ReadBlocksRange(checkpoint.LastIndexedBlockId + 1, 9007199254740991L);
-        if (stats.Count == 0 && blocks.Count == 0)
+        if (archive.CanonicalSessionId != id)
             return checkpoint.RawLastIndexedSeq;
         var next = checkpoint.RawLastIndexedSeq;
         var tail = checkpoint.RawTailStartSeq;
@@ -458,6 +464,8 @@ internal sealed partial class VectorRuntime : IVectorOwner
                     : 16;
                 next = records[^1].Seq;
                 tail = segments.LastOrDefault()?.StartSeq ?? next;
+                if (segments.Count == 0)
+                    archive.SetVectorCheckpoint(raw: next, tail: tail);
                 foreach (var group in segments.Chunk(batchSize))
                 {
                     var rows = group.SelectMany(VectorRows.Raw).ToArray();
@@ -469,29 +477,64 @@ internal sealed partial class VectorRuntime : IVectorOwner
                 }
             }
         }
-        var blockRows = blocks
-            .Select(block => VectorRows.Block(block, archive))
-            .OfType<JsonObject>()
-            .ToArray();
-        await HydrateAsync(blockRows);
-        await table.AddAsync(blockRows, merge: true);
-        var blockId =
-            blocks.LastOrDefault()?.Id ?? Math.Max(checkpoint.LastIndexedBlockId, blockHint);
-        archive.SetVectorCheckpoint(raw: next, tail: tail, block: blockId);
+        if (blockHint > checkpoint.CompleteBlockId)
+            await IndexBlocksAsync(id, archive, checkpoint, blockHint);
         return next;
     }
 
-    public async Task<int> IndexFactsAsync(ArchiveBlockRecord block)
+    private async Task IndexBlocksAsync(
+        string id,
+        SqliteArchiveMessageStore archive,
+        ArchiveVectorCheckpoint checkpoint,
+        long blockHint
+    )
     {
-        var rows = VectorRows.Facts(
-            ArchiveContextReader.HydrateBlock(Archive(block.SessionId), block)
-        );
-        if (rows.Count == 0)
-            return 0;
-        using var lease = await operations.EnterAsync();
-        await HydrateAsync(rows);
-        await table.AddAsync(rows, merge: true);
-        return rows.Count;
+        var complete = checkpoint.CompleteBlockId;
+        Func<string, bool>? indexed = null;
+        while (complete < blockHint)
+        {
+            var blocks = archive.ReadBlocksNumericRange(complete + 1, blockHint, 16);
+            if (blocks.Count == 0 || blocks[0].SessionId != id)
+                break;
+            var rows = new List<JsonObject>();
+            foreach (var block in blocks)
+            {
+                if (
+                    block.Id > checkpoint.LastIndexedBlockId
+                    && VectorRows.Block(block, archive) is { } summary
+                )
+                    rows.Add(summary);
+                if (block.MemoryFacts is not { Count: > 0 })
+                    continue;
+                indexed ??= await IndexedFactsAsync(id, archive);
+                // Archive retains the original Agent for audit even after a cross-Agent move.
+                var source = block with { Agent = SessionIdentity.Agent(id) };
+                rows.AddRange(VectorRows.Facts(source, archive, indexed));
+            }
+            await HydrateAsync(rows);
+            if (archive.CanonicalSessionId != id)
+                break;
+            await table.AddAsync(rows, merge: true);
+            complete = blocks[^1].Id;
+            archive.SetVectorCheckpoint(
+                block: Math.Max(checkpoint.LastIndexedBlockId, complete),
+                facts: complete
+            );
+        }
+    }
+
+    private async Task<Func<string, bool>> IndexedFactsAsync(string id, SqliteArchiveMessageStore archive)
+    {
+        var aliases = archive.HistoricalIdentities()
+            .Where(pair => pair.Canonical == id)
+            .Select(pair => pair.Id)
+            .ToArray();
+        var existing = startupFactIds is { } scan
+            ? await scan.Value
+            : await table.FactIdsAsync([id, .. aliases]);
+        // Renaming moves Archive progress but leaves previous Lance IDs intact.
+        return key => existing.Contains(key)
+            || aliases.Any(alias => existing.Contains(alias + key[id.Length..]));
     }
 
     public async Task RenameAsync(string oldId, string newId)
@@ -510,7 +553,8 @@ internal sealed partial class VectorRuntime : IVectorOwner
                 old.RawLastIndexedSeq > current.RawLastIndexedSeq
                     ? old.RawTailStartSeq
                     : current.RawTailStartSeq,
-                Math.Max(old.LastIndexedBlockId, current.LastIndexedBlockId)
+                Math.Max(old.LastIndexedBlockId, current.LastIndexedBlockId),
+                Math.Max(old.LastFactBlockId, current.LastFactBlockId)
             );
         // Source moves progress/scheduler state, not persisted Lance row identities.
     }
@@ -523,6 +567,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
                 .SetVectorCheckpoint(
                     branch.MessageCap,
                     branch.MessageCap > 0 ? branch.MessageCap + 1 : 0,
+                    branch.BlockCap,
                     branch.BlockCap
                 );
     }
@@ -547,7 +592,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
                 catch { }
             using var lease = await operations.EnterAsync();
             await table.DeleteAsync($"session_id = '{Escape(id)}'");
-            Archive(id).SetVectorCheckpoint(0, 0, 0);
+            Archive(id).SetVectorCheckpoint(0, 0, 0, 0);
         }
         catch
         {

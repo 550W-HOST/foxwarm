@@ -584,19 +584,6 @@ internal sealed class VectorService : IAsyncDisposable
             )
         );
 
-    internal async Task FactsAsync(ArchiveBlockRecord block)
-    {
-        if (!Configuration.Enabled)
-            return;
-        await MutateAsync(
-            "facts",
-            new()
-            {
-                ["record"] = JsonSerializer.SerializeToNode(block, VectorWire.Json.ArchiveBlockRecord),
-            }
-        );
-    }
-
     internal async Task RenameAsync(string oldId, string newId)
     {
         if (!Configuration.Enabled)
@@ -618,7 +605,8 @@ internal sealed class VectorService : IAsyncDisposable
                         old.RawLastIndexedSeq > target.RawLastIndexedSeq
                             ? old.RawTailStartSeq
                             : target.RawTailStartSeq,
-                        Math.Max(old.LastIndexedBlockId, target.LastIndexedBlockId)
+                        Math.Max(old.LastIndexedBlockId, target.LastIndexedBlockId),
+                        Math.Max(old.LastFactBlockId, target.LastFactBlockId)
                     );
             return;
         }
@@ -642,6 +630,7 @@ internal sealed class VectorService : IAsyncDisposable
                     .SetVectorCheckpoint(
                         branch.MessageCap,
                         branch.MessageCap > 0 ? branch.MessageCap + 1 : 0,
+                        branch.BlockCap,
                         branch.BlockCap
                     );
             return;
@@ -661,7 +650,7 @@ internal sealed class VectorService : IAsyncDisposable
                 return;
             }
             await preinitLexical.ResetAsync(id);
-            Archive(id).SetVectorCheckpoint(0, 0, 0);
+            Archive(id).SetVectorCheckpoint(0, 0, 0, 0);
             return;
         }
         await MutateAsync("reset", new() { ["sessionId"] = id });

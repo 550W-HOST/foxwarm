@@ -88,8 +88,8 @@ public sealed class VectorStorageTests
         var status = await service.StatusAsync(id);
         Assert.Equal(2, VectorRuntime.Integer(status["lastIndexedSeq"]));
         Assert.Equal(1, VectorRuntime.Integer(status["lastIndexedBlockId"]));
-        await service.FactsAsync(block);
-        await service.FactsAsync(block);
+        await service.ForceAsync(id, 2, 1);
+        Assert.Single(f.Peer.Requests, request => request.Input.StartsWith("Memory fact ("));
         var result = await service.SearchAsync("violet", 10, new(SessionIds: [id]));
         Assert.NotEmpty(result.Hits);
         Assert.All(result.Hits, hit => Assert.Equal(id, hit["session_id"]!.GetValue<string>()));

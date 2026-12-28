@@ -88,12 +88,6 @@ internal static class VectorWire
                         VectorRuntime.Integer(input["block"])
                     )
                 );
-            case "facts":
-                return JsonValue.Create(
-                    await runtime.IndexFactsAsync(
-                        input["record"]!.Deserialize(Json.ArchiveBlockRecord)!
-                    )
-                );
             case "status":
                 return runtime.Status(id);
             case "startup":
