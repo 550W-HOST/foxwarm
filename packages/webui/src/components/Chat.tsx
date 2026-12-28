@@ -1358,12 +1358,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!container || !timeline) return null
     const viewport = container.getBoundingClientRect()
     const keys = new Set<string>()
-    const selection = window.getSelection()
-    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null
     for (const element of timeline.querySelectorAll<HTMLElement>(`[data-chat-history-start-key], ${CHAT_MESSAGE_ANCHOR_SELECTOR}`)) {
       const rect = element.getBoundingClientRect()
-      if ((rect.bottom <= viewport.top - HISTORY_PRELOAD_DISTANCE_PX || rect.top >= viewport.bottom + HISTORY_PRELOAD_DISTANCE_PX)
-        && !element.contains(document.activeElement) && !range?.intersectsNode(element)) continue
+      if (rect.bottom <= viewport.top - HISTORY_PRELOAD_DISTANCE_PX || rect.top >= viewport.bottom + HISTORY_PRELOAD_DISTANCE_PX) continue
       const startKey = element.getAttribute('data-chat-history-start-key') || element.getAttribute('data-chat-message-anchor-key')
       const endKey = element.getAttribute('data-chat-history-end-key')
       if (startKey) keys.add(startKey)
@@ -1376,7 +1373,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [])
 
   // Live suffixes can trim the same cache as a page. Keep the contiguous
-  // source interval under the reader, their selection and keyboard focus.
+  // source interval under the reader and within the preload buffer.
   pendingPrepend.current = () => {
     if (!space || shouldAutoScrollRef.current) return null
     const range = readProtectedHistoryRange()

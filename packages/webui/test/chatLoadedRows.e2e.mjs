@@ -261,6 +261,27 @@ async function scroll(page, deltaY, done) {
 // A display window of 80 rows with one 40-row page on each side.
 const LIMIT = 160
 
+for (const action of ['focus', 'selection']) test(`offscreen ${action} does not pin every page between the reader and the tail`, async () => {
+  const page = await open()
+  const active = await page.evaluate(action => {
+    const timeline = document.querySelector('[data-chat-timeline]')
+    if (action === 'focus') {
+      const button = [...timeline.querySelectorAll('button')].reverse().find(e => !e.disabled && e.getClientRects().length)
+      button.focus({ preventScroll: true })
+      return document.activeElement === button
+    }
+    const text = [...timeline.querySelectorAll('[data-chat-message-anchor-key]')].at(-1)
+    window.getSelection().selectAllChildren(text)
+    return !window.getSelection().isCollapsed
+  }, action)
+  assert.ok(active)
+  await scroll(page, -900, at => at.seq < LAST - 200)
+  const mounted = await page.$$eval('[data-chat-message-anchor-key^="seq-local-"]', rows => rows.length)
+  assert.ok(mounted <= LIMIT, `${mounted} mounted rows`)
+  assert.ok((await loaded(page)).count <= LIMIT)
+  await page.close()
+})
+
 test('reading far up and back keeps a bounded part, while new messages arrive', async () => {
   const page = await open()
   let most = 0
