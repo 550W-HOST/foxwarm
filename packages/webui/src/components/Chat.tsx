@@ -1763,6 +1763,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         if (space && event.key === 'Home' && !event.defaultPrevented && target instanceof Node && container.contains(target)) {
           event.preventDefault()
           scrollToTop()
+          continuousPagingIntentRef.current = 'earlier'
+          if (!pendingScrollToTrueTopRef.current) handleScroll()
           return
         }
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
@@ -3211,6 +3213,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         <div
           id={chatMessageContainerId}
           ref={messagesContainerRef}
+          tabIndex={space ? -1 : undefined}
           data-show-system-scrollbar={showScrollbar}
           data-show-context-minimap={showMinimap || showTurnRail}
           data-turn-rail={showTurnRail || undefined}

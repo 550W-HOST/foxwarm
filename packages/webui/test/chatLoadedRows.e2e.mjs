@@ -462,17 +462,18 @@ test('repeated top navigation and Home land directly on the first loaded row', a
   await page.mouse.wheel({ deltaY: -300 })
   const button = '[data-chat-scroll-button="top"]'
   for (const action of ['top', 'top', 'Home']) {
-    const first = (await loaded(page)).first
     await page.waitForSelector(button)
+    await pause(250)
+    const first = (await loaded(page)).first
     if (action === 'Home') {
-      await page.$eval(SCROLLER, s => { s.tabIndex = 0; s.focus({ preventScroll: true }) })
+      await page.mouse.click(500, 400)
       await page.keyboard.press('Home')
     } else await page.click(button)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const top = await page.$eval(row(first), e => e.getBoundingClientRect().top - e.closest('.foxwarm-chat-messages').getBoundingClientRect().top)
     assert.ok(top >= -1 && top < 200, `${action}: row ${first} at ${top}`)
+    await page.mouse.move(500, 400)
     await page.mouse.wheel({ deltaY: 600 })
-    await pause(250)
   }
   await page.close()
 })
