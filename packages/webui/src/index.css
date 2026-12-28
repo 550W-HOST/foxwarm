@@ -214,7 +214,7 @@ html[data-foxwarm-component-treatment="console"] {
   .fw-tooltip-name { display: flex; align-items: center; gap: 8px; }
   .fw-tooltip-keys { display: inline-flex; flex: none; gap: 2px; }
   .fw-tooltip-keys kbd { @apply inline-flex h-4 min-w-4 items-center justify-center rounded-fw-sm border border-fw-border bg-fw-surface-sunken px-1 font-fw-ui text-fw-caption text-fw-text-muted; }
-  .fw-tooltip-detail { color: var(--foxwarm-color-text-muted); }
+  .fw-tooltip-detail { color: var(--foxwarm-color-text-muted); white-space: pre-line; }
   .fw-menu-item {
     display: flex;
     min-width: 0;

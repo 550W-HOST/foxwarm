@@ -17,13 +17,14 @@ import { ConnectionCardContext, findConnectionNeed } from '../connectionNeed'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 import { useChildView, usePlainPresentation } from '../plainPresentation'
 import { isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import PlainActivitySteps from './PlainActivitySteps'
 import { useConversationDetails } from './useConversationDetails'
 import { plainActivityStepText } from './plainActivity'
 import { t } from '../i18n/core'
-import { formatCompactCount, formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
+import { formatCompactCount, formatCount, formatDateTime } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { Component, Suspense, lazy, memo, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
@@ -168,18 +169,12 @@ const getUsageTotalTokens = (usage: NormalizedTokenUsage) => (
   usage.cachedTokens + usage.inputTokens + usage.outputTokens
 )
 
-const formatUsageTitle = (usage: NormalizedTokenUsage, attribution: UsageAttribution, callCount?: number) => {
-  const total = getUsageTotalTokens(usage)
-  const api = summarizeDurationSamples(attribution.apiDurationsMs).totalMs
-  return [
-    t('timeline.usage.titleTotal', { total }),
-    t('timeline.usage.titleInput', { count: usage.inputTokens }),
-    t('timeline.usage.titleOutput', { count: usage.outputTokens }),
-    t('timeline.usage.titleCached', { count: usage.cachedTokens }),
-    ...(callCount ? [t('timeline.usage.titleCalls', { count: callCount })] : []),
-    ...(api === null ? [] : [t('timeline.usage.titleApi', { duration: formatDetailedPhraseDuration(api) })]),
-  ].join(' • ')
-}
+/** What the badge's abbreviations stand for. */
+const usageBadgeLegend = (withCalls: boolean, withDuration: boolean) => [
+  ...(withCalls ? [t('timeline.usage.callsMeaning')] : []),
+  t('timeline.usage.tokensMeaning'),
+  ...(withDuration ? [t('timeline.usage.durationMeaning')] : []),
+].join('\n')
 
 const formatUsageTime = (timestamp: number): string => formatDateTime(new Date(timestamp), {
   year: 'numeric',
@@ -286,7 +281,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
         aria-haspopup="dialog"
         aria-controls={open ? panelId : undefined}
         aria-label={open ? t('timeline.usage.hideDetails') : t('timeline.usage.showDetails')}
-        title={formatUsageTitle(usage, attribution, callCount)}
+        {...tooltip({ name: t('timeline.usage.tokens'), detail: usageBadgeLegend(!!callCount, apiDurationMs !== null) })}
         className={`${isMobile ? 'gap-2' : 'gap-1.5'} ${inline ? 'relative z-[11] h-[18px] px-1.5 py-0' : 'px-2 py-1 shadow-sm backdrop-blur'} pointer-events-auto inline-flex min-w-0 cursor-pointer appearance-none flex-row items-center rounded-md border border-fw-border bg-fw-surface/85 font-mono leading-none hover:border-fw-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring dark:border-fw-border dark:bg-fw-canvas/85`}
         onPointerDown={event => event.stopPropagation()}
         onClick={(event) => {
@@ -309,7 +304,6 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
             <span
               data-usage-timing-kind="api"
               className="inline-flex items-center gap-1 text-fw-text"
-              title={t('timeline.usage.apiResponse', { duration: formatDetailedPhraseDuration(apiDurationMs) })}
             >
               <Cloud aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.8} />
               <span className="text-[10px] font-semibold tabular-nums">{formatCompactDuration(apiDurationMs)}</span>

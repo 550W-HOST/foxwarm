@@ -30,7 +30,7 @@ The WebUI's own tooltip bubble for icon buttons, in place of the browser's `titl
 
 [2026-12-27, user decision] Icon buttons show the WebUI's own bubble immediately on hover instead of the browser's delayed `title` tooltip: the composer's buttons, the header's view switch and, by the same rule, every clickable control that has only an icon.
 
-- **Use the bubble** for a control without visible text, and for a button with text when the tooltip adds a shortcut, a reason it is disabled or an explanation of its effect (Run queued, the status bar items).
+- **Use the bubble** for a control without visible text, and for a button with text when the tooltip adds a shortcut, a reason it is disabled or an explanation of its effect or abbreviations (Run queued, the status bar items, the usage badge).
 - **Keep `title`** where it completes truncated or abbreviated text (names, paths, IDs, times), on menu and list rows, and on text links in dense tables and Management › Overview, where immediate bubbles would follow the pointer across the data.
 - **Neither** when it would repeat the visible label.
 - One delegated listener and one bubble, rather than a wrapper component per button: lists hold hundreds of icon buttons, and an attribute also works on disabled buttons and in portals.
