@@ -323,3 +323,81 @@ test('a Conversation subscription projects committed activity, streams visible t
     model.closeAllConnections()
   }
 })
+
+// The details of a call are read from the server after it commits. The text of its draft used to be
+// gone until they arrived, which took a reader in the middle of it somewhere else.
+test('a reader inside the arguments of a running call stays there when it commits', async () => {
+  const model = await scriptedModel(), host = await createHostFixture('conversation-handoff-details')
+  const gate = () => { let open; const wait = new Promise(resolve => { open = resolve }); return { wait, open } }
+  const first = gate(), second = gate(), next = gate()
+  try {
+    await writeFile(host.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: model.url, apiKey: 'synthetic', models: ['wire'] } } }))
+    await host.start()
+    let request = 0
+    const lines = name => Array.from({ length: 300 }, (_, i) => `${name}-${i + 1} text`).join('\n')
+    model.prompts(async ({ event, done, text }) => {
+      const call = async (id, name, args, commit) => {
+        const item = { type: 'function_call', id: `fc_${id}`, call_id: id, name, arguments: JSON.stringify(args) }, split = item.arguments.length - 40
+        event({ type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '' } })
+        event({ type: 'response.function_call_arguments.delta', output_index: 0, delta: item.arguments.slice(0, split) })
+        await commit?.wait
+        event({ type: 'response.function_call_arguments.delta', output_index: 0, delta: item.arguments.slice(split) })
+        event({ type: 'response.output_item.done', output_index: 0, item }); done([item])
+      }
+      request += 1
+      // Writing is quick, so the next request starts before the details of the first call arrive.
+      if (request === 1) await call('one', 'write', { filePath: 'one.txt', content: lines('ONE') }, first)
+      else if (request === 2) { await call('step', 'exec', { command: 'echo step' }) }
+      else if (request === 3) { await next.wait; await call('two', 'write', { filePath: 'two.txt', content: lines('TWO') }, second) }
+      else done([await text('All written.')])
+    })
+    assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'details' })).status, 200)
+    const page = await host.openApp()
+    await page.setViewport({ width: 1280, height: 860 })
+    await page.evaluate(() => window.foxwarmTest.switchToSession('details'))
+    await page.waitForSelector('[data-chat-session-id="details"] .cm-content')
+    await page.setRequestInterception(true)
+    page.on('request', async request => { if (request.url().includes('/history/conversation/details')) await sleep(150); await request.continue().catch(() => {}) })
+    assert.equal((await host.api('POST', '/api/sessions/details/message', { text: 'write two files' })).status, 202)
+    await page.waitForSelector('[data-activity-toggle="top"]')
+    await page.click('[data-activity-toggle="top"]')
+    await page.evaluate(() => {
+      window.card = file => [...document.querySelectorAll('[data-activity-details] .foxwarm-tool-card')].find(card => card.textContent.includes(file))
+      window.lineTop = text => {
+        const walker = document.createTreeWalker(document.querySelector('.foxwarm-chat-messages'), NodeFilter.SHOW_TEXT), range = document.createRange()
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.data.indexOf(text)
+          if (at >= 0) { range.setStart(node, at); range.setEnd(node, at + text.length); return range.getBoundingClientRect().top }
+        }
+        return null
+      }
+    })
+    for (const [name, commit] of [['one', first], ['two', second]]) {
+      const file = `${name}.txt`, line = `${name.toUpperCase()}-90 text`
+      const press = async selector => { await page.waitForFunction((file, selector) => window.card(file)?.querySelector(selector), {}, file, selector); await page.evaluate((file, selector) => window.card(file).querySelector(selector).click(), file, selector); await sleep(400) }
+      await press('.foxwarm-tool-header-toggle'); await press('[data-output-gap]')
+      await page.mouse.move(640, 400)
+      await until(async () => {
+        const distance = await page.evaluate(line => window.lineTop(line) - 350, line)
+        if (Math.abs(distance) < 3) return true
+        await page.mouse.wheel({ deltaY: distance }); await sleep(100)
+      }, `${line} in view`)
+      await sleep(300)
+      await page.evaluate(line => { const watch = window.watch = { on: true, tops: [] }; const sample = () => { if (!watch.on) return; watch.tops.push(window.lineTop(line)); requestAnimationFrame(sample) }; sample() }, line)
+      commit.open()
+      await sleep(1500)
+      const tops = await page.evaluate(() => { window.watch.on = false; return window.watch.tops })
+      assert.ok(tops.every(top => top !== null && Math.abs(top - tops[0]) <= 2), `${name}: ${JSON.stringify([...new Set(tops)].slice(0, 8))}`)
+      assert.ok(await page.evaluate(file => !!window.card(file).querySelector('[data-output-collapse]'), file), `${name} stays open`)
+      if (name === 'one') {
+        await page.evaluate(() => document.querySelector('[data-chat-scroll-button="bottom"]')?.click()); await sleep(500)
+        next.open()
+        await until(async () => await page.evaluate(() => { document.querySelector('[data-activity-details] > button:last-child')?.click(); return !!window.card('two.txt') }), 'the second call')
+      }
+    }
+  } finally {
+    for (const item of [first, second, next]) item.open()
+    await host.cleanup()
+    model.server.closeAllConnections(); model.server.close()
+  }
+})

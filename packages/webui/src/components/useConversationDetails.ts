@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { DisplayPosition } from './conversationActivity'
 import type { PlainActivityStep } from './plainActivity'
 import type { Message } from './chatShared'
+import { getMessageStableKey } from '../chatViewportState'
 import { conversationUrl } from './useConversationPages'
 
 type Direction = 'initial' | 'earlier' | 'later'
@@ -17,7 +18,7 @@ function join(batches: Batch[]): Batch {
 }
 
 /** Protect the reader’s batch. Chat settles its held element after the new layout. */
-function readingPlace(root: HTMLElement | null) {
+function readingPlace(root: HTMLElement | null, draft = false) {
   const scroller = root?.closest<HTMLElement>('.foxwarm-chat-messages')
   if (!root || !scroller) return
   const box = scroller.getBoundingClientRect()
@@ -29,12 +30,15 @@ function readingPlace(root: HTMLElement | null) {
     if (visible || item.contains(document.activeElement) || selection && !selection.isCollapsed && selection.containsNode(item, true))
       protectedSeqs.add(Number(item.dataset.detailSeq))
   }
-  return { protectedSeqs, atEnd: root.getBoundingClientRect().bottom <= box.bottom + 100 }
+  // What follows the last loaded step is a draft; a reader in it has reached the end too.
+  const last = [...root.querySelectorAll('[data-detail-seq]')].at(-1)
+  const end = draft ? last?.getBoundingClientRect().bottom ?? box.top : root.getBoundingClientRect().bottom
+  return { protectedSeqs, atEnd: end <= box.bottom + 100 }
 }
 
 /** Only an open disclosure holds technical messages. Its cursor and lifetime are independent of outer pages. */
 export function useConversationDetails(sessionId: string, row: DisplayPosition | undefined, expanded: boolean,
-  prepare: () => void, root: RefObject<HTMLDivElement>, around?: number) {
+  prepare: () => void, root: RefObject<HTMLDivElement>, draft: Message | undefined, around?: number) {
   const [batches, setBatches] = useState<Batch[]>([])
   const page = useMemo(() => join(batches), [batches])
   const [loading, setLoading] = useState(false)
@@ -45,6 +49,21 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
   prepareRef.current = prepare
   const displayed = useRef(page)
   displayed.current = page
+  // A committed draft stays until its own row is among the details, also when the next one has
+  // started: without it the text being read would be gone in between, and the scroll position
+  // with it. A draft that ended without a commit goes at once.
+  const drafts = useRef<Array<{ message: Message; key: string; lastSeq: number }>>([])
+  const draftKey = draft && getMessageStableKey(draft, 0)
+  if (draft) {
+    const known = drafts.current.find(item => item.key === draftKey)
+    if (known) known.message = draft
+    else drafts.current.push({ message: draft, key: draftKey!, lastSeq })
+  }
+  if (drafts.current.length) {
+    const arrived = new Set(page.messages.map(message => getMessageStableKey(message, 0)))
+    drafts.current = drafts.current.filter(item => !arrived.has(item.key)
+      && (item.key === draftKey || expanded && item.lastSeq < lastSeq && page.throughSeq < lastSeq))
+  }
   const loadingEarlier = useRef(false)
   const read = useCallback(async (direction: Direction, previous: Batch) => {
     if (request.current) return
@@ -104,7 +123,7 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
   }, [expanded, read])
   useEffect(() => {
     if (!expanded || loading || failed || !page.through || page.next || page.throughSeq >= lastSeq) return
-    if (readingPlace(root.current)?.atEnd === false) {
+    if (readingPlace(root.current, drafts.current.length > 0)?.atEnd === false) {
       setBatches(current => [...current.slice(0, -1), { ...current.at(-1)!, next: page.through }])
     } else void read('later', page)
   }, [expanded, loading, failed, lastSeq, page, read, root])
@@ -149,5 +168,5 @@ export function useConversationDetails(sessionId: string, row: DisplayPosition |
         ? images[index++] ?? part : part) }
     }) }
   }, [page, attachments, row?.activity?.dynamic])
-  return { page: content, loading, failed, load: (direction: Direction) => read(direction, page) }
+  return { page: content, drafts: page.next ? [] : drafts.current.map(item => item.message), loading, failed, load: (direction: Direction) => read(direction, page) }
 }

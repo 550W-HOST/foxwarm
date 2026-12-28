@@ -26,7 +26,7 @@ import { t } from '../i18n/core'
 import { formatCompactCount, formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
-import { Suspense, lazy, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
+import { Component, Suspense, lazy, memo, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
 import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server, ShieldCheck, ShieldX, Timer as TimerIcon } from 'lucide-react'
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
@@ -1358,6 +1358,26 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
   </div>
 })
 
+/**
+ * Keeps the details as high as they were while a commit changes them. WebKit can lay out halfway
+ * through, with a tall card gone and its replacement not yet in place, which clamps the scroll
+ * position of a reader in it.
+ */
+class SteadyDetails extends Component<{ region: RefObject<HTMLElement>; page: unknown; children: ReactNode }> {
+  getSnapshotBeforeUpdate(previous: { page: unknown }) {
+    const region = this.props.region.current
+    if (!region || previous.page === this.props.page) return null
+    region.style.minHeight = `${region.getBoundingClientRect().height}px`
+    return region
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, region: HTMLElement | null) {
+    region?.style.removeProperty('min-height')
+  }
+
+  render() { return this.props.children }
+}
+
 const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expanded: requested, onToggle, rowProps }: {
   row: TimelineRowView
   identityKey: string
@@ -1390,7 +1410,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const [revision, setRevision] = useState(0)
   const { ref, prepare } = useThreadCardHeightTransition(`${expanded}:${revision}`, 0)
   const prepareDetails = useCallback(() => { prepare(); setRevision(previous => previous + 1) }, [prepare])
-  const { page, loading, failed, load } = useConversationDetails(rowProps.sessionId, position, expanded && activity.detailCount > 0, prepareDetails, ref, reveal?.seq)
+  const { page, drafts, loading, failed, load } = useConversationDetails(rowProps.sessionId, position, expanded && activity.detailCount > 0, prepareDetails, ref, expanded ? activity.draft : undefined, reveal?.seq)
   const height = useContext(ThreadCardHeightContext)
   useLayoutEffect(() => { if (expanded) height?.settleDetails() }, [height, expanded, page])
   const execSearch = useMemo(() => {
@@ -1409,6 +1429,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   }, [target, reveal, execSearch])
   const plainSteps = useMemo(() => plain ? page.steps.map(step => ({ ...step, text: plainActivityStepText(step) })) : null, [plain, page.steps])
   const detailsId = useId()
+  const detailsRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const preview = activity.preview
   const clock = position?.inlineTime !== undefined ? <time className="mr-2 tabular-nums" dateTime={new Date(position.inlineTime).toISOString()}>{formatDateTime(new Date(position.inlineTime), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time> : null
@@ -1440,14 +1461,16 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
           </span>
         </button>}
       </ConversationUsage>
-      {expanded && <div id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
+      {expanded && <div ref={detailsRef} id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
+        <SteadyDetails region={detailsRef} page={page}>
         {page.prev && <button type="button" className="px-2 py-1 text-xs text-fw-accent hover:underline" disabled={loading} onClick={() => void load('earlier')}>{t('timeline.activity.earlier')}</button>}
         {plainSteps
           ? <PlainActivitySteps steps={plainSteps} />
-          : rowProps.renderNestedMessages(activity.draft && !page.next ? [...page.messages, activity.draft] : page.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', execSearch ?? previewSearch)}
+          : rowProps.renderNestedMessages(drafts.length ? [...page.messages, ...drafts] : page.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', execSearch ?? previewSearch)}
         {loading && <div aria-busy="true" className="px-2 py-1 text-xs text-fw-text-muted">{t('timeline.activity.loading')}</div>}
         {failed && <div role="alert" className="px-2 py-1 text-xs text-fw-warning">{t('timeline.activity.failed')} <button type="button" className="text-fw-accent hover:underline" onClick={() => void load(failed)}>{t('common.retry')}</button></div>}
         {page.next && <button type="button" className="px-2 py-1 text-xs text-fw-accent hover:underline" disabled={loading} onClick={() => void load('later')}>{t('timeline.activity.later')}</button>}
+        </SteadyDetails>
       </div>}
       {expanded && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label={t('timeline.activity.collapse')}
         className="mt-1 inline-flex items-center gap-2 rounded px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
