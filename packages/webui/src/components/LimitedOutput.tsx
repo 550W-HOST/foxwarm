@@ -4,8 +4,8 @@ import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import { formatCount } from '../i18n/format'
 import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
-import { literalOccurrences, outputPlaceTop } from './renderedMatches'
-import { OUTPUT_FULL_ROWS, gapLineCount, lineCount, outputLimits, outputSegments, rowRange, shownOrdinal, wrapRows, type OutputSegment } from './outputWindow'
+import { literalOccurrences, outputPlaceTop, outputTops } from './renderedMatches'
+import { OUTPUT_FULL_ROWS, gapLineCount, lineCount, measuredRows, outputLimits, outputSegments, rowRange, rowsEnd, shownOrdinal, withMeasuredRows, wrapRows, type OutputRow, type OutputSegment } from './outputWindow'
 
 /** The search match for this output, by its place among the matches in the whole text; a place
  * outside the text is a match elsewhere in the card. */
@@ -106,18 +106,10 @@ function columnsOf(element: HTMLElement, inset: number): number {
   return width && element.clientWidth ? Math.max(10, Math.floor((element.clientWidth - inset) / width + 0.01)) : 0
 }
 
-/** Rows the text of an element takes on screen. */
-function renderedRows(element: Element, line: number): number {
-  const tops: number[] = [], range = document.createRange()
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.closest('[data-search-exclude]')) continue
-    range.selectNodeContents(node)
-    for (const rect of range.getClientRects()) if (rect.width) tops.push(rect.top)
-  }
-  tops.sort((a, b) => a - b)
-  return tops.reduce((rows, value, index) => index && value - tops[index - 1] < line / 2 ? rows : rows + 1, 0)
-}
+/** Rows measured on screen: all of a text near the limit, or its shown start and end. */
+interface MeasuredRows { columns: number; text: string; whole?: OutputRow[]; head?: OutputRow[]; tail?: OutputRow[]; tries: number }
+/** Measuring a part can show that more of the text fits, which is then measured too. */
+const MEASURE_TRIES = 6
 
 /**
  * A long text of a card: whole up to 40 rows, otherwise its start, and with `keepEnd` its end, with
@@ -125,7 +117,7 @@ function renderedRows(element: Element, line: number): number {
  * a selection has nothing hidden in it. `render` renders the text from `start` to `end`, inside an
  * element or elements with `data-text-start` where that isn't one run of the same characters.
  */
-export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wrap = true, uncounted = 0, className, style, render }: {
+export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wrap = true, words = false, uncounted = 0, className, style, render }: {
   text: string
   match?: OutputMatch | null
   /** Tells the texts of one card apart. */
@@ -134,6 +126,8 @@ export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wra
   /** Horizontal padding and borders of what `render` returns. */
   inset?: number
   wrap?: boolean
+  /** Lines wrap between words where they can, not at any character. */
+  words?: boolean
   /** Rows that aren't content, such as file names between diffs. */
   uncounted?: number
   className?: string
@@ -149,37 +143,44 @@ export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wra
   const occurrences = useMemo(() => query ? literalOccurrences(text, query) : [], [query, text])
   const target = ordinal === undefined ? undefined : occurrences[ordinal]
   const full = OUTPUT_FULL_ROWS + uncounted
-  const rows = useMemo(() => wrapRows(text, columns, keepEnd || target ? Infinity : full), [columns, full, keepEnd, target, text])
+  const counted = useMemo(() => wrapRows(text, columns, keepEnd || target ? Infinity : full * 2, words), [columns, full, keepEnd, target, text, words])
+  // Near the limit, or where the shown part ends, a wrapped line is measured instead of counted.
+  const [measurement, setMeasurement] = useState<MeasuredRows | null>(null)
+  const measured = measurement?.columns === columns && (measurement.text === text
+    || !keepEnd && !measurement.whole && !!measurement.head?.length && text.startsWith(measurement.text.slice(0, measurement.head[measurement.head.length - 1].end + 1))) ? measurement : null
+  const measureWhole = !measured && counted.length > full / 2 && counted.length <= full * 2 && counted.some(row => row.rough)
+  const rows = useMemo(() => measured?.whole ?? withMeasuredRows(text, counted, measured ?? {}), [counted, measured, text])
   const long = rows.length > full
   const lines = useMemo(() => long ? lineCount(text) : 0, [long, text])
   const kept = outputLimits({ phone: layout.phone, end: keepEnd })
 
-  // Words that wrap whole and characters of other widths can take more rows than counted.
-  const headEnd = long ? rows[kept.head - 1].end : 0
-  const headText = useMemo(() => text.slice(0, headEnd), [headEnd, text])
-  const shownKey = `${columns}:${kept.head}:${keepEnd ? text.length : 0}:${headText}`
-  const [trim, setTrim] = useState({ key: '', head: 0, tail: 0 })
-  const cut = trim.key === shownKey ? trim : { head: 0, tail: 0 }
-  const head = kept.head - cut.head, tail = kept.tail - cut.tail
 
   const { all, expand, collapse } = useShowAll(root, body, slot, kept)
-  const segments = useMemo(() => outputSegments(rows, { head, tail }, target && rowRange(rows, target.offset, target.length), full), [full, head, rows, tail, target])
-  const limited = long && !all
+  const segments = useMemo(() => outputSegments(rows, { head: kept.head, tail: kept.tail }, target && rowRange(rows, target.offset, target.length), full), [full, kept.head, kept.tail, rows, target])
+  const limited = long && !all && !measureWhole
   const shown = limited && target ? shownOrdinal(text, rows, segments, target.offset, value => literalOccurrences(value, query!)) : undefined
 
   useLayoutEffect(() => {
-    if (!limited || !wrap || !root.current || !body.current) return
-    const line = lineHeightOf(root.current)
-    const over = (element: Element | null, count: number) => element ? Math.max(0, renderedRows(element, line) - count) : 0
-    const last = segments[segments.length - 1]
-    const more = {
-      head: segments[0].to === head ? over(body.current.firstElementChild, kept.head) : 0,
-      tail: tail && last.from === rows.length - tail ? over(body.current.lastElementChild, kept.tail) : 0,
+    if (!root.current || !body.current || all || !measureWhole && !limited) return
+    const tries = (measured?.tries ?? 0) + 1
+    const read = (part: readonly OutputRow[]) => measuredRows(part, outputTops(body.current!), lineHeightOf(root.current!))
+    if (measureWhole) { setMeasurement({ columns, text, whole: read(rows), tries }); return }
+    if (tries > MEASURE_TRIES) return
+    const first = rows.slice(0, segments[0].to), last = kept.tail ? rows.slice(segments[segments.length - 1].from) : []
+    const next: MeasuredRows = { columns, text, head: measured?.head, tail: measured?.tail, tries }
+    if (first.length === kept.head && first.some(row => row.rough)) {
+      const found = read(first), end = found[found.length - 1]?.end
+      // The last row can be cut short when all of them fit; the next measurement has more of it.
+      const partial = end !== undefined && end < text.length && text[end] !== '\n'
+      next.head = found.length > kept.head ? found.slice(0, kept.head) : partial && tries < MEASURE_TRIES ? found.slice(0, -1) : found
     }
-    if (more.head || more.tail) setTrim({ key: shownKey, head: Math.min(kept.head - 1, cut.head + more.head), tail: Math.max(0, Math.min(kept.tail - 1, cut.tail + more.tail)) })
-    // The shown rows change only with these; streamed text past them doesn't measure again.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [head, limited, segments[0].to, shownKey, tail, wrap])
+    if (last.length && last.length === kept.tail && last.some(row => row.rough)) next.tail = read(last).slice(-kept.tail)
+    if (next.head !== measured?.head || next.tail !== measured?.tail) setMeasurement(next)
+  }, [all, columns, kept.head, kept.tail, limited, measureWhole, measured, rows, segments, text])
+
+  // Find marked the text rendered before the width was known or the rows were measured.
+  const shownParts = limited ? segments.map(item => item.kind === 'rows' ? `${rows[item.from].start}-${rows[item.to - 1].end}` : '').join() : 'all'
+  useLayoutEffect(() => { if (query) chat?.outputChanged() }, [chat, query, shownParts])
 
   const current = { limited, rows, segments, layout, query }
   const latest = useRef(current)
@@ -231,7 +232,7 @@ export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wra
       const before = offset && body.current ? outputPlaceTop(body.current, offset) : null
       expand(event, before === null ? undefined : { before, after: () => outputPlaceTop(body.current!, offset) ?? before })
     }} />
-    return part(index === 0 ? 'start' : index === segments.length - 1 ? 'end' : 'match', rows[item.from].start, rows[item.to - 1].end)
+    return part(index === 0 ? 'start' : index === segments.length - 1 ? 'end' : 'match', rows[item.from].start, rowsEnd(text, rows[item.from], rows[item.to - 1]))
   }
   return <div ref={root} data-output-text data-output-limited={limited || undefined} data-search-total={limited && query ? occurrences.length : undefined} data-search-shown-ordinal={shown} className={className} style={style}>
     <div ref={body}>{limited ? segments.map(segment) : part('all', 0, text.length)}</div>

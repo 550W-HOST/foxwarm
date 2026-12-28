@@ -1,15 +1,14 @@
 import { memo, useCallback, useMemo, useRef } from 'react'
 import type { ReactNode, UIEvent } from 'react'
-import { Diff } from './chatShared'
 import { LimitedText, type OutputMatch } from './LimitedOutput'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
-import { changedParts, diffRuns, splitRows, type DiffRun, type DiffSource, type SplitRow, type SplitSide } from './diffRows'
+import { changedParts, diffLines, diffRuns, splitRows, type DiffRun, type DiffSource, type SplitRow, type SplitSide } from './diffRows'
 import { useI18n } from '../i18n/react'
 
 /** The unified renderer shows unchanged context once, not once per input side. */
 export const getUnifiedDiffSearchText = (oldText: string, newText: string, oldTextEnd?: string): string => (
   typeof oldTextEnd === 'string' ? [oldText, oldTextEnd, newText].join('\u0000')
-    : Diff.diffLines(oldText, newText).map(change => change.value).join('\u0000')
+    : diffLines(oldText, newText).map(change => change.value).join('\u0000')
 )
 
 const lineClass = {
@@ -34,7 +33,7 @@ function SpanLine({ count }: { count?: number }) {
 const UnifiedDiff = memo(function UnifiedDiff({ runs, start, end, base = 0, spanLines, filePath }: { runs: DiffRun[]; start: number; end: number; base?: number; spanLines?: number; filePath?: string }) {
   return <div className="foxwarm-diff-preview font-mono text-xs bg-fw-surface-sunken dark:bg-fw-canvas p-2 rounded border border-fw-border-strong whitespace-pre-wrap break-all cursor-text">
     {runs.map((run, index) => {
-      if (run.start > end || run.end <= start) return null
+      if (run.start >= end || run.end <= start) return null
       if (run.kind === 'span') return <SpanLine key={index} count={spanLines} />
       const from = Math.max(start, run.start)
       return <div key={index} data-text-start={base + from} className={`${run.kind === 'same' ? '' : lineClass[run.kind]} pl-2`}>
@@ -57,7 +56,7 @@ function splitSide(rows: SplitRow[], side: 'left' | 'right', spanLines: number |
       let text = item.text + '\n'
       while (rows[index + 1]?.[side]?.kind === 'same') text += rows[++index][side]!.text + '\n'
       elements.push(<div key={first} className="text-fw-text-strong block"><SyntaxHighlightedText text={text} filePath={filePath} /></div>)
-    } else elements.push(<div key={index} className={`${lineClass[item.kind]} text-fw-text-strong block`}>{item.text ? <Parts side={item} filePath={filePath} /> : '\u00A0'}</div>)
+    } else elements.push(<div key={index} className={`${lineClass[item.kind]} text-fw-text-strong block`}>{item.text ? <Parts side={item} filePath={filePath} /> : <br />}</div>)
   }
   return elements
 }
@@ -126,9 +125,9 @@ export const LimitedDiffs = ({ items, diffViewMode, match, slot }: { items: Diff
   }, [diffViewMode, signature])
   return <LimitedText text={text} match={match} slot={slot} wrap={diffViewMode === 'unified'} inset={26} uncounted={items.filter(item => !('diff' in item)).length} render={(start, end) => items.map((item, index) => {
     const { start: from, end: to, runs, rows } = blocks[index]
-    if (from > end || to <= start || from === to) return null
-    return <div key={item.key} className={from >= start && index > 0 ? item.className : undefined}>{!('diff' in item) ? item.node
-      : diffViewMode === 'split' ? <SplitDiff rows={rows} start={Math.max(0, start - from)} end={end - from + 1} spanLines={item.diff.replacedLineCount} filePath={item.filePath} />
+    if (from >= end || to <= start) return null
+    return <div key={item.key} data-text-start={from} className={from >= start && index > 0 ? item.className : undefined}>{!('diff' in item) ? item.node
+      : diffViewMode === 'split' ? <SplitDiff rows={rows} start={Math.max(0, start - from)} end={end - from} spanLines={item.diff.replacedLineCount} filePath={item.filePath} />
         : <UnifiedDiff runs={runs} base={from} start={Math.max(0, start - from)} end={end - from} spanLines={item.diff.replacedLineCount} filePath={item.filePath} />}</div>
   })} />
 }

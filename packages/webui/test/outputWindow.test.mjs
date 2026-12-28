@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 
-const { wrapRows, outputLimits, outputSegments, gapLineCount, rowRange, segmentText, shownOrdinal, ansiText } = await (async () => {
+const { wrapRows, outputLimits, outputSegments, gapLineCount, rowRange, segmentText, measuredRows, withMeasuredRows, shownOrdinal, ansiText } = await (async () => {
   const result = await build({ entryPoints: [new URL('../src/components/outputWindow.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' })
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 })()
@@ -18,6 +18,28 @@ test('text wraps into rows by display width', () => {
   assert.deepEqual(wrapRows('a\tb', 8).map(row => [row.start, row.end]), [[0, 2], [2, 3]])
   assert.deepEqual(wrapRows('😀😀', 2).map(row => [row.start, row.end]), [[0, 2], [2, 4]])
   assert.equal(wrapRows('', 80).length, 1)
+})
+
+test('words wrap whole where they can, and joined characters are never split', () => {
+  assert.deepEqual(wrapRows('aaa bbb ccc', 7, Infinity, true).map(row => [row.start, row.end]), [[0, 8], [8, 11]])
+  const family = '👨‍👩‍👦'
+  for (const { start, end } of wrapRows(family.repeat(9), 7)) assert.equal((end - start) % family.length, 0)
+  assert.equal(wrapRows(family.repeat(9), 6).length, 3)
+})
+
+test('rough lines are split where the screen wraps them, and stand for the counted rows', () => {
+  const text = `short\n${'中'.repeat(100)}\nlast`, rows = wrapRows(text, 40)
+  assert.equal(rows.length, 7)
+  // On screen, 25 of these fit in a row instead of 20.
+  const measured = measuredRows(rows, offset => Math.floor((offset - 6) / 25) * 16, 16)
+  assert.deepEqual(measured.map(row => [row.start, row.end]), [[0, 5], [6, 31], [31, 56], [56, 81], [81, 106], [107, 111]])
+  assert.deepEqual(withMeasuredRows(text, rows, { head: measured.slice(0, 2) }).map(row => [row.start, row.end]), [[0, 5], [6, 31], [31, 46], [46, 66], [66, 86], [86, 106], [107, 111]])
+  assert.deepEqual(withMeasuredRows(text, rows, { tail: measured.slice(-2) }).map(row => [row.start, row.end]).slice(-3), [[66, 81], [81, 106], [107, 111]])
+})
+
+test('a part that ends with empty lines keeps them', () => {
+  const text = '\n'.repeat(60), rows = wrapRows(text, 80), [head] = outputSegments(rows, start)
+  assert.equal(segmentText(text, rows, head), '\n'.repeat(24))
 })
 
 test('forty rows show whole; one more keeps the start and the end, or only the start', () => {

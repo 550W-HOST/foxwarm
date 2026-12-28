@@ -1,4 +1,4 @@
-import * as Diff from 'diff'
+import { diffLines } from './diffRows'
 
 export interface LegacyEditLineCounts {
   removed: number
@@ -12,7 +12,7 @@ export interface LegacyEditLineCounts {
 export const getLegacyEditLineCounts = (oldText: string, newText: string): LegacyEditLineCounts => {
   let removed = 0
   let added = 0
-  for (const change of Diff.diffLines(oldText, newText)) {
+  for (const change of diffLines(oldText, newText)) {
     if (change.removed) removed += change.count ?? 0
     else if (change.added) added += change.count ?? 0
   }

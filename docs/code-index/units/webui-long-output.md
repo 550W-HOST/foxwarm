@@ -14,14 +14,15 @@ Limits the height of long content in expanded [tool cards](./webui-tool-timeline
 | `LimitedText(props)` | LimitedOutput.tsx | A long text by wrapped rows: only the shown parts are rendered |
 | `matchAfter(match, before)` | LimitedOutput.tsx | A card's search match counted from one of its texts |
 | `LimitedDiffs(props)` | DiffPreview.tsx | All diffs of a call as one limited text, with file names and hunk places between them |
-| `diffRuns`, `splitRows`, `changedParts` | diffRows.ts | The rows of the unified and split views, and the words that differ in a part of them |
+| `diffLines`, `diffRuns`, `splitRows`, `changedParts` | diffRows.ts | The line diff, the rows of the unified and split views, and the words that differ in a part of them |
 | `outputSegments(rows, limits, match)` | outputWindow.ts | The shown row ranges and the gaps between them, with a match's own range |
-| `wrapRows(text, columns, atMost?)` | outputWindow.ts | Splits text into the rows it wraps to by display width, or only its first ones |
+| `wrapRows(text, columns, atMost?, words?)` | outputWindow.ts | Splits text into the rows it wraps to by display width, or only its first ones; marks lines whose count can be off |
+| `measuredRows`, `withMeasuredRows` | outputWindow.ts | Rows as the screen wraps them, and their place among the counted ones |
 | `shownOrdinal(...)` | outputWindow.ts | A match's place among the matches in the shown text |
 | `ansiText(raw)` | outputWindow.ts | Output without ANSI styles, and parts of it with the styles that apply there |
 | `findRenderedMatchRanges(surface, query, ordinal?)` | renderedMatches.ts | DOM Ranges of the matches a surface renders |
 | `renderedOrdinal(surface, query, ordinal)` | renderedMatches.ts | Maps a match's place in the whole text to the rendered text |
-| `outputPlace(output, offset)` | renderedMatches.ts | The rendered character at an offset of the whole text, if it shows |
+| `outputPlace`, `outputOffset`, `outputTops` | renderedMatches.ts | Between offsets of the whole text and rendered characters or their height on screen |
 
 ## Design Decisions
 
@@ -35,13 +36,17 @@ Limits the height of long content in expanded [tool cards](./webui-tool-timeline
 - **Find.** A match in the part left out shows with three rows on each side, and the output stays limited. The next match replaces it. Message links and quotes land on the card without opening it.
 - **Copying.** A selection copies only what shows. The rest isn't in the page.
 - **Growing content.** Arguments still arriving keep the card at one height once past the limit, and the work per update doesn't grow with their length. Cards don't show a running command's output; its result arrives whole.
-- **Split diffs** scroll only sideways.
+- **Width.** Files, arguments and unified diffs wrap between words, and a line without spaces wraps anywhere, so the conversation never scrolls sideways. Split diffs don't wrap and scroll only sideways, each side by itself.
 
-**Only what shows is rendered**, for results, files, arguments and diffs alike. Rendering everything and clipping it made each streamed update cost as much as the whole text, and left hidden text in selections. Every kind of content is therefore one text with character offsets: a unified diff is the text of its rows, and a split diff counts one character per row. `data-text-start` marks rendered text with its offset. Rows are counted from character widths; where words wrap whole, the shown part is measured once and shortened to the limit.
+**Only what shows is rendered**, for results, files, arguments and diffs alike. Rendering everything and clipping it made each streamed update cost as much as the whole text, and left hidden text in selections. Every kind of content is therefore one text with character offsets: a unified diff is the text of its rows, and a split diff counts one character per row. `data-text-start` marks rendered text with its offset. A line break rendered as `<br>` counts as its character. Find's marks are made again when the shown parts change.
 
-Each shown part is highlighted by itself, so a comment or string that begins in the part left out can be colored as code until the output is opened. Tokenizing the whole text for this isn't worth its cost.
+Rows are counted from character widths, with wide characters as two columns and joined characters such as emoji kept whole. Where a line's count can be off, a text near the limit, or else the end of the shown part, is measured on screen and corrected either way.
+
+**Diffs of large changes are coarser.** Each side keeps its own text, including spaces that the word comparison ignores. The words of a replacement are compared once for both sides, and not at all beyond 20,000 characters or 400 differences: its lines are then marked whole. Texts without a common line, or with more than 2,400 changed lines, are one replacement, and the header counts follow it.
+
+Each shown part of a result, file, argument or diff is highlighted by itself, so a multi-line comment or string that begins or ends in the part left out can be colored as code until the output is opened. Tokenizing the whole text for this isn't worth its cost.
 
 ## Verification
 
-- `outputWindow.test.mjs` covers wrapping, the limits, match ranges and their joining, match order and styled parts.
-- `chatLongOutput.e2e.mjs` runs the real Chat: the shown rows and copying, opening and closing at the start, middle and end, other widths, the keyboard, the work per streamed update, Find in results, diffs, arguments and files, several matches in one output, streamed arguments, the phone and Conversation. `FOXWARM_WEBKIT=<Playwright WebKit module>` runs it in WebKit.
+- `outputWindow.test.mjs` covers wrapping, the limits, match ranges and their joining, match order and styled parts; `diffRows.test.mjs` covers the diff rows, each side's own text and the limits of the comparison.
+- `chatLongOutput.e2e.mjs` runs the real Chat: the shown rows and copying, opening and closing at the start, middle and end, other widths, the keyboard, the work per streamed update, long lines, wide and joined characters, Find in results, diffs, arguments and files, several matches in one output, streamed arguments, the phone and Conversation. `FOXWARM_WEBKIT=<Playwright WebKit module>` runs it in WebKit.

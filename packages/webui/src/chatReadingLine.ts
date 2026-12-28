@@ -2,7 +2,7 @@
 // width changes. Row anchors alone don't: the text above a reader inside a long message wraps
 // again, and the nearest row may be the next message.
 
-import { outputPlace } from './components/renderedMatches'
+import { outputOffset, outputPlace } from './components/renderedMatches'
 
 export interface ReadingLine {
   /** The held character. A position rather than a Range, which an update of its node's text resets. */
@@ -54,10 +54,10 @@ function positionsWithin(node: Text, index: number, content: HTMLElement): Readi
   return within
 }
 
-function positionInOutput(node: Text, within: ReadingLine['within']): ReadingLine['output'] {
-  const text = node.parentElement?.closest<HTMLElement>('[data-text-start]'), element = text?.closest('[data-output-text]')
-  const inText = within.find(item => item.element === text)
-  return element && inText ? { element, at: Number(text!.dataset.textStart) + inText.at } : null
+function positionInOutput(node: Text, index: number): ReadingLine['output'] {
+  const element = node.parentElement?.closest('[data-output-text]')
+  const at = element ? outputOffset(element, node, index) : null
+  return element && at !== null ? { element, at } : null
 }
 
 /** Finds the held character again, in a new node if its own was replaced; false when its text changed. */
@@ -96,8 +96,7 @@ export function findReadingLine(scroller: HTMLElement, content: HTMLElement): Re
     const index = Math.min(caret.offset, node.length - 1)
     const offsetPx = offsetOf(node, index, scroller)
     if (offsetPx !== null && offsetPx >= 0 && offsetPx < view.height) {
-      const within = positionsWithin(node, index, content)
-      return { node, index, through: node.data.slice(0, index + 1), within, output: positionInOutput(node, within), offsetPx }
+      return { node, index, through: node.data.slice(0, index + 1), within: positionsWithin(node, index, content), output: positionInOutput(node, index), offsetPx }
     }
   }
   return null

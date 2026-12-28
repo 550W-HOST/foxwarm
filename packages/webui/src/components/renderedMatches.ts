@@ -62,19 +62,58 @@ export function renderedOrdinal(surface: Element, query: string, ordinal: number
   return rendered + left
 }
 
-/** Where a text's character is on screen. `[data-text-start]` marks rendered text with its offset
- * in the output's whole text; null when the output leaves the character out. */
-export function outputPlace(output: Element, offset: number): { node: Text; index: number } | null {
-  const texts = [...output.querySelectorAll<HTMLElement>('[data-text-start]')].filter(element => Number(element.dataset.textStart) <= offset)
-  const text = texts[texts.length - 1]
-  if (!text) return null
-  let left = offset - Number(text.dataset.textStart)
-  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (left < node.length) return { node, index: left }
-    left -= node.length
+/** The rendered text of an output with each piece's offset in the whole text, until `visit` returns
+ * true. `[data-text-start]` marks rendered text with its offset; a line break is a character. */
+function walkOutput(output: Element, visit: (node: Text, offset: number) => boolean | void) {
+  const walker = document.createTreeWalker(output, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  let holder: Element | null = null, offset = 0
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const lineBreak = node instanceof HTMLBRElement
+    if (!lineBreak && !(node instanceof Text) || node.parentElement!.closest('[data-search-exclude]')) continue
+    const text = node.parentElement!.closest<HTMLElement>('[data-text-start]')
+    if (!text) continue
+    if (text !== holder) { holder = text; offset = Number(text.dataset.textStart) }
+    if (lineBreak) { offset += 1; continue }
+    if (visit(node as Text, offset)) return
+    offset += (node as Text).length
   }
-  return null
+}
+
+/** Where a rendered character is in the output's whole text. */
+export function outputOffset(output: Element, node: Text, index: number): number | null {
+  let found: number | null = null
+  walkOutput(output, (text, offset) => { if (text === node) found = offset + index; return text === node })
+  return found
+}
+
+/** The rendered character at an offset of the whole text; null when the output leaves it out. */
+export function outputPlace(output: Element, offset: number): { node: Text; index: number } | null {
+  let place: { node: Text; index: number } | null = null
+  walkOutput(output, (node, start) => {
+    if (offset >= start && offset < start + node.length) place = { node, index: offset - start }
+    return !!place || start > offset
+  })
+  return place
+}
+
+/** Reads the viewport top of many characters of an output, by their offset in its whole text. */
+export function outputTops(output: Element): (offset: number) => number | null {
+  const nodes: Array<{ node: Text; start: number }> = []
+  walkOutput(output, (node, start) => { nodes.push({ node, start }) })
+  const range = document.createRange()
+  return offset => {
+    let low = 0, high = nodes.length - 1
+    while (low < high) {
+      const middle = (low + high + 1) >> 1
+      if (nodes[middle].start <= offset) low = middle
+      else high = middle - 1
+    }
+    const found = nodes[low]
+    if (!found || offset < found.start || offset >= found.start + found.node.length) return null
+    range.setStart(found.node, offset - found.start)
+    range.setEnd(found.node, offset - found.start + 1)
+    return range.getClientRects()[0]?.top ?? null
+  }
 }
 
 /** The viewport top of that character's line. */

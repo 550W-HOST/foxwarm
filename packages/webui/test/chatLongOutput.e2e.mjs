@@ -35,6 +35,18 @@ const cards = [
   ['words', 'read', { filePath: 'src/words.js' }, { content: `const a = "${'word '.repeat(3000)}HIDDENTAIL";` }],
   ['wide', 'exec', { summary: '每行都很长', command: 'cat wide.log' }, { output: Array.from({ length: 60 }, (_, index) => `LINE${100 + index} ${'w'.repeat(95)}`).join('\n') }],
 ]
+const lines = (count, line) => Array.from({ length: count }, (_, index) => line(index + 1)).join('\n')
+const more = [
+  ['seekExec', 'exec', { summary: '长行', command: 'cat long.log' }, { output: `${'hello '.repeat(2000)}EXECHIT${' more'.repeat(2000)}` }],
+  ['seekWrite', 'write', { filePath: 'long.txt', content: `${'hello '.repeat(2000)}WRITEHIT${' more'.repeat(2000)}` }, { output: 'ok' }],
+  ['seekRaw', 'read', { filePath: 'raw.txt' }, { content: `${'z'.repeat(10000)}RAWHIT${'z'.repeat(10000)}` }],
+  ['rawWrite', 'write', { filePath: 'raw.txt', content: 'z'.repeat(20000) }, { output: 'ok' }],
+  ['indent', 'edit', { filePath: 'indent.js', oldText: lines(180, n => `    codeRow${n}();`), newText: lines(180, n => `codeRow${n}();`) }, { output: 'ok' }],
+  ['words65', 'read', { filePath: 'words.txt' }, { content: `${'w'.repeat(85)} `.repeat(65) }],
+  ['kana', 'read', { filePath: 'kana.txt' }, { content: '中文にほんご한국어'.repeat(400) }],
+  ['family', 'read', { filePath: 'family.txt' }, { content: '👨‍👩‍👦'.repeat(9000) }],
+  ['blank', 'read', { filePath: 'blank.txt' }, { content: '\n'.repeat(60) }],
+]
 // Far enough from the end to have its last rows at the top of the view.
 cards.splice(2, 0, ...cards.splice(-1))
 
@@ -53,7 +65,7 @@ before(async () => {
     const params = new URLSearchParams(location.search), id = 'fixture/long-output'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.foxwarm', colorMode: params.get('mode') || 'light' })
-    const cards = ${JSON.stringify(cards)}
+    const cards = params.has('more') ? ${JSON.stringify(more)} : ${JSON.stringify(cards)}
     let seq = 0
     const row = (role, parts) => { seq += 1; return { role, parts, __meta: { seq, timestamp: 1765000000000 + seq * 1000 } } }
     const reply = text => row('model', [{ text }])
@@ -137,7 +149,7 @@ async function until(check, label) {
 }
 
 /** Opens the Chat with animations off, so every position is final right after a click. */
-async function open({ view = 'detailed', phone = false, mode = 'light', live = false } = {}) {
+async function open({ view = 'detailed', phone = false, mode = 'light', live = false, more = false } = {}) {
   const size = phone ? { width: 390, height: 844 } : { width: 1200, height: 900 }
   let page
   if (webkit) page = await (await browser.newContext({ viewport: size, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' })).newPage()
@@ -146,7 +158,7 @@ async function open({ view = 'detailed', phone = false, mode = 'light', live = f
     await page.setViewport({ ...size, isMobile: phone, hasTouch: phone })
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   }
-  await page.goto(`${fixtureUrl}/?view=${view}&mode=${mode}${phone ? '&phone' : ''}${live ? '&live' : ''}`, { waitUntil: 'load' })
+  await page.goto(`${fixtureUrl}/?view=${view}&mode=${mode}${phone ? '&phone' : ''}${live ? '&live' : ''}${more ? '&more' : ''}`, { waitUntil: 'load' })
   await until(() => page.evaluate(() => document.querySelector('[data-chat-timeline]')?.textContent.includes('改好了') && window.socket?.readyState === 1), 'the Chat')
   await pause(300)
   // The first rows are only in the page once the reader has been at the top.
@@ -321,6 +333,53 @@ test('Find shows a match in the part left out with three rows around it, without
   // Closing Find closes the cards it opened.
   await page.keyboard.press('Escape'); await pause(200)
   assert.equal(await page.evaluate(() => document.querySelectorAll('[data-search-total]').length), 0)
+  await page.close()
+})
+
+test('Find marks a match inside a long line and in an indented diff where it shows', async () => {
+  for (const [query, name] of [['EXECHIT', 'seekExec'], ['WRITEHIT', 'seekWrite'], ['RAWHIT', 'seekRaw'], ['codeRow120', 'indent']]) {
+    const page = await open({ more: true })
+    await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control'); await pause(200)
+    // At once, like a paste: nothing was rendered for a shorter query before.
+    await page.evaluate(query => { const input = document.querySelector('[data-chat-search] input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, query); input.dispatchEvent(new Event('input', { bubbles: true })) }, query)
+    await pause(700)
+    const state = await page.evaluate(({ query, name }) => ({ marked: window.found(), real: window.topOf(name, query), left: window.rangeOf(window.card(name), query)?.getBoundingClientRect().left }), { query, name })
+    assert.equal(state.marked?.text, query, JSON.stringify(state))
+    assert.ok(state.marked.painted && state.left < 1200, JSON.stringify(state))
+    near(state.marked.top, state.real, query)
+    await page.close()
+  }
+})
+
+test('a line without spaces wraps in files, and the conversation never scrolls sideways', async () => {
+  for (const phone of [false, true]) {
+    const page = await open({ more: true, phone })
+    for (const name of ['seekRaw', 'rawWrite']) {
+      await openCard(page, name)
+      const wide = () => page.evaluate(name => [document.querySelector('.foxwarm-chat-messages'), window.card(name).querySelector('[data-output-text] pre'), window.card(name)].map(element => element.scrollWidth - element.clientWidth), name)
+      assert.ok((await wide()).every(value => value <= 1), `${name} ${await wide()}`)
+      await press(page, name, '[data-output-gap]')
+      assert.ok((await wide()).every(value => value <= 1), `${name} opened ${await wide()}`)
+    }
+    await page.close()
+  }
+})
+
+test('the limit follows the rows on screen, whatever the characters', async () => {
+  const page = await open({ more: true })
+  const rows = name => page.evaluate(name => { const pre = window.outputOf(name).querySelector('pre'); return Math.round(pre.clientHeight / parseFloat(getComputedStyle(pre).lineHeight)) }, name)
+  for (const name of ['words65', 'kana', 'family', 'blank']) await openCard(page, name)
+  for (const name of ['words65', 'family', 'blank']) {
+    assert.equal((await gaps(page, name)).length, 1, name)
+    near(await rows(name), 24, name)
+  }
+  assert.equal((await copied(page, 'family')).match(/(👨‍👩‍👦)+/u)[0].length % 8, 0, 'no family is split')
+  const kana = await rows('kana')
+  await press(page, 'kana', '[data-output-gap]').catch(() => {})
+  assert.ok(kana === 24 ? await rows('kana') > 40 : kana <= 40, `kana ${kana}, whole ${await rows('kana')}`)
+  // Old and new keep their own indentation, opened and side by side.
+  await openCard(page, 'indent'); await press(page, 'indent', '[data-output-gap]')
+  assert.ok(await page.evaluate(() => { const text = window.card('indent').querySelector('.foxwarm-diff-removed-line').textContent; return text.startsWith('    codeRow1();\n    codeRow2();') && text.trimEnd().endsWith('    codeRow180();') }))
   await page.close()
 })
 

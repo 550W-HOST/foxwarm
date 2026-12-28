@@ -3,7 +3,8 @@
  * the rows between them left out. Everything is counted in wrapped rows, so one very long line is
  * limited like many short ones.
  */
-export interface OutputRow { start: number; end: number; line: number }
+/** `rough`: part of a line whose wrapping depends on more than counting columns, so it can be off. */
+export interface OutputRow { start: number; end: number; line: number; rough?: boolean }
 export interface OutputLimits { head: number; tail: number }
 export type OutputSegment = { kind: 'rows' | 'gap'; from: number; to: number }
 
@@ -28,11 +29,16 @@ export function lineCount(text: string): number {
   return count
 }
 
+// Characters made of several code points: joined emoji, flags, skin tones and combining marks.
+const joined = /[\u0300-\u036f\u200d\ufe0f\u{1f1e6}-\u{1f1ff}\u{1f3fb}-\u{1f3ff}]|\p{M}/u
+const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
+
 /**
  * Splits text into the rows it wraps to at `columns` characters. A row's end leaves out its newline.
  * With `atMost`, it stops soon after that many rows: what only shows its start doesn't need the rest.
+ * `words` wraps between words where it can; otherwise a line breaks at any character.
  */
-export function wrapRows(text: string, columns: number, atMost = Infinity): OutputRow[] {
+export function wrapRows(text: string, columns: number, atMost = Infinity, words = false): OutputRow[] {
   const width = Math.max(1, Math.floor(columns))
   const rows: OutputRow[] = []
   // A final newline ends the last line; it doesn't start an empty one.
@@ -43,23 +49,83 @@ export function wrapRows(text: string, columns: number, atMost = Infinity): Outp
     const lineEnd = newline < 0 || newline > length ? length : newline
     let rowStart = start, used = 0
     const content = text.slice(start, Math.min(lineEnd, start + width * 2 * (atMost + 1)))
+    const first = rows.length
+    let rough = false
     if (!/[^\x20-\x7e]/.test(content)) {
-      for (; lineEnd - rowStart > width && rows.length <= atMost; rowStart += width) rows.push({ start: rowStart, end: rowStart + width, line })
-    } else for (let index = start; index < lineEnd && rows.length <= atMost;) {
-      const character = String.fromCodePoint(text.codePointAt(index)!)
-      const size = character === '\t' ? TAB_WIDTH - used % TAB_WIDTH : wide.test(character) ? 2 : 1
-      if (used && used + size > width) {
-        rows.push({ start: rowStart, end: index, line })
-        rowStart = index
-        used = 0
+      rough = words && lineEnd - start > width
+      while (lineEnd - rowStart > width && rows.length <= atMost) {
+        const space = words ? text.lastIndexOf(' ', rowStart + width) : -1
+        const end = space > rowStart ? space + 1 : rowStart + width
+        rows.push({ start: rowStart, end, line })
+        rowStart = end
       }
-      used += size
-      index += character.length
+    } else {
+      const pieces = joined.test(content) && segmenter ? segmenter.segment(content)[Symbol.iterator]() : null
+      for (let index = start; index < lineEnd && rows.length <= atMost;) {
+        const piece = pieces?.next()
+        if (piece?.done) break
+        const character = piece ? piece.value.segment : String.fromCodePoint(text.codePointAt(index)!)
+        const size = character === '\t' ? TAB_WIDTH - used % TAB_WIDTH : wide.test(character) ? 2 : 1
+        if (used && used + size > width) {
+          rows.push({ start: rowStart, end: index, line })
+          rowStart = index
+          used = 0
+        }
+        used += size
+        index += character.length
+        // Fonts draw these a little narrower or wider than counted.
+        if (used > width * 0.8) rough = true
+      }
     }
     rows.push({ start: rowStart, end: lineEnd, line })
+    if (rough) for (let index = first; index < rows.length; index += 1) rows[index].rough = true
     start = lineEnd + 1
   }
   return rows
+}
+
+/** Where the text of shown rows ends. An empty last row is its newline. */
+export const rowsEnd = (text: string, from: OutputRow, to: OutputRow) => to.end === to.start && to !== from && text[to.end] === '\n' ? to.end + 1 : to.end
+
+/** Puts rows measured on screen, at the start or the end of the text, in the place of the counted ones. */
+export function withMeasuredRows(text: string, rows: readonly OutputRow[], { head = [], tail = [] }: { head?: readonly OutputRow[]; tail?: readonly OutputRow[] }): readonly OutputRow[] {
+  if (!head.length && !tail.length) return rows
+  const last = head[head.length - 1]
+  const from = last ? last.end + (text[last.end] === '\n' ? 1 : 0) : 0, to = tail[0]?.start ?? Infinity
+  const between: OutputRow[] = []
+  for (const row of rows) {
+    if (row.start >= to || row.start < from && row.end <= from) continue
+    between.push(row.start < from || row.end > to ? { ...row, start: Math.max(from, row.start), end: Math.min(to, row.end) } : row)
+  }
+  return [...head, ...between, ...tail]
+}
+
+/**
+ * The rows with every rough line split where `topAt` says the screen wraps it: the vertical place
+ * of the character at an offset, null when unknown.
+ */
+export function measuredRows(rows: readonly OutputRow[], topAt: (offset: number) => number | null, lineHeight: number): OutputRow[] {
+  const measured: OutputRow[] = []
+  for (let index = 0; index < rows.length;) {
+    const { line, rough, start } = rows[index]
+    let next = index + 1
+    while (next < rows.length && rows[next].line === line) next += 1
+    const end = rows[next - 1].end
+    if (!rough) measured.push(...rows.slice(index, next))
+    else for (let from = start; from < end;) {
+      const top = topAt(from) ?? 0
+      let low = from + 1, high = end
+      while (low < high) {
+        const middle = (low + high) >> 1
+        if ((topAt(middle) ?? top) > top + lineHeight / 2) high = middle
+        else low = middle + 1
+      }
+      measured.push({ start: from, end: low, line })
+      from = low
+    }
+    index = next
+  }
+  return measured
 }
 
 /**
@@ -107,7 +173,7 @@ export function rowRange(rows: readonly OutputRow[], offset: number, length: num
 }
 
 /** The text of a shown segment. */
-export const segmentText = (text: string, rows: readonly OutputRow[], segment: OutputSegment) => text.slice(rows[segment.from].start, rows[segment.to - 1].end)
+export const segmentText = (text: string, rows: readonly OutputRow[], segment: OutputSegment) => text.slice(rows[segment.from].start, rowsEnd(text, rows[segment.from], rows[segment.to - 1]))
 
 /**
  * Where a match at `offset` in the whole text is among the matches in the shown text, which is the

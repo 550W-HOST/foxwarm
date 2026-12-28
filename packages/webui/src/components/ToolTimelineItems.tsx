@@ -92,10 +92,11 @@ const isYamlArgumentsText = (args: unknown): boolean => {
 }
 
 /** A long text of an expanded call: its start, and the rest on request. */
-const CallText = ({ text, match, slot = 'text', className = 'whitespace-pre-wrap break-all cursor-text', inset, language, filePath }: { text: string; match?: OutputMatch | null; slot?: string; className?: string; inset?: number; language?: 'yaml'; filePath?: string }) => (
-  <LimitedText text={text} match={match} slot={slot} inset={inset} render={(start, end) => <pre className={className}>{language || filePath ? <SyntaxHighlightedText text={text.slice(start, end)} language={language} filePath={filePath} /> : text.slice(start, end)}</pre>} />
+const CallText = ({ text, match, slot = 'text', className = 'whitespace-pre-wrap break-all cursor-text', inset, words, language, filePath }: { text: string; match?: OutputMatch | null; slot?: string; className?: string; inset?: number; words?: boolean; language?: 'yaml'; filePath?: string }) => (
+  <LimitedText text={text} match={match} slot={slot} inset={inset} words={words} render={(start, end) => <pre className={className}>{language || filePath ? <SyntaxHighlightedText text={text.slice(start, end)} language={language} filePath={filePath} /> : text.slice(start, end)}</pre>} />
 )
-const FILE_TEXT_CLASS = 'whitespace-pre-wrap text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text'
+/** Files wrap between words; a line without any breaks where it has to. */
+const FILE_TEXT_CLASS = 'whitespace-pre-wrap [overflow-wrap:anywhere] text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text'
 /** Padding and borders of the framed text above. */
 const FILE_TEXT_INSET = 18
 
@@ -621,7 +622,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       return (
         <div className="space-y-2">
           {filePath !== undefined && <div className="whitespace-pre-wrap break-all">{filePath}</div>}
-          <CallText text={call.args.content} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={language} />
+          <CallText text={call.args.content} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={language} />
         </div>
       )
     }
@@ -640,7 +641,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       <div className="space-y-2">
         <div className="whitespace-pre-wrap break-all"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
         {typeof call.args.content === 'string' && (
-          <CallText text={call.args.content} match={matchAfter(match, String(call.args.filePath ?? ''))} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={typeof call.args.filePath === 'string' ? call.args.filePath : undefined} />
+          <CallText text={call.args.content} match={matchAfter(match, String(call.args.filePath ?? ''))} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={typeof call.args.filePath === 'string' ? call.args.filePath : undefined} />
         )}
       </div>
     )
@@ -665,7 +666,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
         <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={matchAfter(match, String(call.args.filePath ?? ''))} items={[{ key: 'edit', diff: { oldText: call.args.oldText, oldTextEnd: call.args.oldTextEnd, replacedLineCount: spanLineCount(options.replacedLines, 0), newText: call.args.newText }, filePath: call.args.filePath }]} />
       </div>
     ) : (
-      <CallText text={formatToolArguments(call.args)} match={match} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} />
+      <CallText text={formatToolArguments(call.args)} match={match} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} />
     )
   }
 
@@ -694,7 +695,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       return <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={match} items={items} />
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e)
-      return <div className="space-y-2"><div data-search-exclude className="whitespace-pre-wrap break-all">{error}</div><CallText text={String(patchText(call) || formatToolArguments(call.args))} match={match} className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} /></div>
+      return <div className="space-y-2"><div data-search-exclude className="whitespace-pre-wrap break-all">{error}</div><CallText text={String(patchText(call) || formatToolArguments(call.args))} match={match} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} /></div>
     }
   }
 
@@ -750,7 +751,7 @@ const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, ca
         ? formatCompactObjectPreview(rawContent)
         : formatToolResponseText(resp)
     return expanded
-      ? <CallText slot="result" text={fileContent} match={match} className="whitespace-pre-wrap text-xs overflow-x-auto cursor-text" filePath={typeof call?.args?.filePath === 'string' ? call.args.filePath : undefined} />
+      ? <CallText slot="result" text={fileContent} match={match} words className="whitespace-pre-wrap [overflow-wrap:anywhere] text-xs cursor-text" filePath={typeof call?.args?.filePath === 'string' ? call.args.filePath : undefined} />
       : <div className="whitespace-pre-wrap break-all cursor-text">{fileContent ? <SyntaxHighlightedText text={truncateToolResultPreview(fileContent)} filePath={call?.args?.filePath} /> : t('tools.completed')}</div>
   }
 
