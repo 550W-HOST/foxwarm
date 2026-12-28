@@ -18,10 +18,7 @@ internal sealed partial class WebUIChannel
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 var view = sessions.QuestionsView(hosted);
                 view["sessionId"] = hosted.Id;
-                MarkDecidableApprovals(request, view);
-                foreach (var record in view["questions"]!.AsArray().OfType<JsonObject>())
-                    if (SessionQuestions.DesktopAccess(record) is not null)
-                        record["canDecide"] = request.HttpContext.Features.Get<BrowserPrincipal>() is { Administrator: true };
+                MarkDecidableRequests(request, view);
                 return Results.Ok(JsonData.WebNode(view));
             }
         );

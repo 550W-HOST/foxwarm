@@ -282,6 +282,21 @@ public sealed class AskUserTests
     }
 
     [Fact]
+    public async Task Desktop_request_from_a_script_declares_a_question_wait()
+    {
+        await using var h = await Harness.Create(1, (_, _) => Task.FromResult(new JsonArray(Call("access", "run_script",
+            new JsonObject
+            {
+                ["summary"] = "Ask about the editor",
+                ["code"] = "return call_tool('builtin:desktop_request_access', {'node':'master', 'reason':'Open the editor'})",
+            }))));
+        h.F.Manager.AddHostTools(new DesktopControl.DesktopTools(new DesktopToolsTests.FakeDriver(), new(DesktopControl.DesktopMode.Selected)));
+        await h.UserText("start");
+        await h.Process();
+        Assert.Equal(new[] { h.OnlyQuestionId() }, SessionWait.Strings(SessionWait.Current(h.Meta)?["waitQuestionIds"]));
+    }
+
+    [Fact]
     public async Task Open_question_and_its_wait_survive_restart()
     {
         await using var h = await Harness.Create(

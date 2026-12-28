@@ -36,7 +36,7 @@ internal sealed partial class WebUIChannel
                     foreach (
                         var group in (view["requests"] as JsonArray ?? []).OfType<JsonObject>()
                     )
-                        MarkDecidableApprovals(request, group);
+                        MarkDecidableRequests(request, group);
                     return Results.Ok(JsonData.WebNode(view));
                 }
                 catch (SessionListQueryException error)

@@ -21,9 +21,12 @@ internal sealed partial class WebUIChannel
             ? InputSender.Identity(id)
             : InputSender.Administrator();
 
-    // Adds what the requester may do to each approval record of a questions view.
-    private void MarkDecidableApprovals(HttpRequest request, JsonObject view)
+    // Both the current Session and a subtree project permissions for the requesting browser.
+    private void MarkDecidableRequests(HttpRequest request, JsonObject view)
     {
+        foreach (var record in (view["questions"] as JsonArray ?? []).OfType<JsonObject>())
+            if (SessionQuestions.DesktopAccess(record) is not null)
+                record["canDecide"] = request.HttpContext.Features.Get<BrowserPrincipal>() is { Administrator: true };
         foreach (var record in (view["approvals"] as JsonArray ?? []).OfType<JsonObject>())
         {
             record["canDecide"] =

@@ -12,7 +12,7 @@ internal sealed partial class AcpAttachment
     {
         var secret = SessionQuestions.SecretNames(record).Length > 0;
         var message = secret ? "A question requires a secret. Answer it in WebUI." : SessionQuestions.ChannelText(record);
-        if (secret || !form || !JsonNode.DeepEquals(record, Sessions.RedactActivity(record, exact)))
+        if (secret || SessionQuestions.DesktopAccess(record) is not null || !form || !JsonNode.DeepEquals(record, Sessions.RedactActivity(record, exact)))
         {
             if (live || presenting)
                 await MessageAsync(false, message);

@@ -151,7 +151,34 @@ public sealed class WebUiAccessTests
             Assert.Equal("chat", SessionWait.Text(group["sessionId"]));
             Assert.Equal(question, SessionWait.Text(Assert.Single(group["questions"]!.AsArray())!["id"]));
 
+            var driver = new DesktopToolsTests.FakeDriver();
+            var window = new DesktopControl.DesktopWindow(1, 2, "Editor", "Notes", false, 0, 0, 300, 200, 1, "app.editor");
+            driver.OpenWindows.Add(window);
+            var desktop = new DesktopControl.DesktopTools(driver, new(DesktopControl.DesktopMode.Selected));
+            manager.AddHostTools(desktop);
+            var access = await manager.RequestDesktopAccessAsync(chat,
+                new JsonObject { ["node"] = "master", ["reason"] = "Open the editor" }, "call", 1, default);
+            const string sharing = "/api/nodes/master/desktop-sharing";
+            var answer = $"/api/sessions/chat/questions/{access.WaitQuestionId}/answer";
+            var grant = new { action = "share", scope = "app", window = window.Id };
+            var done = new { answers = new[] { new { shared = true } } };
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync(sharing + "/windows")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync(sharing, grant)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync(answer, done)).StatusCode);
+            Assert.Empty(desktop.Access.Apps);
+            var member = (await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/subtree"))!;
+            var request = member["requests"]![0]!["questions"]!.AsArray().Single(q => q!["id"]!.ToString() == access.WaitQuestionId);
+            Assert.False((bool)request!["canDecide"]!);
+
             http.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
+            var nodes = await http.GetFromJsonAsync<JsonObject>("/api/nodes");
+            Assert.Equal(1, (int)nodes!["nodes"]![0]!["services"]!["desktop-sharing"]!);
+            var choices = await http.GetFromJsonAsync<JsonObject>(sharing + "/windows");
+            Assert.Equal(window.AppId, choices!["windows"]![0]!["appId"]!.ToString());
+            Assert.Equal(HttpStatusCode.OK, (await http.PostAsJsonAsync(sharing, grant)).StatusCode);
+            Assert.True(desktop.Access.Allows(window));
+            Assert.Equal(HttpStatusCode.Accepted, (await http.PostAsJsonAsync(answer, done)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await http.PostAsJsonAsync(answer, done)).StatusCode);
             using var deleted = await http.PostAsJsonAsync(
                 "/api/sessions/chat/message", new { text = "/session delete outside" }
             );

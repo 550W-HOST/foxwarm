@@ -52,6 +52,8 @@ internal static class ExternalRuntimeToolSupport
             afterAsk["description"] =
                 "This runtime supports only continue (the default): the answer arrives later as a user message.";
         }
+        if (name == "desktop_request_access")
+            projected["description"] = AskUserToolDefinitions.DesktopDescription(external: true);
         return projected;
     }
 

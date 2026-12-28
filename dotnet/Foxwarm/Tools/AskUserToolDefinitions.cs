@@ -4,12 +4,16 @@ namespace Foxwarm.Tools;
 
 internal static class AskUserToolDefinitions
 {
+    internal static string DesktopDescription(bool external) =>
+        "Ask the person to share windows on a computer that limits desktop control to selected windows. They choose windows or apps in the WebUI; you learn only whether anything was shared. Then call desktop_windows on that Node to see what you can use. "
+        + (external ? "The answer arrives later as a user message." : "Waits for the answer like ask_user.");
+
     internal static JsonObject DesktopAccess() => new()
     {
         ["type"] = "function",
         ["name"] = "desktop_request_access",
         ["strict"] = false,
-        ["description"] = "Ask the person to share windows on a computer that limits desktop control to selected windows. They choose windows or apps in the WebUI; you learn only whether anything was shared. Then call desktop_windows on that Node to see what you can use. Waits for the answer like ask_user.",
+        ["description"] = DesktopDescription(external: false),
         ["parameters"] = new JsonObject
         {
             ["type"] = "object",
