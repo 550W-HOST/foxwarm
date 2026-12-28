@@ -296,6 +296,41 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
   await page.close()
 })
 
+for (const growth of ['oversized last page', 'late image']) test(`the beginning stays reachable when the ${growth} consumes the entire reserve`, async () => {
+  const page = await open('/?two-pages', true)
+  if (growth === 'oversized last page') await page.addStyleTag({ content: `${row(1)} { min-height: 140000px }` })
+  await page.$eval(SCROLLER, s => {
+    const touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY: y }] }))
+    touch('touchstart', 100)
+    touch('touchmove', 200)
+    s.scrollTop = parseFloat(getComputedStyle(s.querySelector('.foxwarm-chat-messages-content')).paddingTop) + 100
+  })
+  await page.waitForSelector(row(1))
+  if (growth === 'late image') {
+    // Reach the real beginning and let it discard the positive reserve first.
+    await page.$eval(SCROLLER, s => {
+      s.scrollTop = parseFloat(getComputedStyle(s.querySelector('.foxwarm-chat-messages-content')).paddingTop) + 320
+      s.dispatchEvent(new Event('touchend', { bubbles: true }))
+    })
+    await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages').scrollTop < 330)
+    await page.$eval(SCROLLER, s => {
+      s.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [{ clientY: 150 }] }))
+      s.scrollTop = 1800
+    })
+    await pause(100)
+    await page.$eval(row(1), e => { e.style.minHeight = '3000px' })
+  }
+  await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.foxwarm-chat-messages-content')).marginTop) < -900, { timeout: 2500 })
+  const reading = await place(page)
+  await page.$eval(SCROLLER, s => s.dispatchEvent(new Event('touchend', { bubbles: true })))
+  await page.waitForFunction(() => !document.querySelector('.foxwarm-chat-messages-content').style.marginTop, { timeout: 2500 })
+  assert.deepEqual(await place(page), reading)
+  await page.$eval(SCROLLER, s => { s.scrollTop = 0 })
+  const top = await place(page)
+  assert.ok(top.seq === 1 && top.top >= -1 && top.top < 200, JSON.stringify(top))
+  await page.close()
+})
+
 test('a held touch and a long frame during momentum both postpone calibration at the beginning', async () => {
   const page = await open('/?two-pages', true)
   await page.$eval(SCROLLER, s => {

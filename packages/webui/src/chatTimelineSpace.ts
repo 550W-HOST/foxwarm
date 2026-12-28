@@ -74,7 +74,7 @@ export class ChatTimelineSpace {
     if (this.header) this.header.style.transform = distance < 0 ? `translateY(${distance}px)` : ''
     const pastEnd = this.after() - (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
     if (this.newer) this.newer.style.transform = pastEnd > 0 ? `translateY(${pastEnd}px)` : ''
-    const needsOrigin = this.earlier ? this.top < RESERVE / 4 : !!this.top && distance < scroller.clientHeight
+    const needsOrigin = this.earlier ? this.top < RESERVE / 4 : this.top < 0 || this.top > 0 && distance < scroller.clientHeight
     const outside = distance < -scroller.clientHeight || pastEnd > scroller.clientHeight
     if ((!needsOrigin && !outside) || this.frame) return
     let idleFrame = false
@@ -91,7 +91,7 @@ export class ChatTimelineSpace {
       const offset = scroller.scrollTop - this.top
       let next = this.top
       if (this.earlier && next < RESERVE / 4) next = RESERVE
-      if (!this.earlier && offset < scroller.clientHeight) next = 0
+      if (!this.earlier && (next < 0 || offset < scroller.clientHeight)) next = 0
       const upper = offset < -scroller.clientHeight ? 0 : offset
       const lower = scroller.scrollHeight - this.top - this.after() - scroller.clientHeight
       const target = Math.max(0, next + Math.min(upper, Math.max(0, lower)))
