@@ -42,7 +42,7 @@ before(async () => {
       if (seq % 4 === 1) return { role: 'user', parts: [{ text: 'Question at ' + seq }], __meta }
       return { role: 'model', parts: [{ text: 'Reply at ' + seq + '. ' + 'Enough text to take a few lines. '.repeat(seq % 7 + 2) }], __meta }
     }
-    const all = Array.from({ length: short ? 4 : tiny ? 300 : ${LAST} }, (_, index) => message(index + 1))
+    const all = Array.from({ length: short ? 4 : tiny ? 300 : location.search === '?two-pages' ? 48 : ${LAST} }, (_, index) => message(index + 1))
     // All tools of a turn own one display position, even the 500-message run.
     const display = createConversationStore([], { latestSeq: all.length })
     const addDisplayRows = (raw, live = false) => {
@@ -238,7 +238,7 @@ async function open(query = '', touch = false) {
   const page = await browser.newPage()
   await page.setViewport(touch ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1200, height: 900 })
   await page.goto(fixtureUrl + query, { waitUntil: 'load' })
-  await page.waitForSelector(row(query === '/?short' ? 4 : query === '/?folded-short' ? 300 : LAST))
+  await page.waitForSelector(row(query === '/?short' ? 4 : query === '/?folded-short' ? 300 : query === '/?two-pages' ? 48 : LAST))
   await atBottom(page)
   assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation reads display pages, not raw history')
   assert.ok((await page.evaluate(() => window.requests))[0]?.includes('tail=1'), 'the first Conversation page asks for its tail')
@@ -293,6 +293,41 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
   await atBottom(page)
   const down = await loaded(page)
   assert.ok(down.whole && down.count <= LIMIT && down.last === LAST + 156, JSON.stringify(down))
+  await page.close()
+})
+
+test('a held touch and a long frame during momentum both postpone calibration at the beginning', async () => {
+  const page = await open('/?two-pages', true)
+  await page.$eval(SCROLLER, s => {
+    window.touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
+    window.touch('touchstart', 100)
+    window.touch('touchmove', 200)
+    s.scrollTop = parseFloat(getComputedStyle(s.querySelector('.foxwarm-chat-messages-content')).paddingTop) + 50
+  })
+  await page.waitForSelector(row(1))
+  const motion = await page.$eval(SCROLLER, async s => {
+    const frame = () => new Promise(requestAnimationFrame)
+    const origin = () => parseFloat(getComputedStyle(s.querySelector('.foxwarm-chat-messages-content')).paddingTop)
+    const start = origin()
+    s.scrollTop = start + 400
+    await new Promise(resolve => setTimeout(resolve, 250))
+    const held = origin()
+    window.touch('touchend')
+    s.scrollTop -= 40
+    await frame()
+    const until = performance.now() + 250
+    while (performance.now() < until) {}
+    await frame()
+    const stalled = origin()
+    s.scrollTop -= 40
+    await frame()
+    return { start, held, stalled, offset: s.scrollTop - start }
+  })
+  assert.ok(motion.start > 0)
+  assert.equal(motion.held, motion.start)
+  assert.equal(motion.stalled, motion.start)
+  assert.equal(motion.offset, 320)
+  await page.waitForFunction(() => Math.abs(document.querySelector('.foxwarm-chat-messages').scrollTop - 320) <= 1)
   await page.close()
 })
 
