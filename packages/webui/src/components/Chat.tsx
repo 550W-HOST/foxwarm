@@ -1246,15 +1246,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         return
       }
       if (historyMode === 'continuous' && messages.length) {
-        pendingScrollToTrueTopRef.current = true
+        continuousPagingIntentRef.current = null
+        towardEndRef.current = false
+        pendingScrollToTrueTopRef.current = !!(continuousWindowRangeRef.current.start || timelineWindowStateRef.current.hiddenBefore)
         setContinuousWindowHold(null)
         setContinuousProtectedRange(null)
         setContinuousWindowKey(getMessageStableKey(messages[0], 0))
       }
-      container.scrollTop = 0
+      if (pendingScrollToTrueTopRef.current) return
+      container.scrollTop = space?.top ?? 0
       forgetReadingPlace()
     }
-  }, [clearTouchPrepend, historyMode, markReaderScroll, messages, setBottomFollow, showFullTimeline])
+  }, [clearTouchPrepend, historyMode, markReaderScroll, messages, setBottomFollow, showFullTimeline, space])
 
   // Brings a loaded message into the range of history the timeline shows.
   const showHistoryAround = (index: number) => {
@@ -1759,6 +1762,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         if (target instanceof HTMLElement && target.tagName === 'BUTTON' && (event.key === ' ' || event.defaultPrevented || !container.contains(target))) {
           return
         }
+        if (space && event.key === 'Home' && !event.defaultPrevented && target instanceof Node && container.contains(target)) {
+          event.preventDefault()
+          scrollToTop()
+          return
+        }
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
           const leavesBottom = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)
           placedScrollRef.current = null
@@ -1793,7 +1801,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [space, checkSpace, captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, mobileUi, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [space, scrollToTop, checkSpace, captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, mobileUi, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   // A refresh can finish without moving any mounted row. No native scroll
   // event will then deliver the input that arrived while paging was blocked.
@@ -2262,7 +2270,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     forgetReadingPlace()
     captureCurrentViewportState()
     pendingScrollToTrueTopRef.current = false
-  }, [captureCurrentViewportState, historyMode, showFullTimeline, timelineMessages])
+  })
 
   useEffect(() => {
     if (historyMode === 'continuous' || showFullTimeline || !historyLoaded || messages.length <= DEFAULT_VISIBLE_TIMELINE_MESSAGES) return
