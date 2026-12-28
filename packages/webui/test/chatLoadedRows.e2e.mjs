@@ -296,6 +296,24 @@ test('reading far up and back keeps a bounded part, while new messages arrive', 
   await page.close()
 })
 
+test('passive clamping to the end does not resume follow after an upward gesture', async () => {
+  const page = await open()
+  await page.mouse.wheel({ deltaY: -320 })
+  await page.waitForSelector(bottomButton)
+  // Native clamping moves to the end as the content below the reader shrinks.
+  await page.$eval(SCROLLER, s => {
+    const list = s.querySelector('.foxwarm-chat-timeline')
+    list.style.height = `${list.offsetHeight - 500}px`
+    list.style.overflow = 'clip'
+  })
+  await atBottom(page)
+  await pause(200)
+  assert.ok(await page.$(bottomButton))
+  await page.mouse.wheel({ deltaY: 200 })
+  await page.waitForSelector(bottomButton, { hidden: true, timeout: 2500 })
+  await page.close()
+})
+
 test('opening asks for no earlier page, and one scroll step for one', async () => {
   const page = await open()
   const pages = () => page.evaluate(() => window.requests.filter(query => query.includes('before=')).length)
@@ -645,7 +663,7 @@ test('the turn index is read again after a failed read', async () => {
   await page.close()
 })
 
-test('scrolling down adds rows below, and the rows above leave once the reader is still', async () => {
+test('scrolling down recycles rows above without a late correction', async () => {
   const page = await open()
   await scroll(page, -700, at => at.seq <= LAST - 330)
   await pause(400)
@@ -653,32 +671,21 @@ test('scrolling down adds rows below, and the rows above leave once the reader i
     const scrollBy = Element.prototype.scrollBy
     window.large = 0
     Element.prototype.scrollBy = function (x, y) {
-      const from = this.scrollTop
+      if (Math.abs(y) > 100) window.large++
       scrollBy.call(this, x, y)
-      const to = this.scrollTop
-      if (Math.abs(to - from) < 2000) return
-      window.large += 1
-      // Safari can report the old position for a few frames more, here past the end of the new rows.
-      queueMicrotask(() => Object.defineProperty(this, 'scrollTop', { configurable: true, get: () => from, set() {} }))
-      const report = left => {
-        if (!left) delete this.scrollTop
-        this.dispatchEvent(new Event('scroll'))
-        if (!left) return
-        this.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
-        requestAnimationFrame(() => report(left - 1))
-      }
-      requestAnimationFrame(() => report(3))
     }
   })
   const mounted = () => page.$$eval('[data-chat-message-anchor-key^="seq-local-"]', rows => rows.length)
+  const first = await page.$('[data-chat-message-anchor-key^="seq-local-"]')
   await scroll(page, 500, at => at.seq >= LAST - 60)
   assert.equal(await page.evaluate(() => window.large), 0, 'nothing moves the reader while scrolling')
-  const before = await place(page), rows = await mounted()
-  await page.waitForFunction(() => window.large)
+  const before = await place(page)
+  assert.ok(await mounted() <= LIMIT)
+  assert.equal(await first.evaluate(element => element.isConnected), false, 'rows beyond the reading buffer were recycled')
   await pause(600)
   const after = await place(page)
   assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
-  assert.ok(await mounted() < rows, 'the rows above left')
+  assert.equal(await page.evaluate(() => window.large), 0, 'nothing moves the reader after scrolling')
   assert.ok(await page.$(bottomButton), 'the reader is not taken for one at the end')
   await page.close()
 })
@@ -698,17 +705,17 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   await scroll(page, -700, at => at.seq <= LAST - 330)
   assert.equal(await page.evaluate(() => window.rawReads), rawReads, 'Conversation reuses display pages without reading raw history')
   await pause(400)
-  // Scrolls down without a pause and switches in the frame after, before the rows above can leave.
-  const { before, rows } = await page.evaluate(selector => window.kept = (async () => {
+  // Switch while the mounted range is advancing.
+  const { before } = await page.evaluate(selector => window.kept = (async () => {
     const scroller = document.querySelector(selector), all = () => [...scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')]
-    const seq = element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1)), start = all().length
+    const seq = element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1))
     const first = () => { const { top } = scroller.getBoundingClientRect(), row = all().find(element => element.getBoundingClientRect().bottom > top); return { seq: seq(row), top: Math.round(row.getBoundingClientRect().top - top) } }
-    while (all().length <= start || first().seq < 2300) {
+    while (first().seq < 2300) {
       scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 200 }))
       scroller.scrollBy(0, 200)
       await new Promise(requestAnimationFrame)
     }
-    const state = { before: first(), rows: all().length }
+    const state = { before: first() }
     window.show('detailed')
     return state
   })(), SCROLLER)
@@ -721,7 +728,7 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   assert.equal(await page.evaluate(() => window.rawReads), detailedRaw, 'returning to Conversation reads only display pages')
   const after = await place(page)
   assert.ok(after.seq === before.seq && Math.abs(after.top - before.top) <= 2, `${JSON.stringify(before)} became ${JSON.stringify(after)}`)
-  assert.ok(await mounted() < rows, 'the rows above left')
+  assert.ok(await mounted() <= LIMIT, 'the mounted range stays bounded')
   await page.close()
 })
 
@@ -758,30 +765,31 @@ test('loading newer messages from the top uses the loaded ones first, however fa
   await page.close()
 })
 
-test('a long task while scrolling down does not pass for a pause', async () => {
+test('a long task while scrolling down does not move the reading position', async () => {
   const page = await open()
   await scroll(page, -700, at => at.seq <= LAST - 330)
   await pause(400)
   const counts = await page.evaluate(selector => window.kept = (async () => {
-    const scroller = document.querySelector(selector), count = () => scroller.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]').length
+    const scroller = document.querySelector(selector)
     const step = async () => {
       scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
       scroller.scrollBy(0, 100)
       await new Promise(requestAnimationFrame)
     }
-    const start = count(), counts = []
-    while (count() <= start) await step()
+    const counts = []
+    for (let i = 0; i < 25; i++) await step()
     for (let round = 0; round < 3; round += 1) {
+      const before = scroller.scrollTop
       const end = performance.now() + 400
       while (performance.now() < end);
       // Input that waited arrives after the timers that were due.
       await new Promise(done => setTimeout(done, 30))
       await step()
-      counts.push(count() - start)
+      counts.push(scroller.scrollTop - before)
     }
     return counts
   })(), SCROLLER)
-  assert.ok(counts.every(count => count > 0), `rows left while scrolling: ${counts}`)
+  assert.deepEqual(counts, [100, 100, 100])
   await page.close()
 })
 
@@ -889,7 +897,7 @@ test('an earlier page landing at the 160-row budget with new commits keeps the d
   await page.close()
 })
 
-test('a page waiting for touch to settle stays contiguous through commits and cannot reveal a superseded range', async () => {
+test('a page mounted during touch stays contiguous through commits and refreshes after a rewrite', async () => {
   for (const action of ['commit', 'delete', 'compact', 'options']) {
     const page = await open('', true)
     const result = await page.evaluate(async action => {
@@ -901,13 +909,15 @@ test('a page waiting for touch to settle stays contiguous through commits and ca
       touch('touchstart')
       y += 10
       touch('touchmove')
-      box.scrollTop = 5
+      box.scrollTop = parseFloat(getComputedStyle(box.querySelector('.foxwarm-chat-messages-content')).paddingTop) + 5
       const tick = () => new Promise(resolve => requestAnimationFrame(resolve))
       const keepMoving = setInterval(() => touch('touchmove'), 30)
       try {
         const start = performance.now()
         while (window.loaded().first === startKey && performance.now() - start < 5000) await tick()
         const cached = window.loaded().first
+        const reader = [...box.querySelectorAll('[data-chat-message-anchor-key]')].find(e => e.getBoundingClientRect().bottom > box.getBoundingClientRect().top)
+        const y = reader.getBoundingClientRect().top
         if (action === 'commit') await window.commit(100)
         else {
           window.holdPages = 'aroundSeq='
@@ -919,24 +929,23 @@ test('a page waiting for touch to settle stays contiguous through commits and ca
           }
         }
         await tick(); await tick()
-        return { before, startKey, cached, mounted: first(), page: window.loaded() }
+        return { before, startKey, cached, mounted: first(), page: window.loaded(), held: reader.isConnected && Math.abs(reader.getBoundingClientRect().top - y) < 2 }
       } finally {
         clearInterval(keepMoving)
         box.dispatchEvent(new Event('touchend', { bubbles: true }))
       }
     }, action)
     assert.ok(result.cached < result.startKey, `${action}: fetched before touch settled: ${JSON.stringify(result)}`)
-    assert.equal(result.mounted, result.before, action)
+    assert.ok(result.mounted < result.before, action)
     if (action === 'commit') {
       assert.ok(result.page.whole)
-      assert.equal(result.page.first, result.cached)
-      await shown(page, result.cached)
+      assert.ok(result.held, 'a live suffix kept the reading row in place')
+      assert.ok(result.page.count <= LIMIT)
     } else {
       await page.waitForFunction(() => window.held.length > 0)
-      await pause(350)
-      assert.equal(await page.$(row(result.cached)), null, `${action}: did not mount the old range`)
       await page.evaluate(() => window.release())
       await page.waitForFunction(() => window.loaded().whole && window.loaded().count <= 40)
+      if (action === 'delete') assert.equal(await page.$(row(result.cached)), null, 'deleted row did not survive the replacement')
     }
     await page.close()
   }

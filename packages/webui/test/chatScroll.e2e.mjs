@@ -369,7 +369,7 @@ const firstMounted = page => page.evaluate(() => { const first = document.queryS
 
 // A touch fling can carry on from the old position after a large scrollBy. Simulate that
 // overwrite while the finger is moving, then hold still at the edge without another scroll.
-for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} waits for touch motion to settle before inserting rows above`, async () => {
+for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} keeps the reader during absolute touch momentum and an earlier page`, async () => {
   const page = await browser.newPage()
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.goto(`${fixtureUrl}/?images=none&page=60&view=${view}`)
@@ -390,7 +390,8 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} waits 
     }
     touch('touchstart', 100)
     touch('touchmove', 150)
-    scroller.scrollTop = 80
+    const origin = parseFloat(getComputedStyle(scroller.querySelector('.foxwarm-chat-messages-content')).paddingTop)
+    scroller.scrollTop = origin + 80
     const top = scroller.getBoundingClientRect().top
     const reading = [...scroller.querySelectorAll('[data-chat-message-anchor-key]')].find(row => row.getBoundingClientRect().bottom > top)
     window.reading = { row: reading, y: reading.getBoundingClientRect().top + 80 }
@@ -402,7 +403,7 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`${view} waits 
         const until = performance.now() + 220
         while (performance.now() < until) {}
       }
-      scroller.scrollTop = 80 - step * 5
+      scroller.scrollTop = origin + 80 - step * 5
       await new Promise(resolve => setTimeout(resolve, 20))
     }
     moving = false
@@ -427,10 +428,11 @@ for (const rewrite of [false, true]) test(rewrite ? 'a rewrite while a page wait
     const touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
     touch('touchstart', 100)
     touch('touchmove', 150)
-    s.scrollTop = 90
+    const origin = parseFloat(getComputedStyle(s.querySelector('.foxwarm-chat-messages-content')).paddingTop)
+    s.scrollTop = origin + 90
     for (let i = 1; i <= 20; i++) {
       touch('touchmove', 150 + i * 5)
-      s.scrollTop = Math.max(0, 90 - i * 5)
+      s.scrollTop = origin + Math.max(0, 90 - i * 5)
       if (rewrite && i === 10) {
         const id = 'fixture/chat-scroll'
         window.conversation.version = 2
@@ -442,15 +444,51 @@ for (const rewrite of [false, true]) test(rewrite ? 'a rewrite while a page wait
     if (!rewrite) {
       // A one-pixel bounce keeps issuing scroll events after the finger lifts.
       const end = performance.now() + 500
-      while (performance.now() < end && s.scrollTop <= 1) {
-        s.scrollTop = s.scrollTop ? 0 : 1
+      while (performance.now() < end && s.scrollTop <= origin + 1) {
+        s.scrollTop = s.scrollTop === origin ? origin + 1 : origin
         await new Promise(requestAnimationFrame)
       }
     }
   }, rewrite)
-  if (rewrite) await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages').scrollTop > 1, { timeout: 2500 })
+  if (rewrite) await page.waitForFunction(first => Number(document.querySelector('[data-chat-message-anchor-key^="seq-"]').dataset.chatMessageAnchorKey.split('-').at(-1)) < first, { timeout: 2500 }, before)
   assert.ok(await firstMounted(page) < before)
   if (!rewrite) assert.equal(await page.evaluate(() => window.pages), 1)
+  await page.close()
+})
+
+test('an earlier page and image growth use the existing range even with a finger down', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?images=none&page=100`)
+  await page.evaluate(() => window.ready())
+  const result = await page.evaluate(async () => {
+    const s = document.querySelector('.foxwarm-chat-messages'), list = s.querySelector('.foxwarm-chat-timeline')
+    const touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY: y }] }))
+    touch('touchstart', 100)
+    touch('touchmove', 150)
+    s.scrollTop += list.getBoundingClientRect().top - s.getBoundingClientRect().top + 360
+    const top = s.getBoundingClientRect().top
+    const row = [...list.querySelectorAll('[data-chat-message-anchor-key]')].find(e => e.getBoundingClientRect().bottom > top)
+    const snapshot = () => [s.scrollTop, s.scrollHeight, row.getBoundingClientRect().top]
+    const before = snapshot(), first = list.firstElementChild, writes = []
+    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
+    Object.defineProperty(s, 'scrollTop', { get: descriptor.get, set(y) { writes.push(y); descriptor.set.call(s, y) } })
+    for (const name of ['scrollBy', 'scrollTo']) {
+      const native = s[name].bind(s)
+      s[name] = (...args) => { writes.push(name); native(...args) }
+    }
+    const frame = () => new Promise(requestAnimationFrame)
+    const end = performance.now() + 3000
+    while (list.firstElementChild === first && performance.now() < end) await frame()
+    const page = snapshot()
+    list.style.paddingTop = '1800px'
+    for (let i = 0; i < 5; i++) await frame()
+    return { before, page, grown: snapshot(), writes, inserted: first !== list.firstElementChild && row.isConnected }
+  })
+  assert.ok(result.inserted)
+  assert.deepEqual(result.writes, [])
+  assert.deepEqual(result.page, result.before)
+  assert.deepEqual(result.grown, result.before)
   await page.close()
 })
 

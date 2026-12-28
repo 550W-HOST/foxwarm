@@ -22,6 +22,7 @@ import { ReferenceLinksContext, type ReferenceLinks } from './referenceLinks'
 import TimelineSelectionBar from './SelectionActionBar'
 import { formatQuoteReference, messageQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
+import { ChatTimelineSpace } from '../chatTimelineSpace'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
 import { findRenderedMatchRanges, renderedOrdinal } from './renderedMatches'
 import { findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SearchField, type SessionSearchMatch } from './chatSessionSearch'
@@ -442,6 +443,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // The window belongs to one Session and history mode; a change mounts the newest items in
   // the same render, before any restore reads the new timeline.
   const timelineWindowOwner = `${viewportSessionId}\n${historyMode}`
+  const space = useMemo(() => conversation && historyMode === 'continuous' ? new ChatTimelineSpace() : null, [conversation, timelineWindowOwner])
+  useLayoutEffect(() => () => space?.dispose(), [space])
   const timelineWindowOwnerRef = useRef(timelineWindowOwner)
   timelineWindowOwnerRef.current = timelineWindowOwner
   const [timelineWindowEntry, setTimelineWindowEntry] = useState({ owner: timelineWindowOwner, window: INITIAL_TIMELINE_WINDOW })
@@ -583,6 +586,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const pointerScrollInteractionRef = useRef(false)
   const continuousPagingIntentRef = useRef<'earlier' | 'later' | null>(null)
   const lastNativeScrollTopRef = useRef(0)
+  const towardEndRef = useRef(false)
   const composerHeightRef = useRef<number | null>(null)
   const storedInitialViewportState = getStoredChatViewportState(viewportSessionId, historyMode)
   const initialViewportState = storedInitialViewportState || { kind: 'bottom' as const }
@@ -670,12 +674,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       continuousPagingIntentRef.current ??= 'earlier'
     }
   }, [projection, sessionRecord?.historyVersion])
-  pendingPrepend.current = () => {
-    if (!touchPrependRef.current?.key) return null
-    const { start, count } = continuousWindowRangeRef.current
-    const last = currentHistoryRef.current.messages[start + count - 1]
-    return { start: 0, end: last?.conversation?.lastSeq ?? last?.__meta?.seq ?? 0 }
-  }
+
 
   const userInteractionVersionRef = useRef(0)
   const capturedInteractionVersionRef = useRef(0)
@@ -897,6 +896,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // ResizeObserver runs. That part of the upward motion already happened.
     const clamped = change < 0 && container.scrollTop + container.clientHeight >= container.scrollHeight - 1
       ? Math.max(0, lastNativeScrollTopRef.current - container.scrollTop) : 0
+    if (space) {
+      space.absorb(change)
+      // readingPlaceChange took the new coordinates before the spacer moved.
+      if (change) for (const item of place) item.y -= change
+      return
+    }
     const moved = change && scrollTimelineBy(container, clamped ? Math.min(0, change + clamped) : change)
     if (!moved && !clamped) return
     lastNativeScrollTopRef.current += moved - clamped
@@ -904,7 +909,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const state = currentViewportStateRef.current
     const row = state.kind === 'anchor' && committedTimelineRef.current?.querySelector(`[${CHAT_MESSAGE_ANCHOR_ATTRIBUTE}="${CSS.escape(state.messageKey)}"]`)
     if (state.kind === 'anchor' && row) currentViewportStateRef.current = { ...state, offsetPx: row.getBoundingClientRect().top - container.getBoundingClientRect().top }
-  }, [isScrollReportStale, scrollTimelineBy])
+  }, [isScrollReportStale, scrollTimelineBy, space])
 
   const readCurrentViewportState = useCallback((bottomThresholdPx?: number): ChatViewportState | null => {
     const container = messagesContainerRef.current
@@ -945,6 +950,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // A position from before the last large write can lie past the end of the new rows; it isn't the bottom either.
     // Nor is a place the timeline was put to hold the row being read: rows that arrive above a short
     // timeline can leave it exactly at the end, without the reader having gone there.
+    // Clamping or recycling a window at the end is not a request to follow.
+    if (space && userIntent === 'none' && !shouldAutoScrollRef.current && (!towardEndRef.current || !isReaderScrolling() || !container || container.scrollTop <= lastNativeScrollTopRef.current)) {
+      return { following: false, pendingUserLeave: pendingUserLeaveBottomRef.current }
+    }
     const held = userIntent === 'none' && !shouldAutoScrollRef.current && container?.scrollTop === writtenScrollTopRef.current
     const distanceFromBottom = !continuousWindowAtLatestRef.current || held || container && isScrollReportStale(container) ? Number.POSITIVE_INFINITY : container
       ? container.scrollHeight - container.scrollTop - container.clientHeight
@@ -957,7 +966,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
     setBottomFollow(next.following, next.pendingUserLeave)
     return next
-  }, [isScrollReportStale, setBottomFollow])
+  }, [isReaderScrolling, isScrollReportStale, setBottomFollow, space])
 
   const captureCurrentViewportState = useCallback((): ChatViewportState | null => {
     const container = messagesContainerRef.current
@@ -981,7 +990,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const opening = openingViewportHeldRef.current
     if (opening?.version === userInteractionVersionRef.current) return opening.state
     const followState = updateBottomFollowState()
-    const bottomThresholdPx = followState.pendingUserLeave
+    const bottomThresholdPx = followState.pendingUserLeave || space && !followState.following
       ? -1
       : followState.following
         // Passive reflow must not turn an active follow intent into an anchor.
@@ -994,7 +1003,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     capturedInteractionVersionRef.current = userInteractionVersionRef.current
     storeChatViewportState(viewportSessionId, state, historyMode)
     return state
-  }, [readCurrentViewportState, updateBottomFollowState, viewportSessionId, historyMode])
+  }, [readCurrentViewportState, updateBottomFollowState, viewportSessionId, historyMode, space])
 
   const holdViewportForResize = useCallback(() => {
     if (isReaderScrolling()) return
@@ -1059,14 +1068,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
     const currentOffset = anchor.getBoundingClientRect().top - container.getBoundingClientRect().top
     const adjustment = getChatViewportAnchorAdjustment(currentOffset, state.offsetPx)
-    if (Math.abs(adjustment) >= 0.5) scrollTimelineBy(container, adjustment)
+    if (Math.abs(adjustment) >= 0.5) {
+      if (space) container.scrollTop += adjustment // explicit saved-anchor restoration
+      else scrollTimelineBy(container, adjustment)
+    }
     currentViewportStateRef.current = state
     const { top, bottom } = anchor.getBoundingClientRect()
     readingPlaceRef.current = holdReadingPlace(container, [{ element: anchor, messageKey: state.messageKey, top, bottom }])
     setBottomFollow(false)
     storeChatViewportState(viewportSessionId, state, historyMode)
     return true
-  }, [isContentLayoutReady, scrollTimelineBy, setBottomFollow, viewportSessionId, historyMode])
+  }, [isContentLayoutReady, scrollTimelineBy, setBottomFollow, viewportSessionId, historyMode, space])
 
   // Puts the held position back in the commit that changed the conversation's width, and again in
   // the one that moves it to another width band, so no frame shows the text elsewhere. The resize
@@ -1167,6 +1179,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [archivePage.hasLater, conversation, handleBottomNavigation, handleSend, onOpenCommandSession, onOpenSession])
 
   const leaveBottomFollow = useCallback(() => {
+    towardEndRef.current = false
     if (historyMode === 'continuous' && continuousWindowKey === null && messages.length) {
       const key = getMessageStableKey(messages[Math.max(0, messages.length - tailRowCount)], 0)
       setContinuousWindowKey(key)
@@ -1205,10 +1218,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!container || shouldAutoScrollRef.current && distance <= 0) return
     forgetReadingPlace()
     if (shouldAutoScrollRef.current) leaveBottomFollow()
-    scrollTimelineBy(container, distance)
+    if (space) space.absorb(distance)
+    else scrollTimelineBy(container, distance)
     forgetReadingPlace()
     captureCurrentViewportState()
-  }, [captureCurrentViewportState, forgetReadingPlace, leaveBottomFollow, scrollTimelineBy])
+  }, [captureCurrentViewportState, forgetReadingPlace, leaveBottomFollow, scrollTimelineBy, space])
   const settleCardResize = useCallback(() => { restoreHeldViewport(); keepReaderInPlace() }, [keepReaderInPlace, restoreHeldViewport])
   const [outputRevision, setOutputRevision] = useState(0)
   const outputChanged = useCallback(() => setOutputRevision(revision => revision + 1), [])
@@ -1339,9 +1353,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!container || !timeline) return null
     const viewport = container.getBoundingClientRect()
     const keys = new Set<string>()
+    const selection = window.getSelection()
+    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null
     for (const element of timeline.querySelectorAll<HTMLElement>(`[data-chat-history-start-key], ${CHAT_MESSAGE_ANCHOR_SELECTOR}`)) {
       const rect = element.getBoundingClientRect()
-      if (rect.bottom <= viewport.top - HISTORY_PRELOAD_DISTANCE_PX || rect.top >= viewport.bottom + HISTORY_PRELOAD_DISTANCE_PX) continue
+      if ((rect.bottom <= viewport.top - HISTORY_PRELOAD_DISTANCE_PX || rect.top >= viewport.bottom + HISTORY_PRELOAD_DISTANCE_PX)
+        && !element.contains(document.activeElement) && !range?.intersectsNode(element)) continue
       const startKey = element.getAttribute('data-chat-history-start-key') || element.getAttribute('data-chat-message-anchor-key')
       const endKey = element.getAttribute('data-chat-history-end-key')
       if (startKey) keys.add(startKey)
@@ -1353,17 +1370,44 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return first && last ? { startKey: first, endKey: last } : null
   }, [])
 
+  // Live suffixes can trim the same cache as a page. Keep the contiguous
+  // source interval under the reader, their selection and keyboard focus.
+  pendingPrepend.current = () => {
+    if (!space || shouldAutoScrollRef.current) return null
+    const range = readProtectedHistoryRange()
+    if (!range) return null
+    const rows = currentHistoryRef.current.messages
+    const start = rows.find(message => getMessageViewportAnchorKey(message) === range.startKey)?.conversation?.seq
+    const end = rows.find(message => getMessageViewportAnchorKey(message) === range.endKey)?.conversation?.lastSeq
+    return start && end ? { start, end } : null
+  }
+
   const captureHistoryCommit = useCallback(() => {
     if (shouldAutoScrollRef.current || pendingViewportRestoreRef.current || pendingScrollToTrueTopRef.current || jumpRef.current) return
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     // While the position is stale, the place held before it carries over the commit.
     if (!container || isScrollReportStale(container) || !timeline || !timeline.querySelector('[data-search-row], [data-chat-message-anchor-key]')) return
+    // A draft's text and work share DOM identities across the commit, even
+    // though their archive anchors are assigned or move to the leading activity.
+    const viewport = container.getBoundingClientRect()
+    const reply = Array.from(timeline.querySelectorAll<HTMLElement>('[data-conversation-body], [data-live-activity]')).find(element => {
+      const rect = element.getBoundingClientRect()
+      return rect.bottom > viewport.top && (rect.top <= viewport.top || element.hasAttribute('data-live-activity') && rect.top < viewport.bottom)
+    })
+    if (space) {
+      readCurrentViewportState(-1)
+      if (reply) {
+        const y = reply.getBoundingClientRect().top - viewport.top + container.scrollTop
+        readingPlaceRef.current = [{ element: reply, y, row: true }, ...readingPlaceRef.current ?? []]
+      }
+      space.hold()
+      return
+    }
     keepReaderInPlace()
     const resizing = pendingContentResizeRef.current
     const resizeAnchor = resizing?.interactionVersion === userInteractionVersionRef.current && resizing.state?.kind === 'anchor' ? resizing.state : null
     pendingContentResizeRef.current = null
-    const viewport = container.getBoundingClientRect()
     const anchors = Array.from(timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)).map((element, index) => {
       const rect = element.getBoundingClientRect()
       return { messageKey: element.getAttribute('data-chat-message-anchor-key') || '', offsetPx: rect.top - viewport.top,
@@ -1373,16 +1417,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (resizeAnchor) anchors.unshift({ messageKey: resizeAnchor.messageKey, offsetPx: resizeAnchor.offsetPx, distance: -1, index: -1 })
     const current = resizeAnchor || readCurrentViewportState(-1)
     if (current?.kind === 'anchor') currentViewportStateRef.current = current
-    // A draft's text and work share DOM identities across the commit, even
-    // though their archive anchors are assigned or move to the leading activity.
-    const reply = Array.from(timeline.querySelectorAll<HTMLElement>('[data-conversation-body], [data-live-activity]')).find(element => {
-      const rect = element.getBoundingClientRect()
-      return rect.bottom > viewport.top && (rect.top <= viewport.top || element.hasAttribute('data-live-activity') && rect.top < viewport.bottom)
-    })
     pendingViewportRestoreRef.current = { kind: 'prepend', protectedRange,
       reply: reply && { element: reply, offset: reply.getBoundingClientRect().top - viewport.top }, anchors: anchors.slice(0, 8).map(({ messageKey, offsetPx }) => ({ messageKey, offsetPx })),
       scrollTop: container.scrollTop, scrollHeight: container.scrollHeight, interactionVersion: userInteractionVersionRef.current }
-  }, [isScrollReportStale, keepReaderInPlace, readCurrentViewportState, readProtectedHistoryRange])
+  }, [isScrollReportStale, keepReaderInPlace, readCurrentViewportState, readProtectedHistoryRange, space])
 
   // Returns the messages in view, which the page about to load must leave in place.
   const showContinuousWindow = useCallback((key: string): ReaderRange | null => {
@@ -1404,6 +1442,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // A fetched page has a key. For a local expansion, recheck the buffer at the
   // actual resting position. Frame callbacks also wait while the tab is hidden.
   const deferTouchPrepend = useCallback((key?: string) => {
+    if (space) return false
     const pending = touchPrependRef.current
     if (pending) {
       if (key) pending.key = key
@@ -1443,7 +1482,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const hold = { key, frame: requestAnimationFrame(settle) }
     touchPrependRef.current = hold
     return true
-  }, [showContinuousWindow])
+  }, [showContinuousWindow, space])
 
   const loadEarlierArchivePage = useCallback(() => {
     // Scroll events before the loading state renders must not mount another piece.
@@ -1505,13 +1544,24 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // for another page; its insertion may evict the previous window's starting key.
     const first = loaded[Math.max(start, end - historyPageSize)]
     if (end < loaded.length) {
-      if (scrolling && isReaderScrolling()) holdContinuousWindow(historyPageSize)
+      if (!space && scrolling && isReaderScrolling()) holdContinuousWindow(historyPageSize)
       else showContinuousWindow(getMessageStableKey(first, 0))
     } else void loadArchivePage('later', rows => {
-      if (rows.length && count && scrolling && isReaderScrolling()) return holdContinuousWindow(rows.length)
+      if (!space && rows.length && count && scrolling && isReaderScrolling()) return holdContinuousWindow(rows.length)
       if (rows.length) return showContinuousWindow(getMessageStableKey(first ?? rows[0], 0))
     })
-  }, [historyPageSize, holdContinuousWindow, isReaderScrolling, loadArchivePage, showContinuousWindow])
+  }, [historyPageSize, holdContinuousWindow, isReaderScrolling, loadArchivePage, showContinuousWindow, space])
+
+  const checkSpace = useCallback(() => {
+    const container = messagesContainerRef.current
+    if (!space || !container || shouldAutoScrollRef.current || jumpRef.current || pendingViewportRestoreRef.current) return
+    space.check(container, isReaderScrolling, () => {
+      towardEndRef.current = false
+      lastNativeScrollTopRef.current = container.scrollTop
+      readingPlaceRef.current = null
+      captureCurrentViewportState()
+    })
+  }, [space, isReaderScrolling, captureCurrentViewportState])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -1549,7 +1599,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
       const scrollHeight = container.scrollHeight
       const clientHeight = container.clientHeight
-      const distanceFromBottom = scrollHeight - scrollTop - clientHeight
+      const before = scrollTop - (space?.top ?? 0)
+      const distanceFromBottom = scrollHeight - scrollTop - clientHeight - (space?.after() ?? 0)
       const pagingIntent = continuousPagingIntentRef.current || (pointerScrollInteractionRef.current
         ? scrollTop < lastNativeScrollTopRef.current ? 'earlier' : scrollTop > lastNativeScrollTopRef.current ? 'later' : null
         : null)
@@ -1558,18 +1609,20 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         leaveBottomFollow()
       }
 
-      setShowScrollTopButton(scrollTop > 200)
+      setShowScrollTopButton(before > 200)
       if (mobileUi && scrollTop < lastNativeScrollTopRef.current && isReaderScrolling()) {
         setHeadingUp(true)
         window.clearTimeout(headingUpTimerRef.current)
         headingUpTimerRef.current = window.setTimeout(() => setHeadingUp(false), 2000)
       }
+      if (pointerScrollInteractionRef.current) towardEndRef.current = scrollTop > lastNativeScrollTopRef.current
       captureCurrentViewportState()
       lastNativeScrollTopRef.current = scrollTop
+      checkSpace()
 
       const { start: windowStart, count: windowCount } = continuousWindowRangeRef.current
       const mounted = timelineWindowStateRef.current
-      const edgeDistance = pagingIntent === 'earlier' ? scrollTop : distanceFromBottom
+      const edgeDistance = pagingIntent === 'earlier' ? before : distanceFromBottom
       // During a fast upward swipe allow another idle interval of travel, up to twice
       // the usual lead. Only one fetched page waits for a pause.
       const lead = historyPagingDistance(container)
@@ -1580,14 +1633,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         if (pagingIntent !== 'later') return
         touchPrependRef.current.key = undefined
       }
-      const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && scrollTop < pagingDistance && !archivePage.loading && !archivePage.error
+      const earlierContinuous = historyMode === 'continuous' && pagingIntent === 'earlier' && before < pagingDistance && !archivePage.loading && !archivePage.error
         && (windowStart > 0 ? !mounted.hiddenBefore : archivePage.hasEarlier)
       const laterContinuous = historyMode === 'continuous' && pagingIntent === 'later' && distanceFromBottom < pagingDistance && !mounted.hiddenAfter
         && (windowStart + windowCount < messages.length || archivePage.hasLater && !archivePage.loading && !archivePage.error)
 
       // Loaded items outside the mounted window are mounted before the window moves. An
       // earlier Archive page is still requested in the same buffer; it mounts whole on arrival.
-      const mountEarlier = mounted.hiddenBefore > 0 && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current
+      const mountEarlier = mounted.hiddenBefore > 0 && before < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current
       if ((mountEarlier || mounted.hiddenAfter > 0 && distanceFromBottom < HISTORY_PRELOAD_DISTANCE_PX) && !(earlierContinuous && windowStart === 0)) {
         if (mountEarlier && deferTouchPrepend()) return
         extendTimelineWindow(mountEarlier ? 'earlier' : 'later')
@@ -1647,10 +1700,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             rejoinBottom()
           }
         }
-        if (event.deltaY) continuousPagingIntentRef.current = event.deltaY < 0 ? 'earlier' : 'later'
+        if (event.deltaY) {
+          towardEndRef.current = event.deltaY > 0
+          continuousPagingIntentRef.current = event.deltaY < 0 ? 'earlier' : 'later'
+        }
         // Recheck both paging edges even when native scrolling is clamped.
-        if (historyMode === 'continuous' && (event.deltaY < 0 && container.scrollTop < historyPagingDistance(container)
-          || event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight < historyPagingDistance(container))) handleScroll()
+        if (historyMode === 'continuous' && (event.deltaY < 0 && container.scrollTop - (space?.top ?? 0) < historyPagingDistance(container)
+          || event.deltaY > 0 && container.scrollHeight - container.scrollTop - container.clientHeight - (space?.after() ?? 0) < historyPagingDistance(container))) handleScroll()
       }
       const handleTouchStart = (event: TouchEvent) => {
         placedScrollRef.current = null
@@ -1672,8 +1728,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         drag.last = currentY
         if (currentY > drag.origin + 2) leaveBottomFollow()
         if (currentY < drag.origin - 2 && !shouldAutoScrollRef.current && !isAwayFromBottom()) rejoinBottom()
+        towardEndRef.current = !earlier
         continuousPagingIntentRef.current = earlier ? 'earlier' : 'later'
-        if (historyMode === 'continuous' && (earlier ? container.scrollTop : container.scrollHeight - container.scrollTop - container.clientHeight) < historyPagingDistance(container)) handleScroll()
+        const distance = earlier ? container.scrollTop - (space?.top ?? 0) : container.scrollHeight - container.scrollTop - container.clientHeight - (space?.after() ?? 0)
+        if (historyMode === 'continuous' && distance < historyPagingDistance(container)) handleScroll()
       }
       const handleTouchEnd = () => {
         touchDragRef.current = null
@@ -1706,6 +1764,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           markReaderScroll()
           if (leavesBottom) leaveBottomFollow()
           else markUserViewportInteraction()
+          towardEndRef.current = !leavesBottom
           continuousPagingIntentRef.current = leavesBottom ? 'earlier' : 'later'
         }
       }
@@ -1732,7 +1791,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         window.removeEventListener('keydown', handleWindowKeyDown)
       }
     }
-  }, [captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, mobileUi, setBottomFollow, showFullTimeline, updateBottomFollowState])
+  }, [space, checkSpace, captureCurrentViewportState, captureHistoryCommit, clearTouchPrepend, deferTouchPrepend, extendTimelineWindow, isReaderScrolling, isScrollReportStale, keepReaderInPlace, leaveBottomFollow, markReaderScroll, markUserViewportInteraction, messages, historyMode, windowedHistory, continuousWindowKey, archivePage, loadEarlierArchivePage, showContinuousWindow, showNewerHistory, mobileUi, setBottomFollow, showFullTimeline, updateBottomFollowState])
 
   // A refresh can finish without moving any mounted row. No native scroll
   // event will then deliver the input that arrived while paging was blocked.
@@ -1959,6 +2018,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const ids = new Set(live.map(getClientMessageId).filter(Boolean))
     return [...live, ...queuedRows.filter(message => !ids.has(getClientMessageId(message)))]
   }, [timelineView, snapshotSystemMessage, streamingAssistantMessage, visibleMessages, displayingLatest, conversation, queuedRows])
+  useLayoutEffect(() => {
+    const content = messagesContentRef.current
+    if (!space || !content) return
+    const mounted = timelineWindowStateRef.current
+    const positioning = shouldAutoScrollRef.current || !!jumpRef.current || pendingViewportRestoreRef.current?.kind === 'state' || pendingScrollToTrueTopRef.current
+    space.layout(content, !!(archivePage.hasEarlier || continuousWindowStart || mounted.hiddenBefore), !displayingLatest, positioning)
+    if (!positioning) {
+      keepReaderInPlace()
+      checkSpace()
+    }
+  })
   useLayoutEffect(() => keepAttachedBottom(true), [keepAttachedBottom, timelineMessages, queuedMessages, timelineWindow])
 
   // The visible area is mounted before paint; the 500px reading buffer follows one bounded
@@ -1972,11 +2042,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       if (!container || isScrollReportStale(container) || (!mounted.hiddenBefore && !mounted.hiddenAfter) || pendingViewportRestoreRef.current?.kind === 'state') return
       const { scrollTop, scrollHeight, clientHeight } = container
       // A requested earlier page mounts with every item above the reader when it arrives.
-      if (mounted.hiddenBefore && scrollTop < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current) {
+      if (mounted.hiddenBefore && scrollTop - (space?.top ?? 0) < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current) {
         if (!deferTouchPrepend()) extendTimelineWindow('earlier')
-      } else if (mounted.hiddenAfter && scrollHeight - scrollTop - clientHeight < HISTORY_PRELOAD_DISTANCE_PX) extendTimelineWindow('later')
+      } else if (mounted.hiddenAfter && scrollHeight - scrollTop - clientHeight - (space?.after() ?? 0) < HISTORY_PRELOAD_DISTANCE_PX) extendTimelineWindow('later')
     })
-  }, [deferTouchPrepend, extendTimelineWindow, isScrollReportStale])
+  }, [deferTouchPrepend, extendTimelineWindow, isScrollReportStale, space])
   useEffect(() => () => {
     if (timelineFillFrameRef.current !== null) window.cancelAnimationFrame(timelineFillFrameRef.current)
     timelineFillFrameRef.current = null
@@ -1998,7 +2068,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
     if (!mounted.hiddenBefore && !mounted.hiddenAfter) return
     const container = messagesContainerRef.current
-    if (mounted.hiddenBefore && container && container.clientHeight > 0 && container.scrollHeight <= container.clientHeight) {
+    if (mounted.hiddenBefore && container && container.clientHeight > 0 && container.scrollHeight - (space?.top ?? 0) <= container.clientHeight) {
       extendTimelineWindow('earlier')
       return
     }
@@ -2186,7 +2256,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!pendingScrollToTrueTopRef.current) return
     const container = messagesContainerRef.current
     if (!container || (historyMode === 'active' && !showFullTimeline)) return
-    container.scrollTop = 0
+    container.scrollTop = space?.top ?? 0
     forgetReadingPlace()
     captureCurrentViewportState()
     pendingScrollToTrueTopRef.current = false
@@ -2591,6 +2661,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       restoreHeldViewport()
       keepReaderInPlace()
       keepAttachedBottom()
+      checkSpace()
       checkTimelineBuffer()
       if (resizeRestoreFrameRef.current !== null) {
         window.cancelAnimationFrame(resizeRestoreFrameRef.current)
@@ -2625,10 +2696,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           }
           return
         }
-        applyViewportState(currentViewportStateRef.current)
+        if (!space) applyViewportState(currentViewportStateRef.current)
       })
     })
-    observer.observe(content)
+    // A detached virtual reader changes the outer padding in this callback.
+    // Observe the rows themselves, even under an unchanged scroll range.
+    observer.observe(space && !followingBottom && committedTimelineRef.current || content)
     observer.observe(container)
 
     return () => {
@@ -2638,7 +2711,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         resizeRestoreFrameRef.current = null
       }
     }
-  }, [applyViewportAnchorCandidates, applyViewportState, checkTimelineBuffer, isReaderScrolling, keepAttachedBottom, keepReaderInPlace, restoreHeldViewport])
+  }, [space, followingBottom, checkSpace, applyViewportAnchorCandidates, applyViewportState, checkTimelineBuffer, isReaderScrolling, keepAttachedBottom, keepReaderInPlace, restoreHeldViewport])
 
   useLayoutEffect(() => () => {
     // A mode switch has already changed the rendered source by cleanup time.
@@ -3196,7 +3269,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               </div>
             )}
             {!sessionMissing && historyMode === 'continuous' && <div className={`mb-3 flex items-center justify-between gap-3 text-xs text-fw-text-muted ${conversation ? 'h-4' : ''}`} data-continuous-history>
-              <span>{archivePage.loading && archivePage.direction !== 'latest' || !continuousHistoryReady && !earlierHistoryError && !archivePage.error ? t('chat.history.loading') : archivePage.error ? t('chat.history.failed') : archivePage.hasEarlier || continuousWindowStart > 0 ? t('chat.history.scrollUp') : ''}</span>
+              <span role="status">{archivePage.loading && archivePage.direction !== 'latest' || !continuousHistoryReady && !earlierHistoryError && !archivePage.error ? t('chat.history.loading') : archivePage.error ? t('chat.history.failed') : archivePage.hasEarlier || continuousWindowStart > 0 ? t('chat.history.scrollUp') : ''}</span>
               {(archivePage.error || archivePage.hasEarlier) && <button type="button" disabled={archivePage.loading} className="text-fw-accent hover:underline" onClick={() => {
                 const state = captureCurrentViewportState()
                 const interactionVersion = userInteractionVersionRef.current
@@ -3232,7 +3305,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             </div>
             </HistoryCommit>
             {historyMode === 'continuous' && (archivePage.hasLater || windowedHistory && continuousWindowEnd < messages.length) && (
-              <button type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={event => {
+              <button data-load-newer type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={event => {
                 // A focused button can be activated again after the previous page pushed it
                 // offscreen. Protect the reader at this page edge, not the previous one.
                 event.currentTarget.scrollIntoView({ block: 'nearest' })

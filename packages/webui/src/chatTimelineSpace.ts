@@ -1,0 +1,109 @@
+// The origin of the mounted rows can move in either direction. Keep the browser's
+// scroll position in a larger, local coordinate system, independent of page keys.
+const RESERVE = 128_000
+
+export class ChatTimelineSpace {
+  top = 0
+  private content?: HTMLElement
+  private frame = 0
+  private earlier = false
+  private later = false
+  private floor = 0
+  private header: HTMLElement | null = null
+  private footer: HTMLElement | null = null
+  private newer: HTMLElement | null = null
+
+  // Before React removes rows, keep the old range available. Otherwise WebKit
+  // can clamp to an intermediate end before the new rows have been measured.
+  hold() {
+    const content = this.content
+    if (!content) return
+    this.floor = content.getBoundingClientRect().height
+    content.style.minHeight = `${this.floor}px`
+  }
+
+  layout(content: HTMLElement, earlier: boolean, later: boolean, positioning: boolean) {
+    this.content = content
+    this.earlier = earlier
+    this.later = later
+    this.header = content.querySelector('[data-continuous-history]')
+    this.footer = content.querySelector('[data-chat-composer-spacer]')
+    this.newer = content.querySelector('[data-load-newer]')
+    if (positioning) {
+      cancelAnimationFrame(this.frame)
+      this.frame = 0
+      if (this.header) this.header.style.transform = ''
+      this.setTop(earlier ? RESERVE : 0)
+    }
+    if (positioning || !later) {
+      this.floor = 0
+      content.style.minHeight = ''
+    }
+  }
+
+  private setTop(value: number) {
+    const content = this.content!
+    this.top = value
+    content.style.paddingTop = value > 0 ? `${value}px` : ''
+    // A single very tall page can exceed the remaining budget. Allow the page
+    // to extend above the origin until the next stationary boundary adjustment.
+    content.style.marginTop = value < 0 ? `${value}px` : ''
+  }
+
+  absorb(delta: number) {
+    if (this.content && delta) this.setTop(this.top - delta)
+  }
+
+  // The unused part of the height floor stands for rows recycled below.
+  after() {
+    if (!this.later || !this.floor || !this.footer) return 0
+    return Math.max(0, this.content!.getBoundingClientRect().bottom - this.footer.getBoundingClientRect().bottom)
+  }
+
+  check(scroller: HTMLElement, moving: () => boolean, rebase: () => void) {
+    if (!this.content || !scroller.clientHeight) return
+    const distance = scroller.scrollTop - this.top
+    // Bring the existing loading/retry actions into view even when a fast
+    // gesture has overtaken the response. They stay in reading order.
+    if (this.header) this.header.style.transform = distance < 0 ? `translateY(${distance}px)` : ''
+    const pastEnd = this.after() - (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
+    if (this.newer) this.newer.style.transform = pastEnd > 0 ? `translateY(${pastEnd}px)` : ''
+    const needsOrigin = this.earlier ? this.top < RESERVE / 4 : !!this.top && distance < scroller.clientHeight
+    const outside = distance < -scroller.clientHeight || pastEnd > scroller.clientHeight
+    if ((!needsOrigin && !outside) || this.frame) return
+    const settle = () => {
+      this.frame = 0
+      if (moving()) { this.frame = requestAnimationFrame(settle); return }
+      const offset = scroller.scrollTop - this.top
+      let next = this.top
+      if (this.earlier && next < RESERVE / 4) next = RESERVE
+      if (!this.earlier && offset < scroller.clientHeight) next = 0
+      const upper = offset < -scroller.clientHeight ? 0 : offset
+      const lower = scroller.scrollHeight - this.top - this.after() - scroller.clientHeight
+      const target = Math.max(0, next + Math.min(upper, Math.max(0, lower)))
+      if (next !== this.top) {
+        if (this.floor) {
+          this.floor += next - this.top
+          this.content!.style.minHeight = `${this.floor}px`
+        }
+        this.setTop(next)
+      }
+      // Boundary calibration is the only passive scroll write, after motion.
+      if (Math.abs(scroller.scrollTop - target) >= 1) scroller.scrollTop = target
+      rebase()
+    }
+    this.frame = requestAnimationFrame(settle)
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.frame)
+    this.frame = 0
+    if (this.header) this.header.style.transform = ''
+    if (this.newer) this.newer.style.transform = ''
+    if (this.content) {
+      this.setTop(0)
+      this.content.style.minHeight = ''
+    }
+    this.content = undefined
+  }
+}
