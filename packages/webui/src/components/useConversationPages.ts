@@ -12,7 +12,12 @@ import { empty, extendSuffix, mergeWindow, type Direction, type Suffix, type Win
 export { CONVERSATION_PAGE, CONVERSATION_WINDOW } from './conversationWindow'
 
 const idle = { loaded: false, loading: false, error: false, direction: 'initial' as Direction }
-type Read = { controller: AbortController; suffix?: Suffix; tail?: ConversationPage }
+type Read = { controller: AbortController; suffix?: Suffix; tail?: ConversationPage; idleSeq?: number }
+
+// A registration can see a clock stop after HTTP took its snapshot without
+// another commit. A detached edge can likewise outlive its entire tail page.
+const runningEdge = (page: Window) => page.rows.findIndex(row => row.conversation?.activity?.dynamic || row.conversation?.kind === 'live')
+const staleEdge = (page: Window, idleSeq?: number) => (page.hasLater || idleSeq === page.latestSeq) && runningEdge(page) >= 0
 
 export function conversationUrl(sessionId: string, query: string, details = false) {
   return `${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/history/conversation${details ? '/details' : ''}?${query}`
@@ -52,7 +57,12 @@ export function useConversationPages(sessionId: string, query: string | null, in
     const started = historyStateEventVersionRef.current
     if (reproject && (direction === 'earlier' || direction === 'later')) direction = 'initial'
     const params = direction === 'earlier' || direction === 'later' ? new URLSearchParams(query) : conversationOpening(sessionId, query, anchor)
-    const cursor = direction === 'earlier' ? previous.rows[0] : direction === 'later' ? previous.rows.at(-1) : undefined
+    // Resume immediately before a running edge, not after it: the old clock
+    // may have disappeared or become a completed activity far behind the tail.
+    const edge = direction === 'latest' && !beforePublish && !reproject && !following.current ? runningEdge(previous) : -1
+    if (edge === 0) anchor = previous.rows[0].conversation!.seq
+    const cursor = direction === 'earlier' ? previous.rows[0] : direction === 'later' ? previous.rows.at(-1)
+      : edge > 0 ? previous.rows[edge - 1] : undefined
     if (cursor) {
       params.set(direction === 'earlier' ? 'before' : 'after', cursor.conversation!.key)
       params.set('version', String(previous.version))
@@ -99,18 +109,21 @@ export function useConversationPages(sessionId: string, query: string | null, in
         ?? (current && { start: current, end: current })
       if (reader === false) { publish(currentPage, false); return [] }
       const range = { rows, version: data.historyVersion, latestSeq: data.latestSeq, hasEarlier: data.hasEarlier, hasLater: data.hasLater }
-      const base = reproject || direction === 'latest' && beforePublish ? empty : previous
-      const merged = mergeWindow(base, range, direction, pending.suffix, reader || null, following.current)
+      const repair = edge >= 0 && direction === 'latest'
+      const base = reproject || direction === 'latest' && beforePublish ? empty
+        : repair ? { ...previous, rows: previous.rows.slice(0, edge) } : previous
+      const join = repair ? 'later' : direction
+      const merged = mergeWindow(base, range, join, pending.suffix, reader || null, following.current)
       // A registration may cover a gap before the first HTTP snapshot. Show
       // that range immediately and repair only a genuine missing edge.
-      const next = merged ?? mergeWindow(base, range, direction, undefined, reader || null, following.current)!
+      const next = merged ?? mergeWindow(base, range, join, undefined, reader || null, following.current)!
       const newest = pending.tail && pending.tail.historyVersion === data.historyVersion && pending.tail.latestSeq >= data.latestSeq ? pending.tail : data
       if (newest.tail) {
         setTail(newest.tail)
         acceptConversation(newest, prepared ? 0 : started)
       }
-      if (data.tail) setRecover(!merged || !next.hasLater && next.latestSeq < owner.frontier)
-      else if (!merged || !next.hasLater && next.latestSeq < owner.frontier) setRecover(true)
+      const gap = !merged || !next.hasLater && next.latestSeq < owner.frontier || staleEdge(next, pending.idleSeq)
+      if (data.tail || gap) setRecover(gap)
       owner.query = query
       owner.failedAt = 0
       if (next.version !== currentPage.version) { setTurns([]); setTurnGap(0) }
@@ -145,7 +158,10 @@ export function useConversationPages(sessionId: string, query: string | null, in
       tail: frame.tail && { ...frame.tail, session: frame.state } }
     const live: Suffix | undefined = frame.rows && { rows: displayMessages(data, query), version: frame.historyVersion,
       latestSeq: frame.latestSeq, hasEarlier: !!frame.hasEarlier, hasLater: false, baseSeq: frame.baseSeq, after: frame.after }
+    const idleSeq = frame.state.busy === false && frame.state.runtimeState?.state !== 'waiting'
+      ? frame.latestSeq : undefined
     if (owner.request) {
+      owner.request.idleSeq = idleSeq
       if (live) owner.request.suffix = extendSuffix(owner.request.suffix, live)
       if (data.tail) owner.request.tail = data
     }
@@ -162,11 +178,15 @@ export function useConversationPages(sessionId: string, query: string | null, in
       setTail(data.tail)
       acceptConversation(data, historyStateEventVersionRef.current)
     }
-    if (!live) return
+    if (!live) {
+      if (staleEdge(previous, idleSeq)) setRecover(true)
+      return
+    }
     const seq = following.current ? undefined : readerSeq.current()
     const reader = pendingPrepend.current() ?? (seq ? { start: seq, end: seq } : null)
     const next = mergeWindow(previous, undefined, 'latest', live, reader, following.current)
     if (!next) { setRecover(true); return }
+    if (staleEdge(next, idleSeq)) setRecover(true)
     owner.page = next
     setPublished(old => old.owner === owner ? { ...old, page: next } : old)
   }

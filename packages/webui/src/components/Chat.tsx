@@ -3090,7 +3090,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
       {!webUiIdentityMode && workbench && sessionRecord?.archived && <ArchivedSessionBar key={`archived:${sessionRecord.id}`} sessionId={sessionRecord.id} />}
 
-      {connectionState !== 'connected' && (
+      {!sessionMissing && connectionState !== 'connected' && (
         <div data-chat-connection-status className={`sticky top-0 z-20 px-4 py-2 text-sm ${
           connectionState === 'connecting' ? 'bg-fw-warning-surface dark:bg-fw-warning-surface-strong/20 text-fw-warning dark:text-fw-warning' :
           connectionState === 'reconnecting' ? 'bg-fw-warning-surface dark:bg-fw-warning-surface-strong/20 text-fw-warning dark:text-fw-warning' :
@@ -3186,7 +3186,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 </button>
               </div>
             )}
-            {historyMode === 'continuous' && <div className={`mb-3 flex items-center justify-between gap-3 text-xs text-fw-text-muted ${conversation ? 'h-4' : ''}`} data-continuous-history>
+            {!sessionMissing && historyMode === 'continuous' && <div className={`mb-3 flex items-center justify-between gap-3 text-xs text-fw-text-muted ${conversation ? 'h-4' : ''}`} data-continuous-history>
               <span>{archivePage.loading && archivePage.direction !== 'latest' || !continuousHistoryReady && !earlierHistoryError && !archivePage.error ? t('chat.history.loading') : archivePage.error ? t('chat.history.failed') : archivePage.hasEarlier || continuousWindowStart > 0 ? t('chat.history.scrollUp') : ''}</span>
               {(archivePage.error || archivePage.hasEarlier) && <button type="button" disabled={archivePage.loading} className="text-fw-accent hover:underline" onClick={() => {
                 const state = captureCurrentViewportState()

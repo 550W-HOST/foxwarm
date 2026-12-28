@@ -73,6 +73,12 @@ before(async () => {
       appendConversationRows(display, [raw.role === 'user' ? userRow(seq, timestamp, raw.parts[0].text) : textRow(seq, timestamp, 0, raw.parts[0])])
     }
     all.forEach(row => addDisplayRows(row))
+    if (location.search === '?ending' || location.search === '?offline') {
+      const row = activityRow({ seq: all.length, timestamp: all.at(-1).__meta.timestamp,
+        activity: { dynamic: true, workedMs: 1000, runningField: 'worked', workedShown: true, called: 1 } })
+      display.rows[display.rows.length - 1] = row
+      window.finish = () => { row.activity = { dynamic: false, workedMs: 3000, workedShown: true, called: 1 } }
+    }
     const active = short ? [...all] : [{ role: 'model', parts: [{ text: '[CTX-BLOCK B#1] Summary' }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 2000, rawStartSeq: 1, rawEndSeq: 2000 } } }, ...all.slice(2000)]
     window.conversation = display
     const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: all.length, get historyVersion() { return display.version } }
@@ -108,7 +114,12 @@ before(async () => {
         }
         await new Promise(resolve => setTimeout(resolve, 20))
         window.pageResponses += 1
-        return conversationResponse(url, window.conversation, tail)
+        const response = conversationResponse(url, window.conversation, tail)
+        if (location.search === '?ending' && window.pageResponses === 1) {
+          window.finish()
+          window.socket.register()
+        }
+        return response
       }
 
       if (url.pathname.endsWith('/history')) {
@@ -135,8 +146,9 @@ before(async () => {
         if (this.conversation) {
           this.feed = { projection: this.conversation.projection, latest: all.length, version: display.version,
             rows: conversationLatestPage(display).rows }
-          this.emit({ type: 'conversation-start', sessionId: id, projection: this.feed.projection, state: { ...session },
-            latestSeq: all.length, historyVersion: display.version })
+          this.register = () => this.emit({ type: 'conversation-start', sessionId: id, projection: this.feed.projection,
+            state: { ...session, busy: !!display.rows.at(-1).activity?.dynamic }, latestSeq: all.length, historyVersion: display.version })
+          if (location.search !== '?ending' || window.pageResponses) this.register()
         }
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
       }) }
@@ -186,6 +198,7 @@ before(async () => {
       const rows = find(fiber.stateNode.current.child).memoizedProps.historyMessages.filter(row => row.conversation)
       const seqs = rows.map(row => row.__meta.seq)
       const index = new Map(display.rows.map((row, at) => [row.key, at]))
+      window.clock = rows.find(r => r.__meta.seq === ${LAST})?.conversation.activity
       const indices = rows.map(row => index.get(row.conversation.key))
       return { count: rows.length, first: seqs[0], last: seqs.at(-1), firstIndex: indices[0],
         whole: indices.length > 0 && indices.every((index, at) => index !== undefined && (!at || index === indices[at - 1] + 1)) }
@@ -413,6 +426,26 @@ test('a follower that missed more than a page continues at the end after reconne
   await page.evaluate(() => window.reconnect(155))
   await follows(page, LAST + 155)
   assert.ok((await loaded(page)).whole)
+  await page.close()
+})
+
+test('a registration after the last commit corrects a running HTTP snapshot at the same sequence', async () => {
+  const page = await open('/?ending')
+  await page.waitForFunction(() => window.loaded().whole && window.clock?.workedMs === 3000 && !window.clock.dynamic, { timeout: 5000 })
+  assert.equal(await page.evaluate(() => window.tailReads), 2)
+  await page.close()
+})
+
+test('a detached reader recovers the previous running edge even past a hundred new rows', async () => {
+  const page = await open('/?offline')
+  await scroll(page, -300, at => at.seq <= LAST - 20)
+  await pause(400)
+  const held = await place(page)
+  await page.evaluate(() => { window.finish(); return window.reconnect(155) })
+  await page.waitForFunction(() => window.loaded().whole && window.clock?.workedMs === 3000 && !window.clock.dynamic, { timeout: 6000 })
+  assert.deepEqual(await place(page), held)
+  await page.click(bottomButton)
+  await follows(page, LAST + 155)
   await page.close()
 })
 

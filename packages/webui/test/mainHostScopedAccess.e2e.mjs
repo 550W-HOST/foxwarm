@@ -273,7 +273,26 @@ try {
     assert.equal((await worker('POST', `/api/tasks/${hidden.body.task.id}/${action}`, {})).status, 403)
   assert.equal((await admin('GET', `/api/tasks/${hidden.body.task.id}`)).body.task.status, 'active')
   assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/complete`, { result: 'Finished' })).status, 200)
-  const memberWs = await ws(workerToken, 'future'); await until(() => memberWs.closed, 'private work refused')
+  // A denied ID and an absent ID reveal exactly the same thing. A new
+  // revision on the same socket must not make the private work visible.
+  const memberWs = await ws(workerToken, 'future')
+  const refusedFrames = async (id, revision) => {
+    await until(() => memberWs.frames.some(f => f.type === 'subscriptions-applied' && f.revision === revision), 'unavailable binding settled')
+    assert.equal(memberWs.closed, false)
+    assert.deepEqual(memberWs.frames.splice(0).filter(f => f.type !== 'connected'), [
+      { type: 'subscriptions-accepted', revision, sessionResolutions: {}, sessionListResolutions: {} },
+      { type: 'session-deleted', sessionId: id },
+      { type: 'subscriptions-applied', revision },
+    ])
+  }
+  await refusedFrames('future', 1)
+  assert.equal((await admin('POST', route('future') + '/message', { text: 'Private activity after rejection' })).status, 202)
+  await complete('future', 'SCOPED-REPLY')
+  for (const [id, revision] of [['absent', 2], ['future', 3]]) {
+    memberWs.socket.send(JSON.stringify({ type: 'set-subscriptions', revision, sessionListActive: false, sessionListIds: [],
+      sessionIds: [], conversations: [{ sessionId: id, projection, expanded: false }] }))
+    await refusedFrames(id, revision)
+  }
   const workWs = await ws(workerToken, work), workSse = await sse(workerToken, work)
   await until(() => workWs.frames.some(frame => frame.type === 'subscriptions-applied'), 'work subscriptions')
   await install(config())
@@ -425,6 +444,36 @@ try {
     await tab.goto(root + '#tab/' + encodeURIComponent('chat:' + sessionId))
     return tab
   }
+  // Move an open chat out of the member's scope. Hold the sidebar
+  // refresh so the socket settles the Chat before normal tab fallback.
+  const departing = (await worker('POST', '/api/sessions', { agentId: 'team' })).body.sessionId
+  assert.ok(departing.startsWith('team/'))
+  const reading = await openAs(workerToken, departing)
+  await reading.waitForFunction(id => document.querySelector(`[data-chat-session-id="${id}"] [data-composer-action]`)
+    && !document.querySelector('[data-chat-connection-status]') && !document.body.innerText.includes('Loading messages'), {}, departing)
+  await reading.evaluate(id => {
+    window.reopens = 0
+    window.denied = false
+    const realFetch = window.fetch
+    window.fetch = (input, ...rest) => /\/api\/(session-list\/|sessions\/.*\/history)/.test(String(input))
+      ? new Promise(() => {}) : realFetch(input, ...rest)
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args)
+        window.reopens++
+        this.addEventListener('message', event => {
+          const frame = JSON.parse(event.data)
+          if (frame.type === 'session-deleted' && frame.sessionId === id) window.denied = true
+        })
+      }
+    }
+  }, departing)
+  assert.equal((await admin('POST', route(departing) + '/message', { text: '/session move --new-agent-name outside --create-agent --new-session-id private-moved' })).status, 200)
+  await reading.waitForFunction(() => window.denied && document.body.innerText.includes('Session not found'), { timeout: 10000 })
+  await new Promise(resolve => setTimeout(resolve, 1600))
+  assert.equal(await reading.evaluate(() => window.reopens), 1)
+  assert.doesNotMatch(await reading.evaluate(() => document.body.innerText), /Loading messages|Reconnecting|Disconnected|private-moved/)
+  await reading.browserContext().close()
   const member = await openAs(workerToken, 'future')
   const guest = await openAs(aliceToken, moved)
   const composer = '.foxwarm-chat-root [contenteditable="true"]'

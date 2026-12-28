@@ -386,6 +386,68 @@ public sealed class WebUiRealtimeRevisionTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Losing_one_session_keeps_the_other_binding_live(bool movedOutOfScope, bool member)
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(temp.Path + "/data", temp.Path + "/work", options, HostModels.ForTest(options));
+        await manager.LoadAsync();
+        var removed = await manager.CreateNamedAsync("main", "removed", null, null);
+        var id = removed.Id;
+        var stay = await manager.CreateNamedAsync("main", "stay", null, null);
+        var runtime = new SessionRuntime(manager);
+        using var access = new WebUiAccess(runtime, new AccessConfiguration(new JsonObject()));
+        var principal = new BrowserPrincipal("identity", "test", "member", ["main/*"], "test");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var socket = new ProbeSocket();
+        var held = Signal();
+        var release = Signal();
+        var server = new WebUiRealtime(runtime)
+        {
+            BeforeQueuedSend = async (frame, token) =>
+            {
+                if (SessionWait.Text(frame["sessionId"]) != id || frame["projection"] is null) return;
+                held.TrySetResult();
+                await release.Task.WaitAsync(token);
+            },
+        };
+        if (movedOutOfScope)
+            await manager.MoveIdentityAsync(removed, new JsonObject { ["newAgentName"] = "elsewhere", ["createAgent"] = true });
+        var running = member
+            ? server.RunAsync(socket, deadline.Token, new WebUiRequest(access, principal, "test", false, () => true), principal)
+            : server.RunAsync(socket, deadline.Token);
+        bool Seen(string type) => socket.Frames.Any(frame => SessionWait.Text(frame["type"]) == type);
+        try
+        {
+            socket.SetConversation(1, id, other: stay.Id);
+            await Until(() => running.IsCompleted || Seen("subscriptions-applied"), deadline.Token);
+            Assert.False(running.IsCompleted);
+            if (!movedOutOfScope)
+            {
+                removed.BeginDraft("discard-this");
+                await held.Task.WaitAsync(deadline.Token);
+                await manager.DeleteAsync(id);
+                release.SetResult();
+            }
+            await Until(() => running.IsCompleted || Seen("session-deleted"), deadline.Token);
+            Assert.False(running.IsCompleted);
+            Assert.Single(socket.Frames, f => SessionWait.Text(f["type"]) == "session-deleted" && SessionWait.Text(f["sessionId"]) == id);
+            stay.BeginDraft("still-visible");
+            await Until(() => socket.Frames.Any(f => f.ToJsonString().Contains("still-visible")), deadline.Token);
+            Assert.DoesNotContain(socket.Frames, f => f.ToJsonString().Contains("discard-this") || f.ToJsonString().Contains("elsewhere/"));
+        }
+        finally
+        {
+            release.TrySetResult();
+            deadline.Cancel();
+            await running;
+        }
+    }
+
     [Fact]
     public async Task Moving_a_watched_session_reopens_its_alias_under_the_new_canonical_key()
     {
@@ -597,11 +659,11 @@ public sealed class WebUiRealtimeRevisionTests
                 )
             );
 
-        internal void SetConversation(long revision, string id, bool expanded = false) => incoming.Writer.TryWrite(Encoding.UTF8.GetBytes(
+        internal void SetConversation(long revision, string id, bool expanded = false, string? other = null) => incoming.Writer.TryWrite(Encoding.UTF8.GetBytes(
             new JsonObject
             {
                 ["type"] = "set-subscriptions", ["revision"] = revision, ["sessionListActive"] = false,
-                ["sessionIds"] = new JsonArray(), ["sessionListIds"] = new JsonArray(),
+                ["sessionIds"] = other is null ? new JsonArray() : new JsonArray(other), ["sessionListIds"] = new JsonArray(),
                 ["conversations"] = new JsonArray(new JsonObject
                 {
                     ["sessionId"] = id, ["projection"] = "commentary=1&communications=all&usage=1", ["expanded"] = expanded,

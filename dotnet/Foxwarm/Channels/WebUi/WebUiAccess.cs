@@ -479,6 +479,12 @@ internal sealed class WebUiRequest(
 
     internal void ResetBindings() => bindings.Clear();
 
+    internal void UnbindDeleted(string canonical)
+    {
+        foreach (var binding in bindings)
+            if (binding.Value == canonical) bindings.TryRemove(binding);
+    }
+
     internal string Bind(string requested)
     {
         Require(requested);
