@@ -48,8 +48,6 @@ export default {
   'sessionPanel.files.changed': 'Changed',
   'sessionPanel.files.memory': 'Memory',
   'sessionPanel.files.sent': 'Sent',
-  'sessionPanel.files.edits': { one: '1 edit', other: '{count} edits' },
-  'sessionPanel.files.sends': { one: 'Sent once', other: 'Sent {count} times' },
   'sessionPanel.files.deleted': 'Deleted',
   'sessionPanel.files.indexing': 'Older activity is still being indexed',
   'sessionPanel.unavailable': 'Couldn’t load',

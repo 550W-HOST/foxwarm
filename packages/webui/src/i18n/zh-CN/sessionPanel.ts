@@ -50,8 +50,6 @@ const zh: Translation<typeof en> = {
   'sessionPanel.files.changed': '已改动',
   'sessionPanel.files.memory': '记忆',
   'sessionPanel.files.sent': '已发送',
-  'sessionPanel.files.edits': '{count} 次改动',
-  'sessionPanel.files.sends': '发送 {count} 次',
   'sessionPanel.files.deleted': '已删除',
   'sessionPanel.files.indexing': '较早的活动仍在建立索引',
   'sessionPanel.unavailable': '无法加载',

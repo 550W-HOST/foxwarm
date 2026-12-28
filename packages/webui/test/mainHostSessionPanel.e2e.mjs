@@ -529,11 +529,10 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
     // the turn is still running; Tasks reads again when it ends, without a reload or the
     // minute-long refresh.
     assert.equal((await fixture.api('POST', route(work) + '/message', { text: 'SP-TASK:files Write' })).status, 202)
-    await page.waitForFunction(() => document.querySelector('[data-session-panel-files="changed"]')?.textContent.includes('1 edit'), { timeout: 20_000 })
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-files="changed"]')?.textContent.includes('report.md'), { timeout: 20_000 })
     await sleep(4_000)
     provider.open('files-edit')
     await page.waitForSelector('[data-session-panel-files="sent"]', { timeout: 8_000 })
-    await page.waitForFunction(() => document.querySelector('[data-session-panel-files="changed"]')?.textContent.includes('2 edits'), { timeout: 8_000 })
     assert.equal(await page.$$eval('[data-session-panel-task]', rows => rows.length), 1)
     provider.open('files-reply')
     await said(work, 'DONE-files')
@@ -545,14 +544,14 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
     assert.ok(tasks.some(text => text.includes('Publish the report') && text.includes('Owned by this session')), tasks.join(' | '))
     assert.match(await page.$eval('[data-session-panel-section="tasks"] button', button => button.textContent), /2$/)
 
-    // Files: the changed file with both edits, the memory file in its own group, the sent file.
+    // Files: the changed file once after both edits, the memory file in its own group, the sent file.
     const fileRows = group => page.$$eval(`[data-session-panel-files="${group}"] [data-session-panel-file]`, rows => rows.map(row => row.textContent))
     await page.waitForSelector('[data-session-panel-files="sent"]', { timeout: 20_000 })
     const changed = await fileRows('changed')
     assert.equal(changed.length, 1, changed.join(' | '))
-    assert.match(changed[0], /^drafts\/report\.md.*2 edits$/)
-    assert.match((await fileRows('memory'))[0], /^notes\/report-plan\.md.*1 edit$/)
-    assert.match((await fileRows('sent'))[0], /^report\.md.*Sent once$/)
+    assert.match(changed[0], /^drafts\/report\.md[^/]*$/)
+    assert.match((await fileRows('memory'))[0], /^notes\/report-plan\.md/)
+    assert.match((await fileRows('sent'))[0], /^report\.md/)
     await shot(page, 'files-light')
 
     // Including child Sessions adds the child's file, named by the Session that changed it.
@@ -644,8 +643,8 @@ test('the Session panel shows a few items per list and pages finished child sess
     assert.equal(await header('tasks'), 'Tasks8')
     assert.equal(await text('[data-session-panel-more="tasks"]'), 'Show more')
     await count('[data-session-panel-files="changed"] [data-session-panel-file]', 5)
-    assert.equal(await header('files'), 'Files7')
-    assert.equal(await text('[data-session-panel-more="files-changed"]'), 'Show all (7)')
+    assert.equal(await header('files'), 'Files')
+    assert.equal(await text('[data-session-panel-more="files-changed"]'), 'Show more')
     const dock = '[data-session-panel-section="requests"] [data-question-dock]'
     await page.waitForSelector(dock)
     if (await page.$eval(dock, element => element.dataset.questionDockExpanded) !== 'true') await page.click(`${dock} > button`)
@@ -693,6 +692,7 @@ test('the Session panel shows a few items per list and pages finished child sess
     await count(`${dock} [role="tab"]`, 7)
     await page.click('[data-session-panel-more="files-changed"]')
     await count('[data-session-panel-files="changed"] [data-session-panel-file]', 7)
+    assert.equal(await page.$('[data-session-panel-more="files-changed"]'), null)
     await page.click('[data-session-panel-more="tasks"]')
     await count('[data-session-panel-task]', 8)
     assert.equal(await page.$('[data-session-panel-more="tasks"]'), null)

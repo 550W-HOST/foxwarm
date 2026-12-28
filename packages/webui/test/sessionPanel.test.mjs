@@ -67,9 +67,11 @@ test('file paths are shown relative to the cwd only on the cwd\'s Node', () => {
 })
 
 test('a file the index could not locate is listed but opens nothing', () => {
-  const files = parseSessionFiles({ changed: { items: [{ sessionId: 's', nodeId: 'n', path: '/a.txt', edits: 1 }, { sessionId: 's', nodeId: 'n', path: 'b.txt', edits: 1, located: false }], total: 2 }, cwdNode: 'n' })
+  const files = parseSessionFiles({ changed: { items: [{ sessionId: 's', nodeId: 'n', path: '/a.txt', }, { sessionId: 's', nodeId: 'n', path: 'b.txt', located: false }], more: true }, cwdNode: 'n' })
   assert.deepEqual(files.changed.items.map(file => file.located), [true, false])
   assert.equal(files.cwdNode, 'n')
+  assert.equal(files.changed.more, true)
+  assert.equal(files.sent.more, false)
 })
 
 test('Task pages list each Task once and read again when a Task arrives during the read', async () => {
@@ -128,6 +130,22 @@ test('later pages: a read dropped for a newer window still ends busy', async () 
   assert.equal(await read, false)
   assert.equal(pages.busy, false)
   assert.deepEqual(pages.rows, [])
+})
+
+test('later pages: a read the server cut short ends there and leaves more to ask for', async () => {
+  const answers = [{ rows: [], more: true, partial: true }, { rows: ['c'], more: true, partial: true }, { rows: ['d'], more: false }]
+  const offsets = []
+  const pages = new LaterPages(async offset => { offsets.push(offset); return answers.shift() }, 1)
+  const enough = rows => rows.length >= 20
+  assert.equal(await pages.loadMore(enough), true)
+  assert.equal(pages.hasMore, true)
+  await pages.loadMore(enough)
+  assert.deepEqual(pages.rows, ['c'])
+  assert.equal(pages.hasMore, true)
+  await pages.loadMore(enough)
+  assert.deepEqual(pages.rows, ['c', 'd'])
+  assert.equal(pages.hasMore, false)
+  assert.deepEqual(offsets, [1, 1, 2])
 })
 
 test('later pages: a failed re-read keeps the rows and the next read starts at the boundary again', async () => {

@@ -39,6 +39,76 @@ public sealed class ActivityFilesTests
         await host.ReleaseBusyAsync();
     }
 
+    private static bool More(JsonObject files, string name) => files[name]!["more"]!.GetValue<bool>();
+
+    private static object? Execute(SessionManager manager, string sql)
+    {
+        using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = manager.ArchiveDatabase,
+                Pooling = false,
+            }.ToString()
+        );
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+
+    [Fact]
+    public async Task Files_reads_only_as_far_back_as_the_files_it_returns()
+    {
+        using var temp = new TempDirectory();
+        var data = Path.Combine(temp.Path, "data");
+        Directory.CreateDirectory(Path.Combine(data, "state"));
+        await using var manager = new SessionManager(data, temp.Path, Options, HostModels.ForTest(Options));
+        await manager.LoadAsync();
+        // The first Session opens the Archive, with its tables and indexes.
+        await manager.CreateNamedAsync("main", "files-bound", null, null);
+        var seq = 0;
+        void Add(string session, string tool, string path, int times = 1)
+        {
+            for (var i = 0; i < times; i++)
+            {
+                seq++;
+                var refs = new JsonObject { ["paths"] = new JsonArray((JsonNode?)path) }.ToJsonString();
+                Execute(
+                    manager,
+                    $"INSERT INTO {ArchiveToolEffects.Table}(session_id,seq,part,sub,agent,started_at,origin,tool,outcome,refs) "
+                        + $"VALUES('{session}',{seq},0,0,'main',{seq},'model','{tool}','ok','{refs}')"
+                );
+            }
+        }
+        // Old history, then six files, spread over two Sessions.
+        Add("s1", "write", "/old", 200);
+        for (var i = 0; i < 8; i++)
+            Add(i % 2 == 0 ? "s1" : "s2", "edit", "/file" + i);
+        var rows = new Dictionary<string, int>();
+        manager.Activity.FileRowsRead = (group, count) => rows[group] = count;
+        var files = manager.Activity.Files(["s1", "s2", "none"]);
+        Assert.Equal(["/file7", "/file6", "/file5", "/file4", "/file3"], Group(files, "changed").Select(item => Text(item["path"])));
+        Assert.True(More(files, "changed"));
+        // Five returned and one to tell that more follow; the empty groups read nothing.
+        Assert.Equal(6, rows["changed"]);
+        Assert.Equal(0, rows["memory"]);
+        Assert.Equal(0, rows["sent"]);
+
+        // One file changed over and over: the read stops at its budget and says more may follow,
+        // and a deeper read reaches the files behind it.
+        Add("s1", "edit", "/hot", ActivityIndex.FileRowBudget + 100);
+        var capped = manager.Activity.Files(["s1", "s2"]);
+        Assert.Equal(["/hot"], Group(capped, "changed").Select(item => Text(item["path"])));
+        Assert.True(More(capped, "changed"));
+        Assert.Equal(ActivityIndex.FileRowBudget, rows["changed"]);
+        var shallow = manager.Activity.Files(["s1", "s2"], offset: 1, limit: 20, only: "changed");
+        Assert.Empty(Group(shallow, "changed"));
+        Assert.True(More(shallow, "changed"));
+        var deeper = manager.Activity.Files(["s1", "s2"], offset: 1, limit: 20, only: "changed", depth: 1);
+        Assert.Equal(9, Group(deeper, "changed").Length);
+        Assert.False(More(deeper, "changed"));
+    }
+
     [Fact]
     public async Task Files_lists_changed_memory_files_per_session_or_subtree()
     {
@@ -158,11 +228,10 @@ public sealed class ActivityFilesTests
             new[] { "copied.txt", "sub/b.txt", "a.txt", "two.txt", "one.txt" }.Order(),
             changed.Select(Rel).Order()
         );
-        // Newest first (the script's files); a.txt counts its write and its edit; reads and
+        // Newest first (the script's files); a.txt is one file after its write and edit; reads and
         // denials are left out. The copy's target comes from the ToolScript subcall's result.
         Assert.Contains(Rel(changed[0]), new[] { "copied.txt", "sub/b.txt" });
         var a = changed.Single(item => Rel(item) == "a.txt");
-        Assert.Equal(2, a["edits"]!.GetValue<int>());
         Assert.Equal("master", Text(a["nodeId"]));
         Assert.Equal(root.Id, Text(a["sessionId"]));
         Assert.True(a["lastSeq"]!.GetValue<long>() > 0);
@@ -173,12 +242,10 @@ public sealed class ActivityFilesTests
         Assert.Equal(2, memories.Length);
         var gone = memories.Single(item => Text(item["path"]) == "gone.md");
         Assert.True(gone["deleted"]!.GetValue<bool>());
-        Assert.Equal(2, gone["edits"]!.GetValue<int>());
         var memory = memories.Single(item => Text(item["path"]) == "notes/plan.md");
         Assert.Null(memory["deleted"]);
         Assert.Equal("main", Text(memory["agent"]));
         Assert.Equal("notes/plan.md", Text(memory["path"]));
-        Assert.Equal(2, memory["edits"]!.GetValue<int>());
         Assert.Equal(
             Path.Combine(manager.MemoryDirectory("main"), "notes", "plan.md"),
             Text(memory["fullPath"])
@@ -191,18 +258,34 @@ public sealed class ActivityFilesTests
         Assert.NotNull(own["coverage"]);
 
         // The subtree adds the child's file, attributed to the child.
-        var tree = manager.Activity.Files(manager.Activity.TreeSessions(root.Id));
+        var tree = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), limit: 20);
         var fromChild = Group(tree, "changed").Single(item => Rel(item) == "child.txt");
         Assert.Equal(child.Id, Text(fromChild["sessionId"]));
-        Assert.Equal(6, tree["changed"]!["total"]!.GetValue<int>());
-        // A later page holds each group's files after the offset, in the same order.
+        Assert.Equal(6, Group(tree, "changed").Length);
+        Assert.False(More(tree, "changed"));
+        // The first read holds five per group and says whether more follow.
+        var first = manager.Activity.Files(manager.Activity.TreeSessions(root.Id));
+        Assert.Equal(Group(tree, "changed").Take(5).Select(Rel), Group(first, "changed").Select(Rel));
+        Assert.True(More(first, "changed"));
+        Assert.False(More(first, "memory"));
+        // A later page holds a group's files after the offset, in the same order.
         var page = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), 4);
         Assert.Equal(
             Group(tree, "changed").Skip(4).Select(Rel),
             Group(page, "changed").Select(Rel)
         );
-        Assert.Equal(6, page["changed"]!["total"]!.GetValue<int>());
+        Assert.False(More(page, "changed"));
         Assert.Empty(Group(page, "sent"));
+        var only = manager.Activity.Files([root.Id], only: "sent");
+        Assert.Null(only["changed"]);
+        Assert.Single(Group(only, "sent"));
+
+        // Before an upgraded installation has built the indexes, the primary key answers alike.
+        Execute(manager, string.Concat(ArchiveToolEffects.FileGroups.Select(group => $"DROP INDEX {group.Index};")));
+        var unindexed = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), limit: 20);
+        Assert.Equal(tree.ToJsonString(), unindexed.ToJsonString());
+        await manager.Activity.BackfillAsync(CancellationToken.None);
+        Assert.Equal(3L, Execute(manager, $"SELECT count(*) FROM sqlite_master WHERE name LIKE 'idx_{ArchiveToolEffects.Table}_files_%'"));
 
         // An index of the previous version is rebuilt with what this one records.
         using (

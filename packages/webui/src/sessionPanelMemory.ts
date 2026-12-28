@@ -15,6 +15,8 @@ export interface SessionPanelMemory {
   brief?: BriefDocument
   /** Items each list shows, by list. */
   shown: Record<string, number>
+  /** How far back each Files list reads for its later pages. */
+  filesDepth: Record<string, number>
   /** Pages read after each list's first window, by list. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   later: Record<string, LaterPages<any>>
@@ -27,7 +29,7 @@ const remembered = new Map<string, SessionPanelMemory>()
 
 /** The Session's record, created on first use. */
 export function sessionPanelMemory(sessionId: string): SessionPanelMemory {
-  const memory = remembered.get(sessionId) ?? { scrollTop: 0, shown: {}, later: {} }
+  const memory = remembered.get(sessionId) ?? { scrollTop: 0, shown: {}, filesDepth: {}, later: {} }
   remembered.delete(sessionId)
   remembered.set(sessionId, memory)
   for (const oldest of remembered.keys()) {

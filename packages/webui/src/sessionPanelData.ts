@@ -138,8 +138,6 @@ export function useSessionTasks(sessionId: string, refreshKey: unknown, initial:
 export interface PanelFile {
   path: string
   nodeId: string
-  /** Changed: edits; Sent: sends; Memory: edits. */
-  count: number
   lastAt: number
   lastSeq: number
   sessionId: string
@@ -153,7 +151,8 @@ export interface PanelFile {
   located: boolean
 }
 
-export interface PanelFileGroup { items: PanelFile[]; total: number }
+/** A group's files as read, newest first, and whether the server may hold more after them. */
+export interface PanelFileGroup { items: PanelFile[]; more: boolean }
 export interface SessionFiles {
   changed: PanelFileGroup
   memory: PanelFileGroup
@@ -165,8 +164,8 @@ export interface SessionFiles {
   cwdNode: string
 }
 
-function parseGroup(value: unknown, count: 'edits' | 'sends'): PanelFileGroup {
-  const group = value && typeof value === 'object' ? value as { items?: unknown[]; total?: unknown } : {}
+function parseGroup(value: unknown): PanelFileGroup {
+  const group = value && typeof value === 'object' ? value as { items?: unknown[]; more?: unknown } : {}
   const items = (Array.isArray(group.items) ? group.items : []).flatMap(item => {
     if (!item || typeof item !== 'object') return []
     const row = item as Record<string, unknown>
@@ -175,7 +174,6 @@ function parseGroup(value: unknown, count: 'edits' | 'sends'): PanelFileGroup {
     return [{
       path,
       nodeId: text(row.nodeId) || 'master',
-      count: typeof row[count] === 'number' ? row[count] as number : 0,
       lastAt: typeof row.lastAt === 'number' ? row.lastAt : 0,
       lastSeq: typeof row.lastSeq === 'number' ? row.lastSeq : 0,
       sessionId,
@@ -186,13 +184,13 @@ function parseGroup(value: unknown, count: 'edits' | 'sends'): PanelFileGroup {
       located: row.located !== false,
     }]
   })
-  return { items, total: typeof group.total === 'number' ? group.total : items.length }
+  return { items, more: group.more === true }
 }
 
 export function parseSessionFiles(value: unknown): SessionFiles {
   const data = value && typeof value === 'object' ? value as Record<string, unknown> : {}
   const coverage = data.coverage && typeof data.coverage === 'object' ? data.coverage as { complete?: unknown } : {}
-  return { changed: parseGroup(data.changed, 'edits'), memory: parseGroup(data.memory, 'edits'), sent: parseGroup(data.sent, 'sends'), complete: coverage.complete !== false, cwd: text(data.cwd), cwdNode: text(data.cwdNode) || 'master' }
+  return { changed: parseGroup(data.changed), memory: parseGroup(data.memory), sent: parseGroup(data.sent), complete: coverage.complete !== false, cwd: text(data.cwd), cwdNode: text(data.cwdNode) || 'master' }
 }
 
 /**
@@ -240,12 +238,20 @@ export function useSessionFiles(sessionId: string, tree: boolean, change: string
   return state?.key === key ? state : null
 }
 
-/** The files after `offset` in each group, for paging one group past the first read. */
-export async function fetchSessionFilesPage(sessionId: string, tree: boolean, offset: number, signal?: AbortSignal): Promise<SessionFiles> {
-  const query = new URLSearchParams({ ...(tree ? { tree: '1' } : {}), offset: String(offset) })
+/** The route's deepest read. */
+export const FILES_MAX_DEPTH = 8
+
+export type PanelFileGroupName = 'changed' | 'memory' | 'sent'
+
+/**
+ * One group's next `limit` files after `offset`. `depth` widens how much history the server reads
+ * for them when one file was changed very many times.
+ */
+export async function fetchSessionFilesPage(sessionId: string, tree: boolean, group: PanelFileGroupName, offset: number, limit: number, depth: number, signal?: AbortSignal): Promise<PanelFileGroup> {
+  const query = new URLSearchParams({ ...(tree ? { tree: '1' } : {}), group, offset: String(offset), limit: String(limit), depth: String(depth) })
   const response = await fetch(makeApiUrl(`/sessions/${encodeURIComponent(sessionId)}/files?${query}`), { signal })
   if (!response.ok) throw new Error('Files unavailable')
-  return parseSessionFiles(await response.json())
+  return parseSessionFiles(await response.json())[group]
 }
 
 /**
