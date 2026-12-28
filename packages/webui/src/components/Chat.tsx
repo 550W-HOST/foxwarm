@@ -579,7 +579,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const chatRootRef = useRef<HTMLDivElement>(null)
   const conversationRef = useRef<HTMLDivElement>(null)
   const pendingUserLeaveBottomRef = useRef(false)
-  const touchScrollStartYRef = useRef<number | null>(null)
+  const touchDragRef = useRef<{ origin: number; last: number } | null>(null)
   const pointerScrollInteractionRef = useRef(false)
   const continuousPagingIntentRef = useRef<'earlier' | 'later' | null>(null)
   const lastNativeScrollTopRef = useRef(0)
@@ -648,7 +648,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return !!placed && performance.now() - placed.at < STALE_SCROLL_MS
       && Math.abs(container.scrollTop - placed.from) < Math.abs(container.scrollTop - placed.to)
   }, [])
-  const isReaderScrolling = useCallback(() => pointerScrollInteractionRef.current || touchScrollStartYRef.current !== null
+  const isReaderScrolling = useCallback(() => pointerScrollInteractionRef.current || touchDragRef.current !== null
     || performance.now() < readerScrollUntilRef.current, [])
   // A touch fling can continue from its old scrollTop even after the browser acknowledged
   // a large prepend. Fetch ahead, but keep the first mounted row until motion stops. A
@@ -1410,7 +1410,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       return true
     }
     const motion = touchMotionRef.current
-    if (!motion.until || touchScrollStartYRef.current === null && performance.now() >= motion.until && (messagesContainerRef.current?.scrollTop ?? 0) >= 0) return false
+    if (!motion.until || touchDragRef.current === null && performance.now() >= motion.until && (messagesContainerRef.current?.scrollTop ?? 0) >= 0) return false
     let checked = 0
     let edgeSince = 0
     const settle = () => {
@@ -1419,7 +1419,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       const { until } = touchMotionRef.current
       const now = performance.now()
       const top = messagesContainerRef.current?.scrollTop ?? 0
-      const down = touchScrollStartYRef.current !== null
+      const down = touchDragRef.current !== null
       // A bounce repeatedly crosses zero. Prefer its next non-negative frame,
       // but bound the wait even if successive swipes keep the spring moving.
       edgeSince = top <= 1 ? edgeSince || now : 0
@@ -1657,26 +1657,26 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         const now = performance.now()
         touchMotionRef.current = { until: now + READER_SCROLL_IDLE_MS, speed: 0, sampledAt: now }
         markReaderScroll()
-        touchScrollStartYRef.current = event.touches[0]?.clientY ?? null
+        const y = event.touches[0]?.clientY
+        touchDragRef.current = y === undefined ? null : { origin: y, last: y }
       }
       const handleTouchMove = (event: TouchEvent) => {
         const currentY = event.touches[0]?.clientY
-        const startY = touchScrollStartYRef.current
-        if (currentY !== startY) touchMotionRef.current.until = performance.now() + READER_SCROLL_IDLE_MS
-        if (typeof currentY === 'number' && typeof startY === 'number' && currentY > startY + 2) {
-          leaveBottomFollow()
-        }
-        if (typeof currentY === 'number' && typeof startY === 'number' && currentY < startY - 2 && !shouldAutoScrollRef.current && !isAwayFromBottom()) rejoinBottom()
-        if (typeof currentY === 'number') {
-          if (typeof startY === 'number' && currentY !== startY) continuousPagingIntentRef.current = currentY > startY ? 'earlier' : 'later'
-          touchScrollStartYRef.current = currentY
-          if (historyMode === 'continuous' && typeof startY === 'number'
-            && (currentY > startY && container.scrollTop < historyPagingDistance(container)
-              || currentY < startY && container.scrollHeight - container.scrollTop - container.clientHeight < historyPagingDistance(container))) handleScroll()
-        }
+        const drag = touchDragRef.current
+        if (!drag || currentY === undefined || currentY === drag.last) return
+        touchMotionRef.current.until = performance.now() + READER_SCROLL_IDLE_MS
+        // Measure intent from touch-down or the latest direction change. A slow
+        // drag can travel a long way in steps smaller than the jitter threshold.
+        const earlier = currentY > drag.last
+        if (earlier ? drag.last < drag.origin : drag.last > drag.origin) drag.origin = drag.last
+        drag.last = currentY
+        if (currentY > drag.origin + 2) leaveBottomFollow()
+        if (currentY < drag.origin - 2 && !shouldAutoScrollRef.current && !isAwayFromBottom()) rejoinBottom()
+        continuousPagingIntentRef.current = earlier ? 'earlier' : 'later'
+        if (historyMode === 'continuous' && (earlier ? container.scrollTop : container.scrollHeight - container.scrollTop - container.clientHeight) < historyPagingDistance(container)) handleScroll()
       }
       const handleTouchEnd = () => {
-        touchScrollStartYRef.current = null
+        touchDragRef.current = null
       }
       const handlePointerDown = (event: PointerEvent) => {
         if (event.pointerType !== 'touch') clearTouchPrepend()

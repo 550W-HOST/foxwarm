@@ -313,6 +313,43 @@ test('a work clock tick and a growing Markdown paragraph keep the reader inside 
   await page.close()
 })
 
+async function slowDrag() {
+  await window.ready()
+  const s = document.querySelector('.foxwarm-chat-messages')
+  const detached = () => !!document.querySelector('[data-chat-scroll-button="bottom"]')
+  const touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
+  const frame = () => new Promise(requestAnimationFrame)
+  touch('touchstart', 200)
+  for (const y of [201, 200, 202, 201, 200, 202, 200]) {
+    touch('touchmove', y)
+    await frame()
+  }
+  const jitter = detached()
+  for (let i = 1; i <= 24; i++) {
+    touch('touchmove', 200 + i * 2)
+    s.scrollTop -= 2
+    await frame()
+  }
+  touch('touchend')
+  await frame()
+  const top = s.scrollTop, height = s.scrollHeight
+  const deadline = performance.now() + 2500
+  while (s.scrollHeight <= height && performance.now() < deadline) await frame()
+  await frame()
+  return { jitter, detached: detached(), grew: s.scrollHeight > height, drift: s.scrollTop - top, gap: s.scrollHeight - s.clientHeight - s.scrollTop }
+}
+
+test('a slow touch drag leaves a streaming tail while small finger jitter keeps following', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?live&images=none`)
+  const result = await page.evaluate(slowDrag)
+  assert.equal(result.jitter, false)
+  assert.equal(result.detached, true)
+  assert.ok(result.grew && result.gap >= 40 && Math.abs(result.drift) <= 1, JSON.stringify(result))
+  await page.close()
+})
+
 test('on a phone the scroll-to-top button shows only while the reader heads up', async () => {
   const page = await browser.newPage()
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
