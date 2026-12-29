@@ -213,6 +213,7 @@ export default {
   'setup.models.sheet.src.modelId': 'Same as ID',
   'setup.models.sheet.change': 'Change',
   'setup.models.sheet.setForModel': 'Set for this model',
+  'setup.models.sheet.actionSetting': '{action}: {setting}',
   'setup.models.sheet.reset': 'Reset',
   'setup.models.sheet.turnOn': 'Turn on',
   'setup.models.sheet.audioSuggestion': 'This model accepts audio. Turn on if {provider} passes audio through.',

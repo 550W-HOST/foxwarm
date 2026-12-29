@@ -124,6 +124,8 @@ export default function ModelsOverview({
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
   const [connChecks, setConnChecks] = useState<Record<string, ConnectionCheck>>({})
   const checkRequest = useRef(0)
+  // Removing a model row unmounts the focused remove button; focus moves to the nearest model row.
+  const pendingModelFocusRef = useRef<string | null>(null)
   // Below this width the model table becomes a card list, so nothing scrolls sideways.
   const root = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -135,6 +137,15 @@ export default function ModelsOverview({
     observer.observe(element)
     return () => observer.disconnect()
   }, [outline.ok])
+  useLayoutEffect(() => {
+    const pending = pendingModelFocusRef.current
+    if (!pending) return
+    pendingModelFocusRef.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const row = Array.from(root.current?.querySelectorAll<HTMLElement>('[data-model-row]') ?? [])
+      .find((element) => element.getAttribute('data-model-row') === pending)
+    row?.querySelector<HTMLElement>('[data-model-open]')?.focus({ preventScroll: true })
+  })
   const narrow = width > 0 && width < MODEL_TABLE_MIN_WIDTH
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [selectedRedundant, setSelectedRedundant] = useState<Record<string, boolean>>({})
@@ -465,6 +476,11 @@ export default function ModelsOverview({
         data-tooltip
         onClick={(e) => {
           e.stopPropagation()
+          const row = e.currentTarget.closest<HTMLElement>('[data-model-row]')
+          const rows = Array.from(row?.parentElement?.querySelectorAll<HTMLElement>(':scope > [data-model-row]') ?? [])
+          const index = row ? rows.indexOf(row) : -1
+          const neighbor = index >= 0 ? rows[index + 1] ?? rows[index - 1] ?? null : null
+          pendingModelFocusRef.current = neighbor?.getAttribute('data-model-row') ?? null
           onRemoveModel(pKey, leaf.modelId)
         }}
         className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"

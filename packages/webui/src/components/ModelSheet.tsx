@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Code2, Sparkles, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import {
@@ -85,6 +85,43 @@ export default function ModelSheet({
   const [priceCachedDraft, setPriceCachedDraft] = useState('')
   const [priceOutputDraft, setPriceOutputDraft] = useState('')
   const [knownAsDraft, setKnownAsDraft] = useState('')
+  const sheetRootRef = useRef<HTMLDivElement>(null)
+  const pendingFocusFieldRef = useRef<EditableField | null>(null)
+  const endEdit = () => {
+    if (editing) pendingFocusFieldRef.current = editing
+    setEditing(null)
+  }
+  const settingTitles: Record<EditableField, string> = {
+    contextLimit: t('setup.models.sheet.context'),
+    maxOutput: t('setup.models.sheet.output'),
+    effort: t('setup.models.sheet.effort'),
+    imageInput: t('setup.models.sheet.image'),
+    audioInput: t('setup.models.sheet.audio'),
+    perMessageEffort: t('setup.models.sheet.perMessageEffort'),
+    pricing: t('setup.models.sheet.price'),
+    upstreamModelId: t('setup.models.sheet.upstream'),
+    historyReasoningField: t('setup.models.sheet.historyReasoningField'),
+    asyncCompact: t('setup.models.sheet.asyncCompact'),
+    compactPrewarm: t('setup.models.sheet.compactPrewarm'),
+    disallowEmptyResponse: t('setup.models.sheet.emptyResponse'),
+    idleCompactMinutes: t('setup.models.sheet.idleCompact'),
+  }
+
+  // Leaving an inline edit with Apply or Cancel returns focus to that row's edit button.
+  useLayoutEffect(() => {
+    const name = pendingFocusFieldRef.current
+    if (!name || editing) return
+    const active = document.activeElement
+    if (active && active !== document.body && active !== sheetRootRef.current?.closest('[role="dialog"]')
+      && active.closest<HTMLElement>('[data-sheet-row]')?.dataset.sheetRow !== name) {
+      pendingFocusFieldRef.current = null
+      return
+    }
+    const button = sheetRootRef.current?.querySelector<HTMLButtonElement>(`[data-sheet-edit="${name}"]`)
+    if (!button || button.disabled) return
+    pendingFocusFieldRef.current = null
+    button.focus({ preventScroll: true })
+  })
 
   const likelyKnown = useMemo(
     () => findLikelyKnownModels(leaf.upstreamModelId || leaf.modelId, knownModels, 6),
@@ -149,17 +186,17 @@ export default function ModelSheet({
   const commitField = (name: EditableField, nextValue: unknown) => {
     if (name === 'effort') {
       if (effectiveEffortSource !== 'model' && sameJsonValue(effectiveEffortVal, nextValue)) {
-        setEditing(null)
+        endEdit()
         return
       }
       onSetField('effort', nextValue)
-      setEditing(null)
+      endEdit()
       return
     }
     const current = field(name)
     // Typing/selecting the effective inherited value is a no-op so we don't write redundant fields.
     if (current && current.source !== 'model' && sameJsonValue(current.value, nextValue)) {
-      setEditing(null)
+      endEdit()
       return
     }
     if (name === 'upstreamModelId' && typeof nextValue === 'string') {
@@ -169,11 +206,11 @@ export default function ModelSheet({
       } else {
         onSetField('upstreamModelId', trimmed)
       }
-      setEditing(null)
+      endEdit()
       return
     }
     onSetField(name, nextValue)
-    setEditing(null)
+    endEdit()
   }
 
   const applyEdit = () => {
@@ -212,7 +249,7 @@ export default function ModelSheet({
       const val = textDraft.trim()
       if (!val) {
         onRemoveField('historyReasoningField')
-        setEditing(null)
+        endEdit()
       } else {
         commitField(editing, val)
       }
@@ -247,7 +284,7 @@ export default function ModelSheet({
         existingPrice.output === outputNum
       if (sameBase) {
         // Applying unchanged base rates (including on built-in or model pricing with longContext) is a no-op.
-        setEditing(null)
+        endEdit()
         return
       }
       const nextPricing: EffectivePricing = {
@@ -258,7 +295,7 @@ export default function ModelSheet({
         output: outputNum,
       }
       onSetField('pricing', nextPricing)
-      setEditing(null)
+      endEdit()
     }
   }
 
@@ -381,7 +418,7 @@ export default function ModelSheet({
           </button>
           <button
             type="button"
-            onClick={() => setEditing(null)}
+            onClick={() => endEdit()}
             className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text hover:bg-fw-hover"
           >
             {t('setup.models.sheet.cancel')}
@@ -419,16 +456,20 @@ export default function ModelSheet({
       )
     }
 
+    const setting = settingTitles[name]
+    const actionLabel = customActionLabel ?? (isInheritedFromFile ? t('setup.models.sheet.setForModel') : t('setup.models.sheet.change'))
+    const accessibleLabel = t('setup.models.sheet.actionSetting', { action: actionLabel, setting })
     return (
       <div className="flex items-center justify-end gap-1.5">
         <button
           type="button"
           data-sheet-edit={name}
+          aria-label={accessibleLabel}
           disabled={!canMutateField(name)}
           onClick={() => startEdit(name)}
           className="rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
         >
-          {customActionLabel ?? (isInheritedFromFile ? t('setup.models.sheet.setForModel') : t('setup.models.sheet.change'))}
+          {actionLabel}
         </button>
         {isModelOverride && (
           <button
@@ -480,7 +521,7 @@ export default function ModelSheet({
 
   return (
     <ModelDialog aria-labelledby="model-sheet-title" data-model-sheet={leaf.key} onClose={onClose}>
-      <div className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
+      <div ref={sheetRootRef} className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
           <ModelMarkTile modelId={leaf.upstreamModelId || leaf.modelId} />
@@ -541,7 +582,7 @@ export default function ModelSheet({
 
           {/* Context window */}
           <div className={rowClass} data-sheet-row="contextLimit">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.context')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.contextLimit}</div>
             <div className="min-w-0">
               {editing === 'contextLimit' ? (
                 <input
@@ -567,7 +608,7 @@ export default function ModelSheet({
 
           {/* Max output */}
           <div className={rowClass} data-sheet-row="maxOutput">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.output')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.maxOutput}</div>
             <div className="min-w-0">
               {editing === 'maxOutput' ? (
                 <input
@@ -590,7 +631,7 @@ export default function ModelSheet({
 
           {/* Reasoning effort */}
           <div className={rowClass} data-sheet-row="effort">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.effort')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.effort}</div>
             <div className={editing === 'effort' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'effort' ? (
                 <div className="space-y-2">
@@ -650,7 +691,7 @@ export default function ModelSheet({
 
           {/* Image input */}
           <div className={rowClass} data-sheet-row="imageInput">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.image')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.imageInput}</div>
             <div className="min-w-0">
               {editing === 'imageInput' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
@@ -669,7 +710,7 @@ export default function ModelSheet({
 
           {/* Audio input */}
           <div className={rowClass} data-sheet-row="audioInput">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.audio')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.audioInput}</div>
             <div className="min-w-0">
               {editing === 'audioInput' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
@@ -695,7 +736,7 @@ export default function ModelSheet({
 
           {/* Per-message effort */}
           <div className={rowClass} data-sheet-row="perMessageEffort">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.perMessageEffort')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.perMessageEffort}</div>
             <div className="min-w-0">
               {editing === 'perMessageEffort' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
@@ -725,7 +766,7 @@ export default function ModelSheet({
 
           {/* Pricing */}
           <div className={rowClass} data-sheet-row="pricing">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.price')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.pricing}</div>
             <div className={editing === 'pricing' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'pricing' ? (
                 <div className="grid grid-cols-3 gap-2">
@@ -799,7 +840,7 @@ export default function ModelSheet({
 
           {/* Upstream model ID */}
           <div className={rowClass} data-sheet-row="upstreamModelId">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.upstream')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.upstreamModelId}</div>
             <div className={editing === 'upstreamModelId' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'upstreamModelId' ? (
                 <input
@@ -849,11 +890,11 @@ export default function ModelSheet({
           {/* History reasoning field (Chat Completions) */}
           {showHistoryReasoning && (
             <div className={rowClass} data-sheet-row="historyReasoningField">
-              <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.historyReasoningField')}</div>
+              <div className="font-medium text-fw-text-strong">{settingTitles.historyReasoningField}</div>
               <div className={editing === 'historyReasoningField' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
                 {editing === 'historyReasoningField' ? (
                   <Select
-                    aria-label={t('setup.models.sheet.historyReasoningField')}
+                    aria-label={settingTitles.historyReasoningField}
                     value={textDraft}
                     onChange={setTextDraft}
                     className={`${modelInlineFieldClass} w-full`}
@@ -878,7 +919,7 @@ export default function ModelSheet({
 
           {/* Background compaction */}
           <div className={rowClass} data-sheet-row="asyncCompact">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.asyncCompact')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.asyncCompact}</div>
             <div className="min-w-0">
               {editing === 'asyncCompact' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
@@ -897,11 +938,11 @@ export default function ModelSheet({
 
           {/* Compaction prewarm */}
           <div className={rowClass} data-sheet-row="compactPrewarm">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.compactPrewarm')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.compactPrewarm}</div>
             <div className="min-w-0">
               {editing === 'compactPrewarm' ? (
                 <Select
-                  aria-label={t('setup.models.sheet.compactPrewarm')}
+                  aria-label={settingTitles.compactPrewarm}
                   value={textDraft === 'busy' || textDraft === 'always' ? textDraft : 'off'}
                   onChange={setTextDraft}
                   className={`${modelInlineFieldClass} max-w-full`}
@@ -927,11 +968,11 @@ export default function ModelSheet({
 
           {/* Empty responses */}
           <div className={rowClass} data-sheet-row="disallowEmptyResponse">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.emptyResponse')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.disallowEmptyResponse}</div>
             <div className="min-w-0">
               {editing === 'disallowEmptyResponse' ? (
                 <Select
-                  aria-label={t('setup.models.sheet.emptyResponse')}
+                  aria-label={settingTitles.disallowEmptyResponse}
                   value={boolDraft ? 'retry' : 'accept'}
                   onChange={(value) => setBoolDraft(value === 'retry')}
                   className={`${modelInlineFieldClass} max-w-full`}
@@ -952,7 +993,7 @@ export default function ModelSheet({
 
           {/* Idle compaction */}
           <div className={rowClass} data-sheet-row="idleCompactMinutes">
-            <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.idleCompact')}</div>
+            <div className="font-medium text-fw-text-strong">{settingTitles.idleCompactMinutes}</div>
             <div className={editing === 'idleCompactMinutes' ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>
               {editing === 'idleCompactMinutes' ? (
                 <div className="flex items-center gap-2">

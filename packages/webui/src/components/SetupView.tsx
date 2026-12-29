@@ -253,6 +253,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [modelsErrorAt, setModelsErrorAt] = useState<YamlErrorPosition | null>(null)
   const [configErrorAt, setConfigErrorAt] = useState<YamlErrorPosition | null>(null)
   const modelsSectionRef = useRef<HTMLElement | null>(null)
+  const modelsSaveBarRef = useRef<HTMLElement | null>(null)
+  const restoreModelsBarFocusRef = useRef(false)
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
   const rawModelsYamlRef = useRef(rawModelsYaml)
   const configYamlRef = useRef(configYaml)
@@ -289,6 +291,24 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setRawModelsYaml(nextValue)
     setModelsSaveResult(null)
   }
+
+  // Saving or discarding disables the focused SaveBar button; keep focus in the bar.
+  useLayoutEffect(() => {
+    if (!restoreModelsBarFocusRef.current || savingModels) return
+    const active = document.activeElement
+    if (active && active !== document.body) {
+      if (active.closest('[data-confirm-dialog]')) return
+      if (!active.closest('[data-models-save-bar]')) {
+        restoreModelsBarFocusRef.current = false
+        return
+      }
+    }
+    restoreModelsBarFocusRef.current = false
+    const bar = modelsSaveBarRef.current
+    if (!bar) return
+    const save = bar.querySelector<HTMLButtonElement>('[data-save-bar-save]:not(:disabled)')
+    ;(save ?? bar).focus({ preventScroll: true })
+  })
 
   useLayoutEffect(() => {
     if (modelsOwner && hasUnsavedModels) return protectModelsDraft(modelsOwner)
@@ -810,8 +830,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   )
   // Management keeps Cancel and Save at the bottom right of the page, the draft state at the left.
   const modelsSave = !forced ? (
-    <SaveBar dirty={hasUnsavedModels} saving={savingModels} onSave={() => void saveModels()}
-      onCancel={() => { if (savedModelsYaml !== null) updateModelsYaml(savedModelsYaml) }}
+    <SaveBar dirty={hasUnsavedModels} saving={savingModels}
+      onSave={() => { restoreModelsBarFocusRef.current = true; void saveModels() }}
+      onCancel={() => { restoreModelsBarFocusRef.current = true; if (savedModelsYaml !== null) updateModelsYaml(savedModelsYaml) }}
       saveLabel={t('setup.models.save')} className={`border-fw-border ${modelsYamlShown ? '' : 'max-w-5xl'}`}
       status={modelsUnsaved || modelsSaveResult ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{modelsUnsaved}<SaveFeedback section="models" result={modelsSaveResult} /></div> : null} />
   ) : (
@@ -1161,7 +1182,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             {modelsReady ? modelsBody : loadState}
           </div>
           {/* Both views share the same draft. The platform view shows Save after an edit. */}
-          {modelsReady && (showOwnModels || hasUnsavedModels || savingModels || modelsSaveResult) && <footer data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 [scrollbar-gutter:stable] md:px-5">
+          {modelsReady && (showOwnModels || hasUnsavedModels || savingModels || modelsSaveResult) && <footer ref={modelsSaveBarRef} tabIndex={-1} data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 outline-none [scrollbar-gutter:stable] md:px-5">
             {modelsSave}
           </footer>}
         </section>

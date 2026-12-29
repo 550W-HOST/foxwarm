@@ -25,7 +25,9 @@ const PROVIDER_DIALOG = '[data-provider-settings-dialog="local"]'
 const webkitModule = process.env.FOXWARM_WEBKIT_MODULE
 
 async function steps(page, pressImeEscape) {
+  const setup = await catalog('setup')
   const focused = (selector) => page.evaluate((s) => document.activeElement === document.querySelector(s), selector)
+  const waitForEdit = selector => page.waitForFunction(`document.activeElement === document.querySelector(${JSON.stringify(selector + ":enabled")})`)
   const inside = (selector) => page.evaluate((s) => !!document.querySelector(s)?.contains(document.activeElement), selector)
   const gone = (selector) => page.waitForFunction(`!document.querySelector(${JSON.stringify(selector)})`)
   const tabStays = async (dialog) => {
@@ -50,7 +52,7 @@ async function steps(page, pressImeEscape) {
     const el = document.querySelector(s)
     return { tag: el.tagName, label: el.getAttribute('aria-label'), popup: el.getAttribute('aria-haspopup'), ring: getComputedStyle(el).boxShadow }
   }, ROW)
-  assert.deepEqual([row.tag, row.label, row.popup], ['BUTTON', (await catalog('setup')).text('setup.models.openModel', { name: 'second-model' }), 'dialog'])
+  assert.deepEqual([row.tag, row.label, row.popup], ['BUTTON', setup.text('setup.models.openModel', { name: 'second-model' }), 'dialog'])
   assert.notEqual(row.ring, 'none', 'the focused row shows a ring')
   for (const key of ['Enter', 'Space']) {
     await page.keyboard.press(key)
@@ -70,6 +72,80 @@ async function steps(page, pressImeEscape) {
   assert.ok(await inside(SHEET) && !(await focused(SHEET)))
   await page.keyboard.press('Escape')
   await gone(SHEET)
+
+  // Model setting buttons name their setting for assistive technology; Apply and Cancel return
+  // focus to that row's button once the refreshed preview enables it again.
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(SHEET)
+  const maxOutputEdit = `${SHEET} [data-sheet-row="maxOutput"] [data-sheet-edit="maxOutput"]`
+  const maxOutputInput = `${SHEET} [data-sheet-row="maxOutput"] input[type="number"]`
+  const connectionEdit = `${SHEET} [data-sheet-row="connection"] [data-sheet-edit="connection"]`
+  const action = await page.$eval(maxOutputEdit, (el) => el.textContent.trim())
+  assert.equal(await page.$eval(maxOutputEdit, (el) => el.getAttribute('aria-label')),
+    setup.text('setup.models.sheet.actionSetting', { action, setting: setup.text('setup.models.sheet.output') }))
+  assert.equal(await page.$eval(connectionEdit, (el) => el.getAttribute('aria-label')),
+    setup.text('setup.models.sheet.actionSetting', { action: setup.text('setup.models.sheet.setForModel'), setting: setup.text('setup.models.sheet.connection') }))
+  await page.focus(connectionEdit)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(`${SHEET} [data-sheet-row="connection"] [data-sheet-connection-url]`)
+  assert.ok(await focused(`${SHEET} [data-sheet-row="connection"] [data-sheet-connection-url]`))
+  await page.evaluate(({ row, label }) => {
+    [...document.querySelectorAll(`${row} button`)].find((button) => button.textContent?.trim() === label)?.focus()
+  }, { row: `${SHEET} [data-sheet-row="connection"]`, label: setup.text('setup.models.sheet.cancel') })
+  await page.keyboard.press('Enter')
+  await waitForEdit(connectionEdit)
+
+  await page.focus(maxOutputEdit)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(maxOutputInput)
+  assert.ok(await focused(maxOutputInput), 'editing Max output focuses its input')
+  const maxOutputBefore = Number(await page.$eval(maxOutputInput, (el) => el.value))
+  await page.$eval(maxOutputInput, (el) => el.select())
+  await page.keyboard.type(String(maxOutputBefore + 100))
+  await page.keyboard.press('Enter')
+  await waitForEdit(maxOutputEdit)
+
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(maxOutputInput)
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab')
+    if (await page.evaluate((label) => document.activeElement?.textContent?.trim() === label, setup.text('setup.models.sheet.cancel'))) break
+  }
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), setup.text('setup.models.sheet.cancel'))
+  await page.keyboard.press('Enter')
+  await waitForEdit(maxOutputEdit)
+  await page.keyboard.press('Escape')
+  await gone(SHEET)
+
+  // SaveBar Cancel discards the draft and leaves focus in the save bar.
+  const bar = '[data-models-save-bar]'
+  const barSave = `${bar} [data-save-bar-save]`
+  const barCancel = `${bar} [data-save-bar-cancel]`
+  await page.waitForSelector(`${barCancel}:not(:disabled)`)
+  await page.focus(barCancel)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(`${barCancel}:disabled`)
+  await page.waitForFunction(() => document.activeElement === document.querySelector('[data-models-save-bar]'))
+  await page.waitForSelector(`[data-model-row="local/second-model"] button[aria-label="${setup.text('setup.models.removeModel')}"]`)
+
+  // Saving from the keyboard keeps focus in the save bar after its button turns off.
+  await page.focus(ROW)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(SHEET)
+  await page.focus(maxOutputEdit)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector(maxOutputInput)
+  await page.$eval(maxOutputInput, (el) => el.select())
+  await page.keyboard.type(String(maxOutputBefore + 100))
+  await page.keyboard.press('Enter')
+  await waitForEdit(maxOutputEdit)
+  await page.keyboard.press('Escape')
+  await gone(SHEET)
+  await page.waitForSelector(`${barSave}:not(:disabled)`)
+  await page.focus(barSave)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-save-feedback="models"][role="status"]')
+  await page.waitForFunction(() => document.activeElement === document.querySelector('[data-models-save-bar]'))
 
   // Provider settings takes focus, and Escape, Cancel, the backdrop and Save give it back.
   for (const close of ['Escape', 'cancel', 'backdrop', 'save']) {
@@ -144,6 +220,13 @@ async function steps(page, pressImeEscape) {
   await page.waitForSelector('[data-model-row="local/third-model"]')
   await page.waitForSelector(`${addModels}:enabled`)
   assert.ok(await focused(PROVIDER), 'the new preview leaves focus there')
+
+  // Removing a model row hands focus to the neighbouring model row's open button.
+  const removeThird = `[data-model-row="local/third-model"] button[aria-label="${setup.text('setup.models.removeModel')}"]`
+  await page.waitForSelector(removeThird)
+  await page.focus(removeThird)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.activeElement === document.querySelector('[data-model-row="local/second-model"] [data-model-open]'))
 }
 
 async function fixtureWithModels(name) {

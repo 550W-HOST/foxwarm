@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Code2, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
@@ -53,7 +53,25 @@ export default function ModelConnectionRow({
 }: ModelConnectionRowProps) {
   const { t } = useI18n()
   const overridden = hasConnectionOverride(connection)
+  const rowRef = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
+  const pendingEditFocusRef = useRef(false)
+
+  // Leaving the inline connection edit with Apply or Cancel returns focus to the row's edit button.
+  useLayoutEffect(() => {
+    if (!pendingEditFocusRef.current || editing) return
+    const active = document.activeElement
+    if (active && active !== document.body && active !== rowRef.current?.closest('[role="dialog"]')
+      && active.closest<HTMLElement>('[data-sheet-row]')?.dataset.sheetRow !== 'connection') {
+      pendingEditFocusRef.current = false
+      return
+    }
+    const button = rowRef.current?.querySelector<HTMLButtonElement>('[data-sheet-edit="connection"]')
+    if (button && !button.disabled) {
+      pendingEditFocusRef.current = false
+      button.focus({ preventScroll: true })
+    }
+  })
   const [urlDraft, setUrlDraft] = useState('')
   const [keyDraft, setKeyDraft] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
@@ -103,6 +121,7 @@ export default function ModelConnectionRow({
   const cancelEdit = () => {
     submitGuard.invalidate()
     setBusy(false)
+    pendingEditFocusRef.current = true
     setEditing(false)
   }
 
@@ -145,6 +164,7 @@ export default function ModelConnectionRow({
     const patch: ModelConnectionPatch = {}
     if (url !== (connection?.baseUrl ?? '')) patch.baseUrl = url || null
     if (keyTouched && key !== (connection?.apiKey ?? '').trim()) patch.apiKey = key || null
+    pendingEditFocusRef.current = true
     setEditing(false)
     if (patch.baseUrl !== undefined || patch.apiKey !== undefined) onApply(patch, notice)
   }
@@ -332,6 +352,10 @@ export default function ModelConnectionRow({
       <button
         type="button"
         data-sheet-edit="connection"
+        aria-label={t('setup.models.sheet.actionSetting', {
+          action: overridden ? t('setup.models.sheet.change') : t('setup.models.sheet.setForModel'),
+          setting: t('setup.models.sheet.connection'),
+        })}
         disabled={!canMutate}
         onClick={startEdit}
         className="rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
@@ -353,7 +377,7 @@ export default function ModelConnectionRow({
   )
 
   return (
-    <div className={rowClass} data-sheet-row="connection">
+    <div ref={rowRef} className={rowClass} data-sheet-row="connection">
       <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.connection')}</div>
       <div className={editing || (overridden && testable) ? 'min-w-0 max-md:col-span-full' : 'min-w-0'}>{value}</div>
       <div className={fromCellClass}>{testable && <SourcePill source={overridden ? 'model' : 'provider'} />}</div>

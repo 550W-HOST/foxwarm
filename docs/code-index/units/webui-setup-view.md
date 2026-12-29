@@ -45,6 +45,8 @@ Overview saves through the same raw `{ yaml }` request as the YAML editor. The s
 
 ## Behavior
 
+- Model edits restore focus to the named setting, save bar or adjacent row.
+
 Overview recognizes both [request image limits](../threads/image-blob-lifecycle.md#d-image-request-budget) as built-in provider fields.
 
 Config-save feedback preserves the .NET `reload.available: false` restart notice after checking explicit `notApplied` and `restartRequired` results. The host capability `managedChannels: false` hides unavailable external-channel controls while retaining the host-provided explanation.

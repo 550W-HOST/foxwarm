@@ -203,6 +203,7 @@ const setup: Translation<typeof en> = {
   'setup.models.sheet.src.modelId': '同模型 ID',
   'setup.models.sheet.change': '修改',
   'setup.models.sheet.setForModel': '为此模型设置',
+  'setup.models.sheet.actionSetting': '{action}：{setting}',
   'setup.models.sheet.reset': '恢复',
   'setup.models.sheet.turnOn': '开启',
   'setup.models.sheet.audioSuggestion': '这个模型支持音频。如果 {provider} 支持传递音频，可以开启。',
