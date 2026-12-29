@@ -2,6 +2,8 @@ import { isMember } from '../memberAccess'
 import { createPortal } from 'react-dom'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { OverlayOwnerVisible } from './menuPositioning'
+import { useConfirm } from './ConfirmDialog'
+import { same } from '../agentPermissions'
 import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
 import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
@@ -64,6 +66,7 @@ export default function AgentCreationMenu({
 }: AgentCreationMenuProps) {
   const { t, rich } = useI18n()
   const visible = useContext(OverlayOwnerVisible)
+  const { confirm: confirmDiscard, dialog: discardDialog } = useConfirm()
   const [mode, setMode] = useState<CreationMode | null>(null)
   // New agent opened from the New session dialog goes back to it; opened directly, it just closes.
   const [agentOnly, setAgentOnly] = useState(false)
@@ -118,18 +121,14 @@ export default function AgentCreationMenu({
   useEffect(() => {
     if (!mode || !visible) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || loading) return
-      if (mode === 'agent' && !agentOnly && !partlyCreated) {
-        setMode('session')
-        setError('')
-      } else {
-        setMode(null)
-        window.setTimeout(() => triggerRef.current?.focus(), 0)
-      }
+      if (event.key !== 'Escape' || loading || discardDialog) return
+      // Otherwise this press would also cancel the question it opens.
+      event.preventDefault()
+      void closeDialog()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [mode, loading, visible, agentOnly, partlyCreated])
+  })
 
   // Node names for the start location and the agent settings; read once per opening.
   const open = mode !== null
@@ -228,8 +227,13 @@ export default function AgentCreationMenu({
     setError('')
   }
 
-  const closeDialog = () => {
+  // What was filled in on New agent; one that was already created has nothing left to lose.
+  const agentDirty = mode === 'agent' && !partlyCreated
+    && (agentId !== '' || !same(agentSettings, EMPTY_AGENT_SETTINGS) || !same(agentChoices, DEFAULT_CREATION_CHOICES))
+
+  const closeDialog = async () => {
     if (loading) return
+    if (agentDirty && !await confirmDiscard({ title: t('agentCreation.discard.title'), body: t('agentCreation.discard.body'), confirmLabel: t('management.channels.discard'), cancelLabel: t('management.channels.keepEditing') })) return
     setError('')
     if (mode === 'agent' && !agentOnly && !partlyCreated) {
       setMode('session')
@@ -294,6 +298,7 @@ export default function AgentCreationMenu({
   if (isMember() && agents.length === 0) return null
   return (
     <div className="relative flex">
+      {discardDialog}
       <button
         ref={triggerRef}
         type="button"
@@ -326,13 +331,13 @@ export default function AgentCreationMenu({
 
       {mode && visible && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-fw-overlay/40 p-4" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) closeDialog()
+          if (event.target === event.currentTarget) void closeDialog()
         }}>
           {/* The scroll padding keeps a field that gets focus clear of the button bar, also when the bar shows an error. */}
           <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="scroll-pb-32 max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface p-5 shadow-fw-float">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 id="creation-dialog-title" className="text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
-              <button type="button" onClick={closeDialog} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly && !partlyCreated ? t('agentCreation.backToSession') : t('agentCreation.close')} data-tooltip>
+              <button type="button" onClick={() => void closeDialog()} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly && !partlyCreated ? t('agentCreation.backToSession') : t('agentCreation.close')} data-tooltip>
                 <X className="h-5 w-5" />
               </button>
             </div>

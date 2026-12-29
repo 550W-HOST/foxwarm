@@ -76,6 +76,13 @@ async function openNewAgent(id) {
 }
 
 /** Submits New agent and waits until it is done; the App then shows the new Agent's main Session. */
+/** Closing New agent with something filled in asks first. */
+async function discard() {
+  await visible('[data-confirm-dialog-confirm]')
+  await page.click('[data-confirm-dialog-confirm]')
+  await gone(dialog)
+}
+
 async function submit(id) {
   await page.click(`${dialog} button[type="submit"]`)
   await gone(dialog)
@@ -190,7 +197,7 @@ test('the button bar never covers what has keyboard focus', async () => {
       await page.keyboard.press('Enter')
       await visible('[data-permission-rules] [data-rule-list]')
       await page.click(`${dialog} button[aria-label]`)
-      await gone(dialog)
+      await discard()
     }
   } finally {
     await page.setViewport({ width: 1440, height: 900 })
@@ -306,7 +313,7 @@ test('Settings summarises permissions and skills and replaces the whole layer', 
   await shoot('inspector-settings-en-light.png')
   await press('[data-agent-change-permissions]')
   await visible('[data-change-permissions]')
-  assert.deepEqual((await readSelectOptions(page, `[data-change-permissions] ${PRESET}`)).map(option => option.value), ['none', 'restrictedWorker', 'channelAssistant', 'agent'])
+  assert.deepEqual((await readSelectOptions(page, `[data-change-permissions] ${PRESET}`)).map(option => option.value), ['none', 'readOnly', 'restrictedWorker', 'channelAssistant', 'agent'])
   assert.equal(await page.$eval('[data-form-dialog-submit]', button => button.disabled), true)
   await chooseSelectOption(page, `[data-change-permissions] ${PRESET}`, 'channelAssistant')
   await shoot('inspector-change-permissions-en-light.png')
@@ -385,7 +392,7 @@ async function tour(suffix, locale, mode, phone) {
     await page.$eval('[data-agent-permissions]', element => element.scrollIntoView({ block: 'start' })); await settle()
     await fits('preset'); await shoot(`new-agent-restrictedWorker-${suffix}.png`)
   }
-  await page.keyboard.press('Escape'); await gone(dialog)
+  await page.keyboard.press('Escape'); await discard()
   await page.$eval('[data-architecture-agent-id="reviewer"]', element => element.scrollIntoView({ block: 'center' }))
   await inspect('reviewer', 'settings'); await visible('[data-agent-skill-counts]')
   await page.$eval('[data-agent-permission-summary]', element => element.scrollIntoView({ block: 'center' })); await settle()

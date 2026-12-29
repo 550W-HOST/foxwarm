@@ -17,13 +17,18 @@ What New agent can choose beyond names and placement (memory source, skill copie
 
 ## Permissions
 
-- Choices: No extra limits (default), Restricted worker, Chat assistant, Same as an agent, and for a new Agent Custom. A template shows what the Agent can and can't do in fixed plain sentences; the rules themselves stay behind Show rules. **When a template changes, check these sentences against it.**
+- Choices: No extra limits (default), Read-only, Restricted worker, Chat assistant, Same as an agent, and for a new Agent Custom. A template shows what the Agent can and can't do in fixed plain sentences; the rules themselves stay behind Show rules. **When a template changes, check these sentences against it.**
 - The choice only fills `rules`, so nothing records which preset or Agent a layer came from. A layer equal to a template, whatever its key order, is described as that preset. A copy sends the source's stored form, including `{ script, data? }`; an Agent whose layer is invalid can't be a source. The source's rules are the ones it had when it was chosen: the form explains and submits that copy, whatever a list refresh brings.
 - Whether an Agent has a layer follows the stored form (`hasOwnLayer`, Main's `HasLocalLayer`), so a script that generates no rules still counts, for the Agent and as an uncopied ancestor.
 - A copy says what it leaves out, and only when something is missing: creator ancestors of the source with rules of their own (those that already bind the target are not missing), and enabled installation rules that name the source or its Sessions. The second test mirrors Main's `GlobalRulesNaming`: `match.session` holds exact IDs and only the shorthand `session` takes wildcards. Rules that name the target too are left out, since they apply there anyway. A policy that can't be read is reported as unchecked, with Retry.
-- Both templates refuse everything on master, where new Sessions start by default. The picker warns when the Agent would start there, and New agent then opens Session defaults.
+- [2026-12-29] Read-only (`read-only.rules.json`) is the preset for an installation whose only machine is master: it reads files on the Session's current Node, its own history and skills, reports to its parent and updates its own Tasks. A first deny keeps Node tools on master out of Foxwarm's `state` directory (`${workspace}/../state`, beside the default Agents directory; an installation with another `agentsDir` isn't covered). Any other file the server's account can read stays readable, and the form says so. Scripts may run because each call they make is checked against the same rules. `SkillAccessTests.ReadOnly` checks the matrix, including `ctl` forms and nested calls.
+- The other two templates refuse everything on master, where new Sessions start by default. The picker warns when the Agent would start there, and New agent then opens Session defaults.
 - Custom creates the Agent without rules and opens its Rules tab instead of its main Session; the form says it has no extra limits until then.
 - In the inspector, Change permissions replaces the whole own layer through `PUT /api/agents/{id}` `{rules, expectedRules}` after a dialog that names how many rules go. `expectedRules` is the layer the dialog described. When another one is stored by then, Main refuses, and the dialog describes the current layer and asks to confirm again; a list refresh that brings a change does the same.
+
+## Unsaved input
+
+[2026-12-29] Once anything is filled in on New agent, Escape, a press outside, Cancel, the close button and going back to New session first ask whether to discard it (`useConfirm`, with the wording of the channel dialog's buttons). An untouched form, and one whose Agent was already created, closes at once.
 
 ## Memory and skills
 

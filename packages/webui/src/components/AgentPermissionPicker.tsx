@@ -34,14 +34,21 @@ function TemplateAbilities({ template }: { template: PermissionTemplate }) {
   const { t } = useI18n()
   const noMaster = useMasterNodeOffered() === false
   const otherNodes = noMaster ? t('agentCreation.permissions.cannot.otherNodes') : t('agentCreation.permissions.cannot.masterAndOthers')
-  const worker = template === 'restrictedWorker'
   // skills/agent-management/references/memory-templates holds the rules these sentences describe.
-  const can = worker
-    ? [t('agentCreation.permissions.can.ownNode'), t('agentCreation.permissions.can.report'), t('agentCreation.permissions.can.skillsAndHistory')]
-    : [t('agentCreation.permissions.can.ownNode'), t('agentCreation.permissions.can.chatFiles'), t('agentCreation.permissions.can.loadSkillsAndHistory')]
-  const cannot = worker
-    ? [otherNodes, t('agentCreation.permissions.cannot.askOrMessage'), t('agentCreation.permissions.cannot.memory'), t('agentCreation.permissions.cannot.rest')]
-    : [otherNodes, t('agentCreation.permissions.cannot.otherSessions'), t('agentCreation.permissions.cannot.memory'), t('agentCreation.permissions.cannot.rest')]
+  const { can, cannot } = {
+    readOnly: {
+      can: [t('agentCreation.permissions.can.readFiles'), t('agentCreation.permissions.can.report'), t('agentCreation.permissions.can.skillsAndHistory')],
+      cannot: [t('agentCreation.permissions.cannot.change'), ...(noMaster ? [] : [t('agentCreation.permissions.cannot.foxwarmState')]), t('agentCreation.permissions.cannot.otherNodes'), t('agentCreation.permissions.cannot.askOrMessage'), t('agentCreation.permissions.cannot.rest')],
+    },
+    restrictedWorker: {
+      can: [t('agentCreation.permissions.can.ownNode'), t('agentCreation.permissions.can.report'), t('agentCreation.permissions.can.skillsAndHistory')],
+      cannot: [otherNodes, t('agentCreation.permissions.cannot.askOrMessage'), t('agentCreation.permissions.cannot.memory'), t('agentCreation.permissions.cannot.rest')],
+    },
+    channelAssistant: {
+      can: [t('agentCreation.permissions.can.ownNode'), t('agentCreation.permissions.can.chatFiles'), t('agentCreation.permissions.can.loadSkillsAndHistory')],
+      cannot: [otherNodes, t('agentCreation.permissions.cannot.otherSessions'), t('agentCreation.permissions.cannot.memory'), t('agentCreation.permissions.cannot.rest')],
+    },
+  }[template]
   const list = (title: string, items: string[], allowed: boolean) => (
     <div className="min-w-0">
       <p className="text-fw-small font-medium text-fw-text-strong">{title}</p>
@@ -118,7 +125,7 @@ function CopyGaps({ source, agents, target, targetId }: { source: AgentSummary; 
   )
 }
 
-const TEMPLATE_LABEL = { restrictedWorker: 'agentCreation.permissions.restrictedWorker', channelAssistant: 'agentCreation.permissions.channelAssistant' } as const
+const TEMPLATE_LABEL = { readOnly: 'agentCreation.permissions.readOnly', restrictedWorker: 'agentCreation.permissions.restrictedWorker', channelAssistant: 'agentCreation.permissions.channelAssistant' } as const
 
 /** One sentence on what an Agent's current own rules amount to. */
 export function usePermissionSummary() {
@@ -131,11 +138,17 @@ export function usePermissionSummary() {
     : t('agentCreation.permissions.summary.narrowed', { count: summary.count })
 }
 
+/** The template a choice fills the rules with, also through a copy of an Agent that has it. */
+function chosenTemplate({ preset, source }: PermissionChoice): PermissionTemplate | null {
+  if (preset === 'readOnly' || preset === 'restrictedWorker' || preset === 'channelAssistant') return preset
+  const summary = preset === 'agent' && source ? describeAgentRules(source) : null
+  return summary?.kind === 'template' ? summary.template : null
+}
+
 /** Whether the Agent would start on master under a template that refuses everything there. */
 export function startsWhereRefused(choice: PermissionChoice, startNode: string | null): boolean {
-  if (startNode !== 'master') return false
-  if (choice.preset === 'restrictedWorker' || choice.preset === 'channelAssistant') return true
-  return choice.preset === 'agent' && !!choice.source && describeAgentRules(choice.source).kind === 'template'
+  const template = chosenTemplate(choice)
+  return startNode === 'master' && template !== null && template !== 'readOnly'
 }
 
 export default function AgentPermissionPicker({ value, onChange, agents, target, targetId = target?.id ?? '', startNode, startNodeLabel, disabled = false }: {
@@ -156,8 +169,7 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
   const sources = agents.filter(agent => agent.id !== target?.id)
   const source = value.preset === 'agent' ? value.source : null
   const sourceSummary = source ? describeAgentRules(source) : null
-  const template = value.preset === 'restrictedWorker' || value.preset === 'channelAssistant' ? value.preset
-    : sourceSummary?.kind === 'template' ? sourceSummary.template : null
+  const template = chosenTemplate(value)
   const rules = source ? expandedAgentRules(source) : template ? PERMISSION_TEMPLATES[template] : []
   return (
     <div data-agent-permissions className="space-y-2">
@@ -166,6 +178,7 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
         onChange={preset => onChange({ preset: preset as PermissionChoice['preset'], source: null })}
         options={[
           { value: 'none', label: t('agentCreation.permissions.none') },
+          { value: 'readOnly', label: t('agentCreation.permissions.readOnly'), detail: t('agentCreation.permissions.readOnlyFor') },
           { value: 'restrictedWorker', label: t('agentCreation.permissions.restrictedWorker'), detail: t('agentCreation.permissions.restrictedWorkerFor') },
           { value: 'channelAssistant', label: t('agentCreation.permissions.channelAssistant'), detail: t('agentCreation.permissions.channelAssistantFor') },
           ...(sources.length ? [{ value: 'agent', label: t('agentCreation.permissions.sameAsAgent') }] : []),

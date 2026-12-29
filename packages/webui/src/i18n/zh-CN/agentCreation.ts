@@ -76,10 +76,18 @@ const zh: Translation<typeof en> = {
   'agentCreation.skills.inherited': '{count} 个来自共享记忆',
   'agentCreation.skills.view': '查看技能',
 
+  'agentCreation.discard.title': '放弃新建 Agent？',
+  'agentCreation.discard.body': '已填写的内容将丢失。',
+
   'agentCreation.permissions.title': '权限',
   'agentCreation.permissions.choose': '选择权限',
   'agentCreation.permissions.none': '不额外限制',
   'agentCreation.permissions.noneHint': '可以做实例规则允许的所有事。',
+  'agentCreation.permissions.readOnly': '只读',
+  'agentCreation.permissions.readOnlyFor': '适合查阅资料，在 master 上也能用',
+  'agentCreation.permissions.can.readFiles': '读取会话所在节点上的文件，包括那台机器上的配置和密钥文件',
+  'agentCreation.permissions.cannot.change': '运行命令，或修改文件、自己的记忆和设置',
+  'agentCreation.permissions.cannot.foxwarmState': '读取 master 上 Foxwarm 自己的配置和密钥',
   'agentCreation.permissions.restrictedWorker': '受限执行者',
   'agentCreation.permissions.restrictedWorkerFor': '适合派活',
   'agentCreation.permissions.channelAssistant': '聊天助手',

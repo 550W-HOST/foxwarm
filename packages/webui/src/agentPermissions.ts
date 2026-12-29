@@ -2,6 +2,7 @@
 // and how a stored layer is described in plain words. A preset is only a way to fill `rules`: the
 // saved layer keeps no reference to it, so a layer is recognised by comparing it with the templates.
 import channelAssistantRules from '../../../skills/agent-management/references/memory-templates/channel-assistant.rules.json'
+import readOnlyRules from '../../../skills/agent-management/references/memory-templates/read-only.rules.json'
 import restrictedWorkerRules from '../../../skills/agent-management/references/memory-templates/restricted-worker.rules.json'
 import type { AgentSummary } from './agentCreation'
 import { t } from './i18n/core'
@@ -9,9 +10,10 @@ import { t } from './i18n/core'
 /** An Agent's stored rule layer: a rule list or a `{ script, data? }` generator. */
 export type AgentRuleLayer = unknown[] | { script: string; data?: unknown }
 
-export type PermissionTemplate = 'restrictedWorker' | 'channelAssistant'
+export type PermissionTemplate = 'readOnly' | 'restrictedWorker' | 'channelAssistant'
 
 export const PERMISSION_TEMPLATES: Record<PermissionTemplate, unknown[]> = {
+  readOnly: readOnlyRules,
   restrictedWorker: restrictedWorkerRules,
   channelAssistant: channelAssistantRules,
 }

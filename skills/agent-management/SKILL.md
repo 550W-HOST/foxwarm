@@ -43,6 +43,7 @@ Starter files live in [`references/memory-templates/`](references/memory-templat
 | `coordination-base.md` | A shared base Agent that other Agents inherit: the delegation choices that differ per installation |
 | `specialized-project.md`, `research.md`, `operations.md` | Domain Agents |
 | `restricted-worker.md` + `restricted-worker.rules.json` | One shared worker Agent; each assignment gets its own Node, Session and Task |
+| `read-only.rules.json` | An Agent that only looks things up, also on `master`: reads files on its current Node, its own history and skills, and reports to its parent. On `master` it can read any file the server's account can, except Foxwarm's own `state` directory beside the default Agents directory |
 | `channel-assistant.md` + `channel-assistant.rules.json` | An Agent that answers a chat channel from a Node reserved for it |
 
 ## Routine memory edits
