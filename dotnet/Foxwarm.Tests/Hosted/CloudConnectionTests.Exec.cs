@@ -56,6 +56,21 @@ public sealed partial class CloudConnectionTests
         runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)record["id"]!, approve, null, new() { ["kind"] = "administrator" });
 
     [Fact]
+    public async Task GitHubOnlyDiscoverySkipsStoredCloudflareGrants()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var target = new TempDirectory();
+        await using var f = await Fixture.OpenAsync(github: true);
+        await f.Confirm(await f.Candidate());
+        await f.TakeOverAsync("github-only", cloudflare: false);
+        await using var runtime = await Start(f, target.Path);
+        var listed = await runtime.Ctl("connection list");
+        Assert.Equal("github", (string?)listed["provider"]);
+        Assert.Empty(listed["connections"]!.AsArray());
+        Assert.NotNull((await runtime.Ctl("connection list --provider cloudflare")).FailureMessage());
+    }
+
+    [Fact]
     public async Task GitHubRulesRequireTheExactRepositoryAndAccessAndMaskAfterDisconnect()
     {
         if (!OperatingSystem.IsLinux()) return;

@@ -37,7 +37,7 @@ internal sealed partial class TenantConnections(TenantDb db, InstanceKeys keys, 
     internal static void Rotate(PgTx tx, InstanceKeys old, InstanceKeys next)
     {
         List<(Guid, byte[], string)> rows = [];
-        using (var command = tx.Command("SELECT id,data,provider FROM tenant_connections WHERE provider IN ('cloudflare','github','cloudflare-mask','github-mask')"))
+        using (var command = tx.Command("SELECT id,data,provider FROM tenant_connections"))
         using (var reader = command.ExecuteReader())
             while (reader.Read()) rows.Add((reader.GetGuid(0), (byte[])reader[1], reader.GetString(2)));
         foreach (var (id, data, kind) in rows)

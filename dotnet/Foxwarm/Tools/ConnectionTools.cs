@@ -122,7 +122,7 @@ internal static class ConnectionTools
         return await connections.EnvironmentAsync(facts, owner.Agent, secrets, token);
     }
 
-    private static bool Reconnect(string code) => code is "github_owner_required" or "github_installation_changed" or "github_installation_suspended" or "github_permissions_required" or "registration_changed" or "admin_changed" or "grant_rejected"
+    private static bool Reconnect(string code) => code is "github_owner_required" or "github_installation_changed" or "registration_changed" or "admin_changed" or "grant_rejected"
         or "refresh_unknown" or "expired" or "insufficient_lifetime";
 
     internal static JsonObject Explain(JsonObject result, string code)
@@ -145,11 +145,11 @@ internal static class ConnectionTools
 
     private static string GitHubExplanation(string code) => code switch
     {
-        "github_owner_required" => "A space administrator who owns the GitHub organization needs to reconnect it.",
-        "github_installation_suspended" => "Resume the GitHub App installation and reconnect GitHub.",
-        "github_permissions_required" => "Approve the GitHub App permissions and reconnect GitHub.",
-        "github_repository_unavailable" => "This repository is unavailable. Check its name and the GitHub App installation, then reconnect if needed.",
-        "github_sso_required" => "Sign in to the organization through GitHub SSO and reconnect GitHub.",
+        "github_owner_required" => "Ask a space administrator who owns the GitHub organization to reconnect it.",
+        "github_installation_suspended" => "The GitHub App installation is suspended. Ask its owner to resume it on GitHub, then try again.",
+        "github_permissions_required" => "The GitHub App is missing permissions. Ask the account or organization owner to approve them on GitHub, then try again.",
+        "github_repository_unavailable" => "This repository is unavailable. It may have been renamed, moved or removed from the GitHub App installation. Ask an administrator to check it and reconnect if needed.",
+        "github_sso_required" => "The organization requires single sign-on. Ask the administrator who connected it to sign in to the organization on GitHub, then reconnect.",
         _ when Reconnect(code) => "Ask an administrator to reconnect GitHub.",
         "not_allowed" => "This Agent cannot use that GitHub connection.",
         "paused" => "This GitHub connection is paused.",

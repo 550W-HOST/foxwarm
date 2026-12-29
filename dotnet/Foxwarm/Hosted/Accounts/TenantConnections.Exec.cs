@@ -103,7 +103,7 @@ internal sealed partial class TenantConnections : ICommandConnections
             if (provider == "github")
             {
                 var issued = await GitHubAccessAsync(id, version, agent, repo!, (string)facts["access"]!, token);
-                Redaction.Register(secrets, issued.AccessToken, issued.Expires, "github-mask");
+                Redaction.Register(secrets, issued.AccessToken, issued.Expires);
                 return GitHubEnvironment(issued.AccessToken, issued.Repository.FullName, issued.App);
             }
             var value = await AccessAsync(id, version, agent, token);

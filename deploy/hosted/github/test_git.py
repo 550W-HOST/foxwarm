@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 HELPER = Path(__file__).resolve().with_name('foxwarm-git-credential')
 REPO = 'sample/notes'
 REMOTE = f'https://github.com/{REPO}.git'
-READ, WRITE = (secrets.token_hex(20) for _ in range(2))
+READ, WRITE = ('ghs_540_' + secrets.token_hex(512) + '.synthetic.' for _ in range(2))
 
 
 class GitServer(BaseHTTPRequestHandler):

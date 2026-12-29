@@ -101,7 +101,7 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
         try
         {
             using var response = await http.SendAsync(request, token);
-            if (response.Headers.TryGetValues("X-GitHub-SSO", out var sso) && sso.Any(s => s.StartsWith("required") || s.StartsWith("partial-results")))
+            if (response.Headers.TryGetValues("X-GitHub-SSO", out var sso) && sso.Any(s => s.StartsWith("required")))
                 throw new AccountError(403, "github_sso_required");
             if ((int)response.StatusCode == 429 || (int)response.StatusCode == 403 && (response.Headers.RetryAfter is not null
                 || response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.Contains("0")))
@@ -119,11 +119,10 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
     private static long Id(JsonNode? node, string field = "id") => node is JsonObject obj && obj[field] is JsonValue n
         && n.TryGetValue<long>(out var id) && id > 0 ? id : throw Failed();
     private static string Text(JsonNode? node, string field) => node is JsonObject obj && SessionWait.Text(obj[field]) is { Length: > 0 } text ? text : throw Failed();
-    private string Name(JsonNode? node, string field, string bearer)
+    private static string Name(JsonNode? node, string field)
     {
         var name = Text(node, field);
-        if (name is "." or ".." || name.Length > 255 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')
-            || name.Contains(bearer) || name.Contains(secret)) throw Failed();
+        if (name is "." or ".." || name.Length > 255 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')) throw Failed();
         return name;
     }
     private static string Token(JsonObject node, string field) => Text(node, field) is { Length: >= Secrets.SecretStore.MinimumRedactableLength } value
@@ -132,13 +131,8 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
     private static void CheckPermissions(JsonObject node, bool organization, AccountError error)
     {
         if (node["permissions"] is not JsonObject p || SessionWait.Text(p["contents"]) != "write"
-            || SessionWait.Text(p["pull_requests"]) != "write" || organization && SessionWait.Text(p["members"]) != "read"
-            || p.Any(pair => pair.Key switch
-            {
-                "contents" or "pull_requests" => false,
-                "metadata" or "members" => SessionWait.Text(pair.Value) != "read",
-                _ => true,
-            })) throw error;
+            || SessionWait.Text(p["pull_requests"]) != "write" || organization && SessionWait.Text(p["members"]) is not ("read" or "write"))
+            throw error;
     }
 
     internal async Task<GitHubGrant> ExchangeAsync(string code, string verifier, CancellationToken token)
@@ -147,7 +141,7 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
         var app = await SendAsync("app", jwt, token, app: true);
         if (SessionWait.Text(app["client_id"]) != registration.ClientId) throw InvalidClient();
         CheckPermissions(app, true, InvalidClient());
-        var slug = Name(app, "slug", jwt);
+        var slug = Name(app, "slug");
         var result = await SendAsync("", null, token, new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["client_id"] = registration.ClientId, ["client_secret"] = secret, ["code"] = code,
@@ -165,7 +159,7 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
     private async Task<GitHubUser> UserAsync(string uat, CancellationToken token)
     {
         var user = await SendAsync("user", uat, token);
-        return new(Id(user), Name(user, "login", uat));
+        return new(Id(user), Name(user, "login"));
     }
 
     private async Task<List<JsonObject>> PagesAsync(string path, string field, string bearer, CancellationToken token)
@@ -175,33 +169,31 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
         for (var page = 1; ; page++)
         {
             var response = await SendAsync($"{path}?per_page=100&page={page}", bearer, token);
-            if (response["total_count"] is not JsonValue count || !count.TryGetValue<int>(out var total) || total < 0
-                || response[field] is not JsonArray { Count: <= 100 } values) throw Failed();
+            if (response[field] is not JsonArray { Count: <= 100 } values) throw Failed();
             foreach (var item in values)
             {
                 if (item is not JsonObject value || !seen.Add(Id(item))) throw Failed();
                 items.Add(value);
             }
-            if (items.Count == total) return items;
-            if (values.Count == 0 || items.Count > total) throw Failed();
+            if (values.Count < 100) return items;
         }
     }
 
-    private GitHubInstallation Installation(JsonObject item, string bearer) =>
-        new(Id(item), Id(item["account"]), Name(item["account"], "login", bearer), Text(item, "target_type"));
+    private static GitHubInstallation Installation(JsonObject item) =>
+        new(Id(item), Id(item["account"]), Name(item["account"], "login"), Text(item, "target_type"));
 
     internal async Task<GitHubInstallation[]> InstallationsAsync(GitHubGrant grant, CancellationToken token)
     {
         var items = await PagesAsync("user/installations", "installations", grant.UserToken!, token);
         return items.Where(i => Id(i, "app_id") == grant.App.Id && Text(i, "target_type") is "User" or "Organization")
-            .Select(i => Installation(i, grant.UserToken!)).Where(i => i.Type == "Organization" || i.OwnerId == grant.User.Id).ToArray();
+            .Select(Installation).Where(i => i.Type == "Organization" || i.OwnerId == grant.User.Id).ToArray();
     }
 
     private async Task VerifyAsync(GitHubGrant grant, GitHubInstallation target, CancellationToken token)
     {
         var jwt = Jwt();
         var item = await SendAsync($"app/installations/{target.Id}", jwt, token, missing: InstallationError, app: true);
-        if (Id(item, "app_id") != grant.App.Id || Installation(item, jwt) != target || Id(item, "target_id") != target.OwnerId
+        if (Id(item, "app_id") != grant.App.Id || Installation(item) != target || Id(item, "target_id") != target.OwnerId
             || target.Type == "User" && target.OwnerId != grant.User.Id) throw InstallationError();
         if (!item.ContainsKey("suspended_at")) throw Failed();
         if (item["suspended_at"] is not null) throw new AccountError(409, "github_installation_suspended");
@@ -216,9 +208,9 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
             || Id(item["organization"]) != target.OwnerId) throw OwnerError();
     }
 
-    private GitHubRepository Repository(JsonObject item, GitHubInstallation target, string bearer)
+    private static GitHubRepository Repository(JsonObject item, GitHubInstallation target)
     {
-        var name = Name(item, "name", bearer);
+        var name = Name(item, "name");
         if (Id(item["owner"]) != target.OwnerId || Text(item, "full_name") != target.Login + "/" + name) throw RepositoryError();
         return new(Id(item), target.Login + "/" + name);
     }
@@ -232,14 +224,14 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
         if (target.Type == "Organization") await OwnerAsync(grant.User, target, uat, true, token);
         var items = await PagesAsync($"user/installations/{target.Id}/repositories", "repositories", uat, token);
         return grant with { Installation = target, Repositories = items.Where(i => Id(i["owner"]) == target.OwnerId)
-            .Select(i => Repository(i, target, uat)).ToArray() };
+            .Select(i => Repository(i, target)).ToArray() };
     }
 
     internal static JsonObject Permissions(string access) => access switch
     {
         "read" => new() { ["contents"] = "read", ["pull_requests"] = "read" },
         "push" => new() { ["contents"] = "write" },
-        "pr" => new() { ["pull_requests"] = "write" },
+        "pr" => new() { ["contents"] = "read", ["pull_requests"] = "write" },
         "push_pr" => new() { ["contents"] = "write", ["pull_requests"] = "write" },
         _ => throw new AccountError(400, "invalid_access"),
     };
@@ -265,11 +257,11 @@ internal sealed class GitHubClient(GitHubRegistration registration, string secre
                 || actual.Any(p => !permissions.ContainsKey(p.Key) && !(p.Key == "metadata" && SessionWait.Text(p.Value) == "read")))
                 throw Failed();
             if (!DateTimeOffset.TryParse(Text(result, "expires_at"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expires)
-                || expires <= DateTimeOffset.UtcNow.AddMinutes(7) || expires > DateTimeOffset.UtcNow.AddMinutes(62)) throw Failed();
+                || expires <= DateTimeOffset.UtcNow.AddMinutes(7)) throw Failed();
             var bearer = Token(result, "token");
             var scope = result.ContainsKey("repositories") ? result : await SendAsync("installation/repositories?per_page=100", bearer, token);
             if (scope != result && Id(scope, "total_count") != 1 || scope["repositories"] is not JsonArray { Count: 1 } repos
-                || repos[0] is not JsonObject item || Repository(item, target, bearer) != repository) throw RepositoryError();
+                || repos[0] is not JsonObject item || Repository(item, target) != repository) throw RepositoryError();
             return (bearer, expires);
         }
     }

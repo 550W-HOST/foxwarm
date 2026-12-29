@@ -14,22 +14,22 @@ public sealed partial class CloudConnectionTests
         internal const string ClientId = "Iv23SyntheticClient";
         internal const string Secret = "synthetic-github-client-secret";
         private const string Code = "synthetic-github-code";
-        internal const string Access = "ghs_synthetic-installation-token-";
+        internal static readonly string Access = "ghs_540_" + new string('x', 1024) + ".synthetic.";
         private const string UserAccess = "ghu_synthetic-user-token";
         private const string Callback = "https://" + Apex + "/connections/github/callback";
         private readonly RSA key = RSA.Create(2048);
         internal string PrivateKeyPem => key.ExportRSAPrivateKeyPem();
         private string? challenge;
-        internal bool Hidden, Suspended, OmitTokenRepositories, ExtraPermissions, ExtraRepository, Removed;
+        internal bool MissingPermission, Hidden, Suspended, OmitTokenRepositories, ExtraPermissions, ExtraRepository, Removed;
         internal string Role = "admin";
         internal int OwnerUserId = 9001;
         internal int ExtraRepositories;
         internal HttpStatusCode? Status;
         internal List<JsonObject> TokenRequests = [];
         private readonly Dictionary<string, (JsonObject Repository, bool Membership)> tokens = [];
-        private static JsonObject Permissions => new()
+        private JsonObject Permissions => new()
         {
-            ["contents"] = "write", ["pull_requests"] = "write", ["metadata"] = "read", ["members"] = "read",
+            ["workflows"] = "write", ["contents"] = MissingPermission ? "read" : "write", ["pull_requests"] = "write", ["metadata"] = "read", ["members"] = "read",
         };
         internal static void Safe(string text)
         {
@@ -118,7 +118,10 @@ public sealed partial class CloudConnectionTests
                 case "/app": return Json(new() { ["client_id"] = ClientId, ["slug"] = "test-app", ["id"] = 540, ["permissions"] = Permissions });
                 case "/users/test-app[bot]": return Json(new() { ["login"] = "test-app[bot]", ["id"] = 5409, ["type"] = "Bot" });
                 case "/user": return Json(Owner(false));
-                case "/user/installations": return Page("installations", Hidden ? [Installation(false)] : [Installation(true), Installation(false)]);
+                case "/user/installations":
+                    var resultPage = Page("installations", Hidden ? [Installation(false)] : [Installation(true), Installation(false)]);
+                    resultPage.Headers.Add("X-GitHub-SSO", "partial-results; organizations=42");
+                    return resultPage;
                 case "/app/installations/9301" or "/app/installations/9302": return Json(Installation(org));
                 case "/user/installations/9301/repositories":
                     return Page("repositories", [Repository(true, 9201), .. Enumerable.Range(10001, ExtraRepositories).Select(i => Repository(true, i))]);
@@ -137,6 +140,8 @@ public sealed partial class CloudConnectionTests
                     var id = (int)Assert.Single(body["repository_ids"]!.AsArray())!;
                     if (Removed || id != (org ? 9201 : 9202)) return Json(new(), HttpStatusCode.UnprocessableEntity);
                     var permissions = body["permissions"]!.DeepClone().AsObject();
+                    // Private PRs need readable base and head refs.
+                    if ((string?)permissions["pull_requests"] == "write") Assert.Contains((string?)permissions["contents"], new[] { "read", "write" });
                     permissions["metadata"] = "read";
                     if (ExtraPermissions) permissions["workflows"] = "write";
                     var access = Access + TokenRequests.Count;

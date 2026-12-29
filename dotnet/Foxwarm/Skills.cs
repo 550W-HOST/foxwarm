@@ -42,7 +42,7 @@ internal enum SkillAccess
 }
 
 // Knowledge discovery only: entry documents are loaded on demand, never executable tool registration.
-internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true)
+internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true, bool githubConnections = false)
 {
     // Beside the Agent folders, in the installation namespace. '@' cannot occur in an Agent name.
     internal const string SharedDirectory = "@skills";
@@ -97,7 +97,8 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         !masterNode && rootType == "global" ? MasterNodeResources.GetValueOrDefault(name) : null;
 
     private bool Unavailable(string name, string rootType) =>
-        !masterNode && rootType == "global" && MasterNodeSkills.Contains(name);
+        rootType == "global" && (!masterNode && MasterNodeSkills.Contains(name)
+            || !githubConnections && name == "github-repository");
 
     // The Agent whose skills the skill tool reads: agentName, trimmed, else the caller's. The
     // handler and the operation plan (`skill-agent`) both use it.

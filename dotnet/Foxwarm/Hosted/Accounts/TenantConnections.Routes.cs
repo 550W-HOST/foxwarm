@@ -170,7 +170,7 @@ internal sealed partial class TenantConnections
     }
 
     private JsonObject Confirm(TenantAccounts.Login login, string provider, Guid id, string? account, string[] names,
-        GitHubGrant? selected = null, Dictionary<string, long>? previousAgents = null) => db.Write(tx =>
+        GitHubGrant? selected = null) => db.Write(tx =>
     {
         var value = Pending(tx, login, provider, id);
         var pending = value.Pending!;
@@ -180,7 +180,6 @@ internal sealed partial class TenantConnections
         if (selected is null && !value.Accounts.Any(item => item.Id == account)) throw new AccountError(400, "invalid_account");
         if (pending.Replacement is { } target) CheckVersion(Get(tx, target, provider), pending.PriorVersion!.Value);
         var agents = SelectAgents(tx, names);
-        if (previousAgents is not null && agents.Any(p => previousAgents[p.Key] != p.Value)) throw new AccountError(409, "invalid_agent");
         var saved = value with { Account = account, Pending = null, Agents = agents, GitHub = selected };
         var connectionId = pending.Replacement ?? id;
         Save(tx, connectionId, saved);

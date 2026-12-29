@@ -17,11 +17,11 @@ internal sealed class ConnectionRedaction(TenantDb db, InstanceKeys keys)
         db.Write(tx =>
         {
             tx.Execute("DELETE FROM tenant_connections WHERE pending_until<=now()");
-            using var command = tx.Command("SELECT id,data,pending_until,provider FROM tenant_connections WHERE provider IN ($1,'github-mask')", Kind);
+            using var command = tx.Command("SELECT id,data,pending_until FROM tenant_connections WHERE provider=$1", Kind);
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
-                var purpose = TenantConnections.Purpose(db.TenantId, reader.GetGuid(0), reader.GetString(3));
+                var purpose = TenantConnections.Purpose(db.TenantId, reader.GetGuid(0), Kind);
                 var access = Encoding.UTF8.GetString(DekRotationCipher.Unwrap(keys, purpose, (byte[])reader[1]));
                 active[access] = reader.GetFieldValue<DateTimeOffset>(2);
             }
@@ -38,24 +38,25 @@ internal sealed class ConnectionRedaction(TenantDb db, InstanceKeys keys)
             var now = DateTimeOffset.UtcNow;
             foreach (var pair in active)
                 if (pair.Value <= now) active.Remove(pair.Key);
-            return active.Keys.Select(access => new KnownSecret("connection-access-token", access)).ToArray();
+            return active.Keys.Select(access => new KnownSecret(
+                access.StartsWith("ghs_", StringComparison.Ordinal) ? "github-access-token" : "cloudflare-access-token", access)).ToArray();
         }
     }
 
-    internal void Register(InstanceSecrets secrets, string access, DateTimeOffset expires, string kind = Kind)
+    internal void Register(InstanceSecrets secrets, string access, DateTimeOffset expires)
     {
         lock (active)
         {
             if (active.GetValueOrDefault(access) < expires)
             {
                 var id = Guid.NewGuid();
-                var purpose = TenantConnections.Purpose(db.TenantId, id, kind);
+                var purpose = TenantConnections.Purpose(db.TenantId, id, Kind);
                 var data = DekRotationCipher.Wrap(keys, purpose, Encoding.UTF8.GetBytes(access));
                 db.Write(tx =>
                 {
                     tx.Execute("DELETE FROM tenant_connections WHERE pending_until<=now()");
                     return tx.Execute("INSERT INTO tenant_connections(id,provider,key_id,data,pending_until) VALUES ($1,$2,$3,$4,$5)",
-                        id, kind, keys.KeyId, data, expires);
+                        id, Kind, keys.KeyId, data, expires);
                 });
                 active[access] = expires;
                 secrets.Invalidate();

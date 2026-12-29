@@ -290,7 +290,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     ?? hostPaths?.SkillsRoot
                     ?? Path.Combine(AppContext.BaseDirectory, "skills")
             ),
-            Capabilities.MasterNode
+            Capabilities.MasterNode,
+            githubConnections: Capabilities.Connections?.Services.HasFlag(ConnectionServices.GitHub) == true
         );
         memory = new AgentMemory(
             agents,

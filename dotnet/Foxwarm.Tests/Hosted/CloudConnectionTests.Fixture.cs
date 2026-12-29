@@ -142,7 +142,7 @@ public sealed partial class CloudConnectionTests
             return f;
         }
 
-        internal async Task TakeOverAsync(string replica, string name = "default")
+        internal async Task TakeOverAsync(string replica, string name = "default", bool cloudflare = true)
         {
             var id = await Db.TenantIdAsync(name);
             Tenant = new TenantDb(Db.OpenApp(), id, await Db.TakeLeaseAsync(id, replica));
@@ -154,7 +154,7 @@ public sealed partial class CloudConnectionTests
                 key.ImportFromPem(GitHub.PrivateKeyPem);
                 github = new(App, GitHubMock.Secret, key, new HttpClient(GitHub, false));
             }
-            Connections = new TenantConnections(Tenant, keys, new(Client, Cloudflare.Secret, new HttpClient(Peer, false)), github);
+            Connections = new TenantConnections(Tenant, keys, cloudflare ? new(Client, Cloudflare.Secret, new HttpClient(Peer, false)) : null, github);
             Owners.Add(Connections);
             accounts = new TenantAccounts(Tenant, Client.Origin, name, 443);
             Tenant.Write(tx =>

@@ -27,11 +27,11 @@ internal sealed partial class TenantConnections
     {
         static long Number(JsonNode? n) => long.TryParse(SessionWait.Text(n), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
             && value > 0 ? value : throw InvalidRequest();
-        var (grant, agents) = db.Write(tx =>
+        var grant = db.Write(tx =>
         {
             var value = Pending(tx, login, "github", id);
             if (ReconnectReason(tx, id, value) is not null) throw new AccountError(409, "reconnect_required");
-            return (value.GitHub!, SelectAgents(tx, names));
+            return value.GitHub!;
         });
         if (action == "installations") return await InstallationChoicesAsync(grant, token);
         var target = await GitHub.RepositoriesAsync(grant, Number(body["installationId"]), token);
@@ -42,7 +42,7 @@ internal sealed partial class TenantConnections
         if (subset.Length != requested.Count) throw new AccountError(409, "github_repository_unavailable");
         token.ThrowIfCancellationRequested();
         return Confirm(login, "github", id, target.Installation!.OwnerId.ToString(), names,
-            target with { UserToken = null, Repositories = subset }, agents);
+            target with { UserToken = null, Repositories = subset });
     }
 
     internal async Task<(string AccessToken, DateTimeOffset Expires, GitHubRepository Repository, GitHubApp App)> GitHubAccessAsync(
@@ -66,8 +66,7 @@ internal sealed partial class TenantConnections
             db.Write(Check);
             return (result.AccessToken, result.Expires, repository, grant.App);
         }
-        catch (AccountError e) when (e.Message is "github_owner_required" or "github_installation_changed"
-            or "github_installation_suspended" or "github_permissions_required")
+        catch (AccountError e) when (e.Message is "github_owner_required" or "github_installation_changed")
         {
             db.Write(tx =>
             {

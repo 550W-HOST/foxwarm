@@ -1,13 +1,13 @@
 ---
 name: github-repository
-description: Work on an existing GitHub repository through a Cloud connection. Use when the user wants to clone or fetch code, push a branch or open a pull request on GitHub and exec offers repositoryId.
+description: Clone, fetch, push and open pull requests on GitHub repositories connected to this space. Use when the user wants work done in an existing GitHub repository and exec's connection parameter offers repositoryId.
 ---
 
 # Work on a connected GitHub repository
 
 ## Choose a repository
 
-Run `ctl connection list --provider github` yourself in the user's conversation, even before delegating. Match the requested `OWNER/REPO` and use its connection ID and repository ID as strings. If the target is ambiguous, ask which repository to use. If the list is empty, point to the connection card in this conversation and end the turn. A space administrator who owns the account or organization can connect it. If a repository is missing, ask the administrator to check the App installation and reconnect with that repository selected. Check the list again when the user continues.
+Use `ctl connection list --provider github`. Run it in the conversation the user is in, because the connection card appears there, and pass the IDs on when you delegate. Match the requested `OWNER/REPO` and use its connection ID and repository ID as strings. If the target is ambiguous, ask which repository to use. If the list is empty, point to the connection card in this conversation and end the turn. A space administrator who owns the account or organization can connect it. If a repository is missing, ask the administrator to check the App installation and reconnect with that repository selected. Check the list again when the user continues.
 
 Supply `connection={"id":"<connection ID>","repositoryId":"<repository ID>","access":"read"}` to `exec` only for the commands below that need GitHub. Each command gets a fresh token for one repository. The space administrator approves it unless a rule already covers it. Stop if declined. Use separate commands for other repositories, including private submodules. Never ask for a token, put one in a command or URL, print the environment, enable tracing or run `gh auth login`.
 

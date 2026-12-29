@@ -86,7 +86,7 @@ public sealed partial class CloudConnectionTests
     [Theory]
     [InlineData("read", "{\"contents\":\"read\",\"pull_requests\":\"read\"}")]
     [InlineData("push", "{\"contents\":\"write\"}")]
-    [InlineData("pr", "{\"pull_requests\":\"write\"}")]
+    [InlineData("pr", "{\"contents\":\"read\",\"pull_requests\":\"write\"}")]
     [InlineData("push_pr", "{\"contents\":\"write\",\"pull_requests\":\"write\"}")]
     public async Task GitHubChecksTheOwnerBeforeMintingOneExactCommandToken(string access, string permissions)
     {
@@ -133,8 +133,13 @@ public sealed partial class CloudConnectionTests
         Assert.Equal(3, mock.TokenRequests.Count);
         mock.Removed = true;
         Assert.Equal("github_repository_unavailable", (await Assert.ThrowsAsync<AccountError>(() => Issue())).Message);
+        mock.Removed = false;
         mock.Suspended = true;
         Assert.Equal("github_installation_suspended", (await Assert.ThrowsAsync<AccountError>(() => Issue())).Message);
-        Assert.Equal("reconnect", (string?)(await f.Call("list", provider: "github")).Data["connections"]![0]!["status"]);
+        mock.Suspended = false;
+        mock.MissingPermission = true;
+        Assert.Equal("github_permissions_required", (await Assert.ThrowsAsync<AccountError>(() => Issue())).Message);
+        mock.MissingPermission = false;
+        await Issue();
     }
 }
