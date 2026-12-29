@@ -23,6 +23,7 @@ Use this entry to choose an operation, then read only the linked section. Routin
 | Task | Read when needed |
 | --- | --- |
 | Create an Agent | [Create an Agent](references/OPERATIONS.md#create-an-agent) |
+| Write or change a template that New agent offers | [Agent templates](references/AGENT-TEMPLATES.md) |
 | Restrict an Agent, for example a delegated worker or a chat-facing assistant | [Restrict an Agent](references/OPERATIONS.md#restrict-an-agent) and its [templates](#templates) |
 | Run delegated work in a disposable environment | `node-setup`: the container Provider and the development workflow |
 | Choose where an Agent's Sessions run | [Placement](references/OPERATIONS.md#placement) |
