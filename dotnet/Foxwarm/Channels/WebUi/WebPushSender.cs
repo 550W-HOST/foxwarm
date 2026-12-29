@@ -13,15 +13,40 @@ internal sealed class WebPushSender : IDisposable
 {
     private readonly HttpClient http;
     private readonly PushServiceClient client;
-    private readonly string? subject;
+    private readonly Lazy<Task<string?>> subject;
+
+    private static async Task<string?> ContactAsync(Uri? origin, EgressPolicy policy)
+    {
+        if (origin is not { Scheme: "https", IsLoopback: false, HostNameType: UriHostNameType.Dns }
+            || origin.UserInfo.Length != 0 || !origin.IdnHost.Contains('.')
+            || origin.IdnHost.Split('.')[^1] is "local" or "lan" or "internal" or "home" or "arpa" or "test" or "invalid" or "localhost")
+            return null;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await policy.For(EgressPurpose.WebPush).ResolveCheckedAsync(origin.IdnHost, timeout.Token);
+            return origin.GetLeftPart(UriPartial.Authority);
+        }
+        catch { return null; } // The optional contact must not prevent delivery on a private site.
+    }
+
+    // The library reads error content after the response headers. Never hand it a live stream.
+    private sealed class HeadersOnly(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var response = await base.SendAsync(request, token);
+            response.Content.Dispose();
+            response.Content = null;
+            return response;
+        }
+    }
 
     internal WebPushSender(Uri? origin, EgressPolicy policy, HttpMessageHandler? handler = null)
     {
-        subject = origin is { Scheme: "https", IsLoopback: false } ? origin.GetLeftPart(UriPartial.Authority) : null;
-        http = EgressHttp.Client(handler ?? EgressHttp.Handler(policy, EgressPurpose.WebPush,
-            new() { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(5) }),
-            TimeSpan.FromSeconds(10));
-        http.MaxResponseContentBufferSize = 16 * 1024;
+        subject = new(() => ContactAsync(origin, policy));
+        http = EgressHttp.Client(new HeadersOnly(handler ?? EgressHttp.Handler(policy, EgressPurpose.WebPush,
+            new() { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(5) })));
         client = new(http) { AutoRetryAfter = false };
     }
 
@@ -33,12 +58,8 @@ internal sealed class WebPushSender : IDisposable
             return false;
         return url.IdnHost switch
         {
-            "web.push.apple.com" => true,
-            "fcm.googleapis.com" => url.AbsolutePath.StartsWith("/fcm/send/", StringComparison.Ordinal)
-                || url.AbsolutePath.StartsWith("/wp/", StringComparison.Ordinal),
-            "updates.push.services.mozilla.com" => url.AbsolutePath.StartsWith("/wpush/", StringComparison.Ordinal),
-            var host => host.EndsWith(".notify.windows.com", StringComparison.OrdinalIgnoreCase)
-                && url.AbsolutePath.StartsWith("/w/", StringComparison.Ordinal),
+            "web.push.apple.com" or "fcm.googleapis.com" or "updates.push.services.mozilla.com" => true,
+            var host => host.EndsWith(".notify.windows.com", StringComparison.OrdinalIgnoreCase),
         };
     }
 
@@ -80,9 +101,11 @@ internal sealed class WebPushSender : IDisposable
         if (!Allows(endpoint)) return HttpStatusCode.BadRequest;
         try
         {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
             using var authentication = new VapidAuthentication((string)keys["publicKey"]!, (string)keys["privateKey"]!)
             {
-                Subject = subject,
+                Subject = await subject.Value.WaitAsync(timeout.Token),
             };
             var subscription = new PushSubscription
             {
@@ -90,7 +113,7 @@ internal sealed class WebPushSender : IDisposable
                 Keys = new Dictionary<string, string> { ["p256dh"] = (string)device["p256dh"]!, ["auth"] = (string)device["auth"]! },
             };
             var message = new PushMessage(payload.ToJsonString()) { TimeToLive = 120, Topic = (string)payload["tag"]! };
-            await client.RequestPushMessageDeliveryAsync(subscription, message, authentication, token);
+            await client.RequestPushMessageDeliveryAsync(subscription, message, authentication, timeout.Token);
             return HttpStatusCode.Created;
         }
         catch (PushServiceClientException failure) { return failure.StatusCode; }

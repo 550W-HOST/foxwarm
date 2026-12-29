@@ -23,7 +23,7 @@ public sealed class WebPushTests
     [InlineData("https://web.push.apple.com.example.org/a", false)]
     [InlineData("https://127.0.0.1/test", false)]
     [InlineData("https://example.org@web.push.apple.com/a", false)]
-    [InlineData("https://fcm.googleapis.com/other", false)]
+    [InlineData("https://fcm.googleapis.com/other", true)]
     public void Only_push_service_endpoints_are_allowed(string endpoint, bool allowed) =>
         Assert.Equal(allowed, WebPushSender.Allows(endpoint));
 
@@ -38,7 +38,14 @@ public sealed class WebPushTests
             Authorization = request.Headers.Authorization?.ToString();
             Encoding = request.Content!.Headers.ContentEncoding.Single();
             Bodies.Add(await request.Content.ReadAsByteArrayAsync(cancellationToken));
-            return new(Status) { Content = new StringContent("private endpoint details") };
+            return new(Status) { Content = new UnreadContent() };
+        }
+
+        private sealed class UnreadContent : HttpContent
+        {
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+                throw new InvalidOperationException("Provider error body must not be read");
+            protected override bool TryComputeLength(out long length) { length = 0; return false; }
         }
     }
 
@@ -68,7 +75,7 @@ public sealed class WebPushTests
         var document = new FileStateDocuments(temp.Path).Open(StateDocumentName.WebPush);
         var store = new WebPushStore(document, secrets);
         var gateway = new Gateway();
-        using var sender = new WebPushSender(new Uri("https://example.org"), EgressPolicy.Unguarded, gateway);
+        using var sender = new WebPushSender(new Uri("https://nas.lan"), EgressPolicy.Unguarded, gateway);
         var push = new WebPush(store, sender, "instance", null, default);
         var state = store.Prepare();
         var subscription = Subscription(state);
@@ -91,9 +98,54 @@ public sealed class WebPushTests
         gateway.Status = HttpStatusCode.Gone;
         Assert.Equal(502, ((IStatusCodeHttpResult)await Call(push, "test", body)).StatusCode);
         Assert.StartsWith("vapid ", gateway.Authorization);
+        Assert.Null(JsonNode.Parse(WebEncoders.Base64UrlDecode(gateway.Authorization!.Split('.')[1]))!["sub"]);
         Assert.Equal("aes128gcm", gateway.Encoding);
         Assert.DoesNotContain("Foxwarm", Encoding.UTF8.GetString(Assert.Single(gateway.Bodies)));
         Assert.Empty(store.Read()!["devices"]!.AsObject());
+    }
+
+    [Fact]
+    public async Task A_reset_requires_unreadable_data_and_administrator_access()
+    {
+        using var temp = new TempDirectory();
+        using var secrets = new InstanceSecrets(temp.Path);
+        var document = new FileStateDocuments(temp.Path).Open(StateDocumentName.WebPush);
+        document.ReplaceText("invalid ciphertext");
+        var store = new WebPushStore(document, secrets);
+        using var sender = new WebPushSender(null, EgressPolicy.Unguarded, new Gateway());
+        var push = new WebPush(store, sender, "instance", null, default);
+        var status = (IValueHttpResult)await Call(push, "status", new());
+        Assert.Equal("unreadable", (string?)((JsonObject)status.Value!)["error"]);
+        Assert.Equal(503, ((IStatusCodeHttpResult)await Call(push, "prepare", new())).StatusCode);
+        var member = BrowserPrincipal.Instance with { Role = "member" };
+        Assert.Equal(403, ((IStatusCodeHttpResult)await Call(push, "reset", new(), member)).StatusCode);
+        Assert.Equal("invalid ciphertext", document.ReadText());
+        Assert.Equal(204, ((IStatusCodeHttpResult)await Call(push, "reset", new())).StatusCode);
+        var restored = document.ReadText();
+        Assert.NotNull(new WebPushStore(document, secrets).Read()!["publicKey"]);
+        Assert.Equal(409, ((IStatusCodeHttpResult)await Call(push, "reset", new())).StatusCode);
+        Assert.Equal(restored, document.ReadText());
+    }
+
+    [Theory]
+    [InlineData(403, "rejected")]
+    [InlineData(429, "rateLimited")]
+    [InlineData(500, "unreachable")]
+    public async Task Provider_failures_expose_only_a_category(int code, string category)
+    {
+        using var temp = new TempDirectory();
+        using var secrets = new InstanceSecrets(temp.Path);
+        var store = new WebPushStore(new FileStateDocuments(temp.Path).Open(StateDocumentName.WebPush), secrets);
+        var gateway = new Gateway { Status = (HttpStatusCode)code };
+        var policy = EgressPolicy.Unguarded.WithTransport((_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8") }),
+            (_, _) => throw new InvalidOperationException());
+        using var sender = new WebPushSender(new Uri("https://example.org/path"), policy, gateway);
+        var push = new WebPush(store, sender, "instance", null, default);
+        var body = (JsonObject)((IValueHttpResult)await Call(push, "subscribe", Subscription(store.Prepare()))).Value!;
+        var response = (JsonObject)((IValueHttpResult)await Call(push, "test", body)).Value!;
+        Assert.Equal(category, (string?)response["error"]);
+        Assert.Equal(category, (string?)store.Read()!["devices"]![(string)body["id"]!]!["error"]);
+        Assert.Equal("https://example.org", (string?)JsonNode.Parse(WebEncoders.Base64UrlDecode(gateway.Authorization!.Split('.')[1]))!["sub"]);
     }
 
     [Fact]

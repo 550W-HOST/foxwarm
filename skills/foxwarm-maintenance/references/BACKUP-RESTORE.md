@@ -28,6 +28,9 @@ files together: when `state/secrets.json` exists but the key file is missing,
 Foxwarm keeps the store locked instead of creating a new key, and settings that
 use `${secret:NAME}` stay unavailable until the original key is restored.
 
+`state/web-push.bin` also requires the original instance key. Restoring without
+this document or resetting it requires every device to enable push again.
+
 `state/text-redaction.sqlite` is an optional, encrypted cache of model text
 redaction results under the same key. Backing it up keeps redacted model
 requests prefix-stable after a restore; omitting or deleting it only costs one

@@ -274,6 +274,7 @@ internal sealed class HttpServer
                 await next();
         });
         var resources = new HttpAssets(sessions.Models.ConfigurationOwner?.Paths.ResourceRoot ?? AppContext.BaseDirectory);
+        var dist = WebUiEnabled && distRoot is not null ? new HttpAssets(Path.GetDirectoryName(distRoot)!) : null;
         app.Use(
             async (context, next) =>
             {
@@ -318,12 +319,11 @@ internal sealed class HttpServer
                 }
                 // Worker updates must keep working after a login expires. Serve only
                 // these two fixed, credential-free scripts, never a login document.
-                if (WebUiEnabled && distRoot is not null && context.Request.Method == "GET"
+                if (dist is not null && context.Request.Method == "GET"
                     && context.Request.Path.Value is "/push/worker.js" or "/sw.js")
                 {
                     context.Response.Headers.CacheControl = "no-cache";
-                    var assets = new HttpAssets(Path.GetDirectoryName(distRoot)!);
-                    await assets.ServeAsync(context, Path.GetFileName(distRoot) + context.Request.Path.Value);
+                    await dist.ServeAsync(context, Path.GetFileName(distRoot) + context.Request.Path.Value);
                     return;
                 }
                 if (authentication?.IsPublicAuthRoute(context.Request) == true)
@@ -426,9 +426,8 @@ internal sealed class HttpServer
                 await next();
             }
         );
-        if (WebUiEnabled && distRoot is not null)
+        if (dist is not null && distRoot is not null)
         {
-            var dist = new HttpAssets(Path.GetDirectoryName(distRoot)!);
             var prefix = Path.GetFileName(distRoot) + "/";
             // A cold WebUI loads its chunks and editor workers independently of tenant API traffic.
             app.MapMethods(

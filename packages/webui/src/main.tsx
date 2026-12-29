@@ -179,9 +179,14 @@ void initializeLocale().finally(() => createRoot(document.getElementById('root')
 // can still have the network-first worker at this exact mount.
 if ('serviceWorker' in navigator) {
   const root = new URL('./', location.href)
-  void navigator.serviceWorker.getRegistration(root).then(reg => {
+  void navigator.serviceWorker.getRegistration(root).then(async reg => {
     if (reg?.scope === root.href && reg.active?.scriptURL === new URL('sw.js', root).href) {
-      return reg.unregister()
+      await reg.unregister()
+    }
+    if ('caches' in window) {
+      for (const name of await caches.keys()) {
+        if (/^foxwarm-webui-v\d+$/.test(name)) await caches.delete(name)
+      }
     }
   }).catch(() => {})
 }

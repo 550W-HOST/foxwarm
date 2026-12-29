@@ -164,7 +164,7 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
         var docs = new FileStateDocuments(root);
         foreach (var name in Enum.GetValues<StateDocumentName>())
         {
-            if (name is StateDocumentName.Secrets or StateDocumentName.McpOAuth) continue;
+            if (name is StateDocumentName.Secrets or StateDocumentName.McpOAuth or StateDocumentName.WebPush) continue;
             var text = await source.Documents.Open(name).ReadTextAsync(ct);
             if (name == StateDocumentName.CodeWorkspaces)
             {

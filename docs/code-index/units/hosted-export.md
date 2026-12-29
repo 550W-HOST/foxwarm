@@ -14,7 +14,7 @@ Export writes to a private sibling directory and publishes it by exclusive renam
 
 ### File representations
 
-The serving-owner [portable Agent transfer](./agent-transfer.md) selects one Agent and has its own inventory.
+Web Push credentials and browser subscriptions belong to the original installation and are skipped. The serving-owner [portable Agent transfer](./agent-transfer.md) selects one Agent and has its own inventory.
 
 | Hosted authority | File reader |
 |---|---|

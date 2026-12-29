@@ -53,7 +53,16 @@ internal sealed partial class WebPush(
         if (proof is null) return Results.StatusCode(403);
         try
         {
+            if (operation == "reset")
+            {
+                if (!principal.Administrator) return Results.StatusCode(403);
+                return store.ResetUnreadable() ? Results.NoContent() : Results.Conflict();
+            }
             return await OperateAsync(operation, viewer, proof, body, request);
+        }
+        catch (WebPushStore.UnreadableException) when (principal.Administrator)
+        {
+            return Error(503, "unreadable");
         }
         catch (Exception) when (!context.RequestAborted.IsCancellationRequested)
         {
@@ -81,7 +90,7 @@ internal sealed partial class WebPush(
                         list.Add(new JsonObject
                         {
                             ["id"] = key, ["platform"] = Text(entry?["platform"]),
-                            ["updated"] = entry?["updated"]?.DeepClone(), ["failed"] = entry?["failed"]?.DeepClone(),
+                            ["updated"] = entry?["updated"]?.DeepClone(), ["error"] = Text(entry?["error"]),
                         });
             return Results.Ok(new JsonObject
             {
@@ -142,14 +151,14 @@ internal sealed partial class WebPush(
                     || Now - ((long?)current["lastTest"] ?? 0) < 10000) return false;
                 current["lastTest"] = Now;
                 return true;
-            })) return Results.StatusCode(429);
+            })) return Error(429, "rateLimited");
             var payload = new JsonObject
             {
                 ["title"] = "Foxwarm", ["tag"] = "test",
                 ["body"] = Text(device!["preferences"]?["locale"]) == "zh-CN" ? "推送已开启" : "Push notifications are on",
             };
-            return await DeliverAsync(id, device, payload, request.HttpContext.RequestAborted)
-                ? Results.NoContent() : Results.StatusCode(502);
+            var error = await DeliverAsync(id, device, payload, request.HttpContext.RequestAborted);
+            return error is null ? Results.NoContent() : Error(502, error);
         }
         return Results.BadRequest();
     }
@@ -168,21 +177,31 @@ internal sealed partial class WebPush(
         };
     }
 
-    private async Task<bool> DeliverAsync(string id, JsonObject device, JsonObject payload, CancellationToken token)
+    private static IResult Error(int status, string error) =>
+        Results.Json(new JsonObject { ["error"] = error }, statusCode: status);
+
+    private async Task<string?> DeliverAsync(string id, JsonObject device, JsonObject payload, CancellationToken token)
     {
         var state = store.Read()!;
-        if (stopping.IsCancellationRequested || Text(state["devices"]?[id]?["proof"]) != Text(device["proof"])) return false;
+        if (stopping.IsCancellationRequested || Text(state["devices"]?[id]?["proof"]) != Text(device["proof"])) return "expired";
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, stopping);
         var status = await sender.SendAsync(state, device, payload, lifetime.Token);
-        var success = (int)status is >= 200 and < 300;
+        var error = status switch
+        {
+            >= HttpStatusCode.OK and < HttpStatusCode.MultipleChoices => null,
+            HttpStatusCode.NotFound or HttpStatusCode.Gone => "expired",
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "rejected",
+            HttpStatusCode.TooManyRequests => "rateLimited",
+            _ => "unreachable",
+        };
+        if (error == Text(device["error"])) return error;
         store.Change(next =>
         {
             if (next["devices"]?[id] is not JsonObject current || Text(current["proof"]) != Text(device["proof"])) return false;
-            if (status is HttpStatusCode.NotFound or HttpStatusCode.Gone) return next["devices"]!.AsObject().Remove(id);
-            if (success) return current.Remove("failed");
-            current["failed"] = true;
+            if (error == "expired") return next["devices"]!.AsObject().Remove(id);
+            current["error"] = error;
             return true;
         });
-        return success;
+        return error;
     }
 }

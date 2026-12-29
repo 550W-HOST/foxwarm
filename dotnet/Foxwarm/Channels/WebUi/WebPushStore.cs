@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Secrets;
@@ -11,6 +12,8 @@ internal sealed class WebPushStore(IStateDocument document, InstanceSecrets secr
     private const string Purpose = "web-push-v1";
     private readonly Lock gate = new();
     private JsonObject? current;
+    private bool reported;
+    internal sealed class UnreadableException : Exception;
 
     private static string Seal((byte[] Key, string KeyId) keys, byte[] bytes) =>
         Convert.ToBase64String(EncryptedRecord.Seal(keys.Key, bytes, Encoding.UTF8.GetBytes(keys.KeyId)));
@@ -27,8 +30,32 @@ internal sealed class WebPushStore(IStateDocument document, InstanceSecrets secr
         lock (gate)
         {
             if (current is null && document.ReadText() is { } text)
-                current = JsonNode.Parse(Open(secrets.DeriveKey(Purpose), text))!.AsObject();
+            {
+                // A locked key ring or database error is not permission to discard data.
+                var keys = secrets.DeriveKey(Purpose);
+                try { current = JsonNode.Parse(Open(keys, text))!.AsObject(); }
+                catch (Exception error) when (error is CryptographicException or FormatException or InvalidDataException)
+                {
+                    if (!reported) MainLog.Diagnostic("Cannot decrypt Web Push settings. Restore the original instance key or reset push in Notifications.", failure: true);
+                    reported = true;
+                    throw new UnreadableException();
+                }
+            }
             return current;
+        }
+    }
+
+    internal bool ResetUnreadable()
+    {
+        lock (gate)
+        {
+            try { Read(); return false; }
+            catch (UnreadableException)
+            {
+                Save(WebPushSender.GenerateKeys());
+                reported = false;
+                return true;
+            }
         }
     }
 
