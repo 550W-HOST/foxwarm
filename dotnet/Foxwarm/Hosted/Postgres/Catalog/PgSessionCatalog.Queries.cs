@@ -366,50 +366,49 @@ internal sealed partial class PgSessionCatalog
             return new(StringComparer.Ordinal);
         if (ids.Length > 200)
             throw new InvalidDataException("Alias batch exceeds 200 IDs.");
-        using (ReadGate())
-            return Read(tx =>
-            {
-                var exact = GetMany(ids)
-                    .Select(row => Text(row["id"])!)
-                    .ToHashSet(StringComparer.Ordinal);
-                var result = ids.Distinct(StringComparer.Ordinal)
-                    .ToDictionary(
-                        id => id,
-                        id =>
-                            exact.Contains(id)
-                                ? new JsonObject { ["kind"] = "exact", ["sessionId"] = id }
-                                : new JsonObject { ["kind"] = "missing" },
-                        StringComparer.Ordinal
-                    );
-                var keys = StorableIds(ids);
-                if (keys.Length == 0)
-                    return result;
-                using var command = Command(tx, 
-                    "SELECT alias,session_id FROM session_alias WHERE alias = ANY($1) ORDER BY alias,session_id",
-                    TextArray(keys)
+        return Exact(tx =>
+        {
+            var exact = GetMany(ids)
+                .Select(row => Text(row["id"])!)
+                .ToHashSet(StringComparer.Ordinal);
+            var result = ids.Distinct(StringComparer.Ordinal)
+                .ToDictionary(
+                    id => id,
+                    id =>
+                        exact.Contains(id)
+                            ? new JsonObject { ["kind"] = "exact", ["sessionId"] = id }
+                            : new JsonObject { ["kind"] = "missing" },
+                    StringComparer.Ordinal
                 );
-                using var reader = command.ExecuteReader();
-                var owners = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
-                while (reader.Read())
-                {
-                    var alias = reader.GetString(0);
-                    if (!owners.TryGetValue(alias, out var owner))
-                        owners[alias] = owner = new();
-                    if (owner.Count < 2)
-                        owner.Add((JsonNode?)reader.GetString(1));
-                }
-                foreach (var (alias, owner) in owners)
-                    if (!exact.Contains(alias))
-                        result[alias] =
-                            owner.Count == 1
-                                ? new JsonObject
-                                {
-                                    ["kind"] = "alias",
-                                    ["sessionId"] = owner[0]!.DeepClone(),
-                                }
-                                : new JsonObject { ["kind"] = "ambiguous", ["sessionIds"] = owner };
+            var keys = StorableIds(ids);
+            if (keys.Length == 0)
                 return result;
-            });
+            using var command = Command(tx,
+                "SELECT alias,session_id FROM session_alias WHERE alias = ANY($1) ORDER BY alias,session_id",
+                TextArray(keys)
+            );
+            using var reader = command.ExecuteReader();
+            var owners = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
+            while (reader.Read())
+            {
+                var alias = reader.GetString(0);
+                if (!owners.TryGetValue(alias, out var owner))
+                    owners[alias] = owner = new();
+                if (owner.Count < 2)
+                    owner.Add((JsonNode?)reader.GetString(1));
+            }
+            foreach (var (alias, owner) in owners)
+                if (!exact.Contains(alias))
+                    result[alias] =
+                        owner.Count == 1
+                            ? new JsonObject
+                            {
+                                ["kind"] = "alias",
+                                ["sessionId"] = owner[0]!.DeepClone(),
+                            }
+                            : new JsonObject { ["kind"] = "ambiguous", ["sessionIds"] = owner };
+            return result;
+        });
     }
 
     public Dictionary<string, string[]> Paths(string[] ids)

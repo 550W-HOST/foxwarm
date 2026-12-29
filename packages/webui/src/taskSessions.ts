@@ -53,14 +53,15 @@ export function useTaskSessions(ids: readonly string[], live: readonly string[])
   return sessions
 }
 
-/** The newest Tasks of each status and those waiting for the user, which may be older, as one list; `omitted` no longer counts the latter. */
-export function mergeTaskLists<T extends { id: string; status: string }>(windows: Readonly<Record<string, { tasks: readonly T[]; omitted: number }>>, waiting: readonly T[]): { tasks: T[]; omitted: Record<string, number> } {
-  const listed = Object.values(windows).flatMap(window => window.tasks)
-  const ids = new Set(listed.map(task => task.id))
-  const older = waiting.filter(task => !ids.has(task.id))
+/** Adds the Tasks that wait for the user, which may be older than those loaded, newest first; `omitted` no longer counts them. */
+export function mergeWaitingTasks<T extends { id: string; status: string; updatedAt: number }>(list: { tasks: readonly T[]; omitted: Readonly<Record<string, number>> }, waiting: readonly T[]): { tasks: T[]; omitted: Record<string, number> } {
+  const current = new Map(waiting.map(task => [task.id, task]))
+  const loaded = new Set(list.tasks.map(task => task.id))
+  const older = waiting.filter(task => !loaded.has(task.id))
   return {
-    tasks: [...listed, ...older],
-    omitted: Object.fromEntries(Object.entries(windows).map(([status, window]) => [status, Math.max(0, window.omitted - older.filter(task => task.status === status).length)])),
+    tasks: [...list.tasks.map(task => { const read = current.get(task.id); return read && read.updatedAt >= task.updatedAt ? read : task }), ...older]
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)),
+    omitted: Object.fromEntries(Object.entries(list.omitted).map(([status, count]) => [status, Math.max(0, count - older.filter(task => task.status === status).length)])),
   }
 }
 

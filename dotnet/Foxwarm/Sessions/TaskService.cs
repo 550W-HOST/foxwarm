@@ -723,14 +723,17 @@ internal sealed class TaskService : IDisposable
             At("completedAt") ?? At("cancelledAt") ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
-    private async Task AddAgentsAsync(IEnumerable<JsonObject> tasks)
+    // `tasks` names Sessions by their current IDs.
+    private async Task AddAgentsAsync(IReadOnlyList<JsonObject> tasks)
     {
+        var ids = tasks.SelectMany(item => new[] { Text(item["createdBySessionId"]), Text(item["ownerSessionId"]) })
+            .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        var agents = await manager.Catalog.QueryAsync(() => ids.Chunk(200).SelectMany(manager.Catalog.GetMany)
+            .ToDictionary(row => Text(row["id"])!, row => Text(row["agent"]), StringComparer.Ordinal));
         foreach (var item in tasks)
         {
-            item["createdByAgent"] = await resolveSessionAgent(Text(item["createdBySessionId"]) ?? "");
-            item["ownerAgent"] = item["ownerSessionId"] is null
-                ? null
-                : await resolveSessionAgent(Text(item["ownerSessionId"]) ?? "");
+            item["createdByAgent"] = agents.GetValueOrDefault(Text(item["createdBySessionId"]) ?? "");
+            item["ownerAgent"] = agents.GetValueOrDefault(Text(item["ownerSessionId"]) ?? "");
         }
     }
 
@@ -764,7 +767,9 @@ internal sealed class TaskService : IDisposable
                 )
             ).Payload;
             if (action == "list" && payload["tasks"] is JsonArray tasks)
-                await AddAgentsAsync(tasks.OfType<JsonObject>());
+                await AddAgentsAsync(tasks.OfType<JsonObject>().ToArray());
+            else if (payload["task"] is JsonObject task)
+                await AddAgentsAsync([task]);
             return payload;
         }
         var target = targetSessionId;

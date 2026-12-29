@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
 const result = await build({
-  stdin: { contents: "export { mergeTaskLists, mergeTaskSessions, taskNeedsAnswer } from './taskSessions.ts'", resolveDir: fileURLToPath(new URL('../src', import.meta.url)) },
+  stdin: { contents: "export { mergeWaitingTasks, mergeTaskSessions, taskNeedsAnswer } from './taskSessions.ts'", resolveDir: fileURLToPath(new URL('../src', import.meta.url)) },
   bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent', define: { 'import.meta.env': '{}' },
   banner: { js: 'globalThis.window ??= { location: { origin: "http://x", pathname: "/", search: "", hash: "" }, addEventListener() {} }; globalThis.document ??= { addEventListener() {}, baseURI: "http://x/" }; globalThis.localStorage ??= { getItem: () => null };' },
 })
-const { mergeTaskLists, mergeTaskSessions, taskNeedsAnswer } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
+const { mergeWaitingTasks, mergeTaskSessions, taskNeedsAnswer } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 
 test('an unfinished Task needs an answer while its owner has an open request', () => {
   const sessions = { a: { questions: { open: 1 } }, b: { questions: { open: 0 } }, c: { questions: null } }
@@ -18,10 +18,11 @@ test('an unfinished Task needs an answer while its owner has an open request', (
 })
 
 test('Tasks that wait join the newest ones once and leave the count of those not loaded', () => {
-  const row = (id, status) => ({ id, status })
-  const windows = { open: { tasks: [row('a', 'open')], omitted: 0 }, active: { tasks: [row('b', 'active')], omitted: 2 } }
-  const list = mergeTaskLists(windows, [row('b', 'active'), row('old', 'active')])
-  assert.deepEqual([list.tasks.map(task => task.id), list.omitted], [['a', 'b', 'old'], { open: 0, active: 1 }])
+  const row = (id, status, updatedAt, ownerSessionId) => ({ id, status, updatedAt, ownerSessionId })
+  const loaded = { tasks: [row('a', 'open', 9, 'x'), row('b', 'active', 8, 'x'), row('c', 'active', 7, 'new')], omitted: { open: 0, active: 2 } }
+  // A row read later than the waiting list stays.
+  assert.deepEqual(mergeWaitingTasks(loaded, [row('old', 'active', 1, 'y'), row('b', 'active', 10, 'y'), row('c', 'active', 6, 'old')]),
+    { tasks: [row('b', 'active', 10, 'y'), row('a', 'open', 9, 'x'), row('c', 'active', 7, 'new'), row('old', 'active', 1, 'y')], omitted: { open: 0, active: 1 } })
 })
 
 test('a pushed row reaches the Session under the alias its Task names, and others are kept', () => {

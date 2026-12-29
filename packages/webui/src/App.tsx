@@ -553,6 +553,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const exactSessionIds = useMemo(() => allTabs.flatMap(tab => isChatTab(tab) || tab.type === 'brief' ? [tab.sessionId] : []), [allTabs])
   const boundedSessions = useBoundedSessionList({ focusIds: currentContextSessionId ? [currentContextSessionId] : [], exactIds: exactSessionIds, includeGlobalSummary: true, groupable: true, childWindow: 'recent' })
   const sessions = boundedSessions.knownSessions
+  const waitingSessions = useMemo(() => sessions.filter(session => session.questions?.open).map(session => session.id).sort().join('\n'), [sessions])
   const sidebarSessions = boundedSessions.sessions
   // Every change of any Session makes a new list; the names change only with a name.
   const sessionNamesKey = JSON.stringify(sessions.map(session => [session.id, session.displayName, session.aliases]).sort())
@@ -2482,7 +2483,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             {moveDialog}
             {pushNotice}
             <ManagementRuntimeProvider retainedOwners={retainedOwners} tabsById={tabsById} navigate={openManagementSection} taskFocus={taskFocus} proposalFocus={proposalFocus}
-              taskActions={{ sendKeyMode, onOpenCodeFile: isMember() ? undefined : openPanelFile, onOpenCodeCommit: isMember() ? undefined : openCodeCommit }}
+              taskActions={{ sendKeyMode, waitingSessions, onOpenCodeFile: isMember() ? undefined : openPanelFile, onOpenCodeCommit: isMember() ? undefined : openCodeCommit }}
               system={{
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,

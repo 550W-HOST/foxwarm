@@ -238,7 +238,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Catalog = Storage.Catalog;
         Tasks = new TaskService(
             this,
-            new TaskStore(Storage.Tasks, ResolveTaskSessionId, TaskSessionAliases),
+            new TaskStore(Storage.Tasks, ResolveTaskSessionId, TaskSessionAliases, TaskSessionReferences),
             id => Catalog.QueryAsync(() => ResolveTaskSessionId(id)),
             TaskAnchorSeqAsync,
             id => Catalog.QueryAsync(() => Find(id)?.Agent ?? CatalogMetadata(id)?.Agent)
@@ -524,8 +524,20 @@ internal sealed partial class SessionManager : IAsyncDisposable
         return SessionCatalog.Text(resolution["sessionId"]);
     }
 
-    internal IReadOnlyList<string> TaskSessionAliases(string id) =>
-        Catalog.Get(id)?["aliases"] is JsonArray aliases
+    private Dictionary<string, TaskSessionReference> TaskSessionReferences(string[] ids)
+    {
+        var resolved = ids.Chunk(200).SelectMany(Catalog.ResolveMany)
+            .ToDictionary(pair => pair.Key, pair => SessionCatalog.Text(pair.Value["sessionId"]) ?? pair.Key, StringComparer.Ordinal);
+        var rows = resolved.Values.Distinct(StringComparer.Ordinal).Chunk(200).SelectMany(Catalog.GetMany)
+            .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
+        return resolved.ToDictionary(pair => pair.Key,
+            pair => new TaskSessionReference(pair.Value, TaskSessionAliases(rows.GetValueOrDefault(pair.Value))), StringComparer.Ordinal);
+    }
+
+    internal IReadOnlyList<string> TaskSessionAliases(string id) => TaskSessionAliases(Catalog.Get(id));
+
+    private static IReadOnlyList<string> TaskSessionAliases(JsonObject? row) =>
+        row?["aliases"] is JsonArray aliases
             ? aliases
                 .Select(SessionCatalog.Text)
                 .Where(value => value is not null)

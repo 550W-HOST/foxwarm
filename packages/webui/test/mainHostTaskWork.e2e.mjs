@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { chooseSelectOption } from './selectDriver.mjs'
 
 const shots = process.env.FOXWARM_SCREENSHOT_DIR ? join(process.env.FOXWARM_SCREENSHOT_DIR, 'task-work') : null
 if (shots) await mkdir(shots, { recursive: true })
@@ -171,9 +172,11 @@ try {
   const billing = await session('billing', 'Billing page')
   const [first, second] = [await task('Oldest of all', billing), await task('Second oldest', billing)]
   for (let index = 0; index < 51; index++) await task(`Later ${index}`, notes)
-  await ask(billing)
   await click('[data-task-scope="work"]')
-  await click('button[aria-label="Refresh tasks"], button[aria-label="Refresh"]')
+  await click('button[aria-label="Refresh"]')
+  await page.waitForFunction(id => document.querySelectorAll('[data-task-row]').length >= 50 && !document.querySelector(`[data-task-row="${id}"]`), {}, first.id)
+  // It joins the open list by itself.
+  await ask(billing)
   await page.waitForSelector(`[data-task-row="${first.id}"] [data-task-needs-answer]`)
   assert.deepEqual((await rows()).slice(0, 2).sort(), [first.id, second.id].sort())
   assert.match(await page.$eval('[data-task-answer-filter]', node => node.textContent), /2$/)
@@ -184,6 +187,8 @@ try {
 
   // Another client gives the open Task to someone else. The answer isn't sent for it, and the row follows.
   const owner = item => page.$eval(`[data-task-row="${item.id}"]`, row => row.textContent)
+  // Its row stays under the Agent's filter while the details are open.
+  await chooseSelectOption(page, '[data-task-agent-filter]', 'main')
   await open(first)
   await page.waitForFunction(() => document.querySelector('[data-task-questions]')?.textContent.includes('Deep blue'))
   await assign(first, notes)

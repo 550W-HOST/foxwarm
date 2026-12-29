@@ -14,8 +14,8 @@ import { QuestionDockView, ownDockItems, type DockItem } from './QuestionCard'
 import { BriefCommit } from './SessionBrief'
 import { TurnFileList } from './TurnFilesLine'
 
-/** How the page around the Tasks opens code, and its send key. */
-export interface TaskActions { onOpenCodeFile?: OpenCodeFileHandler; onOpenCodeCommit?: OpenCodeCommitHandler; sendKeyMode?: SendKeyMode }
+/** How the page around the Tasks opens code, its send key, and the Sessions it knows to have open requests, as one comparable text. */
+export interface TaskActions { onOpenCodeFile?: OpenCodeFileHandler; onOpenCodeCommit?: OpenCodeCommitHandler; sendKeyMode?: SendKeyMode; waitingSessions?: string }
 
 /** The open questions and approvals of a Task's owner, answered in place. `beforeAnswer` rejects to send nothing. */
 export function TaskQuestions({ session, beforeAnswer, isMobile, sendKeyMode }: { session: TaskSession; beforeAnswer: () => Promise<void>; isMobile: boolean; sendKeyMode?: SendKeyMode }) {

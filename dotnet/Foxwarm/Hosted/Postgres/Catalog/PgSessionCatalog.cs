@@ -282,18 +282,15 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         var storable = StorableIds(ids);
         if (storable.Length == 0)
             return [];
-        using (ReadGate())
-        {
-            var rows = Read(tx =>
+        var byId = Exact(tx =>
                 Rows(
                     tx,
                     $"SELECT {Columns} FROM session_catalog WHERE session_id = ANY($1)",
                     TextArray(storable)
                 )
-            );
-            var byId = rows.ToDictionary(row => Text(row["id"])!, StringComparer.Ordinal);
-            return ids.Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
-        }
+            )
+            .ToDictionary(row => Text(row["id"])!, StringComparer.Ordinal);
+        return ids.Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
     }
 
     public JsonObject[] List(int limit = int.MaxValue, int offset = 0)

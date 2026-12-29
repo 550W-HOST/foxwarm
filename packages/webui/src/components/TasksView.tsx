@@ -15,7 +15,7 @@ import { useI18n } from '../i18n/react'
 import './TasksView.css'
 import { copyTextToClipboard } from './chatShared'
 import { listenForFocusIntoFrame } from './menuPositioning'
-import { mergeTaskLists, taskNeedsAnswer, useTaskSessions } from '../taskSessions'
+import { mergeWaitingTasks, taskNeedsAnswer, useTaskSessions } from '../taskSessions'
 import { TaskDelivery, TaskQuestions, splitTaskResult, type TaskActions } from './TaskWork'
 
 const STATUSES = ['open', 'active', 'completed', 'cancelled'] as const
@@ -186,8 +186,7 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
   const [scope, setScope] = useState<TaskScope>('work')
   const [answerOnly, setAnswerOnly] = useState(false)
   const [refresh, setRefresh] = useState(0)
-  const [tasks, setTasks] = useState<TaskSummary[]>([])
-  const [omittedByStatus, setOmittedByStatus] = useState<Record<typeof STATUSES[number], number>>({ open: 0, active: 0, completed: 0, cancelled: 0 })
+  const [{ tasks, omitted: omittedByStatus }, setList] = useState<{ tasks: TaskSummary[]; omitted: Record<string, number> }>({ tasks: [], omitted: {} })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -292,12 +291,16 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
 
   const filteredOut = scopedTasks.length - visibleTasks.length
 
+  const waitingSessions = actions?.waitingSessions ?? ''
+  const waitingRead = useRef(waitingSessions)
+
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
     setError('')
     // The API's unfiltered list includes only unfinished tasks. Read each
     // status explicitly so both views also include bounded terminal tasks.
+    waitingRead.current = waitingSessions
     const waiting = readTasks<Pick<TaskList, 'tasks'>>(makeApiUrl('/tasks/waiting'), controller.signal)
     void Promise.all(STATUSES.map(status => {
       const url = makeApiUrl('/tasks')
@@ -305,10 +308,9 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
       url.searchParams.set('limit', String(LIST_LIMIT))
       return readTasks<TaskList>(url, controller.signal)
     })).then(async windows => {
-      const list = mergeTaskLists(Object.fromEntries(STATUSES.map((status, index) => [status, windows[index]])), (await waiting).tasks)
+      const list = mergeWaitingTasks({ tasks: windows.flatMap(window => window.tasks), omitted: Object.fromEntries(STATUSES.map((status, index) => [status, windows[index].omitted])) }, (await waiting).tasks)
       if (controller.signal.aborted) return
-      setTasks(list.tasks.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)))
-      setOmittedByStatus(list.omitted as Record<typeof STATUSES[number], number>)
+      setList(list)
       window.dispatchEvent(new CustomEvent('foxwarm-task-counts', { detail: { open: windows[0].total, active: windows[1].total } }))
     }).catch(cause => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('tasks.error.load'))
@@ -318,11 +320,22 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     return () => controller.abort()
   }, [refresh])
 
+  // A question may come from the owner of a Task that isn't loaded.
+  useEffect(() => {
+    if (loading || waitingSessions === waitingRead.current) return
+    waitingRead.current = waitingSessions
+    const controller = new AbortController()
+    void readTasks<Pick<TaskList, 'tasks'>>(makeApiUrl('/tasks/waiting'), controller.signal).then(waiting => {
+      if (!controller.signal.aborted) setList(current => mergeWaitingTasks(current, waiting.tasks))
+    }).catch(() => { /* The next change or refresh reads them. */ })
+    return () => controller.abort()
+  }, [waitingSessions, loading])
+
   // The list isn't told of changes made elsewhere; what the details read is shown in its row too.
   const showDetails = (next: TaskDetails) => {
     setDetails(next)
-    setTasks(current => current.map(task => task.id !== next.task.id ? task
-      : Object.fromEntries(Object.keys(task).map(key => [key, next.task[key as keyof TaskSummary] ?? null])) as TaskSummary))
+    setList(current => ({ ...current, tasks: current.tasks.map(task => task.id !== next.task.id ? task
+      : Object.fromEntries(Object.keys(task).map(key => [key, next.task[key as keyof TaskSummary] ?? null])) as TaskSummary) }))
   }
 
   useEffect(() => {
