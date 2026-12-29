@@ -282,6 +282,9 @@ export function createDemoServer(snapshot: DemoSnapshot) {
         && (status ? task.status === status : task.status === 'open' || task.status === 'active'))
       return json({ tasks: tasks.slice(0, limit), total: tasks.length })
     }
+    // No recorded question belongs to a Session with an unfinished Task.
+    if (path === '/tasks/waiting') return json({ tasks: [] })
+    if (/^\/tasks\/[^/]+\/files$/.test(path)) return json({ sent: [], sentMore: false, changed: [], changedMore: false })
     if (/^\/sessions\/[^/]+\/files$/.test(path)) {
       const empty = { items: [], total: 0 }
       return json({ changed: empty, memory: empty, sent: empty, coverage: { complete: true }, cwd: null, cwdNode: 'master' })

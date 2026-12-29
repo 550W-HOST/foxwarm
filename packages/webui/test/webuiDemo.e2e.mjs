@@ -124,6 +124,17 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
     await page.evaluate(() => localStorage.clear())
 
+    // A completed Task opens with its result.
+    await page.evaluate(() => { location.hash = '#tab/manage:tasks' })
+    await page.waitForSelector('[data-tasks-view] [data-task-scope="history"]', { visible: true })
+    await page.click('[data-tasks-view] [data-task-scope="history"]')
+    await page.waitForSelector('[data-tasks-view] [data-task-row] button', { visible: true })
+    await page.click('[data-tasks-view] [data-task-row] button')
+    await page.waitForFunction(() => document.querySelector('[data-task-details]')?.textContent.includes('Rounding audit complete.'), { timeout: 10000 })
+    await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
+    assert.equal(await page.$('[data-task-details] [role=alert]'), null)
+    await page.evaluate(() => localStorage.clear())
+
     // Phones: a first visit lists the showcase first; the Flat list (the WebUI's phone
     // default) shows every Session at the top level; the Session links open directly.
     const phone = await browser.createBrowserContext()

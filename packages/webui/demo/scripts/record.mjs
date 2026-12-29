@@ -91,8 +91,12 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
     const agentId = agent.id || agent.agentId || agent.name
     if (agentId) await recordGet(`/agents/${enc(agentId)}/memory`).catch(() => {})
   }
-  const tasks = await recordGet('/tasks?limit=50')
-  for (const task of tasks.tasks || []) await recordGet(`/tasks/${enc(task.id)}`).catch(() => {})
+  await recordGet('/tasks?limit=50')
+  // Without a status the list holds unfinished Tasks only.
+  for (const status of ['open', 'active', 'completed', 'cancelled']) {
+    const tasks = await recordGet(`/tasks?status=${status}&limit=50`)
+    for (const task of tasks.tasks || []) await recordGet(`/tasks/${enc(task.id)}`).catch(() => {})
+  }
 
   // The Sessions Timeline: every page, newest first, as its older pages are requested in turn.
   for (let before, index = 0; index < 100; index++) {
