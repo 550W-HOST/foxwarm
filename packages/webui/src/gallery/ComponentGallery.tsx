@@ -5,6 +5,7 @@ import Select, { type SelectOption } from '../components/Select'
 import MultiSelect from '../components/MultiSelect'
 import SegmentedControl from '../components/SegmentedControl'
 import Switch from '../components/Switch'
+import SecretInput from '../components/SecretInput'
 import FormDialog from '../components/FormDialog'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { StatusBadge } from '../components/StatusBadge'
@@ -136,6 +137,16 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 /** The field look of Management forms and dialogs (`MemberAccessDialog`, `FormDialog` content). */
 export const GALLERY_FIELD_CLASS = 'fw-field'
 
+function SecretInputSpecimen() {
+  const [values, setValues] = useState(['', 'synthetic-value', 'first line\nsecond line\nthird line', 'synthetic-value'])
+  return (
+    <div className="space-y-2">
+      {values.map((value, index) => <SecretInput key={index} aria-label={`secret ${index + 1}`} value={value} disabled={index === 3}
+        onChange={next => setValues(current => current.map((item, at) => at === index ? next : item))} />)}
+    </div>
+  )
+}
+
 function FieldsSection() {
   const { t } = useI18n()
   const roles = useRoleOptions()
@@ -150,6 +161,9 @@ function FieldsSection() {
             <input className={GALLERY_FIELD_CLASS} aria-label="invalid" defaultValue="@octocat" aria-invalid="true" />
             <input className={GALLERY_FIELD_CLASS} aria-label="disabled" defaultValue="octocat" disabled />
           </div>
+        </Specimen>
+        <Specimen name="secret-input" label="Secret value: empty, one line, several lines, disabled">
+          <SecretInputSpecimen />
         </Specimen>
         <Specimen name="select-states" label="Select trigger: value, placeholder, detail, focus-visible, disabled">
           <div className="space-y-2">

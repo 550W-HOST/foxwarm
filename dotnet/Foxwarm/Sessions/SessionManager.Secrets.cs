@@ -341,12 +341,8 @@ internal sealed partial class SessionManager
         {
             throw new InvalidDataException("The file is not UTF-8 text.");
         }
-        // Files written by `echo` or an editor end with one line break that is not part of
-        // the value.
-        if (text.EndsWith("\r\n", StringComparison.Ordinal))
-            text = text[..^2];
-        else if (text.EndsWith('\n'))
-            text = text[..^1];
+        // The final line break of a file written by `echo` or an editor is not part of the value.
+        text = SecretStore.NormalizeValue(text);
         if (text.Length == 0)
             throw new InvalidDataException("The file is empty.");
         return text;

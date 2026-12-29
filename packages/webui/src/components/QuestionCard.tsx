@@ -23,6 +23,7 @@ import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessi
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
 import { clearPushTarget, useDisplayedRequest, usePushTarget } from '../pushNavigation'
 import QuestionContent from './QuestionContent'
+import SecretInput from './SecretInput'
 import DesktopAccessRequest, { useNodeName } from './DesktopAccessRequest'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
@@ -262,15 +263,7 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
         </span>
       </div>
       <label htmlFor={inputId} className="block text-xs text-fw-text-muted">{t('questions.value')}</label>
-      <input
-        id={inputId}
-        type="password"
-        value={value}
-        onChange={event => onChange(event.target.value)}
-        autoComplete="off"
-        spellCheck={false}
-        className="mt-1 block w-full rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 font-mono text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring"
-      />
+      <SecretInput id={inputId} value={value} onChange={onChange} className="mt-1" />
     </fieldset>
   )
 }

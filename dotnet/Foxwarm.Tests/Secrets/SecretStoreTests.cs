@@ -34,6 +34,22 @@ public sealed class SecretStoreTests
     }
 
     [Theory]
+    [InlineData("first line\r\nsecond line\r\n", "first line\nsecond line")]
+    [InlineData("\nfirst line\n\nsecond line\n\n", "first line\n\nsecond line")]
+    [InlineData("sk-synthetic-token\n", "sk-synthetic-token")]
+    public void Values_keep_inner_line_breaks_as_LF(string entered, string expected)
+    {
+        using var temp = new TempDirectory();
+        using var secrets = new InstanceSecrets(temp.Path);
+        secrets.Store.Set("set-key", entered);
+        secrets.Store.Create("created-key", entered, null, "main");
+        using var reopened = new InstanceSecrets(temp.Path);
+        Assert.Equal(expected, reopened.Lookup("set-key"));
+        Assert.Equal(expected, reopened.Lookup("created-key"));
+        Assert.Throws<InvalidDataException>(() => secrets.Store.Set("empty-key", "\r\n"));
+    }
+
+    [Theory]
     [InlineData("'sk-synthetic-literal-0123'")]
     [InlineData("sk-synthetic-literal-0123")]
     public void Credential_move_changes_only_the_named_YAML_scalar(string scalar)

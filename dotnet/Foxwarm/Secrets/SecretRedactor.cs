@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Secrets;
@@ -9,9 +10,10 @@ internal sealed record KnownSecret(string Label, string Value);
 
 // An immutable matcher for one generation of known values. Matching covers a fixed list
 // of encodings (raw, JSON string escapes, percent-encoding, the stable core of base64 and
-// base64url at each byte alignment, and hex); it is accident protection, not a guarantee
-// against a process that deliberately transforms a value.
-internal sealed class SecretRedactor
+// base64url at each byte alignment, and hex), plus the parts and other line breaks of a
+// value with several lines; it is accident protection, not a guarantee against a process
+// that deliberately transforms a value.
+internal sealed partial class SecretRedactor
 {
     internal const string MarkerPrefix = "[[FW_SECRET:";
     private const ulong HashBase = 1099511628211UL;
@@ -39,7 +41,7 @@ internal sealed class SecretRedactor
             exactValues.Add(secret.Value);
             var label = Label(secret.Label);
             labels.Add(label);
-            foreach (var form in Forms(secret.Value))
+            foreach (var form in Forms(secret.Value).Concat(MultilineForms(secret.Value)))
                 if (form.Length >= SecretStore.MinimumRedactableLength)
                     patterns.TryAdd(form, label);
         }
@@ -242,6 +244,70 @@ internal sealed class SecretRedactor
             yield return core.Replace('+', '-').Replace('/', '_');
         }
     }
+
+    // The first line of every OpenSSH private key encodes only this format name and the
+    // cipher settings, so it is the same in unrelated keys.
+    private const string OpenSshHeader = "b3BlbnNzaC1rZXktdjE";
+
+    [GeneratedRegex("[A-Za-z0-9+/_-]{20,}", RegexOptions.CultureInvariant)]
+    private static partial Regex RunPattern();
+
+    [GeneratedRegex("^[A-Za-z0-9+/=]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedLinePattern();
+
+    // Ways a value with several lines, such as a PEM key or a service account file, appears
+    // other than whole: with other line breaks or none, its encoded body without the lines
+    // around it, or only some of its lines. A line counts by its long random-looking runs, so
+    // BEGIN and END lines, short lines and ordinary words in it stay readable elsewhere.
+    internal static IEnumerable<string> MultilineForms(string value)
+    {
+        // Line breaks written as \n, as in a key inside JSON, separate lines too.
+        var lines = value
+            .Replace("\\r\\n", "\n")
+            .Replace("\\n", "\n")
+            .Split('\n')
+            .Select(line => line.Trim())
+            .ToArray();
+        if (lines.Length < 2)
+            yield break;
+        yield return value.Replace("\n", "\r\n");
+        yield return value.Replace("\n", " ");
+        yield return value.Replace("\n", "");
+        foreach (var body in EncodedBodies(lines))
+        foreach (var separator in new[] { "\n", "\r\n", "\\n", "\\r\\n", " ", "" })
+            yield return string.Join(separator, body);
+        foreach (var line in lines)
+        foreach (var run in Runs(line))
+            yield return run;
+    }
+
+    // Consecutive lines of base64 or hex. Joined, they include the short last line.
+    private static IEnumerable<string[]> EncodedBodies(string[] lines)
+    {
+        for (var start = 0; start < lines.Length; start++)
+        {
+            var end = start;
+            while (end < lines.Length && EncodedLinePattern().IsMatch(lines[end]))
+                end++;
+            if (end - start > 1 && lines[start..end].Any(line => Runs(line).Any()))
+                yield return lines[start..end];
+            start = end;
+        }
+    }
+
+    private static IEnumerable<string> Runs(string line) =>
+        RunPattern().Matches(line).Select(match => match.Value).Where(LooksRandom);
+
+    // Mixed case with digits, or letters and digits without the separators of paths and names.
+    private static bool LooksRandom(string run) =>
+        run.Any(char.IsAsciiDigit)
+        && run.Any(char.IsAsciiLetter)
+        && (
+            run.All(char.IsAsciiLetterOrDigit)
+            || (run.Any(char.IsAsciiLetterUpper) && run.Any(char.IsAsciiLetterLower))
+        )
+        && run.Distinct().Count() >= 8
+        && !run.StartsWith(OpenSshHeader, StringComparison.Ordinal);
 
     private static string LowerPercent(string text)
     {

@@ -29,6 +29,7 @@ export default {
   'secrets.deleteTitle': 'Delete secret?',
   'secrets.deleteConfirm': 'Settings that use it stop working until a new value is saved.',
   'secrets.newValue': 'New value',
+  'secrets.lines': { one: '{count} line', other: '{count} lines' },
   'secrets.newValueFor': 'New value for {name}',
   'secrets.descriptionFor': 'Description for {name}',
 

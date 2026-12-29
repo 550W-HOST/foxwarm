@@ -293,7 +293,15 @@ html[data-foxwarm-component-treatment="console"] {
     font-size: var(--foxwarm-control-font-size-px);
     transition: border-color var(--foxwarm-transition-ms), box-shadow var(--foxwarm-transition-ms);
   }
-  .fw-field:not(.foxwarm-select):not([data-multi-select-field]) { height: var(--foxwarm-control-height-px); }
+  .fw-field:not(.foxwarm-select):not([data-multi-select-field]):not(textarea[data-secret-input]) { height: var(--foxwarm-control-height-px); }
+  /* SecretInput: one row is as tall as an input, and long lines scroll sideways as they do there. */
+  textarea.fw-field[data-secret-input] {
+    padding-block: calc((var(--foxwarm-control-height-px) - 22px) / 2);
+    line-height: 20px;
+    resize: none;
+    overflow: hidden auto;
+    white-space: pre;
+  }
   .fw-field:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--foxwarm-field-hover-border); }
   .fw-field:is(:focus, :focus-within, [aria-expanded="true"]) { outline: none; border-color: var(--foxwarm-field-focus-border); box-shadow: var(--foxwarm-field-focus-shadow); }
   .fw-field[aria-invalid="true"] { border-color: var(--foxwarm-color-danger); }

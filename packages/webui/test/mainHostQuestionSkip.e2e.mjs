@@ -61,7 +61,7 @@ try {
   const pick = label => page.click(`${FORM} [data-question-option="${label}"]`)
   const checked = () => page.$$eval(FORM + ' [aria-checked="true"]', items => items.map(item => item.getAttribute('data-question-option')))
   const note = async value => { await press('Add a note'); await page.type(FORM + ' textarea[placeholder="Add context for your answer"]', value) }
-  const password = () => page.$eval(FORM + ' input[type="password"]', input => input.value)
+  const password = () => page.$eval(FORM + ' [data-secret-input]', input => input.value)
 
   async function ask(name) {
     const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'skip-' + name })
@@ -137,7 +137,7 @@ try {
 
   // A skipped secret keeps no typed value, in the form or in what is sent.
   await ask('secret-first')
-  await page.type(FORM + ' input[type="password"]', SECRET); await press('Skip')
+  await page.type(FORM + ' [data-secret-input]', SECRET); await press('Skip')
   await shown('Which colour?'); await press('Back')
   await shown('Token for test.first?'); assert.equal(await password(), ''); await press('Next')
   await shown('Which colour?'); await pick('Red'); await press('Submit')
@@ -147,14 +147,14 @@ try {
 
   await ask('secret-last')
   await pick('Blue'); await press('Next')
-  await shown('Token for test.last?'); await page.type(FORM + ' input[type="password"]', SECRET); await press('Skip')
+  await shown('Token for test.last?'); await page.type(FORM + ' [data-secret-input]', SECRET); await press('Skip')
   result = await resolved('secret-last')
   assert.deepEqual(result.body, { answers: [{ selected: ['Blue'] }, {}] })
   assert.match(result.model, /Token for test\.last\?\nA: \(no answer\)/)
 
   await ask('secret-only')
   await press('Skip')
-  await shown('Token for test.only?'); await page.type(FORM + ' input[type="password"]', SECRET); await press('Skip')
+  await shown('Token for test.only?'); await page.type(FORM + ' [data-secret-input]', SECRET); await press('Skip')
   result = await resolved('secret-only')
   assert.deepEqual(result.body, { skip: true })
 

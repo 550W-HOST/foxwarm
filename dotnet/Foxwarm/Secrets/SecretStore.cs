@@ -186,7 +186,8 @@ internal sealed partial class SecretStore
     )
     {
         ValidateName(name);
-        if (string.IsNullOrEmpty(value))
+        value = NormalizeValue(value);
+        if (value.Length == 0)
             throw new InvalidDataException("A secret value is required.");
         if (value.Contains('\0') || Encoding.UTF8.GetByteCount(value) > MaximumValueBytes)
             throw new InvalidDataException(
@@ -319,6 +320,11 @@ internal sealed partial class SecretStore
             Commit(next);
         }
     }
+
+    // Line breaks are kept as \n. Those before and after a value are not part of it, whether it was
+    // pasted, sent by a tool or read from a file, so a token copied with its line break still works.
+    internal static string NormalizeValue(string value) =>
+        value.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n');
 
     internal static string? NormalizeDescription(string? description)
     {
