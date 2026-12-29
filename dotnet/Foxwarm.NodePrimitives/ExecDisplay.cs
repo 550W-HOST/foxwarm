@@ -6,7 +6,7 @@ namespace Foxwarm.Tools;
 // Source's exec display contract; raw programmatic capture never passes through this formatter.
 internal static class ExecDisplay
 {
-    internal sealed record Excerpt(string Text, bool Truncated, string[] Notes);
+    internal sealed record Excerpt(string Text, bool Truncated, string[] Notes, int OmittedLines = 0);
 
     private static string[] Characters(string value) =>
         StringInfo.GetTextElementEnumerator(value).AsEnumerable().ToArray();
@@ -130,6 +130,6 @@ internal static class ExecDisplay
                 $"Omitted {omitted} line(s) from original line range {begin}-{end} because {reason}."
             );
         notes.Add($"Original output: {originalLines} line(s), {originalCount} character(s).");
-        return new(output, true, notes.ToArray());
+        return new(output, true, notes.ToArray(), omitted);
     }
 }

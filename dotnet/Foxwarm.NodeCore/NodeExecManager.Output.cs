@@ -11,15 +11,20 @@ internal sealed partial class NodeExecManager
     internal static string CompletedDuration(JsonObject entry, JsonObject status) =>
         ExecOutput.CompletedDuration(entry, status);
 
-    internal static Task<string> Foreground(JsonObject entry, JsonObject status, string? warning) =>
-        ExecOutput.Foreground(entry, status, warning);
+    internal static Task<string> Foreground(
+        JsonObject entry,
+        JsonObject status,
+        string? warning,
+        JsonObject? outcome = null
+    ) => ExecOutput.Foreground(entry, status, warning, outcome: outcome);
 
     internal Task<string> BackgroundOutput(
         JsonObject entry,
         double seconds,
         string? warning,
-        bool stopped
-    ) => ExecOutput.BackgroundOutput(entry, seconds, warning, stopped, Now());
+        bool stopped,
+        JsonObject? outcome = null
+    ) => ExecOutput.BackgroundOutput(entry, seconds, warning, stopped, Now(), outcome: outcome);
 
     internal static Task<string> ResolvedCwd(JsonObject entry) => ExecOutput.ResolvedCwd(entry);
 

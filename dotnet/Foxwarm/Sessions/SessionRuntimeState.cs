@@ -229,10 +229,15 @@ internal sealed partial class SessionOwner
     private JsonObject? preparingRequest;
     private JsonObject? compactRuntime;
 
+    // The turn's running calls in start order, and the call the status named last.
+    private readonly List<(JsonObject Projection, bool Summarized)> runningTools = [];
+    private string? shownToolCall;
+
     internal JsonObject RuntimeSnapshot(SessionMetadata? meta = null)
     {
         meta ??= Metadata();
         JsonObject runtime;
+        int running;
         lock (runtimeGate)
         {
             runtime = SessionRuntimeState.Build(
@@ -244,12 +249,19 @@ internal sealed partial class SessionOwner
             );
             if (meta.Busy && ApprovalWaits(meta.BusyStartedAt) is { Count: > 0 } waits)
                 runtime["approvalWaits"] = waits;
+            running = runningTools.Select(tool => SessionWait.Text(tool.Projection["tool"]?["id"])).Distinct().Count();
             runtime["perCallToolActivity"] = true;
             if (Processing)
                 runtime["processing"] = true;
         }
-        if (LiveActivity(meta.Busy, RunningCallId(runtime)) is { } activity)
+        var shown = RunningCallId(runtime);
+        var activity = LiveActivity(meta.Busy, shown);
+        if (activity is not null)
             runtime["activity"] = activity.ToJson();
+        // The other running calls of a parallel batch. Text kept from an earlier item names none
+        // of them, so then every running call counts.
+        if (shown is not null && running > 1)
+            runtime["moreRunning"] = activity is null || activity.CallId == shown ? running - 1 : running;
         return runtime;
     }
 

@@ -630,6 +630,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         try
         {
             var entry = record.ToJson();
+            var outcome = new JsonObject();
             var text = status is null
                 ? await ExecOutput.BackgroundOutput(
                     entry,
@@ -638,9 +639,11 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                     ct.IsCancellationRequested || hardCancellation.IsCancellationRequested,
                     Now(),
                     cancellationSource?.Invoke(),
-                    files
+                    files,
+                    outcome
                 )
-                : await ExecOutput.Foreground(entry, status, warning, files);
+                : await ExecOutput.Foreground(entry, status, warning, files, outcome);
+            ExecPlacement.AddOutcome(placement, outcome);
             if (status is not null && await ReadFinishedCwdAsync(record) is string finalCwd)
             {
                 placement["finalCwd"] = finalCwd;

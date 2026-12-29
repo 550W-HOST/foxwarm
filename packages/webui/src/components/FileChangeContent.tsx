@@ -1,6 +1,6 @@
 // File changes as tool calls state them: the written text as code, edits and patches as diffs. Shared by
 // the timeline's tool cards and the approval review; everything comes from the call's own arguments.
-import { memo } from 'react'
+import { memo, useMemo, type ReactNode } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
 import { isAgentFolderNode } from '../codeFileLinks'
 import { formatToolArguments } from '../../../shared/src/toolResponseFormatting'
@@ -16,8 +16,8 @@ import type { ApprovalPatch } from '../sessionApprovals'
 import { useI18n } from '../i18n/react'
 import { t } from '../i18n/core'
 
-export const CallText = ({ text, match, slot = 'text', className = 'whitespace-pre-wrap break-all cursor-text', inset, words, language, filePath }: { text: string; match?: OutputMatch | null; slot?: string; className?: string; inset?: number; words?: boolean; language?: 'yaml'; filePath?: string }) => (
-  <LimitedText text={text} match={match} slot={slot} inset={inset} words={words} render={(start, end) => <pre className={className}>{language || filePath ? <SyntaxHighlightedText text={text.slice(start, end)} language={language} filePath={filePath} /> : text.slice(start, end)}</pre>} />
+export const CallText = ({ text, match, note, slot = 'text', className = 'whitespace-pre-wrap break-all cursor-text', inset, words, language, filePath }: { text: string; match?: OutputMatch | null; note?: ReactNode; slot?: string; className?: string; inset?: number; words?: boolean; language?: 'yaml'; filePath?: string }) => (
+  <LimitedText text={text} match={match} note={note} slot={slot} inset={inset} words={words} render={(start, end) => <pre className={className}>{language || filePath ? <SyntaxHighlightedText text={text.slice(start, end)} language={language} filePath={filePath} /> : text.slice(start, end)}</pre>} />
 )
 /** Files wrap between words; a line without any breaks where it has to. */
 export const FILE_TEXT_CLASS = 'whitespace-pre-wrap [overflow-wrap:anywhere] text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text'
@@ -103,6 +103,22 @@ export const hasEditBatch = (call: FunctionCall): boolean => call.name === 'edit
 export const hasLegacyDiffPayload = (call: FunctionCall): boolean => (
   typeof call.args.oldText === 'string' && typeof call.args.newText === 'string'
 )
+
+/** Removed and added lines of an edit, summed over all its replacements. */
+export const EditCounts = memo(function EditCounts({ call, replacedLines }: { call: FunctionCall; replacedLines?: CallDisplayOptions['replacedLines'] }) {
+  const { removed, added } = useMemo(() => {
+    // The arguments a caller checked: a batch, else one replacement (beside `edits` that are none).
+    const edits = (hasEditBatch(call) ? call.args.edits : [call.args]) as EditItem[]
+    return edits.map((edit, index) => editLineCounts(edit, spanLineCount(replacedLines, index)))
+      .reduce((sum, item) => ({ removed: sum.removed + item.removed, added: sum.added + item.added }), { removed: 0, added: 0 })
+  }, [call, replacedLines])
+  if (!removed && !added) return null
+  return <span data-edit-counts className="shrink-0 text-xs">
+    {removed > 0 && <span className="foxwarm-diff-removed-count text-fw-diff-removed-text">-{removed}</span>}
+    {removed > 0 && added > 0 && <span className="foxwarm-diff-count-separator mx-1 text-fw-text-muted">/</span>}
+    {added > 0 && <span className="foxwarm-diff-added-count text-fw-diff-added-text">+{added}</span>}
+  </span>
+})
 
 /** Whether a complete call writes or edits files, as `FileChangeContent` shows it. */
 export const isFileChangeCall = (call: FunctionCall): boolean => call.name === 'write' || isLegacyDiffToolName(call.name) || isPatchCall(call)

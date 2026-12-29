@@ -3943,6 +3943,7 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   user-select: none;
 }
 .foxwarm-output-gap:hover { background: color-mix(in srgb, var(--foxwarm-color-text) 9%, transparent); }
+.foxwarm-output-log { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 3px 0; padding: 0 8px; color: var(--foxwarm-color-text-muted); font-size: 12px; line-height: 1.5; user-select: none; }
 .foxwarm-output-gap-rule { height: 1px; min-width: 12px; background: var(--foxwarm-color-border); }
 .foxwarm-output-collapse {
   position: sticky;
@@ -3971,5 +3972,6 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
 }
 @media (pointer: coarse) {
   .foxwarm-output-gap { min-height: 44px; }
+  .foxwarm-output-log a { display: inline-flex; min-height: 44px; align-items: center; }
   .foxwarm-output-collapse button { height: 44px; padding: 0 16px; }
 }

@@ -183,7 +183,7 @@ try {
     await session.send('RUN-AGAIN'); await session.settled('AGAIN-DONE'); await sleep(500)
     const later = frames.slice(start)
     const published = later.findIndex(frame => frame.startsWith('{"type":"message"') && frame.includes('"functionCall"'))
-    const cleared = later.findIndex(frame => frame.includes('tool-call-snapshot') && frame.includes('"finishedCallIds":[]'))
+    const cleared = later.findIndex(frame => frame.includes('tool-call-snapshot') && frame.includes('"finishedCalls":{}'))
     assert(published >= 0 && cleared >= 0, `frames seen: published ${published}, cleared ${cleared} of ${later.length}`)
     assert(cleared < published, `the finished IDs are cleared before the new call shows: cleared ${cleared}, published ${published}`)
   })

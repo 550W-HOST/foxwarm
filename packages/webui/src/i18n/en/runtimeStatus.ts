@@ -23,6 +23,7 @@ export default {
   'runtimeStatus.tool.readFile': 'Reading file',
   'runtimeStatus.approval': 'Waiting for approval',
   'runtimeStatus.tool.approval': 'Waiting for approval · {name}',
+  'runtimeStatus.moreRunning': '{count} more running',
   'runtimeStatus.wait.generic': 'Waiting',
   'runtimeStatus.wait.sessions': { one: 'Waiting for {count} session', other: 'Waiting for {count} sessions' },
   'runtimeStatus.wait.sessionsUnknownCount': 'Waiting for sessions',

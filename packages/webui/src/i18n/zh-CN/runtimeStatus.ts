@@ -24,6 +24,7 @@ const zh: Translation<typeof en> = {
   'runtimeStatus.tool.readFile': '正在读取文件',
   'runtimeStatus.approval': '等待审批',
   'runtimeStatus.tool.approval': '等待审批 · {name}',
+  'runtimeStatus.moreRunning': '还有 {count} 个在运行',
   'runtimeStatus.wait.generic': '等待中',
   'runtimeStatus.wait.sessions': '等待 {count} 个会话',
   'runtimeStatus.wait.sessionsUnknownCount': '等待会话',

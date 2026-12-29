@@ -1,8 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import { formatCount } from '../i18n/format'
+import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
+import { useCodeLinkMenu } from './CodeLinkMenu'
 import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { literalOccurrences, outputPlaceTop, outputTops } from './renderedMatches'
 import { OUTPUT_FULL_ROWS, gapLineCount, lineCount, measuredRows, outputLimits, outputSegments, rowRange, rowsEnd, shownOrdinal, withMeasuredRows, wrapRows, type OutputRow, type OutputSegment } from './outputWindow'
@@ -32,6 +34,17 @@ function Gap({ count, onShowAll }: { count: number; onShowAll: (event: MouseEven
     <span className="inline-flex shrink-0 items-center gap-1 font-medium text-fw-accent"><ChevronsUpDown aria-hidden="true" size={13} />{t('tools.output.showAll')}</span>
     <span className="foxwarm-output-gap-rule flex-1" />
   </button>
+}
+
+/** Says that a result was already shortened when the model got it, and opens the whole of it. */
+export function OutputLogNote({ lines, target, onOpenCodeFile }: { lines?: number; target?: ResolvedCodePath; onOpenCodeFile?: OpenCodeFileHandler }) {
+  const { t } = useI18n()
+  const links = useCodeLinkMenu(onOpenCodeFile)
+  return <div data-search-exclude data-output-log className="foxwarm-output-log font-sans">
+    <span>{lines ? t('tools.output.inLog', { count: lines, lines: formatCount(lines) }) : t('tools.output.moreInLog')}</span>
+    {target && links.activate && <CodeFileLink label={target.resolvedPath} target={target} onActivate={links.activate}>{t('tools.output.openLog')}</CodeFileLink>}
+    {links.element}
+  </div>
 }
 
 function CollapseBar({ onCollapse }: { onCollapse: (event: MouseEvent) => void }) {
@@ -117,7 +130,7 @@ const MEASURE_TRIES = 6
  * a selection has nothing hidden in it. `render` renders the text from `start` to `end`, inside an
  * element or elements with `data-text-start` where that isn't one run of the same characters.
  */
-export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wrap = true, words = false, uncounted = 0, className, style, render }: {
+export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wrap = true, words = false, uncounted = 0, note, className, style, render }: {
   text: string
   match?: OutputMatch | null
   /** Tells the texts of one card apart. */
@@ -130,6 +143,8 @@ export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wra
   words?: boolean
   /** Rows that aren't content, such as file names between diffs. */
   uncounted?: number
+  /** What the text itself leaves out: below the last gap, or the text when all of it shows. */
+  note?: ReactNode
   className?: string
   style?: CSSProperties
   render: (start: number, end: number) => ReactNode
@@ -225,16 +240,17 @@ export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wra
 
   const part = (key: string, start: number, end: number) => <div key={key} data-text-start={start}>{render(start, end)}</div>
   const segment = (item: OutputSegment, index: number) => {
-    if (item.kind === 'gap') return <Gap key={`gap-${index}`} count={gapLineCount(rows, item, lines)} onShowAll={event => {
+    if (item.kind === 'gap') return <Fragment key={`gap-${index}`}><Gap count={gapLineCount(rows, item, lines)} onShowAll={event => {
       // Below a revealed match the lines above the gap move, so the match is what stays.
       const offset = index > 1 ? rows[segments[index - 1].from].start : 0
       const before = offset && body.current ? outputPlaceTop(body.current, offset) : null
       expand(event, before === null ? undefined : { before, after: () => outputPlaceTop(body.current!, offset) ?? before })
-    }} />
+    }} />{!segments.slice(index + 1).some(later => later.kind === 'gap') && note}</Fragment>
     return part(index === 0 ? 'start' : index === segments.length - 1 ? 'end' : 'match', rows[item.from].start, rowsEnd(text, rows[item.from], rows[item.to - 1]))
   }
   return <div ref={root} data-output-text data-output-limited={limited || undefined} data-search-total={limited && query ? occurrences.length : undefined} data-search-shown-ordinal={shown} className={className} style={style}>
     <div ref={body}>{limited ? segments.map(segment) : part('all', 0, text.length)}</div>
+    {!limited && note}
     {long && all && <CollapseBar onCollapse={collapse} />}
   </div>
 }

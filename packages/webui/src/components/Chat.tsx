@@ -52,6 +52,7 @@ import { WebUiImageSessionContext } from './ImageParts'
 import { isRuntimeStateInactiveName, isSessionTurnActive } from '../sessionRuntimeState'
 import SessionDebugModal from './SessionDebugModal'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
+import type { ToolCallOutcome } from '../toolCallActivity'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
 import { SentVersionContext } from './SentVersionDialog'
 import { FailureRetryContext, OpenModelSettingsContext, type FailureRetry } from './SystemEventCard'
@@ -104,7 +105,7 @@ function getAsrStreamUrl() {
   return base.replace(/^http/i, 'ws')
 }
 
-const NO_RUNNING_TOOL_CALLS = { running: new Set<string>(), finished: new Set<string>() }
+const NO_RUNNING_TOOL_CALLS = { running: new Set<string>(), finished: new Map<string, ToolCallOutcome>() }
 const ASR_CONTEXT_MAX_CHARS = 2400
 const ASR_CONTEXT_MAX_MESSAGES = 8
 const DEFAULT_VISIBLE_TIMELINE_MESSAGES = 100

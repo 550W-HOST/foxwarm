@@ -1210,16 +1210,22 @@ internal sealed partial class SessionToolExecutor(
             // Provider handoff, after renewal and the final cancellation checks.
             scope.Dispatched = scope.Connection is null;
             span?.SetTag("foxwarm.tool.started", true);
+            var caption = AuthorizedCaption(resolved);
             var runtimeLease =
-                Programmatic || unattended || FastRun is not null ? null : hosted.BeginTool(ToolRuntime(resolved));
-            if (runtimeLease is not null && AuthorizedCaption(resolved) is { } summary)
+                Programmatic || unattended || FastRun is not null
+                    ? null
+                    : hosted.BeginTool(ToolRuntime(resolved), summarized: caption is not null);
+            if (runtimeLease is not null && caption is { } summary)
                 hosted.Entry.Foreground.Progress(summary, fromWire: wireParts is not null);
             var overviewTool = sessions.Overview.ToolStarted(hosted, resolved, Programmatic);
             JsonNode? overviewResult = null;
+            // A dispatch that throws ends in an error result too.
+            var failed = true;
             try
             {
                 var result = await registry.ExecuteAsync(resolved, this, cancellationToken, span);
                 overviewResult = result;
+                failed = (result as JsonObject)?["error"] is not null;
                 // The approver's note reaches the model beside the result; native ToolScript
                 // values are never altered.
                 if (
@@ -1240,7 +1246,15 @@ internal sealed partial class SessionToolExecutor(
                 if (invocation.Value is { } current)
                     current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
-                    hosted.EndTool(runtimeLease, settlingBatch: InTurnBatch);
+                    hosted.EndTool(
+                        runtimeLease,
+                        settlingBatch: InTurnBatch,
+                        SessionOwner.ToolCallOutcome(
+                            failed,
+                            invocation.Value?.Timing,
+                            invocation.Value?.ExecPlacement
+                        )
+                    );
                 sessions.Overview.ToolEnded(overviewTool, overviewResult);
             }
         }

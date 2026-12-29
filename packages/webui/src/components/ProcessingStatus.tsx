@@ -134,6 +134,7 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
   // The owner's live activity: the later reasoning heading or tool summary, in every timeline view.
   // A wait's stated reason likewise replaces the wait label, which leads its tooltip.
   const liveCaption = getRuntimeActivityText(runtimeState, view, { plain })
+  const moreRunning = view?.kind === 'tool' && (liveCaption || !plain) ? runtimeState?.moreRunning : undefined
   // Assistive technology reads the wait kind, then the reason shown.
   const accessibleLabel = view?.reason ? t('runtimeStatus.wait.withReason', { kind: view.label, reason: view.reason }) : view?.label
   const caption = view && <>
@@ -142,6 +143,7 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
       : view.reason ? <WaitReasonText kind={view.label} reason={view.reason} data-runtime-wait-reason="" className="min-w-0 truncate" title={`${view.label} · ${view.reason}`} />
       : plain ? <span className="min-w-0 truncate" data-plain-caption="">{plainRuntimeLabel(view, runtimeState)}</span>
       : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
+    {moreRunning ? <span data-more-running={moreRunning} className="-ml-1 shrink-0 text-fw-small">· {t('runtimeStatus.moreRunning', { count: moreRunning })}</span> : null}
   </>
   return <div data-processing-status-slot className={sessionQueueLength > 0 ? 'flex min-h-14 items-end pt-4' : 'flex min-h-14 items-end'}>
     {(view || backgroundControl || controlFeedback && controlFeedback.status !== 'accepted') && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>

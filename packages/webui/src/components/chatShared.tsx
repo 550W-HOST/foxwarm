@@ -3,6 +3,7 @@ import { t } from '../i18n/core'
 import { isAppWindow, linkOpenConfirmation } from '../appWindow'
 import type { CompactionTrigger } from '../sessionRuntimeState'
 import type { ToolApprovalMeta } from '../sessionApprovals'
+import type { ExecState } from '../toolCallActivity'
 import {
   Brain,
   BookOpen,
@@ -155,7 +156,8 @@ export interface FunctionResponse {
     approval?: ToolApprovalMeta
     /** What the call resolved to; `node` is its execution Node for `source: 'node'`. */
     target?: { source?: string; name?: string; node?: string }
-    exec?: { nodeId?: string; cwd?: string; sessionCwd?: string; finalCwd?: string }
+    /** `outputTruncated`: the log holds more than the result; `omittedLines` how many whole lines, when counted. */
+    exec?: { nodeId?: string; cwd?: string; sessionCwd?: string; finalCwd?: string; logPath?: string; state?: ExecState; exitCode?: number; outputTruncated?: true; omittedLines?: number }
     /** The Session's Node and cwd once the call settled, as later file links resolve. */
     placementAfter?: { node?: string; cwd?: string }
     /** Present only when the call moved the Session to another Node: its Node before the call. */

@@ -48,6 +48,8 @@ export interface SessionRuntimeState {
   approvalWaits?: Array<{ start: number; end?: number }>
   /** The latest reasoning heading and tool summary since the latest input; the owner omits it when unknown. */
   activity?: SessionRuntimeActivity
+  /** Running calls of a parallel batch besides the one the status names. */
+  moreRunning?: number
   active?: {
     iteration?: number
     phase?: 'normal-turn' | 'compaction' | 'external-runtime' | 'managed-step' | 'unknown'
