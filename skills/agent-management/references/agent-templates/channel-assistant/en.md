@@ -10,7 +10,7 @@ firstRun: Reads the reference files and lists what it can answer and what it wil
 directoryLabel: Reference files
 fieldLabel: What it helps with
 fieldPlaceholder: "For example: questions from new colleagues about environments, accounts and processes"
-permissionReason: You aren't the only one talking to it, so it can use only its own node, can't change its memory and can't message other sessions. Give it a node without private files.
+permissionReason: You aren't the only one talking to it, so it can use only its own node, can't change its memory and can't message other sessions. It can read attachments from this agent's other chats; “Don't reveal other people's conversations” is an instruction in its memory, and permissions don't enforce it. Give it a node without private files.
 firstMessage: Read the files in the working directory. List the kinds of questions you can answer and what the files don't cover, then show me three example answers.
 ---
 # Channel assistant

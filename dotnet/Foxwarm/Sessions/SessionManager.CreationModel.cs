@@ -17,6 +17,19 @@ internal sealed record CreationModelPlan(
 
 internal sealed partial class SessionManager
 {
+    /// <summary>Whether the default model searches the web, from the configuration in effect; null without a usable model.</summary>
+    internal bool? DefaultModelSearchesWeb()
+    {
+        try
+        {
+            return AgentMemory.WebSearch(models.Capture().Resolve(null));
+        }
+        catch (Exception error) when (error is InvalidDataException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Resolves creation-time model inputs against the source Session's envelope.
     /// A <c>model</c> effort is strict (validated like <c>forceModel</c>) only when it takes effect.

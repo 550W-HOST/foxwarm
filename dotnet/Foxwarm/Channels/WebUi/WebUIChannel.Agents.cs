@@ -468,7 +468,9 @@ internal sealed partial class WebUIChannel
                         {
                             ["id"] = template.Id,
                             ["files"] = new JsonObject(template.Files.Select(file => KeyValuePair.Create(file.Key, (JsonNode?)file.Value))),
+                            ["invalidCron"] = InvalidTemplateCron(template.Files.GetValueOrDefault("template.json")),
                         })]),
+                    ["defaultModelSearchesWeb"] = sessions.DefaultModelSearchesWeb(),
                 })
         );
         app.MapGet(
@@ -1017,6 +1019,31 @@ internal sealed partial class WebUIChannel
                 }
             }
         );
+    }
+
+    // The WebUI has no cron parser, so it learns here that a template's timer would be refused.
+    private static string? InvalidTemplateCron(string? template)
+    {
+        try
+        {
+            if (template is null || (JsonNode.Parse(template) as JsonObject)?["timer"]?["cron"] is not JsonValue value
+                || !value.TryGetValue<string>(out var cron))
+                return null;
+            try
+            {
+                _ = new Timers.CronSchedule(cron, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).Next();
+                return null;
+            }
+            catch (InvalidDataException)
+            {
+                return cron;
+            }
+        }
+        catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException)
+        {
+            // The WebUI reports a file it can't read.
+            return null;
+        }
     }
 
     private static IResult CommittedCreationConflict(CommittedSessionCreationException error) =>

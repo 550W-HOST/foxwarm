@@ -32,12 +32,13 @@ The user's own templates are folders in the shared skills directory, `<agents di
 | `firstMessage` | Put in the new Session's message box; the user sends it |
 | `directoryLabel` | Optional, with `directory` |
 | `fieldLabel`, `fieldPlaceholder` | With `field`; the label is required |
-| `timerLabel`, `timerMessage` | With `timer`: the schedule in words, and the message it sends (required) |
+| `timerLabel`, `timerMessage` | With `timer`: the schedule in words, and the message it sends (required). New agent shows the message to the user as it is, so say in it what the run changes, such as committing to a new branch |
 
 ## Writing one
 
 - Under all three presets the Agent can't create timers, use MCP tools, change its own memory or ask with a question form. Have the memory tell it to ask in its reply, and to give the user the line to add when its memory should change.
 - `restrictedWorker` and `channelAssistant` don't work on `master`; add `node` to `needs`.
 - Have the first message look and report before it changes anything. Have the timer message say what to reply when there is nothing to report.
+- With `directory`, have the memory say what to do when the directory is missing or isn't the expected one: stop, tell the user and ask, instead of using another.
 - Leave out names, addresses and credentials of one project. If the Agent needs one, ask for it with `field`.
 - When it's written, ask the user to open New agent: the template is at the end of the list, or a line there says what is wrong with it.

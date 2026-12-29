@@ -2,12 +2,14 @@
 // and what is still missing before anything is created. Loaded when New agent opens.
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AlertTriangle, ArrowLeft, BookOpenCheck, Bot, ChevronRight, CircleCheck, Copy, GitPullRequest, MessagesSquare, Newspaper, Plus, Stethoscope, X, type LucideIcon } from 'lucide-react'
-import { builtInAgentTemplates, defaultModelSearchesWeb, readSharedAgentTemplates, type AgentTemplate, type AgentTemplateFiles, type AgentTemplateNeed } from '../agentTemplates'
+import { builtInAgentTemplates, readSharedAgentTemplates, type AgentTemplate, type AgentTemplateNeed, type SharedAgentTemplateEntry } from '../agentTemplates'
 import { makeApiUrl } from '../config'
 import type { ManagementSection } from '../management/sections'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { useI18n } from '../i18n/react'
+import { useMasterNodeOffered } from '../masterNode'
 import { MarkdownContent } from './AssistantMarkdown'
+import { TimerMessage } from './AgentSettingsFields'
 
 const ICONS: Record<AgentTemplate['icon'], LucideIcon> = {
   'git-pull-request': GitPullRequest, stethoscope: Stethoscope, 'book-open-check': BookOpenCheck, 'messages-square': MessagesSquare, newspaper: Newspaper, bot: Bot,
@@ -32,22 +34,21 @@ function usePhoneLayout() {
 /** What the installation has; null while unknown. */
 type Readiness = Record<AgentTemplateNeed, boolean | null>
 
-function useReadiness(nodes: readonly WebUiNodeTarget[]): Readiness {
-  const [setup, setSetup] = useState<{ channel: boolean | null; webSearchModel: boolean | null }>({ channel: null, webSearchModel: null })
+function useReadiness(nodes: readonly WebUiNodeTarget[], webSearchModel: boolean | null): Readiness {
+  const noMaster = useMasterNodeOffered() === false
+  const [channel, setChannel] = useState<boolean | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     fetch(makeApiUrl('/setup/status'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(payload => {
         if (!payload || controller.signal.aborted) return
-        setSetup({
-          channel: Array.isArray(payload.channels) ? payload.channels.some((row: { managed?: boolean; enabled?: boolean; configured?: boolean }) => row.managed && row.enabled && row.configured) : null,
-          webSearchModel: typeof payload.models?.rawYaml === 'string' ? defaultModelSearchesWeb(payload.models.rawYaml, payload.models.defaultModel) : null,
-        })
+        setChannel(Array.isArray(payload.channels) ? payload.channels.some((row: { managed?: boolean; enabled?: boolean; configured?: boolean }) => row.managed && row.enabled && row.configured) : null)
       }).catch(() => {})
     return () => controller.abort()
   }, [])
-  return { ...setup, node: nodes.length ? nodes.some(node => node.id !== 'master') : null }
+  // An empty list is still loading, unless the directory answered that there is no master either.
+  return { channel, webSearchModel, node: nodes.length ? nodes.some(node => node.id !== 'master') : noMaster ? false : null }
 }
 
 function Detail({ template, ready, onOpenSection }: { template: AgentTemplate; ready: Readiness; onOpenSection?: (section: ManagementSection) => void }) {
@@ -64,7 +65,10 @@ function Detail({ template, ready, onOpenSection }: { template: AgentTemplate; r
       </div>
       {part(t('agentCreation.templates.firstRun'), template.firstRun)}
       {part(t('agentCreation.templates.permissions', { preset: t(PRESET_LABEL[template.permissions]) }), template.permissionReason)}
-      {template.timer ? part(t('agentCreation.templates.schedule'), t('agentCreation.templates.scheduleOff', { schedule: template.timerLabel! })) : null}
+      {template.timer ? part(t('agentCreation.templates.schedule'), <>
+        <p>{t('agentCreation.templates.scheduleOff', { schedule: template.timerLabel! })}</p>
+        <TimerMessage text={template.timerMessage!} />
+      </>) : null}
       {template.needs.length ? part(t('agentCreation.templates.needs'), (
         <ul className="space-y-1">
           {template.needs.map(need => (
@@ -96,12 +100,13 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
 }) {
   const { t, locale } = useI18n()
   const phone = usePhoneLayout()
-  const [sharedFiles, setSharedFiles] = useState<Array<{ id: string; files: AgentTemplateFiles }>>([])
+  const [sharedFiles, setSharedFiles] = useState<SharedAgentTemplateEntry[]>([])
+  const [searchesWeb, setSearchesWeb] = useState<boolean | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     fetch(makeApiUrl('/agent-templates'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : { templates: [] })
-      .then(payload => setSharedFiles(payload.templates || [])).catch(() => { /* The built-in ones still work. */ })
+      .then(payload => { setSharedFiles(payload.templates || []); setSearchesWeb(payload.defaultModelSearchesWeb ?? null) }).catch(() => { /* The built-in ones still work. */ })
     return () => controller.abort()
   }, [])
   const builtIn = useMemo(() => builtInAgentTemplates(locale), [locale])
@@ -110,7 +115,7 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
   const [picked, setPicked] = useState<string | null>(initial ?? null)
   // A wide dialog always shows one template beside the list; a phone shows the list first.
   const shown = templates.find(template => template.id === picked) ?? (phone ? undefined : templates[0])
-  const ready = useReadiness(nodes)
+  const ready = useReadiness(nodes, searchesWeb)
   const listRef = useRef<HTMLDivElement>(null)
   const detailRef = useRef<HTMLDivElement>(null)
   useEffect(() => { listRef.current?.querySelector<HTMLElement>('[aria-pressed="true"], button')?.focus({ preventScroll: true }) }, [])

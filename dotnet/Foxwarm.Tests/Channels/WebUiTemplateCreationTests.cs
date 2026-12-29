@@ -61,6 +61,31 @@ public sealed class WebUiTemplateCreationTests
     }
 
     [Fact]
+    public async Task Shared_templates_name_a_schedule_that_would_be_refused()
+    {
+        using var temp = new TempDirectory();
+        await using var host = await StandaloneTransferTests.Boot(temp.Path);
+        using var client = AgentTransferHttpTests.Client(host);
+        var root = Path.Combine(host.Sessions.AgentMetadata.AgentRoot, "@skills", "agent-templates");
+        foreach (var (id, text) in new[]
+        {
+            ("a-good", """{"timer":{"cron":"0 16 * * 5"}}"""),
+            ("b-bad", """{"timer":{"cron":"fridays"}}"""),
+            ("c-broken", "{"),
+            ("d-odd", """{"timer":"daily"}"""),
+        })
+        {
+            Directory.CreateDirectory(Path.Combine(root, id));
+            await File.WriteAllTextAsync(Path.Combine(root, id, "template.json"), text);
+        }
+        var listed = await client.GetFromJsonAsync<JsonObject>("api/agent-templates");
+        Assert.Equal(
+            [("a-good", null), ("b-bad", "fridays"), ("c-broken", null), ("d-odd", null)],
+            listed!["templates"]!.AsArray().Select(row => ((string)row!["id"]!, (string?)row["invalidCron"]))
+        );
+    }
+
+    [Fact]
     public async Task Scoped_identities_and_members_can_do_none_of_it()
     {
         using var temp = new TempDirectory();

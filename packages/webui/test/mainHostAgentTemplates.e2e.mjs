@@ -32,6 +32,8 @@ before(async () => {
   await writeFile(join(shared, 'topic-watch/en.md'), (await readFile(join(shared, 'topic-watch/en.md'), 'utf8')).replace(/^name: .*$/m, 'name: Release watch'))
   await writeFile(join(shared, 'broken/template.json'), '{"permissions":"everything"}')
   await writeFile(join(shared, 'broken/en.md'), '---\nname: Broken\n---\n# Broken\n')
+  await mkdir(join(shared, 'schedule'))
+  for (const name of ['template.json', 'en.md']) await writeFile(join(shared, 'schedule', name), (await readFile(join(shared, 'topic-watch', name), 'utf8')).replace('30 8 * * 1-5', 'weekdays'))
   await host.start()
   await host.save('default: local/model-a\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic-key\n    models: [model-a]\n')
   await host.api('POST', '/api/webui/settings', { mode: 'full' })
@@ -55,6 +57,8 @@ test('a template fills in the form and Create makes the Agent, its timer and an 
   assert.equal(await page.$eval('[data-agent-id]', input => input.value), 'docs')
   assert.equal(await page.$eval('[data-agent-template-timer]', input => input.checked), false)
   await visible('[data-permission-node-warning]')
+  // What the timer will do is shown before it is turned on.
+  assert.match(await page.$eval('[data-agent-template-timer-message]', message => message.textContent), /Fix them on a new branch, commit/)
   // A required answer is asked for before anything is created.
   await page.type('[data-agent-default-cwd]', '/srv/tidepool')
   await press('form[role="dialog"] button[type="submit"]')
@@ -104,11 +108,60 @@ test('an optional question left empty leaves no unfinished line', async () => {
   await page.waitForSelector('form[role="dialog"]', { hidden: true })
 })
 
+test('the question goes away once it no longer changes the memory', async () => {
+  await choose('docs-upkeep')
+  await press('[data-agent-template-use]')
+  await visible('[data-agent-template-answer]')
+  await press('[data-agent-memory-choice="copy"]')
+  await page.waitForSelector('[data-agent-template-answer]', { hidden: true })
+  await visible('[data-agent-template-timer-message]')
+  await press('[data-agent-memory-choice="template"]')
+  await visible('[data-agent-template-answer]')
+  await page.type('[data-agent-template-memory]', '- Extra')
+  await page.waitForSelector('[data-agent-template-answer]', { hidden: true })
+  // Nor is an answer asked for: only the directory is still missing.
+  await press('form[role="dialog"] button[type="submit"]')
+  assert.match(await page.$eval('form[role="dialog"] [role="alert"]', alert => alert.textContent), /Repository directory/)
+  await page.keyboard.press('Escape')
+  await press('[data-confirm-dialog-confirm]')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+})
+
+test('web search follows the default model, not its provider', async () => {
+  const search = () => page.$eval('[data-agent-template-need="webSearchModel"]', need => need.dataset.ready)
+  const configure = model => host.save(`default: local/model-a\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic-key\n    webSearch: true\n    models: [${model}]\n`)
+  for (const [model, ready] of [['model-a', 'true'], ['{ id: model-a, webSearch: false }', 'false']]) {
+    await configure(model)
+    await choose('topic-watch')
+    await visible('[data-agent-template-need="webSearchModel"][data-ready]')
+    assert.equal(await search(), ready, model)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-agent-template-chooser]', { hidden: true })
+  }
+})
+
+test('without master and without any node, a node is named as missing', async () => {
+  const other = await page.browser().newPage()
+  await other.setViewport({ width: 1440, height: 900 })
+  await other.setRequestInterception(true)
+  other.on('request', request => new URL(request.url()).pathname === '/api/nodes' && request.method() === 'GET'
+    ? request.respond({ contentType: 'application/json', body: JSON.stringify({ nodes: [], masterNode: false }) }) : request.continue())
+  await other.goto(host.origin)
+  await other.waitForSelector('[data-sidebar-nav="management"]', { visible: true })
+  const main = page
+  page = other
+  try {
+    await choose('code-review')
+    await visible('[data-agent-template-need="node"][data-ready="false"] button')
+  } finally { page = main; await other.close() }
+})
+
 test('a shared template is offered after the built-in ones, and a broken one says why', async () => {
   await choose('shared:topic-watch')
   assert.equal(await page.$$eval('[data-agent-template]', rows => rows.at(-1).dataset.agentTemplate), 'shared:topic-watch')
   assert.match(await page.$eval('[data-agent-template="shared:topic-watch"]', row => row.textContent), /Release watch/)
-  assert.match(await page.$eval('[data-agent-template-invalid="broken"]', row => row.textContent), /permissions must be one of/)
+  assert.match(await page.$eval('[data-agent-template-invalid="broken"]', row => row.textContent), /permissions in template\.json must be one of/)
+  assert.match(await page.$eval('[data-agent-template-invalid="schedule"]', row => row.textContent), /timer\.cron in template\.json isn’t a valid schedule: weekdays/)
   await press('[data-agent-template-use]')
   await visible('[data-agent-template-answer]')
   assert.equal(await page.$eval('[data-agent-id]', input => input.value), 'topic-watch')

@@ -52,10 +52,13 @@ export function templateDraft(source: AgentTemplate, nodes: readonly WebUiNodeTa
   }
 }
 
+/** Whether the template's question still changes the memory: not once that was edited or comes from another Agent. */
+const asksTemplateQuestion = ({ memory, template }: AgentCreationChoices) => memory === 'template' && !!template?.source.field && template.memory === null
+
 /** The first unfinished choice, or null when New agent can be submitted. */
 export function unfinishedCreationChoice(settings: AgentSettingsDraft, choices: AgentCreationChoices): 'memory' | 'permissions' | 'directory' | 'answer' | null {
   if (choices.template?.source.directory && !settings.defaultCwd.trim()) return 'directory'
-  if (choices.memory === 'template' && choices.template?.source.field?.required && !choices.template.answer.trim()) return 'answer'
+  if (asksTemplateQuestion(choices) && choices.template!.source.field!.required && !choices.template!.answer.trim()) return 'answer'
   if (choices.memory === 'copy' && !choices.copyMemoryFrom || choices.memory === 'share' && !settings.inheritAgent) return 'memory'
   return chosenRules(choices.permissions) === null ? 'permissions' : null
 }
@@ -113,6 +116,16 @@ const labelClass = 'block text-fw-control font-medium text-fw-text-strong'
 const controlClass = 'fw-field mt-1'
 const hintClass = 'text-fw-small font-normal text-fw-text-muted'
 const sectionClass = 'space-y-2 border-t border-fw-border-muted pt-4'
+
+/** What a template's timer sends, as the user will find it in the conversation. */
+export function TimerMessage({ text }: { text: string }) {
+  const { t } = useI18n()
+  return (
+    <div data-agent-template-timer-message className="mt-2 rounded-fw-md bg-fw-surface-sunken px-3 py-2 text-fw-control text-fw-text">
+      <p className="mb-0.5 text-fw-small text-fw-text-muted">{t('agentCreation.templates.timerSends')}</p>{text}
+    </div>
+  )
+}
 
 const skillKey = (skill: SkillCopy) => `${skill.agent}/${skill.name}`
 const overlaps = (left: string, right: string) => left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
@@ -247,9 +260,9 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
       {template ? <>
         {nameFields}
         <div className="grid gap-3 sm:grid-cols-2">{defaultFields}</div>
-        {template.source.field ? (
+        {asksTemplateQuestion(creation!.value) ? (
           <label className={labelClass}>
-            {template.source.fieldLabel}{template.source.field.required ? null : <span className="font-normal text-fw-text-muted"> {t('agentCreation.optional')}</span>}
+            {template.source.fieldLabel}{template.source.field!.required ? null : <span className="font-normal text-fw-text-muted"> {t('agentCreation.optional')}</span>}
             <input data-agent-template-answer value={template.answer} disabled={disabled} onChange={event => setTemplate({ answer: event.target.value })} placeholder={template.source.fieldPlaceholder} autoComplete="off" className={controlClass} />
           </label>
         ) : null}
@@ -284,8 +297,9 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
           <SectionHeading level="inspector" title={t('agentCreation.templates.schedule')} />
           <label className="flex items-start gap-2 text-fw-control text-fw-text">
             <input type="checkbox" data-agent-template-timer checked={template.timer} disabled={disabled} onChange={event => setTemplate({ timer: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 accent-fw-accent" />
-            <span><span className="text-fw-text-strong">{t('agentCreation.templates.timer', { schedule: template.source.timerLabel! })}</span><span className={`mt-0.5 block ${hintClass}`}>{t('agentCreation.templates.timerHint')}</span></span>
+            <span><span className="text-fw-text-strong">{template.source.timerLabel}</span><span className={`mt-0.5 block ${hintClass}`}>{t('agentCreation.templates.timerHint')}</span></span>
           </label>
+          <TimerMessage text={template.source.timerMessage!} />
         </section>
       ) : null}
 
