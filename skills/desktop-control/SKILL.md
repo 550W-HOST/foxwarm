@@ -63,7 +63,7 @@ Tell the person what you marked. They can click through the marks. You can also 
 ## Working well
 
 - Use the frame of the screenshot you just looked at. `frame_expired`, `display_changed` or `window_changed`: take a new screenshot. A moved window keeps its local coordinates. If a window closes or is recreated, list windows again.
-- `window_activation_failed`: the target could not be activated. `window_not_foreground`: the window moved during input, lost focus or was covered at the action point. Check what happened before continuing. Ask the person to bring it to the front if needed. Do not repeat a possibly completed action.
+- `window_activation_failed`: the target could not be activated. `window_not_foreground`: the window moved during input, lost focus or was covered at the action point. Check what happened before continuing. Ask the person to bring it to the front if needed. If the window is already in front, the point may be on a popup the app draws itself, such as a custom dropdown: use the keyboard instead. Do not repeat a possibly completed action.
 - Put several actions in one group only when you don't need to see the screen between them, such as click a field, select all, type. Otherwise act one step at a time.
 - Click a field and check in the screenshot that it has focus before typing. `type` sends literal text, including CJK and emoji; press Enter or Tab with `keypress`.
 - Keyboard shortcuts are often more reliable than small targets: `{"type": "keypress", "keys": ["ctrl", "s"]}`. On Windows the Windows key is `win`. On macOS use `cmd` for Command and `option` for Option.
