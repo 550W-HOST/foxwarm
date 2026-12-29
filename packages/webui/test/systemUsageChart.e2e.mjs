@@ -160,6 +160,7 @@ test('chart series colors are distinct and readable in light and dark modes', as
       const card = document.querySelector('[data-usage-chart]').parentElement
       return { swatches, colors: swatches.map(toRgb), surface: toRgb(getComputedStyle(card).backgroundColor) }
     })
+    if (shots) await page.screenshot({ path: `${shots}/usage-agents-${mode}.png`, captureBeyondViewport: false })
     assert.equal(result.swatches.length, 8)
     assert.equal(new Set(result.colors.map(String)).size, 8, `${mode}: chart series colors repeat`)
     const linear = value => { const channel = value / 255; return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4 }
@@ -176,6 +177,7 @@ test('a narrow usage pane gives the name column room for same-prefix names', asy
   await page.$eval('#usage-fixture-root', element => { element.style.width = '580px' })
   await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-usage-groups] table')).tableLayout === 'auto')
   const names = await page.$$eval('[data-usage-row] td:first-child .truncate', elements => elements.map(element => ({ text: element.textContent, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth })))
+  if (shots) await page.screenshot({ path: `${shots}/usage-narrow.png`, captureBeyondViewport: false })
   assert.deepEqual(names.map(item => item.text), ['tidepool', 'tidepool-ops', 'tidepool-docs'])
   assert.deepEqual(names.filter(item => item.scrollWidth > item.clientWidth + 1), [])
   await page.close()
