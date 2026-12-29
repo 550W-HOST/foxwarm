@@ -51,6 +51,7 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         var standalone = new ConversationActivity([]);
         var haveBoundary = false;
         var hasReceipt = false;
+        var calling = false;
         List<JsonObject> messages = [];
         foreach (var (_, read) in source.Rows(first, last, descending, token))
         {
@@ -76,11 +77,16 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
             }
             else if (Text(message["role"]) == "tool") hasReceipt = true;
             // Forwards, the next receipt or answer tells whether the page's last turn goes on.
-            if (boundaries <= 0 && (files is null || descending || Text(message["role"]) == "tool"
-                || Text(message["role"]) == "model" && !Notice(message) && !ConversationUsage.HasTool(message))) break;
+            calling = ConversationUsage.HasTool(message) || calling && Text(message["role"]) == "model";
+            if (boundaries <= 0 && (files is null || descending || Text(message["role"]) == "tool" || !calling && Answer(message))) break;
         }
         if (descending) messages.Reverse();
         return (messages, boundaries <= 0);
+
+        // A fragment of a request still being written, or a retry it goes on after, answers nothing.
+        static bool Answer(JsonObject message) => Text(message["role"]) == "model" && !Notice(message)
+            && message["__meta"]?["llmSegment"]?["complete"]?.GetValue<bool>() != false
+            && (!Retry(message) || message["__meta"]?["retry"]?["final"]?.GetValue<bool>() == true);
 
         bool Boundary(JsonObject message)
         {

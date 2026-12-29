@@ -121,4 +121,40 @@ public abstract partial class ArchiveStoreContractTests
         for (long seq = 100; seq < 180; seq += 3)
             Assert.Empty(Changed(store, messages, new(6, Around: seq)));
     }
+
+    [Fact]
+    public async Task A_page_cut_before_an_early_fragment_or_a_retry_leaves_the_files_to_the_turns_last_activity()
+    {
+        await using var archive = await CreateAsync();
+        var store = archive.Session("parent");
+        JsonObject Report(long seq) => Said("user", seq, new JsonObject
+        {
+            ["system"] = "<foxwarm-message type=\"inter-agent\" sourceSessionId=\"parent/child\">\nready\n</foxwarm-message>",
+        });
+        var early = TimedReply(10, 9100, 9900, Text("Now the second file."));
+        early["__meta"]!["llmSegment"] = new JsonObject { ["outputStart"] = 0, ["complete"] = false };
+        var call = TimedReply(11, 9100, 10900, CallPart("b"));
+        call["__meta"]!["llmRequestId"] = "request-10";
+        call["__meta"]!["llmSegment"] = new JsonObject { ["outputStart"] = 1, ["complete"] = true };
+        var retry = Said("model", 9, Text("Request failed; retrying"));
+        retry["__meta"]!["noticeType"] = "llm-retry";
+        retry["__meta"]!["retry"] = new JsonObject { ["final"] = false };
+        JsonObject[] messages =
+        [
+            Said("user", 1, Text("write both")),
+            TimedReply(2, 1100, 1900, CallPart("a")), Receipt(3, "a", 3),
+            Report(4), Report(5), Report(6), Report(7), Report(8), retry,
+            early, call, Receipt(12, "b", 3),
+            TimedReply(13, 12100, 12900, Text("done")),
+        ];
+        Assert.Equal("13: 3,12", Assert.Single(Changed(store, messages, new())));
+        for (long seq = 1; seq < 9; seq++)
+            for (var limit = 1; limit < 6; limit++)
+                Assert.DoesNotContain(Changed(store, messages, new(limit, Around: seq)), line => line.StartsWith("3:", StringComparison.Ordinal));
+        // Paging back from every row gives the files once.
+        var full = new ConversationHistory(store, SessionAuthorityContractTests.Snapshot("parent",
+            SessionAuthorityContractTests.History(messages), 14)).Page(new(), new())!["rows"]!.AsArray();
+        foreach (var row in full)
+            Assert.DoesNotContain(Changed(store, messages, new(2, Before: (string)row!["key"]!)), line => line.StartsWith("3:", StringComparison.Ordinal));
+    }
 }
