@@ -19,6 +19,9 @@ before(async () => {
     import Chat from './src/components/Chat'
     import NodePicker from './src/components/NodePicker'
     import { InterleavedToolGroup } from './src/components/ToolTimelineItems'
+    import { initializeThemeRuntime } from './src/theme/runtime'
+    import { setLocalePreference } from './src/i18n'
+    import { QuestionDockView } from './src/components/QuestionCard'
     import { ApprovalDecisionForm } from './src/components/ApprovalCard'
     import { activityRuleLabel } from './src/activity'
     import SessionRowContent from './src/components/SessionRowContent'
@@ -110,11 +113,17 @@ before(async () => {
     else if (location.search.startsWith('?github=')) {
       const access = new URLSearchParams(location.search).get('github')
       const connection = { provider:'github', agent:'docs', accountId:'9', repositoryId:'31', fullName:'tidepool-labs/field-notes', access }
-      const command = (access === 'pr' ? '' : 'git push origin HEAD:docs && ') + 'gh api --method POST repos/tidepool-labs/field-notes/pulls -f head=docs -f base=main -f title=Docs'
-      const choices = ['command', 'repository'].map(kind => ({ node:'sandbox', tool:'exec', connection, kind, command:kind === 'command' ? command : undefined }))
-      root.render(<div className="max-w-xl p-4"><ApprovalDecisionForm sessionId="docs/review" adding lastView={{current:null}} onDecide={async () => {}}
-        record={{ id:'github', status:'pending', canDecide:true, tool:{source:'node',name:'exec',executionNode:'sandbox'}, workingDirectory:'checkout',
-          args:{command}, facts:{connection}, approvers:[], rules:[], ruleOffer:{choices, agent:'docs',session:'docs/review'} }} /></div>)
+      const locale = new URLSearchParams(location.search).get('lang')
+      const command = access === 'read' ? 'git fetch origin' : (access === 'pr' ? '' : 'git push origin HEAD:docs && ') + 'gh api --method POST repos/tidepool-labs/field-notes/pulls -f head=docs -f base=main -f title=Docs'
+      const kinds = access === 'read' ? ['repository', 'command'] : ['command', 'repository']
+      const choices = kinds.map(kind => ({ node:'sandbox', tool:'exec', connection, kind, command:kind === 'command' ? command : undefined }))
+      const record = { id:'github', status:'pending', canDecide:true, tool:{source:'node',name:'exec',executionNode:'sandbox'}, workingDirectory:'checkout',
+        args:{command}, facts:{connection}, approvers:[], rules:[], ruleOffer:{choices, agent:'docs',session:'docs/review'} }
+      const item = { id:'github', sessionId:'docs/review', kind:'approval', waiting:true, record }
+      initializeThemeRuntime()
+      setLocalePreference(locale).then(() => root.render(<div className="mx-auto max-w-3xl p-3">
+        <QuestionDockView items={[item]} approvalDock={{ lastView:{current:null} }} uncapped isMobile={innerWidth < 600} />
+      </div>))
     }
     else if (location.search === '?ceiling') {
       const rule = { layer: 'ceiling', id: 'operator-exec', reason: 'Operator review of commands', effect: 'ask' }
@@ -140,18 +149,32 @@ after(async () => { await browser?.close(); if (server) await new Promise(resolv
 
 test('GitHub approval and remembered rule both name the repository and effective permissions', async () => {
   const shots = screenshotDir(import.meta.url)
-  const copy = await catalog('approvals')
-  for (const access of ['pr', 'push_pr']) {
-    await page.goto(fixtureUrl + '/?github=' + access)
-    await page.waitForSelector('[data-approval-github]')
-    for (const selector of ['[data-approval-github]', '[data-approval-rule-form]']) {
-      const text = await page.$eval(selector, element => element.textContent)
-      assert.ok(text.includes('tidepool-labs/field-notes'))
-      assert.ok(text.includes(copy.text(`approvals.github.${access}`)))
-      assert.ok(!text.includes('Cloudflare'))
+  const approval = await browser.newPage()
+  try {
+    for (const mobile of [false, true]) {
+      const locale = mobile ? 'zh-CN' : 'en'
+      const copy = await catalog('approvals', locale)
+      await approval.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: mobile ? 'dark' : 'light' }])
+      await approval.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 960, height: 800 })
+      for (const access of ['read', 'pr', 'push_pr']) {
+        await approval.goto(`${fixtureUrl}/?github=${access}&lang=${locale}`)
+        await approval.waitForSelector('[data-rule-add]:enabled')
+        const capture = async stage => {
+          if (shots) await approval.screenshot({ path: `${shots}/github-${access}-${locale}-${stage}.png`, fullPage: true })
+        }
+        await capture('approval')
+        await approval.click('[data-rule-add]')
+        await approval.waitForSelector('[data-rule-save]:enabled')
+        for (const selector of ['[data-approval-github]', '[data-approval-rule-form]']) {
+          const text = await approval.$eval(selector, element => element.textContent)
+          assert.ok(text.includes('tidepool-labs/field-notes'))
+          assert.ok(text.includes(copy.text(`approvals.github.${access}`)))
+          assert.ok(!text.includes('Cloudflare'))
+        }
+        await capture('rule')
+      }
     }
-    if (shots) await page.screenshot({ captureBeyondViewport: false, path: `${shots}/github-${access}.png` })
-  }
+  } finally { await approval.close() }
 })
 
 test('a Session without a Node shows no selection and can be placed on a listed Node', async () => {

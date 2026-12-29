@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 import { ConnectionError, connectionErrorKey, connectionsRequest, type GitHubChoices, type GitHubRepository } from '../cloudConnections'
 import type { PlainMessageKey } from '../i18n/core'
@@ -19,6 +19,7 @@ export default function GitHubSelection({ grant, value, onChange, onEnd, onSwitc
   const { t } = useI18n()
   const id = useId()
   const [choices, setChoices] = useState<GitHubChoices>(grant)
+  const [pending, setPending] = useState(false)
   const [checking, setChecking] = useState(false)
   const [repositories, setRepositories] = useState<GitHubRepository[]>()
   const [error, setError] = useState<PlainMessageKey>()
@@ -31,6 +32,7 @@ export default function GitHubSelection({ grant, value, onChange, onEnd, onSwitc
     else setError(key)
   }
   const choose = (next: string) => {
+    setPending(false)
     setError(undefined)
     setRepositories(undefined)
     onChange({ installationId: next, repositoryIds: [] })
@@ -38,7 +40,12 @@ export default function GitHubSelection({ grant, value, onChange, onEnd, onSwitc
   const refresh = async () => {
     setChecking(true)
     choose('')
-    try { setChoices(await connectionsRequest<GitHubChoices>('installations', { candidate }, 'github')) }
+    try {
+      const next = await connectionsRequest<GitHubChoices>('installations', { candidate }, 'github')
+      const previous = new Set(choices.installations.map(item => item.id))
+      setPending(next.installations.every(item => previous.has(item.id)))
+      setChoices(next)
+    }
     catch (failure) { failed(failure) }
     finally { setChecking(false) }
   }
@@ -51,23 +58,34 @@ export default function GitHubSelection({ grant, value, onChange, onEnd, onSwitc
   }, [candidate, installationId])
   const options = choices.installations.map(item => ({ value: item.id, label: item.login,
     detail: t(item.type === 'Organization' ? 'connections.github.organization' : 'connections.github.personal') }))
+  const first = !options.length
+  const install = useRef<HTMLAnchorElement>(null)
+  useLayoutEffect(() => {
+    if (first) install.current?.focus()
+  }, [first])
   return <>
-    <div className="space-y-2 text-fw-control text-fw-text-muted">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="break-all">{t('connections.github.login', { login: choices.login })}</span>
-        <button type="button" className="fw-button fw-button-ghost fw-button-compact foxwarm-touch-target" disabled={busy} onClick={onSwitch}>{t('connections.github.switch')}</button>
-      </div>
-      {!options.length && <p>{t('connections.github.first')}</p>}
-      <div className="flex flex-wrap gap-2">
-        <a href={choices.installUrl} target="_blank" rel="noopener noreferrer" className="fw-button foxwarm-touch-target"><ExternalLink size={15} />{t('connections.github.install')}</a>
-        <button type="button" className="fw-button foxwarm-touch-target" data-github-recheck disabled={busy} onClick={() => void refresh()}><RefreshCw className={checking ? 'animate-spin' : ''} size={15} />{t('connections.github.recheck')}</button>
-      </div>
-      <p className="text-fw-small">{t('connections.github.pending')}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2 text-fw-control text-fw-text-muted">
+      <span className="break-all">{t('connections.github.login', { login: choices.login })}</span>
+      <button type="button" className="fw-button fw-button-ghost fw-button-compact foxwarm-touch-target" disabled={busy} onClick={onSwitch}>{t('connections.github.switch')}</button>
     </div>
-    {options.length > 0 && <div>
-      <label className="mb-1 block text-fw-control font-medium text-fw-text-strong" htmlFor={id}>{t('connections.github.owner')}</label>
-      <Select id={id} data-github-owner className="fw-field foxwarm-touch-target w-full" value={installationId} options={options} disabled={busy} onChange={choose} placeholder={t('connections.github.chooseOwner')} />
-    </div>}
+    <div className="space-y-2 text-fw-control text-fw-text-muted">
+      {first ? <p>{t('connections.github.first')}</p> : <div>
+        <label className="mb-1 block font-medium text-fw-text-strong" htmlFor={id}>{t('connections.github.owner')}</label>
+        <Select id={id} data-github-owner className="fw-field foxwarm-touch-target w-full" value={installationId} options={options} disabled={busy} onChange={choose} placeholder={t('connections.github.chooseOwner')} />
+      </div>}
+      <div className={first ? 'flex flex-wrap gap-2' : 'flex flex-wrap items-center gap-x-1 text-fw-small'}>
+        {!first && <span>{t('connections.github.missingOrg')}</span>}
+        <a href={choices.installUrl} target="_blank" rel="noopener noreferrer" ref={install} data-autofocus={first || undefined}
+          className={first ? 'fw-button fw-button-primary foxwarm-touch-target' : 'text-fw-accent hover:underline'}>
+          {first && <ExternalLink size={15} />}{t('connections.github.install')}
+        </a>
+        {!first && <span aria-hidden="true">·</span>}
+        <button type="button" className={first ? 'fw-button foxwarm-touch-target' : 'text-fw-accent hover:underline disabled:opacity-50'} data-github-recheck disabled={busy} onClick={() => void refresh()}>
+          {first && <RefreshCw className={checking ? 'animate-spin' : ''} size={15} />}{t('connections.github.recheck')}
+        </button>
+      </div>
+      {pending && <p role="status" className="text-fw-small">{t('connections.github.pending')}</p>}
+    </div>
     {error && <p role="alert" className="text-fw-control text-fw-danger">{t(error)}</p>}
     {installationId && !error && (!repositories?.length
       ? <p role="status" className="text-fw-control text-fw-text-muted">{t(repositories ? 'connections.github.none' : 'connections.github.loading')}</p>

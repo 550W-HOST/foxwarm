@@ -131,7 +131,7 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
   </FormDialog>
   const several = !!grant && 'accounts' in grant && grant.accounts.length > 1
   return <FormDialog data-connection-return={grant ? 'choose' : 'checking'} title={t(github ? 'connections.github.title' : replaces ? 'connections.return.reconnectTitle' : 'connections.return.title')}
-    submitLabel={t('common.save')} busy={saving} canSubmit={!!data && !starting && !connecting && (github ? !!selection.repositoryIds.length && !!agents.length : !!account)} error={error && t(error)} onSubmit={() => void save()} onClose={close}>
+    submitLabel={github && !selection.repositoryIds.length ? null : t('common.save')} busy={saving} canSubmit={!!data && !starting && !connecting && (github ? !!selection.repositoryIds.length && !!agents.length : !!account)} error={error && t(error)} onSubmit={() => void save()} onClose={close}>
     {!grant ? <p role="status" className="text-fw-control text-fw-text-muted">{t(github ? 'connections.github.checking' : 'connections.return.checking')}</p> : <>
       {'installations' in grant ? <GitHubSelection grant={grant} value={selection} onChange={next => { setSelection(next); setError(null) }}
         onEnd={setEnded} onSwitch={() => void again()} disabled={saving || starting || connecting} /> : <fieldset disabled={saving} aria-describedby={several ? accountsId : undefined}>

@@ -42,6 +42,7 @@ export default {
   'approvals.alreadySettled': 'This request was already settled.',
   'approvals.onNode': 'on {node}',
   'approvals.github': 'Allow {agent} to run this command on {node} with access to {repository}?',
+  'approvals.github.access': 'Access: {access}',
   'approvals.github.read': 'Read code and pull requests',
   'approvals.github.push': 'Write code',
   'approvals.github.pr': 'Read code and manage pull requests',

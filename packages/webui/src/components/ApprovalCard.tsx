@@ -227,7 +227,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
       ) : details}
       {connection?.provider === 'github' && <div data-approval-github className="mt-2 min-w-0 space-y-1 break-words text-fw-control text-fw-text-strong">
         <p>{t('approvals.github', { agent: connection.agent, node: record.tool.executionNode ?? '', repository: connection.fullName })}</p>
-        <p className="font-medium">{t(gitHubAccessLabel[connection.access])}</p>
+        <p className="font-medium">{t('approvals.github.access', { access: t(gitHubAccessLabel[connection.access]) })}</p>
         {connection.access !== 'read' && <p className="text-fw-warning">{t(connection.access === 'pr' ? 'approvals.github.prScope' : 'approvals.github.writeScope')}</p>}
       </div>}
       {connection?.provider === 'cloudflare' && (

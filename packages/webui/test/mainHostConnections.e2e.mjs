@@ -575,7 +575,12 @@ test('GitHub installation, pending approval and repository selection on desktop 
       await click(page, `${SECTION} [data-connection-connect]`)
       if (!mobile) await click(page, '[data-context-menu-key="github"]')
       await waitText(page, RETURN, messages[locale].text('connections.github.first'))
-      assert.ok(await page.$(`${RETURN} [data-form-dialog-submit]:disabled`))
+      assert.equal(await page.$(`${RETURN} [data-form-dialog-submit]`), null)
+      assert.ok(await page.$(`${RETURN} a[data-autofocus]:focus`))
+      assert.equal(await page.$(`${RETURN} p[role="status"]`), null)
+      await shot(page, `github-install-${variant}`)
+      await click(page, '[data-github-recheck]')
+      await waitText(page, RETURN, messages[locale].text('connections.github.pending'))
       await shot(page, `github-pending-${variant}`)
       cloud.pending = false
       await click(page, '[data-github-recheck]')

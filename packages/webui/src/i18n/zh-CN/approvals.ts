@@ -44,6 +44,7 @@ const zh: Translation<typeof en> = {
   'approvals.alreadySettled': '此请求已处理。',
   'approvals.onNode': '在 {node} 上',
   'approvals.github': '允许 {agent} 在 {node} 上运行这条命令并访问 {repository} 吗？',
+  'approvals.github.access': '权限：{access}',
   'approvals.github.read': '读取代码和 PR',
   'approvals.github.push': '写入代码',
   'approvals.github.pr': '读取代码并管理 PR',
