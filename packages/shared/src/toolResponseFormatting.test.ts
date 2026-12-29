@@ -27,7 +27,11 @@ test('one-line argument text is js-yaml flowLevel 1 and breaks lines only betwee
   for (const { name, value } of [...fixtures.payload, ...fixtures.arguments]) {
     if (value === null || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length < 2) continue
     const line = formatToolArguments(value, { singleLine: true })
-    assert.equal(line, yaml.dump(value, { flowLevel: 1, lineWidth: -1, noRefs: true, sortKeys: false }).slice(0, -1), name)
+    // js-yaml 4.3 dropped YAML 1.1 underscore integers from its resolver and no longer quotes
+    // values such as "1_000"; the formatter pins the js-yaml 4.1.1 scalar styles checked by the
+    // golden fixtures. This assertion checks only js-yaml's flowLevel 1 layout.
+    const layoutOnly = (text: string) => text.replace(/'([^']*)'/g, '$1')
+    assert.equal(layoutOnly(line), layoutOnly(yaml.dump(value, { flowLevel: 1, lineWidth: -1, noRefs: true, sortKeys: false }).slice(0, -1)), name)
     assert.equal(line.split('\n').length, Object.keys(value).length, name)
   }
 })
