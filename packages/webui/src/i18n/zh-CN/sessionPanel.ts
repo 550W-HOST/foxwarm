@@ -45,7 +45,7 @@ const zh: Translation<typeof en> = {
   'sessionPanel.task.unassigned': '未分配',
   'sessionPanel.task.open': '打开任务 {title}',
   'sessionPanel.files': '文件',
-  'sessionPanel.noFiles': '没有改动或发送的文件',
+  'sessionPanel.noFiles': '没有用文件工具改动或发送的文件',
   'sessionPanel.files.includeChildren': '包含子会话',
   'sessionPanel.files.changed': '已改动',
   'sessionPanel.files.memory': '记忆',

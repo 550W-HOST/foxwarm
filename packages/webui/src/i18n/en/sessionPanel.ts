@@ -43,7 +43,7 @@ export default {
   'sessionPanel.task.unassigned': 'Unassigned',
   'sessionPanel.task.open': 'Open task {title}',
   'sessionPanel.files': 'Files',
-  'sessionPanel.noFiles': 'No files changed or sent',
+  'sessionPanel.noFiles': 'No files changed or sent with file tools',
   'sessionPanel.files.includeChildren': 'Include child sessions',
   'sessionPanel.files.changed': 'Changed',
   'sessionPanel.files.memory': 'Memory',

@@ -522,7 +522,7 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
     await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${work}"]`)
     await page.click(toggle(work))
     await page.waitForSelector(`[data-session-panel="${work}"]`)
-    await page.waitForFunction(() => document.querySelector('[data-session-panel-section="files"]')?.textContent.includes('No files changed or sent'), { timeout: 20_000 })
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-section="files"]')?.textContent.includes('No files changed or sent with file tools'), { timeout: 20_000 })
     await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 1, { timeout: 20_000 })
 
     // The turn writes, then edits and sends, and creates a Task. Files follows each round while
