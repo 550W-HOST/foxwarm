@@ -29,7 +29,6 @@ const zh: Translation<typeof en> = {
   'waterfall.failures': '{count} 次失败',
   'waterfall.shortCalls': '{count} 次短调用',
   'waterfall.models': '{count} 个模型',
-  'waterfall.costOwn': '自身 {cost}',
   'waterfall.costInSessions': '{count} 个会话共 {cost}',
   'waterfall.slowest': '最慢',
   'waterfall.idle': '空闲',

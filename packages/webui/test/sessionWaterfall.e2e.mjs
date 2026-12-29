@@ -180,14 +180,44 @@ test('totals cover the time in view, and missing costs never look complete', asy
   // The local model's own rows leave the cost out instead of showing zero.
   const docs = (await rows(page)).find(row => row.label.startsWith('Docs refresh'))
   assert.ok(!docs.label.includes('$'), docs.label)
-  // An expanded parent shows its own cost; collapsed, it says how many sessions are included.
+  // The parent covers the same subtree throughout. Its own calls have a separate summary.
   assert.match((await rows(page)).find(row => row.key === 'summary|test-triage').label, /1 failed/)
-  assert.match((await rows(page))[0].label, /\$[\d.]+ own$/)
+  const branch = await page.$eval('[data-waterfall-key="session|release-lead"] [data-waterfall-figures]', el => el.textContent)
+  assert.match(branch, /\$[\d.]+\+ in 5 sessions$/)
   await page.click('[data-waterfall-row="session"] button'); await sleep(150)
   const collapsed = await rows(page)
   assert.match(collapsed[0].label, /1 failed/)
-  assert.match(collapsed[0].label, /\$[\d.]+\+ in 5 sessions$/)
+  assert.equal(await page.$eval('[data-waterfall-key="session|release-lead"] [data-waterfall-figures]', el => el.textContent), branch)
   await page.close()
+})
+
+test('the same merged bars and totals stay on the parent when toggled on desktop and phone', async () => {
+  for (const phone of [false, true]) {
+    const now = Date.now()
+    const sessions = [{ id: 'release', displayName: '发布准备' }, { id: 'docs', displayName: '更新文档', parentSessionId: 'release' }, { id: 'links', displayName: '检查链接', parentSessionId: 'docs' }]
+    const work = (id, seq, ago, duration, cost) => call(id, seq, now - ago * 1000, now - (ago - duration) * 1000,
+      { modelId: 'local/sonnet', usage: { cost, inputTokens: 1280, outputTokens: 640, cachedTokens: 0 } })
+    const events = [work('docs', 1, 260, 80, 2), work('release', 1, 200, 60, 1), work('links', 1, 90, 60, 4)]
+    respond = body => answer(now, body.after ? [] : events, { sessions })
+    const page = await open({ phone, locale: 'zh-CN', dark: true, width: 1440 })
+    const parent = '[data-waterfall-key="session|release"]'
+    const read = () => page.$eval(parent, row => ({
+      figures: row.querySelector('[data-waterfall-figures]').textContent,
+      bars: [...row.querySelectorAll('[role="gridcell"] > span')].filter(el => el.offsetHeight > 2).map(el => el.style.width),
+    }))
+    const expanded = await read()
+    assert.equal(expanded.figures, '3 分 0 秒 · 3 个会话共 $7.00')
+    assert.equal(expanded.bars.length, 2)
+    assert.match(await page.$eval('[data-waterfall-key="summary|release"] [data-waterfall-figures]', el => el.textContent), /\$1/)
+    assert.deepEqual(await layoutProblems(page), [])
+    const name = `waterfall-subtree-${phone ? 'phone' : 'desktop'}-zh-dark`
+    await save(page, `${name}-expanded`)
+    await page.click(`${parent} button`)
+    await page.waitForSelector(`${parent}[aria-expanded="false"]`)
+    assert.deepEqual(await read(), expanded)
+    await save(page, `${name}-collapsed`)
+    await page.close()
+  }
 })
 
 test('a first child opens the branch, and only a manual branch collapse hides it on return', async () => {

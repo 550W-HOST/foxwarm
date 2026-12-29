@@ -27,7 +27,6 @@ export default {
   'waterfall.failures': '{count} failed',
   'waterfall.shortCalls': { one: '{count} short call', other: '{count} short calls' },
   'waterfall.models': { one: '{count} model', other: '{count} models' },
-  'waterfall.costOwn': '{cost} own',
   'waterfall.costInSessions': { one: '{cost} in {count} session', other: '{cost} in {count} sessions' },
   'waterfall.slowest': 'Slowest',
   'waterfall.idle': 'Idle',

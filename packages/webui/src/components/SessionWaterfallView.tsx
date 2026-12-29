@@ -160,7 +160,8 @@ function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; na
   const duration = intervals.length ? formatSpanDuration(intervalsMs(intervals)) : ''
   const totals = waterfallTotals(calls)
   const cost = costText(totals)
-  const start = calls[0]?.start ?? 0
+  // The calls of a subtree are in tree order; a child may start before its parent.
+  const start = calls.length ? Math.min(...calls.map(call => call.start)) : 0
   const end = calls.length ? Math.max(...calls.map(call => call.end)) : 0
   if (row.type !== 'session') {
     const count = totals.modelCalls + totals.toolCalls
@@ -173,7 +174,7 @@ function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; na
   const models = [...new Set(row.session.calls.filter(call => call.modelId && context.inView(call)).map(call => call.modelId!))]
   const model = models.at(-1) ?? row.session.calls.findLast(call => call.modelId)?.modelId
   // With child Sessions around, a cost says whether it includes them.
-  const labelledCost = !cost ? '' : !row.expanded && row.sessionCount > 1 ? t('waterfall.costInSessions', { cost, count: row.sessionCount }) : row.sessionCount > 1 ? t('waterfall.costOwn', { cost }) : cost
+  const labelledCost = cost && row.sessionCount > 1 ? t('waterfall.costInSessions', { cost, count: row.sessionCount }) : cost
   return {
     icon: <ModelFamilyMark modelId={model} />,
     name: row.session.label, failed: row.expanded ? 0 : totals.failed,

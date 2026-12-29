@@ -18,7 +18,7 @@ const state = await load('../src/sessionRuntimeState.ts')
 const { matchesArchitectureStatus } = await load('../src/architectureOperations.ts')
 const { SessionIdleNotificationTracker } = await load('../src/sessionIdleNotifications.ts')
 const { sequenceColumnState } = await load('../src/sessionSequence.ts')
-const { buildWaterfallModel, buildTimeScale, waterfallItems, waterfallTotals, busyIntervals, intervalsMs } = await load('../src/sessionWaterfall.ts')
+const { buildWaterfallModel, buildTimeScale, waterfallItems, waterfallRows, waterfallTotals, busyIntervals, intervalsMs } = await load('../src/sessionWaterfall.ts')
 const { OverviewStore, sessionGroups } = await load('../src/overview.ts')
 const { activityLabel } = await load('../src/components/conversationActivity.ts')
 
@@ -26,6 +26,25 @@ const SECOND = 1000
 const held = (since, waits = [{ start: since }]) => ({ state: 'running-tool', busy: true, queueLength: 0, since, awaitingApproval: true, approvalWaits: waits, tool: { id: 'c1', name: 'exec', argsPreview: 'Deploy 0.9.2', startedAt: since, approval: { id: 'a-1', status: 'pending' } } })
 const running = since => ({ state: 'running-tool', busy: true, queueLength: 0, since, tool: { id: 'c1', name: 'exec', startedAt: since } })
 const idle = { state: 'idle', busy: false, queueLength: 0 }
+
+test('a branch combines overlapping work across descendants without counting approval time', () => {
+  const sessions = [{ id: 'lead' }, { id: 'child', parentSessionId: 'lead' }, { id: 'leaf', parentSessionId: 'child' }]
+  const events = [
+    { sessionId: 'lead', seq: 1, kind: 'llm', start: 30, end: 60, usage: { cost: 1 } },
+    { sessionId: 'child', seq: 1, kind: 'llm', start: 10, end: 40, usage: { cost: 2 } },
+    { sessionId: 'leaf', seq: 1, kind: 'llm', start: 45, end: 70, usage: { cost: 4 } },
+    { sessionId: 'leaf', seq: 2, kind: 'tool', name: 'exec', approval: { start: 70, end: 90 }, start: 90, end: 95 },
+    { sessionId: 'lead', seq: 2, kind: 'llm', start: 110, end: 120, usage: { cost: 8 } },
+  ]
+  const model = buildWaterfallModel({ sessions, events, links: [], peers: [] }, 130)
+  const rows = expanded => waterfallRows(model, new Map(), call => call.start < 100, () => false, new Map([['session|lead', expanded]]))
+  const [branch, summary] = rows(true)
+  assert.deepEqual(busyIntervals(branch.calls, 0, 100), [[10, 70], [90, 95]])
+  assert.equal(waterfallTotals(branch.calls).cost, 7)
+  assert.deepEqual(branch.calls, rows(false)[0].calls)
+  assert.deepEqual(busyIntervals(summary.calls, 0, 100), [[30, 60]])
+  assert.equal(waterfallTotals(summary.calls).cost, 1)
+})
 
 test('a failed attempt spans only a nearby recovery and does not imply missing usage', () => {
   const start = 1_000_000
