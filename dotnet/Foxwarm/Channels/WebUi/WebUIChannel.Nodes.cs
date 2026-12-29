@@ -50,6 +50,7 @@ internal sealed partial class WebUIChannel
                                 SessionWait.Text(node["displayName"])
                                 ?? SessionWait.Text(node["requestedName"])
                                 ?? nodeId,
+                            ["online"] = online,
                             ["selectable"] = ready,
                             ["reason"] =
                                 ready ? null

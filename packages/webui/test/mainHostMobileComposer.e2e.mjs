@@ -1,6 +1,6 @@
 // The phone's composer and Session menu against a real Main: context usage and the execution Node
 // live in the menu, dictation and calls share one button, and the model name keeps its room when
-// the row is crowded.
+// the row is crowded. The Node picker and the Sidebar's Nodes menu list online Nodes first.
 // Voice services, Nodes and media devices are synthetic. All data is fictional.
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -70,6 +70,7 @@ const toolbar = () => page.$eval(composer, form => {
   return { name: rect(name).width, full: name.scrollWidth, effort: rect(effort).top < trigger.bottom && rect(effort).right <= trigger.right + 1,
     overlap: controls.some((box, index) => index && box.left < controls[index - 1].right - 1) }
 })
+const order = selector => page.$$eval(selector, rows => rows.map(row => row.dataset.nodeOption ?? row.dataset.nodesRow))
 
 before(async () => {
   await writeFile(host.modelPath, JSON.stringify({ default: 'local/' + MODEL, defaultEffort: 'medium',
@@ -139,7 +140,7 @@ test('the phone menu shows context usage in every view and opens the desktop bre
   assert.equal(await page.$('[data-mobile-chat-header] [data-session-context-usage]'), null)
 })
 
-test('the phone chooses the execution Node from the menu, and only warns beside the composer', async () => {
+test('the phone chooses the execution Node from the menu, online Nodes first, and only warns beside the composer', async () => {
   assert.equal(await page.$('.foxwarm-node-picker-trigger'), null)
   await openMenu()
   assert.match(await page.$eval('[data-session-action="node"]', node => node.innerText.replace(/\s+/g, ' ')), /^Execution node master/)
@@ -147,6 +148,9 @@ test('the phone chooses the execution Node from the menu, and only warns beside 
   await page.tap('[data-session-action="node"]')
   await visible('[data-bottom-sheet] [data-node-option="laptop"]')
   assert.equal(await page.$('[data-session-ui-settings-menu]'), null)
+  assert.deepEqual(await order('[data-node-option]'), ['master', 'build-1', 'laptop', 'archive'])
+  assert.deepEqual(await page.$$eval('[data-node-option]', rows => rows.map(row => [row.getAttribute('aria-pressed'), row.disabled])), [['true', false], ['false', false], ['false', false], ['false', true]])
+  assert.notEqual(await page.evaluate(() => document.activeElement.tagName), 'INPUT', 'no keyboard is raised')
   await shot('node-sheet-en')
   await backdrop()
   assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector), menuButton), true)
@@ -162,6 +166,7 @@ test('the phone chooses the execution Node from the menu, and only warns beside 
   assert.deepEqual(await page.$eval('.foxwarm-node-picker-trigger', node => [node.getAttribute('aria-label'), node.innerText.trim()]), ['Execution node: laptop · Offline', ''])
   await shot('node-offline-en')
   await page.tap('.foxwarm-node-picker-trigger'); await visible('[data-bottom-sheet] [data-node-option="laptop"]')
+  assert.deepEqual(await order('[data-node-option]'), ['master', 'build-1', 'laptop', 'archive'])
   await page.tap('[data-node-option="master"]'); await gone('[data-bottom-sheet]')
   await gone('.foxwarm-node-picker-trigger')
   await online('laptop')
@@ -231,7 +236,7 @@ test('a crowded phone toolbar drops the effort before the model name', async () 
   await phone(); await load()
 })
 
-test('the desktop voice button has an arrow', async () => {
+test('the desktop voice button has an arrow, and both Node menus keep their rows still while open', async () => {
   await desktop(); await load()
   await visible('[data-composer-voice-menu]')
   await page.focus('[data-composer-voice-menu]'); await page.keyboard.press('Enter')
@@ -242,4 +247,24 @@ test('the desktop voice button has an arrow', async () => {
   await page.waitForFunction(() => document.activeElement?.matches('[data-composer-voice-menu]'))
   assert.equal(await page.$eval('[data-node-picker-name]', node => node.textContent), 'master')
 
+  await page.click('.foxwarm-node-picker-trigger'); await visible('[data-node-option="laptop"]')
+  assert.deepEqual(await order('[data-node-option]'), ['master', 'build-1', 'laptop', 'archive'])
+  await page.waitForFunction(() => document.activeElement?.matches('[data-node-picker-popup] [data-nodes-filter]'))
+  await page.keyboard.press('ArrowDown'); assert.equal(await page.evaluate(() => document.activeElement.dataset.nodeOption), 'master')
+  await shot('desktop-node-picker-en')
+  await page.type('[data-node-picker-popup] [data-nodes-filter]', 'build')
+  assert.deepEqual(await order('[data-node-option]'), ['build-1'])
+  await page.keyboard.press('Escape'); await gone('[data-node-picker-popup]')
+
+  const rows = '[data-nodes-popover] [data-nodes-row]'
+  await page.click('[data-sidebar-nav="nodes"]'); await visible(rows)
+  assert.deepEqual(await order(rows), ['master', 'build-1', 'laptop', 'archive'])
+  await shot('desktop-nodes-menu-en')
+  await online('archive'); await offline('build-1')
+  await page.waitForFunction(() => document.querySelector('[data-nodes-row="archive"] [data-status="online"]') && document.querySelector('[data-nodes-row="build-1"] [data-status="offline"]'))
+  assert.deepEqual(await order(rows), ['master', 'build-1', 'laptop', 'archive'], 'nothing moves while the menu is open')
+  await page.keyboard.press('Escape'); await gone(rows)
+  await page.click('[data-sidebar-nav="nodes"]'); await visible(rows)
+  assert.deepEqual(await order(rows), ['master', 'archive', 'laptop', 'build-1'])
+  await page.keyboard.press('Escape')
 })

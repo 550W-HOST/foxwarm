@@ -218,7 +218,7 @@ test('the picker uses Session-scoped availability for editor workspaces outside 
       const scoped = String(url).includes('/sessions/')
       if (scoped) window.scopedReads = (window.scopedReads || 0) + 1
       return Response.json({ masterNode: false, nodes: scoped && window.connected
-        ? [{ id: 'acp-workspace/example', label: 'project', selectable: true }] : [] })
+        ? [{ id: 'acp-workspace/example', label: 'project', online: true, selectable: true }] : [] })
     }
   })
   const trigger = '.foxwarm-node-picker-trigger'
