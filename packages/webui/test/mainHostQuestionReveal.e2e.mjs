@@ -110,6 +110,42 @@ const geometry = (page, question) => page.evaluate(question => {
   }
 }, question)
 
+// Listen before navigation, but start waiting only after the UI action. Keep the failures
+// for a notification opening the dock and for reading a card in the timeline distinct.
+function watchSeen(page, request, question, label) {
+  const reports = []
+  const record = async req => {
+    if (!req.url().endsWith('/api/push/seen')) return
+    const body = req.postData() ?? await req.fetchPostData().catch(() => undefined)
+    reports.push(body ? JSON.parse(body).request : '<missing body>')
+  }
+  page.on('request', record)
+  return async () => {
+    try {
+      await until(() => reports.includes(request), label, 30_000)
+    } catch (error) {
+      const state = await page.evaluate(id => {
+        const hit = element => {
+          if (!element) return null
+          const rect = element.getBoundingClientRect()
+          const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+          return { top: rect.top, bottom: rect.bottom, exposed: element.contains(center), hit: center?.tagName }
+        }
+        return {
+          visibility: document.visibilityState,
+          login: !!document.querySelector('input[type="password"]'),
+          session: document.querySelector('[data-chat-session-id]')?.dataset.chatSessionId,
+          dock: hit(document.querySelector('[data-question-dock]')),
+          card: hit(document.querySelector(`[data-ask-user-card="${id}"]`)),
+        }
+      }, request)
+      const position = await geometry(page, question).catch(() => null)
+      console.error(label, JSON.stringify({ request, reports, state, position }))
+      throw error
+    } finally { page.off('request', record) }
+  }
+}
+
 // The card's top at the top of the visible timeline.
 async function revealed(page, question, label) {
   const seen = await until(async () => {
@@ -173,13 +209,13 @@ try {
     return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ session: sessionId, topic: sessionId, kind: 'question', request }) })
   }
   page.on('request', intercept)
-  const displayed = page.waitForRequest(req => req.url().endsWith('/api/push/seen') && JSON.parse(req.postData()).request === request)
+  const displayed = watchSeen(page, request, SECOND, 'push/seen for the second question in the dock after sign-in')
   await page.evaluate(() => { localStorage.removeItem('foxwarm_token'); document.cookie = 'foxwarm_token=; Max-Age=0; Path=/' })
   await page.goto(fixture.origin + '/?launch=push#push=' + target)
   await page.waitForSelector('input[type="password"]')
   await page.type('input[type="password"]', fixture.token)
   await page.click('button[type="submit"]')
-  await displayed
+  await displayed()
   await revealed(page, SECOND, 'notification selects the second question')
   assert.ok(!page.url().includes(target), 'the chat route replaced the opaque push target')
   page.off('request', intercept)
@@ -187,7 +223,7 @@ try {
   await page.goto(fixture.origin + '/')
   await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
   const thirdId = view.questions.find(item => item.questions[0].question === THIRD).id
-  const cardSeen = page.waitForRequest(req => req.url().endsWith('/api/push/seen') && JSON.parse(req.postData()).request === thirdId)
+  const cardSeen = watchSeen(page, thirdId, THIRD, 'push/seen for the third question card in the timeline')
   await open(page, sessionId, 'detailed', 'light')
   await until(async () => (await geometry(page, THIRD)).card, 'latest card')
   await toBottom(page)
@@ -197,7 +233,7 @@ try {
   assert.equal(seen.dock.expanded, false, JSON.stringify(seen))
   // Reading a complete card in the chat also counts, without expanding the dock.
   await page.$eval(`[data-ask-user-card="${thirdId}"]`, card => card.scrollIntoView({ block: 'center' }))
-  await cardSeen
+  await cardSeen()
   assert.equal((await geometry(page, THIRD)).dock.expanded, false)
   await toBottom(page)
 

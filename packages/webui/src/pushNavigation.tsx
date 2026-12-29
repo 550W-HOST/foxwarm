@@ -77,11 +77,21 @@ export function useDisplayedRequest(session?: string, request?: string, fullCard
     if (guest || !element || !session || !request || typeof IntersectionObserver === 'undefined') return
     let reported = false
     let visible = false
+    // The composer overlays the scroller. A card can move out from behind it without
+    // crossing an intersection threshold. Recheck only cards that were covered.
+    const timeline = fullCard ? element.closest('.foxwarm-chat-messages') : null
+    const recheck = () => {
+      observer.unobserve(element)
+      observer.observe(element)
+    }
     const report = () => {
       if (reported || !visible || document.visibilityState !== 'visible') return
       const rect = element.getBoundingClientRect()
       const top = Math.max(0, rect.top), bottom = Math.min(window.innerHeight, rect.bottom)
-      if (bottom <= top || !element.contains(document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2))) return
+      if (bottom <= top || !element.contains(document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2))) {
+        timeline?.addEventListener('scroll', recheck, { once: true })
+        return
+      }
       reported = true
       void pushRequest('seen', { session, request }).catch(() => { reported = false })
       cleanPushNotifications({ session, request })
@@ -96,6 +106,7 @@ export function useDisplayedRequest(session?: string, request?: string, fullCard
     window.addEventListener('focus', report)
     return () => {
       observer.disconnect()
+      timeline?.removeEventListener('scroll', recheck)
       document.removeEventListener('visibilitychange', report)
       window.removeEventListener('focus', report)
     }
