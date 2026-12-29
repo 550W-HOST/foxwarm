@@ -143,8 +143,8 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
     // Exact reads without the gate get their own transaction, or join the transaction another
     // store's body runs in on this database (the Task store canonicalizing references); the
     // gate holder's join its own.
-    private T Exact<T>(Func<PgTx, T> body) =>
-        QueryTransaction is { } snapshot ? body(snapshot) : database.ReadOrJoin(body);
+    private T Exact<T>(Func<PgTx, T> body, bool snapshot = false) =>
+        QueryTransaction is { } query ? body(query) : database.ReadOrJoin(body, snapshot);
 
     // Caller holds the gate and runs no transaction. `raise` decides from the body's result
     // whether this write raises the revision; without it every write does.

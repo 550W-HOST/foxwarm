@@ -366,6 +366,7 @@ internal sealed partial class PgSessionCatalog
             return new(StringComparer.Ordinal);
         if (ids.Length > 200)
             throw new InvalidDataException("Alias batch exceeds 200 IDs.");
+        // IDs and aliases are two statements; a Session moved between them must not appear in both.
         return Exact(tx =>
         {
             var exact = GetMany(ids)
@@ -408,7 +409,7 @@ internal sealed partial class PgSessionCatalog
                             }
                             : new JsonObject { ["kind"] = "ambiguous", ["sessionIds"] = owner };
             return result;
-        });
+        }, snapshot: true);
     }
 
     public Dictionary<string, string[]> Paths(string[] ids)

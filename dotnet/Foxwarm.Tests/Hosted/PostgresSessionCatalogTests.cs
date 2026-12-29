@@ -172,6 +172,28 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_batch_resolved_on_its_own_reads_one_moment_while_a_Session_moves()
+    {
+        using var fixture = PostgresCatalogFixture.Open();
+        var catalog = new PgSessionCatalog(fixture.Tenant);
+        var other = new PgSessionCatalog(new TenantDb(fixture.Database.OpenApp(), fixture.Tenant.TenantId, fixture.Tenant.Epoch));
+        catalog.Upsert([Row("a", 1, aliases: ["former"])]);
+        var moved = false;
+        catalog.StatementObserved = (sql, _) =>
+        {
+            if (moved || !sql.Contains("session_alias", StringComparison.Ordinal))
+                return;
+            moved = true;
+            other.RewriteIdentity("a", "beta/a", "beta", ["former", "a"]);
+        };
+        string?[] Ids() => catalog.ResolveMany(["a", "former"]).OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => (string?)pair.Value["sessionId"]).ToArray();
+        Assert.Equal(["a", "a"], Ids());
+        Assert.True(moved);
+        Assert.Equal(["beta/a", "beta/a"], Ids());
+    }
+
+    [Fact]
     public async Task CatalogQueriesOverlapAndKeepTheirOwnRevisionAndRows()
     {
         using var fixture = PostgresCatalogFixture.Open();
