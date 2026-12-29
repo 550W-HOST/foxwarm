@@ -127,6 +127,8 @@ The write half (`WriteAsync` with a generation check, `DeleteAsync`, `RenameAsyn
 
 `StateDocumentName.SessionSeen` (`state/session-seen.json`, owner-only file; `session-seen` in PostgreSQL) holds the [results each viewer has seen](./session-new-results.md#d-session-new-result). Hosted import and export copy it.
 
+`StateDocumentName.WebPush` (`state/web-push.bin`, owner-only; `web-push` in PostgreSQL) is a tenant-local [encrypted device document](./webui-session-idle-notifications.md#push-devices). It stays with its installation, outside Agent and configuration exports.
+
 ## D-session-authority-representations
 
 **User decision (2026-11-26) for a database-backed hosted mode; file mode is unchanged.** There, a Session's authority is a document head plus immutable history segments instead of a whole-document save. File mode keeps one complete JSON document per Session, saved in full.

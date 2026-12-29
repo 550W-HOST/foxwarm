@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Foxwarm.Models;
+using Foxwarm.Channels.WebUi;
 using Foxwarm.Secrets;
 
 namespace Foxwarm.Hosted.Postgres;
@@ -109,6 +110,8 @@ internal sealed partial class HostedKeyRing
                             : oauth
                     )
                 );
+            if (tx.Scalar("SELECT text FROM state_documents WHERE name='web-push'") is string push)
+                ReplaceDocument(tx, "web-push", WebPushStore.Rotate(push, keys, next));
             Accounts.TenantConnections.Rotate(tx, keys, next);
             RotateCredentials(tx, keys, next);
             var material = next.ExportForWrapping();

@@ -23,6 +23,12 @@ Browser-local Notify when idle for Sessions: when a watched Session's turn finis
 - [Desktop](./desktop-notifications.md#d-desktop-notifications) presents these page notifications under the app's own identity. The same registry and click path select the conversation in the original window.
 - Notifications name the Session by its display title (`sessionDisplayTitle`, [D-webui-session-display-title](./webui-session-list.md#d-webui-session-display-title)).
 
+## Push devices
+
+`Channels/WebUi/WebPush.cs` registers `POST /api/push/{operation}` behind the browser principal and cookie origin checks. `prepare` creates the installation VAPID key if needed and returns only the public key. `subscribe` binds each device to its viewer and credential stamp; `status` lists only that viewer's devices. `preferences` and `test` require the registering login; `remove` also lets the viewer retire another device. Guests have no viewer. `WebPushStore` protects the whole private document with the installation key ring and a distinct purpose. Hosted DEK rotation rewraps it in the same transaction as the other protected documents. `Secrets/EncryptedRecord.cs` shares the existing record format with the rotation code.
+
+`WebPushSender` delegates VAPID and payload encryption to Lib.Net.Http.WebPush. Only known provider HTTPS endpoints pass; even file mode uses a public-only `EgressHttp` handler without cookies, redirects, proxies or deployment exceptions. A missing or gone subscription is deleted. Errors are reduced to a status; provider URLs, exceptions, payloads and response bodies stay out of diagnostics.
+
 ## Push worker
 
 `HttpServer` serves the mount-relative `push/worker.js` and the retired `sw.js` without login or long-term caching so a browser can update either registration. The push worker shows a visible notification immediately, then focuses a matching top-level window on click or opens the mount root with an opaque target fragment. Its narrow `push/` scope never controls application documents. Neither worker handles fetches. Startup unregisters only the old root script at this mount; that script also retires itself and its timestamped caches on update. Reload leaves other registrations and caches alone.

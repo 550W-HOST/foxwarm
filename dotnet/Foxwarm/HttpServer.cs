@@ -480,6 +480,13 @@ internal sealed class HttpServer
             });
         }
         authentication?.Register(app, access);
+        if (WebUiEnabled && sessions.Models.ConfigurationOwner is { } owner)
+        {
+            var document = sessions.Storage.Documents.Open(Storage.StateDocumentName.WebPush);
+            var push = new WebPush(new(document, owner.Secrets), new(cookieOrigin, sessions.Capabilities.Egress), signingKey,
+                authentication, app.Lifetime.ApplicationStopping);
+            push.Register(app);
+        }
         if (signInEnabled)
         {
             app.MapPost(

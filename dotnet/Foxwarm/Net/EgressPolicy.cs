@@ -19,6 +19,9 @@ internal enum EgressPurpose
     /// <summary>Managed channels (Telegram, Matrix, QQ Bot, WeWork, Weixin).</summary>
     Channel,
 
+    /// <summary>Browser-provided push service endpoints, always public only.</summary>
+    WebPush,
+
     /// <summary>The OTLP receiver named in the application configuration.</summary>
     Telemetry,
 
@@ -465,6 +468,8 @@ internal sealed class EgressPolicy
     /// <summary>The policy a purpose's connections are checked by.</summary>
     internal EgressPolicy For(EgressPurpose purpose)
     {
+        if (purpose == EgressPurpose.WebPush)
+            return new(EgressProfile.Hosted, EgressRules.None with { Deny = rules.Deny }, Resolver, Connector);
         if (purpose != EgressPurpose.Deployment || Profile != EgressProfile.Hosted)
             return this;
         return deployment ??= new(EgressProfile.Operator, rules, Resolver, Connector);

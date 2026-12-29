@@ -21,6 +21,8 @@ In hosted mode nothing a tenant configures (model `baseUrl`, MCP servers, OAuth 
 
 ## D-egress-policy
 
+Browser-provided Web Push endpoints have a stricter policy in every profile, including file mode: `For(WebPush)` applies the hosted public-address check plus deployment denials, with no allow exceptions.
+
 **Approved plan P2 §7.1; operator semantics as below (EG proposal, 2026-11-27).**
 
 - **Profiles.** `EgressPolicy.Unguarded` is file mode: every site builds exactly the handler it built before. `Hosted` denies the default internal set; `Operator` allows it. Both apply the deployment's `egress.deny` and their own allow exceptions. The policy is `RuntimeCapabilities.Egress`, fixed at runtime construction; `RuntimeCapabilities.Hosted` defaults to `Hosted` without deployment rules, and the hosted entry adds the deployment's.

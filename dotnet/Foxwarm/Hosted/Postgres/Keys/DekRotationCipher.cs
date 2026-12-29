@@ -11,36 +11,11 @@ internal static class DekRotationCipher
 {
     private const string OAuthPrefix = "foxwarm/oauth/v1:";
 
-    internal static byte[] Seal(byte[] key, ReadOnlySpan<byte> plain, byte[] aad)
-    {
-        var record = new byte[12 + plain.Length + 16];
-        RandomNumberGenerator.Fill(record.AsSpan(0, 12));
-        using var aes = new AesGcm(key, 16);
-        aes.Encrypt(
-            record.AsSpan(0, 12),
-            plain,
-            record.AsSpan(12, plain.Length),
-            record.AsSpan(12 + plain.Length),
-            aad
-        );
-        return record;
-    }
+    internal static byte[] Seal(byte[] key, ReadOnlySpan<byte> plain, byte[] aad) =>
+        EncryptedRecord.Seal(key, plain, aad);
 
-    internal static byte[] Open(byte[] key, byte[] record, byte[] aad)
-    {
-        if (record.Length < 28)
-            throw new InvalidDataException("Invalid encrypted record.");
-        var plain = new byte[record.Length - 28];
-        using var aes = new AesGcm(key, 16);
-        aes.Decrypt(
-            record.AsSpan(0, 12),
-            record.AsSpan(12, plain.Length),
-            record.AsSpan(12 + plain.Length),
-            plain,
-            aad
-        );
-        return plain;
-    }
+    internal static byte[] Open(byte[] key, byte[] record, byte[] aad) =>
+        EncryptedRecord.Open(key, record, aad);
 
     internal static byte[] Wrap(InstanceKeys keys, string purpose, byte[] plain) =>
         Seal(keys.Derive(purpose), plain, Encoding.UTF8.GetBytes(keys.KeyId));

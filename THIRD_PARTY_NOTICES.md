@@ -74,6 +74,12 @@ only to identify the service a provider connects to and the family a model belon
 to; this does not imply endorsement. The OpenRouter mark uses the colours its brand
 guidelines give for light and dark backgrounds (<https://openrouter.ai/brand>).
 
+## Web Push
+
+`Lib.Net.Http.WebPush` 3.3.1 and `Lib.Net.Http.EncryptedContentEncoding` 2.1.1
+are distributed under the MIT License. See `WebPush-LICENSE.txt` in the published
+application for their copyright notices and license.
+
 ## .NET Vector dependencies
 
 The optional .NET Vector owner uses the community `LanceDB` NuGet package
