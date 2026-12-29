@@ -26,7 +26,9 @@ Callers: host `Program.cs`/`HttpServer`, `WebUIChannel.Terminal`, Code workbench
 
 List responses register returned descriptors and return the observed snapshot; absent entries do not delete cached records or disconnect live attachments, including terminals created while an older list is in flight. Definitive get-null, exit, explicit close and connection lifecycle signals retain their existing cleanup behavior.
 
-A list asks all live Nodes at once and waits two seconds for each. A Node that lost power or its network stays connected until WebSocket keep-alive ends the connection, about 40 seconds later, and must not hold up the other Nodes' terminals or the WebUI's sidebar count. Until then the list keeps the terminals last known on that connection: a Node reports every exit on a live connection, so silence doesn't mean they ended. Once the connection ends they leave the list, as for any offline Node. The request itself runs on to the service deadline, so a late answer still registers terminals, and an abandoned send can't abort the Node's connection.
+A list asks all live Nodes at once and waits two seconds for each. A Node that lost power or its network stays connected until WebSocket keep-alive ends the connection, about 40 seconds later, and must not hold up the other Nodes' terminals or the WebUI's sidebar count. Until then the list keeps the terminals last known on that connection: a Node reports every exit on a live connection, so silence doesn't mean they ended. Once the connection ends they leave the list, as for any offline Node. The request itself runs on to the service deadline, so a late answer still registers terminals, and an abandoned send can't abort the Node's connection. A terminal that closed while the list waited is left out: closing released its owner, so its row would otherwise pass for an administrator's.
+
+Known limit: right after a Main restart nothing is known yet, so a list made while a Node is silent omits that Node's terminals, and Code opened at that moment doesn't restore them until it is reloaded.
 
 Looking up an ID Main doesn't know (after a restart) also asks all live Nodes at once, returns as soon as one has it, and otherwise waits for each answer up to the service deadline. If none has it but a Node timed out or disconnected without answering, get, attach and close fail with that Node's `NodeTimeout` or `NodeUnavailable`. The WebUI shows a not-found terminal as no longer running, so only Nodes that answered can establish it.
 
@@ -49,7 +51,7 @@ Terminal routes require normal host auth and deployment-relative identifiers. PT
 
 ## Tests
 
-`mainHostSilentNodeTerminals.e2e.mjs` stops a real CLI Node process with its connection open. It covers prompt listing, the retained terminals and sidebar count, and lookups after a Main restart.
+`mainHostSilentNodeTerminals.e2e.mjs` stops a real CLI Node process with its connection open. It covers prompt listing, the retained terminals and sidebar count, terminals closed while a list waits, and lookups after a Main restart.
 
 `packages/webui/test/mainHostCode.e2e.mjs` proves the shell's `cd`/`pwd` file effect and waits within the same bound for the same terminal PID to report its prompt-published cwd before testing reload, detach-only tab Close and kill from the sidebar terminal list.
 

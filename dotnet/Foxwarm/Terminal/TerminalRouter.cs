@@ -162,9 +162,11 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
 
     internal async Task<IReadOnlyList<JsonObject>> ListAsync(CancellationToken token, string? node = null)
     {
+        var answers = await Task.WhenAll(LiveNodes(node).Select(id => ListPromptlyAsync(id, token)));
+        // A terminal may have closed while another Node was awaited, which also released its owner:
+        // its row would pass for an administrator's. Read local terminals now, and drop such rows.
         var result = node is null or "master" ? local?.List().ToList() ?? [] : new List<JsonObject>();
-        foreach (var rows in await Task.WhenAll(LiveNodes(node).Select(id => ListPromptlyAsync(id, token))))
-            result.AddRange(rows);
+        result.AddRange(answers.SelectMany(rows => rows).Where(row => remote.ContainsKey(row["id"]!.GetValue<string>())));
         return result.OrderByDescending(item => SessionWait.Number(item["createdAt"])).ToArray();
     }
 

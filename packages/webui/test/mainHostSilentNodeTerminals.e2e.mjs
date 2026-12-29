@@ -1,7 +1,7 @@
 // A Node that stops answering while its connection stays open (here, a stopped CLI Node process)
 // doesn't hold up the terminal list. The other Nodes' terminals are listed promptly, the silent
 // Node's known terminals stay listed, and a terminal that couldn't be looked up isn't reported as
-// ended. Run from the repository root after building the WebUI, Main and the CLI Node.
+// ended. A terminal closed while a list waits isn't in that list. Run from the repository root after building the WebUI, Main and the CLI Node.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -11,6 +11,10 @@ import { createHostFixture, until } from './mainHostFixture.mjs'
 
 const fixture = await createHostFixture('silent-node-terminals', {})
 await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:1', models: ['wire'] } } }))
+// A member whose Agent works on the steady Node, so its terminals there are its own.
+const member = { token: 'synthetic-sam', surfaces: { webui: { role: 'member', agents: ['design'], sessions: [] } } }
+await writeFile(join(fixture.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: fixture.port }, access: { identities: { sam: member } } }))
+const rules = JSON.parse(await readFile('skills/agent-management/references/memory-templates/restricted-worker.rules.json', 'utf8'))
 const clients = []
 const online = id => until(async () => (await fixture.api('GET', '/api/nodes')).body.nodes?.find(node => node.id === id && node.online && node.executable), 'Node online ' + id, 40_000)
 
@@ -32,6 +36,12 @@ async function open(nodeId) {
   const created = await fixture.api('POST', '/api/terminals', { nodeId, cwd: fixture.root, cols: 80, rows: 24 })
   assert.equal(created.status, 200, JSON.stringify(created.body))
   return created.body.terminal.id
+}
+async function asMember(method, path, body) {
+  const response = await fetch(fixture.origin + path, { method, headers: { authorization: 'Bearer ' + member.token, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const text = await response.text()
+  assert.equal(response.status, 200, text)
+  return JSON.parse(text)
 }
 async function timed(work) {
   const started = performance.now()
@@ -64,6 +74,21 @@ try {
   assert.equal((await (await refreshed).json()).terminals.length, 3)
   assert.ok(await page.$('[data-running-terminal-count="3"]'))
   await page.close()
+
+  // Terminals closed while a list waits for the silent Node are not in it. Closing releases the
+  // member's ownership, so a stale row would show the member's terminal to administrators.
+  assert.equal((await fixture.api('POST', '/api/agents', { agentId: 'design', defaultNode: 'steady', rules })).status, 201)
+  const { sessionId } = await asMember('POST', '/api/sessions', { agentId: 'design' })
+  const scope = '?' + new URLSearchParams({ sessionId, nodeId: 'steady' })
+  const owned = (await asMember('POST', '/api/terminals' + scope, { nodeId: 'steady' })).terminal.id
+  const closing = await open('master')
+  let listed = false
+  const waiting = list().finally(() => { listed = true })
+  await new Promise(done => setTimeout(done, 300))
+  await asMember('DELETE', '/api/terminals/' + encodeURIComponent(owned) + scope)
+  assert.equal((await fixture.api('DELETE', '/api/terminals/' + encodeURIComponent(closing))).status, 200)
+  assert.equal(listed, false, 'both closed while the list waited')
+  assert.deepEqual(ids(await waiting), all)
 
   // A terminal that ended is dropped even though its Node was silent when it was last listed.
   silent.kill('SIGCONT')
