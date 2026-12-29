@@ -19,7 +19,7 @@ The **Foxwarm** menu also has **Model**, **Chat apps**, the color mode and the l
 ## Layout in Full mode
 
 - **Sidebar:** at the top, the gear button opens a menu with **Appearance settings…**, the color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**; the arrow next to it opens the New session dialog) and the Session list, grouped as a tree so child Sessions appear under their parents. A **New result** mark shows Sessions with a result you haven't seen; once you open it, the mark also clears on your other devices. On a narrow sidebar these buttons show only their icons.
-- **Tabs:** Sessions and the Management Center open as tabs, which you can split to the right or below.
+- **Tabs:** Sessions and the Management Center open as tabs. The tab strip is always there, even with a single tab. To see tabs side by side, choose **Split right** or **Split down** in the pane menu.
 - **Session header:** the Session name, and below it the Session ID, the current Node and the working directory. Select the Node to open Code or a new terminal in that directory. When the Node is offline, the header says so next to it. Select the directory to change it; leave it empty to use the Node's default directory. On the right are the three [timeline view](#timeline-views) buttons, the Session options menu (☰), which includes **Find in chat**, and the **Show session panel** button.
 - **Timeline:** the conversation, including the agent's tool calls and results.
 - **Message box:** **+** for attachments, the model and reasoning-effort picker, and the **Execution node** picker for the Session's current [Node](/docs/nodes/). Selecting a Node changes where the Session's tools run next, without sending a message, and sets the working directory to that Node's default directory. When the current Node is offline, the picker says so.
@@ -54,6 +54,8 @@ In the Conversation view, a reply started by a [timer](/docs/timers/) has a line
 Inline code in a reply that names a file, such as `src/cart.js:18`, becomes a link when Foxwarm can find the file. Select it to view the file at that line, open it in Code, download it or copy its path.
 
 Message numbers (`msg#18`), context block numbers (`B#2`) and Task IDs in a reply are links too: select one to go to that message, that part of the history or that Task. With a Session ID in front, as in `review/main msg#18`, the link goes to that Session. Numbers inside code blocks don't become links.
+
+When you expand a tool call, a long result shows only its start and end, and a long file, argument or diff only its start. **Show all** opens the rest in place, and **Collapse** shortens it again. **Find in chat** also searches the part that isn't shown.
 
 The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, and switches to full width. On a desktop in Full mode it also opens the Session panel.
 
@@ -101,7 +103,7 @@ Use **Find in chat** in the Session options menu to search the current conversat
 
 ## See where time went
 
-In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draws every model call and tool call as a bar on a shared time axis, with child Sessions under their parents, and shows time, tokens and estimated cost. Long idle stretches are folded. Select a row for details; zoom with <kbd>Ctrl</kbd> and the mouse wheel. **Columns** shows the same activity as text, one column per Session.
+Open **Management › Timeline** and choose **Waterfall**. It draws every model call and tool call as a bar on a shared time axis, with child Sessions under their parents, and shows time, tokens and estimated cost. Long idle stretches are folded. Select a row for details; zoom with <kbd>Ctrl</kbd> and the mouse wheel. **Columns** shows the same activity as text, one column per Session.
 
 ## Management Center
 
@@ -112,7 +114,7 @@ In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draw
 | Runtime | **Overview** (what Foxwarm is doing now), **Sessions** (including archived ones), **Session tasks**, **Proposals** |
 | Resources | **Agents** (workspaces, memory, skills and rules), **Nodes**, **Models** |
 | Connections and automation | **Channels**, **MCP**, **Timers**, and **Webhooks** once one is configured |
-| Monitoring | **Usage** (requests, tokens and estimated cost), **Activity** (tool calls), **Logs** |
+| Monitoring | **Timeline** (each Session's model and tool calls), **Usage** (requests, tokens and estimated cost), **Activity** (tool calls), **Logs** |
 | Security | **Tool authorization**, **Secrets** |
 | Instance | **Agent transfers**, **Config file** (`state/config.yaml`) |
 | Preferences | **Appearance** (theme, language, instance name), **Notifications** |
