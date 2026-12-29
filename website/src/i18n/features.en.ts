@@ -245,5 +245,5 @@ export const featuresEn: FeaturesStrings = {
   },
 
   close: { title: 'Install it and give it a few weeks.', download: 'Download Foxwarm', docs: 'Read the docs' },
-  home: { title: 'What you notice after a few months.', all: 'See all features', questions: ['100,000 messages in, can it still find the exact words?', 'Tests are running. Can I add one more thing?', 'Who watches CI in the middle of the night?'] }
+  home: { questions: ['Tests are running. Can I add one more thing?', 'Who watches CI in the middle of the night?'] }
 };

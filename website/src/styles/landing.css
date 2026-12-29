@@ -93,15 +93,7 @@ html.landing[data-theme='dark'] {
 .shot-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 20px; }
 .shot-meta small { color: var(--muted); font-size: .84rem; }
 
-/* Three features that lead to the features page. */
-.teaser-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px 24px; }
-.teaser ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 5%; margin: 40px 0 0; padding: 0; list-style: none; }
-.teaser li a { display: block; padding-top: 24px; border-top: 1px solid var(--line-strong); text-decoration: none; }
-.teaser li a:hover { border-color: var(--brand); }
-.teaser li a:hover h3 { color: var(--accent-strong); }
-.teaser svg { display: block; width: 170px; height: 72px; margin-bottom: 18px; }
-.teaser h3 { font-size: 1.18rem; }
-.landing:lang(zh) main :is(h2, .teaser h3) { word-break: keep-all; overflow-wrap: anywhere; }
+.landing:lang(zh) main h2 { word-break: keep-all; overflow-wrap: anywhere; }
 .t-on { fill: var(--brand); }
 .t-off { fill: var(--line-strong); }
 .t-line { fill: var(--accent-soft); stroke: var(--brand); stroke-width: 1.4; }

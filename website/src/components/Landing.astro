@@ -11,7 +11,7 @@ import DeviceShelf from './landing/DeviceShelf.astro';
 import RulesDemo from './landing/RulesDemo.astro';
 import MaskingSample from './landing/MaskingSample.astro';
 import OnePlace from './landing/OnePlace.astro';
-import FeaturesTeaser from './landing/FeaturesTeaser.astro';
+import Stories from './landing/Stories.astro';
 import { demoLinks, docsPath, githubUrl, type Lang } from '../i18n/home';
 import { landingZh } from '../i18n/landing.zh';
 import { landingEn } from '../i18n/landing.en';
@@ -75,7 +75,7 @@ const { hero, swarm, scale, hands, reach, devices, rules, secrets, download, clo
     <OnePlace art={hands.art} />
     <a class="more hands-more" href={hands.link.href}>{hands.link.label} →</a>
   </section>
-  <FeaturesTeaser lang={lang} />
+  <Stories lang={lang} />
   <section class="chapter container" id="features" aria-labelledby="reach-title">
     <p class="kicker">{reach.eyebrow}</p>
     <h2 id="reach-title">{reach.title}</h2>
@@ -85,9 +85,7 @@ const { hero, swarm, scale, hands, reach, devices, rules, secrets, download, clo
   </section>
   <section class="chapter container devices-chapter" id="devices" aria-labelledby="devices-title">
     <h2 id="devices-title">{devices.title}</h2>
-    <p class="deck">{devices.lede}</p>
     <DeviceShelf t={devices} />
-    <a class="more runner" href={demoLinks.devices}>{devices.demo} ↗</a>
   </section>
   <section class="chapter container" id="permissions" aria-labelledby="rules-title">
     <p class="kicker">{rules.eyebrow}</p>

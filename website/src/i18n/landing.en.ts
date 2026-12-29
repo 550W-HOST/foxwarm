@@ -144,9 +144,7 @@ export const landingEn: LandingStrings = {
   devices: {
     label: 'Choose a device',
     connect: 'Connects with',
-    demo: 'See an agent use a build machine in the demo',
     title: 'Put the devices you already own to work.',
-    lede: 'Connect a device to your server as a Node. Set up models and MCP on the server once, without entering model keys on each machine.',
     items: [
       { id: 'windows', name: 'Windows', guide: docs('installing/#node-app-windows'), via: 'Foxwarm Node app or CLI', can: 'Use files and run commands. The Windows app can also take screenshots, click and type.' },
       { id: 'mac', name: 'Mac', guide: docs('installing/#node-app-macos'), via: 'Foxwarm Node app or CLI', can: 'Work with files, run commands and use local developer tools.' },
@@ -194,7 +192,7 @@ export const landingEn: LandingStrings = {
     approval: { reason: 'Reason: Command on the production server' },
     note: 'Foxwarm’s rules decide which calls can run. A command runs with the permissions of the account the Node uses, and that environment determines which files and services it can reach.',
     link: { label: 'Access control', href: docs('access-control/') },
-    sessions: { body: 'One agent can also split work across several sessions. The same tool rules apply to all of them.', label: 'See a real example', href: `${featuresPath('en')}#collaboration` }
+    limits: { label: 'What Foxwarm enforces', href: docs('what-is-enforced/') }
   },
   secrets: {
     eyebrow: 'Secrets and redaction',

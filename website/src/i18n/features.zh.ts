@@ -248,7 +248,7 @@ export const featuresZh = {
   },
 
   close: { title: '装一个，慢慢用。', download: '下载 Foxwarm', docs: '阅读文档' },
-  home: { title: '用上几个月，才会在意的事。', all: '看全部功能', questions: ['聊了十万条，还能翻到当时的原话吗？', '测试在跑，能再交代一件事吗？', '谁在半夜盯着 CI？'] }
+  home: { questions: ['测试在跑，能再交代一件事吗？', '谁在半夜盯着 CI？'] }
 };
 
 export type FeaturesStrings = typeof featuresZh;

@@ -10,7 +10,7 @@ const origin = 'https://foxwarm.net';
 const read = file => readFile(path.join(dist, file), 'utf8');
 const docs = ['quick-start', 'how-it-works', 'installing', 'model-setup', 'model-options',
   'history-search', 'agents-sessions-memory', 'tools-skills-mcp', 'mcp-inbound', 'nodes',
-  'node-previews', 'acp', 'channels', 'delegation', 'timers', 'webhooks', 'webui', 'access-control', 'secrets',
+  'node-previews', 'acp', 'channels', 'delegation', 'timers', 'webhooks', 'webui', 'access-control', 'what-is-enforced', 'secrets',
   'typescript-migration', 'data-upgrades-backups', 'agent-transfers', 'faq', 'cloud'];
 
 async function* htmlFiles(dir = '') {
@@ -97,6 +97,27 @@ test('the hero recording ships every view, small enough for a homepage', async (
       const sizes = await Promise.all(videos.map(async file => (await stat(path.join(dist, file))).size));
       assert.ok(sizes.reduce((sum, size) => sum + size) < 2_000_000, `${locale}/ ${theme} videos are ${sizes.join(' + ')} bytes`);
     }
+  }
+});
+
+test('each homepage story is short, described in words and ends in the demo', async () => {
+  for (const locale of ['', '/zh']) {
+    const home = await read(target(`${locale}/`));
+    const stories = home.split('data-scene="').slice(1);
+    assert.equal(stories.length, 3, `${locale}/ stories`);
+    for (const story of stories) {
+      const { duration } = JSON.parse(story.slice(0, story.indexOf('"')).replaceAll('&quot;', '"').replaceAll('&#34;', '"'));
+      assert.ok(duration >= 10 && duration < 20, `${locale}/ story lasts ${duration}s`);
+      assert.match(story, /href="\/demo\/#session\//);
+      assert.match(story, /class="visually-hidden">[^<]{60,}/);
+    }
+  }
+});
+
+test('the page the permission settings link to keeps its anchors', async () => {
+  for (const locale of ['', '/zh']) {
+    const page = await read(target(`${locale}/docs/what-is-enforced/`));
+    for (const id of ['enforced', 'instructions', 'commands']) assert.ok(page.includes(`id="${id}"`), `${locale} ${id}`);
   }
 });
 

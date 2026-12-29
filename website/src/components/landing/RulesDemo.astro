@@ -55,8 +55,7 @@ const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
 <div class="rx-presets policy-cases" hidden>
   {cases.map(({ agent, node }, i) => <button type="button" data-agent={agent} data-node={node}>{t.presets[i]} →</button>)}
 </div>
-<p class="policy-note">{t.note} <a class="more" href={t.link.href}>{t.link.label} →</a></p>
-<p class="policy-note">{t.sessions.body} <a class="more" href={t.sessions.href}>{t.sessions.label} →</a></p>
+<p class="policy-note">{t.note} <a class="more" href={t.limits.href}>{t.limits.label} →</a> <a class="more" href={t.link.href}>{t.link.label} →</a></p>
 <script>
   import { reveal } from '../../scripts/reveal';
   const cases = document.querySelector<HTMLElement>('.policy-cases')!;

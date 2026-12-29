@@ -11,7 +11,7 @@ A new installation trusts its agents: they can use every tool on every Node you 
 | Which tools may this Agent use, with which arguments, on which Node? | [Instance rules](#instance-wide-rules) and [rules for each Agent](#rules-for-each-agent) |
 | What can a permitted command actually reach? | The Node's operating-system user, files and network |
 
-Tool rules are not a sandbox. A permitted shell command can do whatever the Node's user can do. Choose Nodes, OS users and network access to match the work.
+Tool rules are not a sandbox. A permitted shell command can do whatever the Node's user can do. Choose Nodes, OS users and network access to match the work. [What Foxwarm enforces](/docs/what-is-enforced/) lists what holds and what a command can get around.
 
 ## Instance-wide rules
 

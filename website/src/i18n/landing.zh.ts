@@ -157,9 +157,7 @@ export const landingZh = {
   devices: {
     label: '选择设备',
     connect: '接入方式',
-    demo: '在演示中查看 Agent 如何使用构建节点',
     title: '让 Agent 用上你手边的设备。',
-    lede: '把设备作为节点接到服务器。模型和 MCP 在服务器上配置，接入新节点时无需再填模型密钥。',
     items: [
       { id: 'windows', name: 'Windows', guide: docs('installing/#node-app-windows'), via: 'Foxwarm Node 应用、命令行客户端', can: '文件和命令；Node 应用还能截屏、点击和输入，操作桌面应用。' },
       { id: 'mac', name: 'Mac', guide: docs('installing/#node-app-macos'), via: 'Foxwarm Node 应用、命令行客户端', can: '文件、命令和开发工具。' },
@@ -208,7 +206,7 @@ export const landingZh = {
     approval: { reason: '理由：生产服务器上的命令' },
     note: 'Foxwarm 按规则决定工具能不能调用。命令在那台机器上以节点账户的权限运行，文件和网络能访问到哪儿，由执行环境决定。',
     link: { label: '访问控制', href: docs('access-control/') },
-    sessions: { body: '同一个 Agent 也能开几个会话分头做，沿用同一套工具规则。', label: '看一次真实的分工', href: `${featuresPath('zh')}#collaboration` }
+    limits: { label: '哪些真正拦得住', href: docs('what-is-enforced/') }
   },
   secrets: {
     eyebrow: '密钥与脱敏',

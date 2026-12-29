@@ -48,8 +48,8 @@ export const demoSession = (sessionId: string) => `${demoUrl}#session/${encodeUR
 export const demoLinks = {
   hero: demoSession('tidepool/fix-ci'),
   memory: demoSession('tidepool/support'),
-  devices: demoSession('tidepool/runner'),
   team: demoSession('tidepool/proration-v2'),
+  question: demoSession('gallery/questions'),
   automation: demoSession('gallery/automation')
 };
 
