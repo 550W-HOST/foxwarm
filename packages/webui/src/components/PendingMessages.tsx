@@ -92,7 +92,7 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
     queue.pause(row)
     return () => queue.pause()
   }, [queue, editing, deleting])
-  const rows = view.rows.filter(row => row.state !== 'posting' || checking || (posting && slow === posting && !hasMessage(posting)))
+  const rows = view.rows.filter(row => !queue.sendingHere(row) || checking || (posting && slow === posting && !hasMessage(posting)))
   const head = rows[0]
   const failure = head?.failure
   const many = rows.length > 1
@@ -107,7 +107,7 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
     if (row.state === 'failed') return t('composer.pending.failed')
     return t('composer.pending.queued')
   }
-  const retry = head && head === view.rows[0] && !checking && !offline && head.state !== 'posting' && head.state !== 'expired' && (needsCheck(head) || !queue.missing(head))
+  const retry = head && head === view.rows[0] && !checking && !offline && !queue.sendingHere(head) && head.state !== 'expired' && (needsCheck(head) || !queue.missing(head))
     ? <button type="button" className={`${action} text-fw-accent`} onClick={() => queue.retry()} data-pending-retry>
       {t(needsCheck(head) ? 'composer.pending.check' : many ? 'composer.pending.resume' : head.attempt ? 'composer.pending.retry' : 'composer.pending.send')}
     </button> : null

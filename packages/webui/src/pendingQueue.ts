@@ -57,6 +57,7 @@ class PendingQueue {
   private submit?: Submit
   private mounted = false
   private running = false
+  private postingId?: string
   private generation = 0
   private memoryOnly = false
   private retryTimer?: number
@@ -177,6 +178,8 @@ class PendingQueue {
     return row.draft.segments.some(seg => seg.type === 'attachment' && !files.some(file => file.ref === seg.ref))
   }
 
+  sendingHere(row: PendingSend) { return row.state === 'posting' && this.postingId === row.clientMessageId }
+
   append(content: SubmittedContent, delivery: SendDelivery) {
     if (this.view.denied) return false
     const row = pendingSend(content.draft, delivery, this.clockOffset)
@@ -187,10 +190,12 @@ class PendingQueue {
     const first = this.submit && navigator.onLine && !this.running && rows.length === 1
       ? this.batch.claim(rows, row) : undefined
     if (first && !this.scope) first.unbound = true
+    if (first) this.postingId = first.clientMessageId
     this.publish({ rows })
     void this.open()
     void this.sync(saved => { saved.push(first ?? row); return true })
     if (first) this.run(false, first)
+    else if (navigator.locks && rows[0].state === 'posting') this.run(true)
     return true
   }
 
@@ -202,8 +207,10 @@ class PendingQueue {
   async change(row: PendingSend, content: SubmittedContent | null) {
     if (needsCheck(row) || (content && !canEditPending(row))) return false
     let changed = false
-    const apply = (rows: PendingSend[]) => changed = replacePending(rows, row, content
-      ? { draft: content.draft, edit: row.edit + 1, state: 'queued', failure: undefined } : null)
+    // A stale queued copy may already have a receipt for the original text.
+    const edited = content && pendingSend(content.draft, row.delivery, this.clockOffset)
+    const apply = (rows: PendingSend[]) => changed = replacePending(rows, row, edited
+      ? { ...edited, id: row.id, edit: row.edit + 1, failure: undefined, unbound: undefined } : null)
     if (!await this.sync(apply)) this.local(apply)
     if (changed) {
       const next = this.view.rows.find(item => item.id === row.id)
@@ -226,10 +233,10 @@ class PendingQueue {
     for (const row of this.view.rows) this.batch.release(row, Date.now())
     this.failures = 0
     void this.open()
-    this.run(true)
+    this.run(true, undefined, true)
   }
 
-  private run(check = false, first?: PendingSend) {
+  private run(check = false, first?: PendingSend, manual = false) {
     if (this.running || !this.submit || !navigator.onLine || !this.view.rows.length) return
     this.running = true
     window.clearTimeout(this.retryTimer)
@@ -238,22 +245,29 @@ class PendingQueue {
     const started = first && this.post(first)
     const drain = async () => {
       if (started && !await started) return
+      // The previous owner may have completed or closed while we waited for the lock.
+      if (!started && navigator.locks && this.view.rows[0]?.state === 'posting') await this.sync()
       while (this.submit && navigator.onLine && this.view.rows.length) {
         const head = this.view.rows[0]
         if (needsCheck(head)) {
+          if (head.state === 'posting' && !navigator.locks && !manual) return
           if (!check || !this.scope || !await this.check(head)) return
           check = false
           continue
         }
         if (head.id === this.paused || !this.batch.permits(head) || this.missing(head) || !canEditPending(head) || (!this.scope && head.attempt)) return
         let claimed: PendingSend | undefined
-        const take = (rows: PendingSend[]) => !!(claimed = this.batch.claim(rows, head, this.clockOffset))
+        const take = (rows: PendingSend[]) => {
+          claimed = this.batch.claim(rows, head, this.clockOffset)
+          this.postingId = claimed?.clientMessageId
+          return !!claimed
+        }
         if (!await this.sync(take)) this.local(take)
         if (!claimed || !await this.post(claimed)) return
       }
     }
     const work = navigator.locks ? navigator.locks.request(`send:${this.scope || this.sessionId}`, drain) : drain()
-    void work.finally(() => { this.running = false })
+    void work.finally(() => { this.running = false; this.postingId = undefined })
   }
 
   private update(row: PendingSend, patch: Partial<PendingSend> | null) {

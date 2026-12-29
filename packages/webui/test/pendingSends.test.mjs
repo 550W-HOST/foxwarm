@@ -40,7 +40,7 @@ test('claim, close and retry keep the logical ID and delivery but exclude stale 
   assert.ok(needsCheck(rows[0]))
   assert.equal(first.claim(rows, rows[0]), undefined)
   replacePending(rows, rows[0], { state: 'failed' })
-  replacePending(rows, rows[0], { draft: draft('edited'), edit: 1 })
+  first.done(rows[0])
   assert.equal(first.claim(rows, rows[0]), undefined)
   second.release(rows[0])
   const retry = second.claim(rows, rows[0], 5000)
@@ -48,7 +48,7 @@ test('claim, close and retry keep the logical ID and delivery but exclude stale 
   assert.equal(retry.clientMessageId, posting.clientMessageId)
   assert.equal(retry.delivery, 'no-wake')
   assert.equal(replacePending(rows, posting, null), false, 'late completion cannot erase newer work')
-  assert.equal(retry.draft.segments[0].text, 'edited')
+  assert.equal(retry.draft.segments[0].text, 'first')
 })
 
 test('server and local deadlines use the same click, even for a queued row first sent days later', () => {

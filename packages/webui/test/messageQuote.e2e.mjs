@@ -361,7 +361,8 @@ test('quotes mix with text as whole chips at the caret, and send in place', asyn
   const [first, edited] = await page.evaluate(() => window.__sent)
   assert.equal(first.parts[0].text, wire)
   assert.equal(edited.parts[0].text, wire + '!')
-  assert.equal(first.clientMessageId, edited.clientMessageId)
+  assert.notEqual(first.clientMessageId, edited.clientMessageId)
+  assert.equal(edited.attempt, 1)
   assert.deepEqual(await draft(), [{ type: 'text', text: 'next draft' }])
 })
 

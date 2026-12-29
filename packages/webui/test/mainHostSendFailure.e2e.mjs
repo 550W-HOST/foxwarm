@@ -369,8 +369,8 @@ test('editing a refused message does not replace IME or pasted text', async () =
     await settled(page)
     assert.ok(await page.$('form [data-composer-block-open]'))
     assert.equal(posts[1].parts[0].text, 'first revised')
-    assert.equal(posts[1].attempt, 2)
-    assert.equal(posts[1].clientMessageId, posts[0].clientMessageId)
+    assert.equal(posts[1].attempt, 1)
+    assert.notEqual(posts[1].clientMessageId, posts[0].clientMessageId)
   })
 })
 
@@ -600,7 +600,9 @@ test('losing Session access hides pending text and blocks later sends', async ()
   })
 })
 
-test('a queued row left on disk when storage breaks replays with its original receipt', async () => {
+for (const edit of [false, true]) test(edit
+  ? 'editing a stale queued copy after storage loss admits the revised text as new input'
+  : 'a queued row left on disk when storage breaks replays with its original receipt', async () => {
   await withHost('send-receipt', 'wire', async ({ fixture, page }) => {
     await open(fixture, page, full)
     const posts = []
@@ -635,9 +637,21 @@ test('a queued row left on disk when storage breaks replays with its original re
     await open(fixture, page, full)
     await page.waitForSelector('[data-pending-retry]')
     const accepted = page.waitForResponse(response => response.url().endsWith(URL) && response.status() === 202)
-    await page.click('[data-pending-retry]')
+    if (edit) {
+      await page.click('[data-pending-menu]')
+      await page.click('[data-context-menu-key="edit"]')
+      await page.click('[data-pending-edit] .cm-content')
+      await page.keyboard.press('End'); await page.keyboard.type(' revised')
+      await page.click('[data-pending-edit] .fw-button-primary')
+    } else await page.click('[data-pending-retry]')
     await accepted
-    assert.equal(posts[2].clientMessageId, posts[1].clientMessageId)
+    if (edit) {
+      assert.notEqual(posts[2].clientMessageId, posts[1].clientMessageId)
+      assert.equal(posts[2].attempt, 1)
+      assert.equal(posts[2].parts[0].text, 'two revised')
+      await until(async () => (await fixture.api('GET', '/api/sessions/main/history')).body.messages.some(row =>
+        row.__meta?.clientMessageId === posts[2].clientMessageId && row.parts.some(part => (part.text ?? part.system)?.includes('two revised'))), 'edited input committed')
+    } else assert.equal(posts[2].clientMessageId, posts[1].clientMessageId)
     assert.equal(await copies(), 1)
   })
 })
@@ -683,6 +697,45 @@ test('a second tab without Web Locks observes a slow POST without closing it', a
     assert.equal((await accepted).status(), 202)
     assert.deepEqual({ posts, closes }, { posts: 1, closes: 0 })
     await other.close()
+  })
+})
+
+for (const locks of [true, false]) test(`a closed sending tab leaves a checkable head (${locks ? 'automatic with a lock' : 'manual without locks'})`, async () => {
+  await withHost('send-peer-closed', 'wire', async ({ fixture, page }) => {
+    const noLocks = () => Object.defineProperty(navigator, 'locks', { value: undefined })
+    if (!locks) await page.evaluateOnNewDocument(noLocks)
+    await open(fixture, page, full)
+    const sender = await page.browser().newPage()
+    if (!locks) await sender.evaluateOnNewDocument(noLocks)
+    await sender.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await waitForWebUiReady(sender)
+    await sender.evaluate(() => window.foxwarmTest.switchToSession('main'))
+    await sender.waitForSelector(EDITOR)
+    let first
+    await sender.setRequestInterception(true)
+    sender.on('request', request => {
+      if (request.url().endsWith(URL)) first = JSON.parse(request.postData())
+      else void request.continue()
+    })
+    const events = []
+    page.on('request', request => {
+      if (request.url().endsWith(URL + '-close')) events.push('check')
+      if (request.url().endsWith(URL)) events.push(JSON.parse(request.postData()).parts[0].text)
+    })
+    await enqueue(sender, 'original')
+    await until(() => !!first, 'first tab posting')
+    await page.waitForSelector('[data-pending-retry]')
+    assert.equal((await fixture.api('POST', URL, first)).status, 202)
+    await sender.close()
+    await page.bringToFront()
+    await enqueue(page, 'later')
+    if (!locks) {
+      await page.waitForSelector('[data-pending-toggle]')
+      assert.deepEqual(events, [])
+      await page.click('[data-pending-retry]')
+    }
+    await until(() => events.length >= 2, 'accepted head checked before next send')
+    assert.deepEqual(events, ['check', 'later'])
   })
 })
 
