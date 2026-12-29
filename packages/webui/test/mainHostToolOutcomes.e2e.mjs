@@ -1,0 +1,211 @@
+// What a tool row says about its call, and how a step is reached, on a real Main with a scripted
+// Responses provider: a parallel batch in Conversation (running, done, failed and its time before
+// the results commit together), the status line that moves to a call still running, exit codes,
+// output that only the log holds, summed edit counts, a timeline step that opens its Activity,
+// and Open at message on a compacted message from the Search tab in Grouped.
+// OUTCOMES_LOCALE=en|zh-CN, OUTCOMES_THEME=light|dark. Screenshots with FOXWARM_SCREENSHOT_DIR.
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chooseManagementSection, createHostFixture, requiredCompactOperations, until, sleep } from './mainHostFixture.mjs'
+import { revealed, standIn, shot as capture } from './globalSearchHelpers.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
+
+const shots = screenshotDir(import.meta.url)
+const locale = process.env.OUTCOMES_LOCALE || 'en'
+const mode = process.env.OUTCOMES_THEME || 'light'
+const zh = locale === 'zh-CN'
+const label = `${locale}-${mode}`
+const theme = JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
+let activePage
+const fixture = await createHostFixture('tool-outcomes', {
+  onPage: async page => {
+    activePage = page
+    await page.evaluateOnNewDocument(standIn)
+    await page.evaluateOnNewDocument((theme, locale) => {
+      if (!localStorage.getItem('foxwarm_timeline_view_v1')) localStorage.setItem('foxwarm_timeline_view_v1', 'conversation')
+      if (!localStorage.getItem('foxwarm_mobile_timeline_view_v1')) localStorage.setItem('foxwarm_mobile_timeline_view_v1', 'conversation')
+      localStorage.setItem('foxwarm_theme_selection_v3', theme)
+      localStorage.setItem('foxwarm_locale_v1', locale)
+    }, theme, locale)
+  },
+})
+const shot = name => capture(activePage, shots, `${name}-${label}`)
+
+const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
+const exec = (id, command) => call(id, 'exec', { command, summary: id, timeout: 60 })
+const message = text => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] })
+const batches = {
+  PARALLEL: [
+    // First, because a read waits for the commands before it.
+    call('par-read', 'read', { filePath: 'missing.txt' }),
+    exec('Run the test suite', 'until test -f release; do sleep 0.05; done'),
+    exec('Build the docs', 'until test -f release-docs; do sleep 0.05; done'),
+    exec('Show recent commits', 'sleep 1.2; echo commits'),
+    exec('Count source lines', 'echo 42'),
+  ],
+  OUTPUT: [
+    exec('Print the build log', 'seq -f "row %g of the synthetic build log" 1 4000; exit 3'),
+    exec('Search for a name', 'grep absent notes.txt'),
+    call('out-edit', 'edit', { filePath: 'notes.txt', edits: [{ oldText: 'one', newText: 'ONE\nONE AND A HALF' }, { oldText: 'three', newText: 'THREE' }] }),
+  ],
+}
+const failures = []
+const model = createServer(async (request, response) => {
+  try {
+    let raw = ''; for await (const chunk of request) raw += chunk
+    const { input } = JSON.parse(raw)
+    let output
+    if (JSON.stringify(input).includes('COMPACTION STARTED:')) {
+      const prompt = input.filter(row => row.role === 'user').flatMap(row => row.content || []).map(part => part.text || '').join('\n')
+      output = [call('compact-plan', 'submit_compact_plan', { replaceAsBlocks: requiredCompactOperations(prompt, 'Earlier work.') })]
+    } else {
+      const name = input.filter(row => row.role === 'user').map(row => JSON.stringify(row.content).match(/RUN-([A-Z]+)/)?.[1]).filter(Boolean).at(-1)
+      output = !batches[name] ? [message('Plain reply. ' + 'Enough text to take a few lines. '.repeat(20))] : input.at(-1)?.type === 'function_call_output' ? [message(name + '-DONE')] : batches[name]
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
+  } catch (error) { failures.push(error.stack); response.destroy(error) }
+})
+
+let failed = false
+try {
+  model.listen(0, '127.0.0.1'); await once(model, 'listening')
+  await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', apiKey: 'synthetic-model', baseUrl: `http://127.0.0.1:${model.address().port}/v1`, asyncCompact: false, models: ['wire'] } } }))
+  await writeFile(join(fixture.work, 'notes.txt'), 'one\ntwo\nthree\n')
+  await fixture.start()
+  const create = async name => {
+    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: name })
+    assert.equal(created.status, 200, JSON.stringify(created.body))
+    const id = created.body.sessionId, route = '/api/sessions/' + encodeURIComponent(id)
+    const history = async () => (await fixture.api('GET', route + '/history')).body
+    return {
+      id, history,
+      send: async text => assert((await fixture.api('POST', route + '/message', { text })).status < 300),
+      settled: text => until(async () => { const value = await history(); return !value.session?.busy && JSON.stringify(value.messages).includes(text) }, text, 60000),
+    }
+  }
+  const page = await fixture.openApp()
+  await page.setViewport({ width: 1440, height: 900 })
+  await waitForWebUiReady(page)
+  const open = async session => {
+    await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), session.id)
+    await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${session.id}"] [data-chat-timeline="committed"]`)
+  }
+  const rows = () => page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-card', cards => cards.map(card => ({
+    text: card.querySelector('.foxwarm-tool-header').textContent, status: card.querySelector('[data-tool-row-status]')?.dataset.toolRowStatus ?? null,
+    outcome: card.querySelector('[data-exec-outcome]')?.textContent ?? null, edits: card.querySelector('[data-edit-counts]')?.textContent ?? null,
+  })))
+  const row = (list, text) => list.find(item => item.text.includes(text))
+
+  // A parallel batch in Conversation: each row says how its call stands before the batch commits.
+  const work = await create('outcomes')
+  await open(work)
+  await work.send('RUN-PARALLEL')
+  await (await page.waitForSelector('[data-activity-toggle][aria-expanded="false"]')).click()
+  const live = await until(async () => {
+    const list = await rows()
+    return row(list, 'Show recent commits')?.text.match(/\ds|\dms/) && row(list, 'Run the test suite')?.status === 'running' && list
+  }, 'the shorter call is done with its time')
+  assert.equal(row(live, 'Show recent commits').status, 'done')
+  assert.equal(row(live, 'missing.txt').status, 'failed')
+  assert.equal(row(live, 'Count source lines').status, 'done')
+  assert(!JSON.stringify((await work.history()).messages).includes('functionResponse'), 'no result is committed yet')
+  // The status line names the call that still runs, not the last one that started.
+  const caption = text => page.waitForFunction(text => document.querySelector('[data-runtime-caption]')?.textContent === text, { timeout: 10000 }, text)
+  await caption('Build the docs' + (zh ? '· 还有 1 个在运行' : '· 1 more running'))
+  await shot('parallel-running')
+  await writeFile(join(fixture.work, 'release-docs'), '')
+  await caption('Run the test suite')
+  await writeFile(join(fixture.work, 'release'), '')
+  await work.settled('PARALLEL-DONE')
+
+  // Exit codes, shortened output and a batch of edits.
+  await work.send('RUN-OUTPUT')
+  await work.settled('OUTPUT-DONE')
+  await until(() => page.$$eval('[data-activity-toggle][aria-expanded="false"]', buttons => { buttons.at(-1)?.click(); return buttons.length }), 'the second Activity')
+  const done = await until(async () => { const list = await rows(); return row(list, 'Search for a name') && list }, 'the output rows')
+  assert.equal(row(done, 'Print the build log').outcome, zh ? '退出码 3' : 'Exit code 3')
+  assert.equal(row(done, 'Print the build log').status, null, 'a non-zero exit code is not a failed call')
+  assert.equal(row(done, 'Search for a name').outcome, zh ? '退出码 1' : 'Exit code 1')
+  assert.equal(row(done, 'notes.txt').edits, '-2/+3')
+  await shot('exit-codes')
+  await page.evaluate(() => [...document.querySelectorAll('.foxwarm-tool-card')].find(card => card.textContent.includes('Print the build log')).querySelector('.foxwarm-tool-header').click())
+  const note = await page.waitForSelector('[data-output-log]')
+  assert.match(await note.evaluate(element => element.textContent), zh ? /^另有 [\d,]+ 行在日志中打开日志$/ : /^[\d,]+ more lines in the logOpen log$/)
+  await sleep(600)
+  await page.mouse.move(800, 500)
+  await page.mouse.wheel({ deltaY: await note.evaluate(element => element.getBoundingClientRect().top - 450) })
+  await sleep(300)
+  await shot('output-in-log')
+
+  // A step in the timeline opens its Activity and highlights that call, not the Activity.
+  await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
+  await open(work)
+  assert.equal((await rows()).length, 0, 'the Activities are folded again')
+  await page.evaluate(() => { location.hash = 'agents' })
+  await chooseManagementSection(page, 'timeline')
+  await (await page.waitForSelector(`[data-waterfall-key="session|${work.id}"][aria-expanded="false"] button`)).click()
+  await (await page.waitForFunction(() => [...document.querySelectorAll('[data-waterfall-row]')].find(item => item.textContent.includes('test -f release;')))).click()
+  await page.waitForFunction(() => document.querySelector('.fw-exec-link-flash')?.textContent.includes('Run the test suite'), { timeout: 15000 })
+  assert(!await page.$eval('.fw-exec-link-flash', element => element.textContent.includes('Show recent commits')), 'only the one call is highlighted')
+  await shot('timeline-step')
+
+  // A compacted message found in the Search tab while the Chat shows Grouped.
+  const old = await create('compacted')
+  for (let turn = 10; turn < 50; turn++) { await old.send('FILLER ' + turn); await old.settled('FILLER ' + turn) }
+  const early = (await old.history()).messages.find(item => JSON.stringify(item.parts).includes('FILLER 12')).__meta.seq
+  await old.send('/compact')
+  await until(async () => { const value = await old.history(); return !value.session?.busy && !value.messages.some(item => item.__meta?.seq === early) }, 'compacted', 30000)
+  const recent = (await old.history()).messages.find(item => JSON.stringify(item.parts).includes('FILLER 49')).__meta.seq
+  const search = async (seq, marker) => {
+    await page.evaluate((sessionId, anchorSeq) => {
+      window.__fullResults = [{ sessionId, anchorSeq }]
+      location.hash = '#tab/search%3Atab_outcomes' + anchorSeq
+    }, old.id, seq)
+    const input = await until(async () => {
+      for (const box of await page.$$('[data-history-query-input]')) if (await box.evaluate(element => element.checkVisibility({ visibilityProperty: true }))) return box
+    }, 'the Search tab')
+    await input.click(); await page.keyboard.type(marker); await page.keyboard.press('Enter')
+    const button = await until(async () => {
+      for (const item of await page.$$('[data-search-open-at-message]')) if (await item.evaluate(element => element.checkVisibility({ visibilityProperty: true }))) return item
+    }, 'a search result')
+    await button.click()
+    await revealed(page, old.id, marker)
+    return page.evaluate(() => localStorage.getItem('foxwarm_timeline_view_v1'))
+  }
+  await page.evaluate(() => localStorage.setItem('foxwarm_timeline_view_v1', 'grouped'))
+  await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
+  await open(old)
+  assert.equal(await search(recent, 'FILLER 49'), 'grouped', 'a message this view can show keeps the view')
+  assert.equal(await search(early, 'FILLER 12'), 'conversation')
+  // The message lands clear of the Scroll to top button, which would cover its right end.
+  await page.waitForSelector('[data-chat-scroll-button="top"]')
+  await sleep(500)
+  const [button, target] = await page.evaluate(() => [document.querySelector('[data-chat-scroll-button="top"]'), [...document.querySelectorAll('[data-chat-message-anchor-key]')].find(element => element.textContent.includes('FILLER 12'))].map(element => element.getBoundingClientRect().toJSON()))
+  assert(target.top >= button.bottom, JSON.stringify({ button, target }))
+  await shot('search-compacted')
+
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
+  await open(work)
+  await until(() => page.$$eval('[data-activity-toggle][aria-expanded="false"]', buttons => { buttons.at(-1)?.click(); return buttons.length }), 'the Activity on a phone')
+  await until(async () => row(await rows(), 'notes.txt'), 'the rows on a phone')
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await sleep(600)
+  await shot('phone-exit-codes')
+  assert.deepEqual(failures, [])
+  console.log(JSON.stringify({ result: 'Tool rows show each outcome and steps open in place', label }))
+} catch (error) {
+  failed = true
+  if (shots && activePage) await shot('failure').catch(() => {})
+  console.error('Main output:\n' + (fixture.output ?? '').slice(-3000))
+  throw error
+} finally {
+  try { await fixture.cleanup() } catch (error) { if (!failed) throw error; console.error('Cleanup also failed: ' + error.message) }
+  model.closeAllConnections(); await new Promise(done => model.close(done))
+}

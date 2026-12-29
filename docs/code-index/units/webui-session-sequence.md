@@ -25,6 +25,7 @@ Renders the Columns form of the Management **Timeline** (its other form is the [
 | `useSequencePaging` | Newest page, older pages by `next` cursor, live `after` requests (cursor count bounded), Session-list subscription and page trimming |
 | `SessionSequenceView` | All/Connected filter, bottom follow with Chat intent rules, visual-anchor preservation, older-page triggering, virtualized rows, animated dynamic columns, pinned column |
 | `SequenceCell` and item renderers | Chat-styled items, pairing highlight, wait/unread hints, open-at-message clicks |
+| `openSessionAtStep` | `openSessionAtSeq` plus a reveal request with the tool call's position in its message: Chat opens the Activity around it and highlights that call ([global search](./webui-global-search.md) owns the request queue) |
 | `openSessionAtSeq` | Store `seq-local-<seq>` viewport anchors for both history modes, then select the Session |
 
 ## Behavior

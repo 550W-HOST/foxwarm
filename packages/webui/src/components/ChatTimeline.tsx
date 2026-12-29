@@ -1409,8 +1409,9 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const { page, drafts, loading, failed, load } = useConversationDetails(rowProps.sessionId, position, expanded && activity.detailCount > 0, prepareDetails, ref, expanded ? activity.draft : undefined, reveal?.seq)
   const height = useContext(ThreadCardHeightContext)
   useLayoutEffect(() => { if (expanded) height?.settleDetails() }, [height, expanded, page])
+  const revealed = !!reveal && page.messages.some(message => message.__meta?.seq === reveal.seq)
   const execSearch = useMemo(() => {
-    if (!reveal || !page.messages.some(message => message.__meta?.seq === reveal.seq)) return null
+    if (!reveal?.execId || !page.messages.some(message => message.__meta?.seq === reveal.seq)) return null
     const query = `[${reveal.execId}]`
     const field = projectSessionSearchFields(page.messages, 'detailed').find(item =>
       item.surface === (reveal.role === 'receipt' ? 'response' : 'system') && item.text.includes(query))
@@ -1418,11 +1419,11 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   }, [page.messages, reveal])
   const landed = useRef<typeof target>()
   useLayoutEffect(() => {
-    if (target && target === reveal && execSearch && landed.current !== target) {
+    if (target && target === reveal && revealed && (!target.execId || execSearch) && landed.current !== target) {
       landed.current = target
       target.ready()
     }
-  }, [target, reveal, execSearch])
+  }, [target, reveal, revealed, execSearch])
   const plainSteps = useMemo(() => plain ? page.steps.map(step => ({ ...step, text: plainActivityStepText(step) })) : null, [plain, page.steps])
   const detailsId = useId()
   const detailsRef = useRef<HTMLDivElement>(null)

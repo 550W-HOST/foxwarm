@@ -7,8 +7,9 @@ export interface WaterfallCall {
   kind: 'llm' | 'tool' | 'approval'
   start: number
   end: number
-  /** Message to open. */
+  /** Message to open, and the position of a tool call in it, from 1. */
   seq?: number
+  step?: number
   name?: string
   label?: string
   detail?: string
@@ -49,7 +50,7 @@ const failedStatus = (status?: string) => status === 'error' || status === 'fail
 
 /** The wait for a call's approval, before the call's own time. */
 const toApproval = (event: SequenceEvent, start: number, end: number, live: boolean): WaterfallCall => ({
-  key: `approval|${event.sessionId}|${live ? 'live' : sequenceEventKey(event)}`, sessionId: event.sessionId, seq: event.callSeq ?? event.seq, kind: 'approval',
+  key: `approval|${event.sessionId}|${live ? 'live' : sequenceEventKey(event)}`, sessionId: event.sessionId, seq: event.callSeq ?? event.seq, step: event.call ?? 1, kind: 'approval',
   start, end, name: event.name, label: event.label || event.name, detail: event.preview, failed: false, canceled: false, live, subs: [],
 })
 
@@ -58,7 +59,7 @@ function toCall(event: SequenceEvent): WaterfallCall {
   const usage = event.usage
   const counts = [usage?.cachedTokens, usage?.inputTokens, usage?.outputTokens]
   const recorded = counts.filter(count => count !== undefined)
-  const base = { sessionId: event.sessionId, seq: event.callSeq ?? event.seq }
+  const base = { sessionId: event.sessionId, seq: event.callSeq ?? event.seq, step: event.kind === 'tool' ? event.call ?? 1 : undefined }
   return {
     ...base,
     key,

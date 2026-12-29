@@ -100,6 +100,8 @@ const geometry = (page, question) => page.evaluate(question => {
     clientHeight: container.clientHeight,
     visibleBottom,
     inset,
+    // On desktop a jump also clears the Scroll to top button.
+    landing: Math.max(innerWidth < 768 ? 8 : 60, inset),
     // The card's context reads in the flow: nothing in or around it scrolls.
     context: context && { scrolls: context.scrollHeight > context.clientHeight + 1 || ['auto', 'scroll'].includes(getComputedStyle(context).overflowY) || ['auto', 'scroll'].includes(getComputedStyle(card).overflowY), height: context.clientHeight },
     dock: dock && { expanded: dock.getAttribute('data-question-dock-expanded') === 'true', context: !!dock.querySelector('[data-question-context]'), selected: dock.querySelector('[role="tab"][aria-selected="true"]')?.textContent || '', top: dock.getBoundingClientRect().top },
@@ -112,7 +114,7 @@ const geometry = (page, question) => page.evaluate(question => {
 async function revealed(page, question, label) {
   const seen = await until(async () => {
     const value = await geometry(page, question)
-    return value.card && Math.abs(value.card.top - value.inset) <= 3 && value
+    return value.card && Math.abs(value.card.top - value.landing) <= 3 && value
   }, label, 15_000).catch(async error => { console.error(label, JSON.stringify(await geometry(page, question))); throw error })
   return seen
 }

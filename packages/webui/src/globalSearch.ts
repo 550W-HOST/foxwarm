@@ -6,6 +6,7 @@ import { isMember } from './memberAccess'
 // `requestMessageReveal`, also when the Chat mounts after the request.
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
+import { openSessionAtSeq } from './chatViewportState'
 import { t } from './i18n/core'
 import type { Session } from './components/SessionListCore'
 
@@ -393,6 +394,8 @@ export interface MessageRevealRequest {
    * hasn't loaded it.
    */
   onUnavailable?: () => void
+  /** A tool call of the message, from 1: shown inside its opened Activity. */
+  step?: number
   at: number
 }
 
@@ -401,17 +404,23 @@ const REVEAL_TTL_MS = 20_000
 const pendingReveals = new Map<string, MessageRevealRequest>()
 const revealListeners = new Set<(request: MessageRevealRequest) => void>()
 
-export function requestMessageReveal(sessionId: string, seq: number, onUnavailable?: () => void) {
-  const request = { sessionId, seq, onUnavailable, at: Date.now() }
+export function requestMessageReveal(sessionId: string, seq: number, onUnavailable?: () => void, step?: number) {
+  const request = { sessionId, seq, onUnavailable, step, at: Date.now() }
   pendingReveals.set(sessionId, request)
   for (const listener of revealListeners) listener(request)
+}
+
+/** Opens a Session at one of its messages, from a timeline; a tool call is shown and highlighted. */
+export function openSessionAtStep(sessionId: string, seq: number | undefined, step: number | undefined, open: (sessionId: string) => void) {
+  if (seq !== undefined) requestMessageReveal(sessionId, seq, undefined, step)
+  openSessionAtSeq(sessionId, seq, open)
 }
 
 /**
  * Takes reveal requests for a Chat once its history is ready, including one made before it
  * mounted. `reveal` calls `settle` once: true when the row is shown, false when it can't be.
  */
-export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, reveal: (seq: number, settle: (shown: boolean) => void) => void) {
+export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, reveal: (seq: number, settle: (shown: boolean) => void, step?: number) => void) {
   const callback = useRef(reveal)
   callback.current = reveal
   const key = sessionIds.filter(Boolean).join('\n')
@@ -427,7 +436,7 @@ export function useMessageRevealRequests(sessionIds: readonly (string | undefine
         if (settled) return
         settled = true
         if (!shown) request.onUnavailable?.()
-      })
+      }, request.step)
     }
     for (const id of ids) {
       const waiting = pendingReveals.get(id)

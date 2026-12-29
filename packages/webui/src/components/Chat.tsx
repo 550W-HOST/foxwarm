@@ -218,6 +218,9 @@ function findMessageRow(timeline: HTMLElement, seq: number, reached: boolean): H
   return reached ? target : null
 }
 
+/** The Scroll to top button's place (`top-4 h-9`) and 8px below it. */
+const SCROLL_TOP_BUTTON_CLEARANCE_PX = 60
+
 /** A question's timeline card, once mounted. */
 const findQuestionCard = (timeline: HTMLElement | null, questionId: string): HTMLElement | null =>
   timeline?.querySelector<HTMLElement>(`[data-ask-user-card="${CSS.escape(questionId)}"]`) ?? null
@@ -1215,8 +1218,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (typeof jump.place === 'number') container.scrollTop += rect.top - viewport.top + rect.height * jump.place
     else {
       let inset = jump.place === 'context' ? Math.min(96, container.clientHeight * 0.25)
-        // Below an overlaying header.
-        : Math.max(8, parseFloat(getComputedStyle(container).scrollPaddingTop) || 0)
+        // Below an overlaying header, and on desktop below the Scroll to top button, which would
+        // cover the end of a right-aligned message. The button may show only after this scroll.
+        : Math.max(mobileUi ? 8 : SCROLL_TOP_BUTTON_CLEARANCE_PX, parseFloat(getComputedStyle(container).scrollPaddingTop) || 0)
       // On phones the Find bar floats over the timeline.
       const bar = chatRootRef.current?.querySelector('[data-chat-search]')?.getBoundingClientRect()
       if (bar && bar.bottom > viewport.top) inset = Math.max(inset, bar.bottom + 12 - viewport.top)
@@ -2299,7 +2303,26 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => jump({
     seq, exact: true, flash: true, settle, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
   }), [jump])
-  useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
+  // A timeline opens a tool call: its Activity opens around the call's message, and the call is
+  // highlighted in place of the Activity.
+  const revealStep = useCallback((seq: number, step: number, settle: (shown: boolean) => void) => jump({
+    seq, exact: true, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
+    settle: shown => {
+      settle(shown)
+      if (!shown) return
+      const findStep = (timeline: HTMLElement) => {
+        const message = timeline.querySelector<HTMLElement>(`[data-detail-seq="${seq}"]`)
+        return message?.querySelector<HTMLElement>(`[data-search-tool-index="${step - 1}"]`) ?? message
+      }
+      const land = () => jump({ seq, direct: true, place: 'context', flash: true, find: (timeline, reached) => findStep(timeline) ?? findMessageRow(timeline, seq, reached) })
+      const activity = currentHistoryRef.current.messages.find(message => message.conversation?.activity?.detailCount
+        && message.conversation.seq <= seq && seq <= message.conversation.lastSeq)?.conversation
+      if (activity) setExecReveal({ row: activity.key, seq, ready: land })
+      else land()
+    },
+  }), [jump])
+  useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded,
+    (seq, settle, step) => step === undefined ? revealMessage(seq, settle) : revealStep(seq, step, settle))
 
   // Find over the whole Session (D-webui-find-whole-session). It counts messages, newest first,
   // so earlier ones found later never move the current one. A match loads and shows like any

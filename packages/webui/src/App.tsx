@@ -1299,7 +1299,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // deleted fork's Archive stays readable), the Search tab shows the reference: `reference`
   // when given (a CTX-BLOCK's `B#N`), else the message. A null `seq` looks the block up first.
   // A lookup that finishes after another jump, or after the user went elsewhere, does nothing.
-  const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string) => {
+  // From the Search tab that fallback would be the place the user just left, so a message only
+  // Conversation can show (compacted out of the current context) switches to that view first.
+  const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string, fromSearch = false) => {
     const latest = beginJump()
     const origin = placeRef.current()
     const stayed = () => latest() && placeRef.current() === origin
@@ -1309,14 +1311,25 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (!block) return
       void checkReference(block, sessionId, new AbortController().signal).then(check => {
         if (!stayed()) return
-        if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference)
+        if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference, fromSearch)
         else inHistory()
       })
       return
     }
     const open = (id: string) => {
       // The Chat reports a message it can't show after the Session has opened.
-      requestMessageReveal(id, seq, () => { if (latest() && (placeRef.current() === origin || focusedChatRef.current === id)) inHistory() })
+      const here = () => latest() && (placeRef.current() === origin || focusedChatRef.current === id)
+      requestMessageReveal(id, seq, () => {
+        if (!here()) return
+        if (!fromSearch || timelineView === 'conversation') { inHistory(); return }
+        setTimelineView('conversation')
+        // Once the Chat has changed its view: until then it would answer for the old one.
+        window.setTimeout(() => requestMessageReveal(id, seq, () => {
+          if (!here()) return
+          setTimelineView(timelineView)
+          inHistory()
+        }))
+      })
       void showChatTab(id)
     }
     void readSessionsById([sessionId], new AbortController().signal).then(
@@ -2084,7 +2097,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (tab.type === 'search') return <SearchView
       visible={visible} mobileHome={tab.id.startsWith('mobile:')} tabId={tab.id} isMobile={isMobile} timelineView={timelineView}
       showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
-      agents={agents} onBack={onBack} onOpenSession={openChatTab} onOpenMessage={openSessionAtMessage} onOpenTask={openTask}
+      agents={agents} onBack={onBack} onOpenSession={openChatTab} onOpenMessage={(id, seq, reference) => openSessionAtMessage(id, seq, reference, true)} onOpenTask={openTask}
       initialDraft={{ query: tab.searchQuery || '', agentName: tab.searchAgentName || '', sessionId: tab.searchSessionId || '' }}
       submitNonce={historySubmit?.tabId === tab.id ? historySubmit.nonce : undefined}
       onDraftChange={(draft) => updateTab(tab.id, current => current.type === 'search' ? {

@@ -1,7 +1,7 @@
 import type { TimelineViewProps } from './SessionTimeline'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowRight, ChevronRight, CircleX, ShieldAlert, Layers, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react'
-import { openSessionAtSeq } from '../chatViewportState'
+import { openSessionAtStep } from '../globalSearch'
 import { connectedSequenceSessions, sessionLabel } from '../sessionSequence'
 import {
   WATERFALL_FOLD_PX, buildTimeScale, buildWaterfallModel, busyIntervals, fittingSpan, intervalsMs, isWork, timeTicks, waterfallItems, waterfallRows, waterfallTotals,
@@ -85,7 +85,7 @@ interface RowContext {
   slowest?: string
   now: number
   inView: (call: WaterfallCall) => boolean
-  onOpen: (sessionId: string, seq?: number) => void
+  onOpen: (sessionId: string, seq?: number, step?: number) => void
   onToggle: (row: WaterfallRow) => void
 }
 
@@ -186,7 +186,7 @@ function describe(row: WaterfallRow, context: RowContext): { icon: ReactNode; na
 /** Opens a call's or a Session's message; a group of short calls opens in place. */
 function activate(row: WaterfallRow, context: Pick<RowContext, 'inView' | 'onOpen' | 'onToggle'>) {
   if (row.type === 'session') context.onOpen(row.sessionId, row.session.calls.find(context.inView)?.seq)
-  else if (row.type === 'call') context.onOpen(row.sessionId, row.call.seq)
+  else if (row.type === 'call') context.onOpen(row.sessionId, row.call.seq, row.call.step)
   else context.onToggle(row)
 }
 
@@ -507,7 +507,7 @@ export default function SessionWaterfallView({ expansion, onExpansionChange, pin
     if (element) element.scrollLeft = laneContent - laneWidth
   }
 
-  const onOpen = useCallback((sessionId: string, seq?: number) => openSessionAtSeq(sessionId, seq, onSelectSession), [onSelectSession])
+  const onOpen = useCallback((sessionId: string, seq?: number, step?: number) => openSessionAtStep(sessionId, seq, step, onSelectSession), [onSelectSession])
   const onToggle = useCallback((row: WaterfallRow) => {
     const next = new Map(expansion)
     // An earlier page can extend a short group at the front.

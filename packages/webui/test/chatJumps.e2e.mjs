@@ -138,6 +138,9 @@ const top = (page, selector) => page.evaluate((scroller, selector) => {
 }, SCROLLER, selector)
 const atBottom = page => page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight <= 1 }, {}, SCROLLER)
 /** The element stays `expected` px below the top, also after a resize reapplies the reading position. */
+// Jumps land below the Scroll to top button.
+const BELOW_BUTTON = 60
+
 async function staysAt(page, selector, expected, tolerance = 2) {
   const near = async label => { const found = await top(page, selector); assert.ok(found !== null && Math.abs(found - expected) <= tolerance, `${label}: ${selector} is at ${found}, expected ${expected}`) }
   await frames(page, 10)
@@ -260,11 +263,11 @@ test('the turn scrollbar reaches a loaded turn and one it has to load', async ()
   // Home + 86 down reaches a loaded turn without a page read.
   await railTo(page, 'Home', 86)
   await page.waitForSelector(row(349))
-  await staysAt(page, row(349), 8)
+  await staysAt(page, row(349), BELOW_BUTTON)
   assert.deepEqual(await page.evaluate(() => window.pages), [], 'a loaded turn needs no page')
   await railTo(page, 'Home', 5)
   await page.waitForSelector(row(21))
-  await staysAt(page, row(21), 8)
+  await staysAt(page, row(21), BELOW_BUTTON)
   assert.deepEqual(await page.evaluate(() => window.pages), [21])
   const around = await page.evaluate(() => window.aroundQueries.at(-1))
   assert.ok(around?.includes('aroundSeq=21') && around.includes('tail=1'), 'an around page asks for its tail')
@@ -278,7 +281,7 @@ test('a turn jump replaces the current tick even when the new page has the same 
   let previous
   for (const index of [30, 60]) {
     await railTo(page, 'Home', index)
-    await staysAt(page, row(4 * (index + 1) + 1), 8)
+    await staysAt(page, row(4 * (index + 1) + 1), BELOW_BUTTON)
     await frames(page, 5)
     const position = await page.$eval(SCROLLER, s => [s.scrollTop, s.scrollHeight])
     if (previous) assert.deepEqual(position, previous)
@@ -300,7 +303,7 @@ test('a new jump replaces one still loading, whichever way it starts', async () 
   await frames(page, 20)
   assert.equal(await page.$(row(21)), null)
   const loaded = await top(page, row(349))
-  assert.ok(Math.abs(loaded - 8) <= 45, `the later turn stays (${loaded})`)
+  assert.ok(Math.abs(loaded - BELOW_BUTTON) <= 45, `the later turn stays (${loaded})`)
   // A quote replaces a turn that is loading.
   await page.click('button[aria-label="Scroll to bottom"]')
   await page.waitForSelector('[data-message-quote-block="41"] [data-message-quote-open]')

@@ -1,7 +1,8 @@
 import type { TimelineViewProps } from './SessionTimeline'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, RefreshCw } from 'lucide-react'
-import { CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX, openSessionAtSeq, updateChatBottomFollow, type ChatBottomFollowState } from '../chatViewportState'
+import { CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX, updateChatBottomFollow, type ChatBottomFollowState } from '../chatViewportState'
+import { openSessionAtStep } from '../globalSearch'
 import { SessionMessageNamesContext } from './SessionMessageCard'
 import { formatTimelineTimeMarker } from './timelineTime'
 import { OTHER_SESSION_PEER, SequenceCell, type SequenceItemActions } from './SessionSequenceItems'
@@ -405,7 +406,7 @@ export default function SessionSequenceView({ pinned, connectedOnly, setConnecte
     for (const session of data?.sessions || []) result[session.id] = sessionLabel(session)
     return result
   }, [data?.sessions, data?.peers, t])
-  const open = useCallback((sessionId: string, seq?: number) => openSessionAtSeq(sessionId, seq, onSelectSession), [onSelectSession])
+  const open = useCallback((sessionId: string, seq?: number, step?: number) => openSessionAtStep(sessionId, seq, step, onSelectSession), [onSelectSession])
   const actions = useMemo<SequenceItemActions>(() => ({ highlightKey, onHighlight: setHighlightKey, onOpen: open }), [highlightKey, open])
 
   const [start, end] = sequenceRowWindow(offsets, viewport.top, viewport.height || 800, viewport.height || 800)
