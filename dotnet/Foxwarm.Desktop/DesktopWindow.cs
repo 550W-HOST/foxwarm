@@ -90,7 +90,7 @@ internal sealed partial class DesktopWindow : Window
             {
                 e.Cancel = true;
                 if (!shell.Exiting)
-                    AppWindow.Hide();
+                    HideMain();
             };
             return;
         }
@@ -396,9 +396,17 @@ internal sealed partial class DesktopWindow : Window
         if (Ending)
             return;
         if (IsMain)
-            AppWindow.Hide();
+            HideMain();
         else
             Close();
+    }
+
+    // Closing the main window with a sharing confirmation open cancels it, like Cancel, so the
+    // pending confirmation ends before the hide and a later tray change can ask again.
+    private void HideMain()
+    {
+        pendingConfirmation?.Hide();
+        AppWindow.Hide();
     }
 
     /// <summary>

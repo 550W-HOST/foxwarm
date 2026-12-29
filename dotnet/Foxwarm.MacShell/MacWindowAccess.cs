@@ -63,46 +63,39 @@ internal static class MacWindowAccess
         using var root = Find(window);
         if (root.Value == 0)
             return Result.Unavailable;
-        var budget = 512;
-        return FindControl(root, point, value, execute, 0, ref budget);
+        using var app = new Reference(AXUIElementCreateApplication(window.ProcessId));
+        if (app.Value == 0 || AXUIElementCopyElementAtPosition(app.Value, point.X, point.Y, out var hit) != 0 || hit == 0)
+            return Result.Unavailable;
+        using var element = new Reference(hit);
+        // An application hit can come from another document in the same process.
+        using var owner = element.Attribute("AXWindow");
+        if (owner.Value == 0 || !CFEqual(owner.Value, root.Value))
+            return Result.Unavailable;
+        return HitControl(element, value, execute, 0);
     }
 
-    // Traverse only the selected window. A global AX hit test would choose the
-    // app obscuring it; an application hit test could choose a different document.
-    private static Result FindControl(Reference element, (int X, int Y) point, string? value, bool execute, int depth, ref int budget)
+    private static Result HitControl(Reference element, string? value, bool execute, int depth)
     {
-        if (depth > 0)
+        using var role = element.Attribute("AXRole");
+        if (value is null && role.Text is "AXButton" or "AXLink")
         {
-            using var position = element.Attribute("AXPosition");
-            using var size = element.Attribute("AXSize");
-            if (position.Value != 0 && size.Value != 0 && GetPosition(position.Value, 1, out var origin)
-                && GetSize(size.Value, 2, out var extent) && extent.Width > 0 && extent.Height > 0)
-            {
-                if (!new CGRect(origin, extent).Contains(new CGPoint(point.X, point.Y)))
-                    return Result.Unavailable;
-                using var role = element.Attribute("AXRole");
-                var name = role.Text;
-                if (value is null && name is "AXButton" or "AXCheckBox" or "AXRadioButton" or "AXLink" or "AXMenuItem")
-                    return Press(element, execute);
-                if (value is not null && name is "AXTextField" or "AXTextArea")
-                    return Write(element, value, execute);
-            }
+            using var expanded = element.Attribute("AXExpanded");
+            using var popup = element.Attribute("AXHasPopup");
+            if (expanded.Value != 0 || popup.Value != 0)
+                return Result.Unavailable;
+            return Press(element, execute);
         }
-        if (depth >= 32 || budget <= 0)
-            return Result.Unavailable;
-        using var children = element.Attribute("AXChildren");
-        if (children.Value == 0)
-            return Result.Unavailable;
-        var count = CFArrayGetCount(children.Value);
-        for (nint i = 0; i < count && budget > 0; i++)
+        if (value is not null && role.Text is "AXTextField" or "AXTextArea")
         {
-            budget--;
-            var child = new Reference(CFArrayGetValueAtIndex(children.Value, i)); // borrowed from children
-            var result = FindControl(child, point, value, execute, depth + 1, ref budget);
-            if (result != Result.Unavailable)
-                return result;
+            if (role.Text != "AXTextArea" && (value.Contains('\n') || value.Contains('\r')))
+                return Result.SingleLine;
+            return Write(element, value, execute);
         }
-        return Result.Unavailable;
+        if (depth >= 32 || role.Text is "AXWindow" or "AXApplication" or "AXRadioButton" or "AXCheckBox"
+            or "AXMenuItem" or "AXComboBox" or "AXPopUpButton" or "AXMenuButton")
+            return Result.Unavailable;
+        using var parent = element.Attribute("AXParent");
+        return parent.Value == 0 ? Result.Unavailable : HitControl(parent, value, execute, depth + 1);
     }
 
     private static Result Press(Reference element, bool execute)
@@ -121,7 +114,7 @@ internal static class MacWindowAccess
                 continue;
             if (!execute)
                 return Result.Available;
-            AXUIElementSetMessagingTimeout(element.Value, 0.5f);
+            AXUIElementSetMessagingTimeout(element.Value, 2f);
             return AXUIElementPerformAction(element.Value, press.Handle) switch
             {
                 0 => Result.Sent,
@@ -196,6 +189,8 @@ internal static class MacWindowAccess
 
     [DllImport(Accessibility)]
     private static extern nint AXUIElementCreateApplication(int pid);
+    [DllImport(Accessibility)]
+    private static extern int AXUIElementCopyElementAtPosition(nint application, float x, float y, out nint element);
     [DllImport(Accessibility)]
     private static extern int AXUIElementSetMessagingTimeout(nint element, float timeout);
     [DllImport(Accessibility)]

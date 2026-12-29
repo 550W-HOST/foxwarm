@@ -31,10 +31,17 @@ internal sealed unsafe partial class WindowsDesktop
         return handles;
     }
 
+    // A minimized ApplicationFrameHost detaches its CoreWindow. Retain the
+    // last observed identity only for that live, minimized frame.
+    private readonly Dictionary<(nint Handle, int Process), DesktopApp> frameApps = new();
+
     public Task<IReadOnlyList<DesktopWindow>> Windows()
     {
         var handles = TopLevelWindows();
         var windows = new List<DesktopWindow>();
+        foreach (var key in frameApps.Keys.ToArray())
+            if (!handles.Contains(key.Handle) || GetWindowThreadProcessId(key.Handle, out var p) == 0 || p != key.Process)
+                frameApps.Remove(key);
         var applications = new Dictionary<int, DesktopApp>();
         var title = stackalloc char[1024];
         var shell = GetShellWindow();
@@ -58,8 +65,18 @@ internal sealed unsafe partial class WindowsDesktop
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0)
                 continue;
+            var minimized = IsIconic(hwnd);
             var app = WindowApplication(hwnd, pid, applications);
-            windows.Add(new DesktopWindow(hwnd, pid, app.Name, caption, IsIconic(hwnd),
+            if (IsFrameHost(applications[pid]))
+            {
+                if (app.Id.Length > 0)
+                    frameApps[(hwnd, pid)] = app;
+                else if (minimized && frameApps.TryGetValue((hwnd, pid), out var remembered))
+                    app = remembered;
+                else
+                    frameApps.Remove((hwnd, pid));
+            }
+            windows.Add(new DesktopWindow(hwnd, pid, app.Name, caption, minimized,
                 rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, GetDpiForWindow(hwnd), app.Id));
         }
         return Task.FromResult<IReadOnlyList<DesktopWindow>>(windows);

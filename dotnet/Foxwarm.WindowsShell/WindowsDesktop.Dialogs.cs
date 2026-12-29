@@ -77,7 +77,8 @@ internal sealed unsafe partial class WindowsDesktop
             if (other == hwnd)
                 return;
             if (IsWindowVisible(other) && !IsIconic(other) && !Cloaked(other) && Bounds(other, out var rect)
-                && rect.Left < right && rect.Right > window.Left && rect.Top < bottom && rect.Bottom > window.Top)
+                && rect.Left < right && rect.Right > window.Left && rect.Top < bottom && rect.Bottom > window.Top
+                && !OwnsPopup(hwnd, other))
                 throw UncoveredDialogRequired();
         }
         throw UncoveredDialogRequired();

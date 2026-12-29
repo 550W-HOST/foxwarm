@@ -31,7 +31,7 @@ internal static class DesktopToolCopy
         "Milliseconds to wait before capturing, 0 to 1000, for example to let a window finish drawing. Defaults to 0.";
 
     internal const string ActionDescription =
-        "Send 1 to 8 mouse and keyboard actions in order. The whole group is checked before any input and stops at the first failure; nothing is undone or retried. With a window's frame, clicks on recognized controls and set_value run in the background when possible, without moving the pointer or taking focus; otherwise the window is brought to the front, and input stops if it loses focus. method reports which was used. verified appears only when the result was read back from the control. performed counts the actions sent, not their effect: take a new screenshot to check the result before continuing or retrying. Before typing, make sure the right field has focus.";
+        "Send 1 to 8 mouse and keyboard actions in order. The whole group is checked before any input and stops at the first failure; nothing is undone or retried. With a window's frame, clicks on recognized controls and set_value run in the background when possible, without moving the pointer or taking focus; otherwise the window is brought to the front, and input stops if it loses focus. method reports which was used. verified appears only when the result was read back from the control. performed counts the actions sent, not their effect: take a new screenshot to check the result before continuing or retrying. Before typing, make sure the right field has focus. If the result has a message and performed is less than the number of actions, take a new screenshot before sending the rest.";
 
     internal const string ActionFrame =
         "Frame from desktop_screenshot. Coordinates are pixels from the image's top left. Take a new screenshot after the window is resized or the display layout changes.";
@@ -53,7 +53,7 @@ internal static class DesktopToolCopy
         "keypress: one key or a chord, modifiers first, such as [\"enter\"] or [\"ctrl\", \"shift\", \"t\"]. Keys are pressed in order and released in reverse. Names: ctrl, alt, shift, win, enter, escape, tab, space, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right, f1 to f24, capslock, menu, printscreen, or a single letter, digit or punctuation character. On macOS, win is Command (also cmd) and alt is Option (also option); backspace is the key labelled delete; insert, menu, printscreen and keys above f20 are not available.";
 
     internal const string ActionText =
-        "type: literal text, any Unicode including CJK and emoji. No line breaks or tabs: press enter or tab with keypress. set_value: Replace the whole text of the field at this point. Fails with no_text_field if no editable field is recognized there; then click the field and use type.";
+        "type: literal text, any Unicode including CJK and emoji. No line breaks or tabs: press enter or tab with keypress. set_value: Replace the whole text of the field at this point. Works only with a window's frame. Fails with no_text_field if no editable field is recognized there; then click the field, select all and use type.";
 
     internal const string ActionWait = "wait: milliseconds to pause, 1 to 2000; at most 5000 per group.";
 

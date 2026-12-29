@@ -6,6 +6,9 @@ namespace Foxwarm.WindowsShell;
 
 internal sealed unsafe partial class WindowsDesktop
 {
+    private static bool IsFrameHost(DesktopApp app) =>
+        Path.GetFileName(app.Id).Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
+
     private static DesktopApp WindowApplication(nint hwnd, int pid, Dictionary<int, DesktopApp> cache)
     {
         DesktopApp Lookup(int process)
@@ -16,7 +19,7 @@ internal sealed unsafe partial class WindowsDesktop
         }
 
         var owner = Lookup(pid);
-        if (!Path.GetFileName(owner.Id).Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
+        if (!IsFrameHost(owner))
             return owner;
         // ApplicationFrameHost owns many unrelated UWP surfaces. Their CoreWindow
         // children are hosted in the actual apps. Never grant the shared host.

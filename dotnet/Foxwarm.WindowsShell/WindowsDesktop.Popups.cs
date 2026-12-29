@@ -15,8 +15,16 @@ internal sealed unsafe partial class WindowsDesktop
         var info = new GuiThreadInfo { Size = sizeof(GuiThreadInfo) };
         if (!GetGUIThreadInfo(0, &info) || info.Active != owner)
             return false;
+        // File pickers can show an owned tooltip while their combo list is open.
+        if (kind == "tooltips_class32")
+            return GetWindow(popup, 4) == owner;
         if (kind == "#32768")
             return info.MenuOwner != 0 && GetAncestor(info.MenuOwner, 2) == owner;
+        // WinForms ToolStripDropDown: CS_SAVEBITS, WS_POPUP, WS_EX_TOPMOST.
+        // Ordinary owned forms use a different class and remain separate targets.
+        if (kind.StartsWith("WindowsForms10.Window.808.", StringComparison.OrdinalIgnoreCase))
+            return (GetWindowLongW(popup, -16) & 0x80000000) != 0 && (GetWindowLongW(popup, -20) & 8) != 0
+                && GetWindow(popup, 4) == owner;
         return kind == "ComboLBox" && (GetAncestor(GetWindow(popup, 4), 2) == owner || GetAncestor(info.Focus, 2) == owner);
     }
 

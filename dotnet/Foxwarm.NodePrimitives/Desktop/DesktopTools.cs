@@ -368,6 +368,14 @@ internal sealed partial class DesktopTools : INodeHostTools
                     call.Token.ThrowIfCancellationRequested();
                     if (!driver.IsForeground(window, null))
                         throw new HostToolException("window_activation_failed", "The window could not be brought to the front. No actions were sent.");
+                    for (var i = 0; i < actions.Count; i++)
+                    {
+                        if (actions[i].Type != DesktopActionType.SetValue)
+                            continue;
+                        call.Token.ThrowIfCancellationRequested();
+                        if (Control(window, frame, actions[i], execute: false) != DesktopControlResult.Available)
+                            throw NoTextField(i, preflight: true);
+                    }
                 }
             }
             for (var index = 0; index < actions.Count; index++)
@@ -461,32 +469,30 @@ internal sealed partial class DesktopTools : INodeHostTools
     private void CheckDialog(DesktopWindow window, int performed)
     {
         if (driver.BlockedByDialog(window))
-            throw new HostToolException("window_blocked_by_dialog", "A dialog of this app is blocking the window. "
-                + "If it isn't in desktop_windows, use desktop_request_access to ask the person to share the app. " + Performed(performed));
+            throw new HostToolException("window_blocked_by_dialog", "The window isn't accepting input. A dialog of this app may be blocking it. "
+                + "If no dialog is in desktop_windows, take a new screenshot; if it is still blocked, use desktop_request_access to ask the person to share the app. " + Performed(performed));
     }
 
     private bool CanRunInBackground(DesktopWindow window, DesktopFrame frame, IReadOnlyList<DesktopAction> actions, CancellationToken token)
     {
-        var background = actions.All(action => action.Type == DesktopActionType.SetValue ||
-            action is { Type: DesktopActionType.Click, Button: DesktopButton.Left, Modifiers.Count: 0 });
-        for (var index = 0; index < actions.Count; index++)
+        foreach (var action in actions)
         {
             token.ThrowIfCancellationRequested();
-            var action = actions[index];
-            if (!background && action.Type != DesktopActionType.SetValue)
-                continue;
+            if (action.Type != DesktopActionType.SetValue && action is not { Type: DesktopActionType.Click, Button: DesktopButton.Left, Modifiers.Count: 0 })
+                return false;
             if (Control(window, frame, action, execute: false) != DesktopControlResult.Available)
-            {
-                if (action.Type == DesktopActionType.SetValue)
-                    throw NoTextField(index, preflight: true);
-                background = false;
-            }
+                return false;
         }
-        return background;
+        return true;
     }
 
-    private DesktopControlResult Control(DesktopWindow window, DesktopFrame frame, DesktopAction action, bool execute) =>
-        driver.Control(window, frame.ToScreen(action.X, action.Y), action.Type == DesktopActionType.SetValue ? action.Text : null, execute);
+    private DesktopControlResult Control(DesktopWindow window, DesktopFrame frame, DesktopAction action, bool execute)
+    {
+        var result = driver.Control(window, frame.ToScreen(action.X, action.Y), action.Type == DesktopActionType.SetValue ? action.Text : null, execute);
+        if (result == DesktopControlResult.SingleLine)
+            throw new HostToolException("invalid_arguments", "This field does not accept line breaks.");
+        return result;
+    }
 
     private static HostToolException NoTextField(int index, bool preflight = false) =>
         new("no_text_field", "No editable, non-password field was recognized at actions[" + index + "]. " + Performed(preflight ? 0 : index));

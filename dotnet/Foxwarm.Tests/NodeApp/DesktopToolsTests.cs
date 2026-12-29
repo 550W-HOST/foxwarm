@@ -826,7 +826,7 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
-    public async Task Invalid_replacements_reject_the_group_before_input_or_activation()
+    public async Task Invalid_replacements_reject_the_group_before_input_even_after_activation()
     {
         var (driver, tools, frame) = await ControlWindow();
         var display = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
@@ -834,7 +834,30 @@ public sealed class DesktopToolsTests
         foreach (var first in new[] { ClickControl(), new JsonObject { ["type"] = "type", ["text"] = "never" } })
             Assert.Equal("no_text_field", (await Fails(tools, DesktopToolCopy.Action, Action(frame, first, Replace("x")))).Code);
         Assert.DoesNotContain(driver.ControlCalls, call => call.Execute);
-        Assert.Empty(driver.Activated);
+        Assert.Equal(2, driver.Activated.Count);
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
+    public async Task Covered_field_is_hit_tested_after_activation_before_any_replacement()
+    {
+        var (driver, tools, frame) = await ControlWindow();
+        driver.OnControl = (_, _, value, execute) => driver.Activated.Count == 0 ? DesktopControlResult.Unavailable
+            : execute ? DesktopControlResult.Verified : DesktopControlResult.Available;
+        var receipt = await Call(tools, DesktopToolCopy.Action, Action(frame, Replace("first\nsecond")));
+        Assert.Equal("foreground", receipt["method"]!.ToString());
+        Assert.Equal("first\nsecond", Assert.Single(driver.ControlCalls, call => call.Execute).Value);
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
+    public async Task Single_line_field_rejects_newlines_before_a_group_is_sent()
+    {
+        var (driver, tools, frame) = await ControlWindow();
+        driver.OnControl = (_, _, value, _) => value?.Contains('\n') == true ? DesktopControlResult.SingleLine : DesktopControlResult.Available;
+        var error = await Fails(tools, DesktopToolCopy.Action, Action(frame, ClickControl(), Replace("a\r\nb")));
+        Assert.Equal("invalid_arguments", error.Code);
+        Assert.DoesNotContain(driver.ControlCalls, call => call.Execute);
         Assert.Empty(driver.Sent);
     }
 

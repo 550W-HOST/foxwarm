@@ -156,7 +156,7 @@ internal static class DesktopActions
                     var text = item["text"] is JsonValue textValue && textValue.TryGetValue<string>(out var literal) ? literal : null;
                     if (text is null || (text.Length == 0 && action.Type == DesktopActionType.Type))
                         throw new DesktopArgumentException(label + (action.Type == DesktopActionType.Type ? ".text must be a nonempty string." : ".text must be a string."));
-                    CheckText(text, label);
+                    CheckText(text, label, action.Type == DesktopActionType.SetValue);
                     textUnits += text.Length;
                     if (textUnits > MaxTextUnits)
                         throw new DesktopArgumentException("Total text in one group is limited to " + MaxTextUnits + " UTF-16 units; split it across calls.");
@@ -342,7 +342,7 @@ internal static class DesktopActions
         return result;
     }
 
-    internal static void CheckText(string text, string label)
+    internal static void CheckText(string text, string label, bool allowLineBreaks = false)
     {
         for (var index = 0; index < text.Length; index++)
         {
@@ -356,7 +356,7 @@ internal static class DesktopActions
             }
             if (char.IsLowSurrogate(unit))
                 throw new DesktopArgumentException(label + ".text contains an unpaired surrogate at " + index + ".");
-            if (char.IsControl(unit))
+            if (char.IsControl(unit) && !(allowLineBreaks && unit is '\r' or '\n'))
                 throw new DesktopArgumentException(
                     label + ".text contains a control character (U+" + ((int)unit).ToString("X4") + ")."
                 );

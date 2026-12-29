@@ -15,6 +15,8 @@ internal sealed partial class DesktopWindow
 {
     private Flyout? openMenu;
     private bool dialogOpen;
+    // A sharing confirmation open on this window; closing the window cancels it before hiding.
+    private ContentDialog? pendingConfirmation;
 
     private ElementTheme Theme => frame.Dark ? ElementTheme.Dark : ElementTheme.Light;
 
@@ -251,12 +253,15 @@ internal sealed partial class DesktopWindow
             DefaultButton = ContentDialogButton.Close,
         };
         dialogOpen = true;
+        pendingConfirmation = dialog;
         try
         {
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
         finally
         {
+            if (pendingConfirmation == dialog)
+                pendingConfirmation = null;
             dialogOpen = false;
         }
     }
