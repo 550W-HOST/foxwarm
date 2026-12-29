@@ -140,7 +140,7 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     await page.waitForSelector(decision('approve'))
     await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item="approval"]').length === 2)
     assert.equal(await page.$eval(decision('reject'), button => button.textContent), 'Reject this call')
-    assert.equal(await page.$eval(decision('approve'), button => button.textContent), 'Approve this call (1 more left)')
+    assert.equal(await page.$eval(decision('approve'), button => button.textContent), 'Approve this call (1 left after this)')
     const counts = () => page.$eval('[data-workbench-status-bar]', bar => ({
       running: bar.querySelector('[data-status-running]')?.textContent,
       waiting: [...bar.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.startsWith('Waiting in loaded sessions'))?.textContent,

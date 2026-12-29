@@ -84,7 +84,7 @@ export default {
   'agentCreation.permissions.noneHint': 'Can do everything the installation rules allow.',
   'agentCreation.permissions.readOnly': 'Read-only',
   'agentCreation.permissions.readOnlyFor': 'For looking things up, also on master',
-  'agentCreation.permissions.can.readFiles': 'Read files on its session’s node, including configuration and key files on that machine',
+  'agentCreation.permissions.can.readFiles': 'Read files on its session’s node, including other Agents’ files and configuration and key files on that machine',
   'agentCreation.permissions.cannot.change': 'Run commands, or change files, its memory or settings',
   'agentCreation.permissions.cannot.foxwarmState': 'Read Foxwarm’s own configuration and keys on master',
   'agentCreation.permissions.restrictedWorker': 'Restricted worker',

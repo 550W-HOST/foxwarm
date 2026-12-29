@@ -263,6 +263,11 @@
       "valid": true
     },
     {
+      "name": "state-directory-path",
+      "yaml": "version: 1\nrules:\n  - {op: env.read, path: {within: '${stateDir}'}, action: deny}\n  - {tool: {source: node}, path: {allWithin: '${stateDir}/keys'}, action: deny}\n",
+      "valid": true
+    },
+    {
       "name": "rules-and-script",
       "yaml": "version: 1\nrules: []\nscript: \"return []\"\n",
       "valid": false

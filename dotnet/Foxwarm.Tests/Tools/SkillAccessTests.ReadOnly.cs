@@ -15,9 +15,8 @@ public sealed partial class SkillAccessTests
         var f = host.F;
         host.Write("probe");
         await File.WriteAllTextAsync(Path.Combine(f.Work, "notes.txt"), "readable");
-        // The installation's state directory lies beside the Agents directory.
-        var state = Path.Combine(Path.GetDirectoryName(f.Work)!, "state");
-        Directory.CreateDirectory(state);
+        // This fixture's Agents directory isn't beside `state`, as with a configured agentsDir.
+        var state = Path.Combine(f.Data, "state");
         await File.WriteAllTextAsync(Path.Combine(state, "models.yaml"), "synthetic");
         File.CreateSymbolicLink(
             Path.Combine(f.Work, "linked.yaml"),

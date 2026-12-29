@@ -212,7 +212,10 @@ internal sealed partial class SessionManager
                 agents.AuthorizationAgentRoot(context.Agent),
                 agents.AuthorizationMemoryRoot(context.Agent),
                 CurrentNode: context.CurrentNode
-            );
+            )
+            {
+                StateDirectory = StateDirectory,
+            };
             return context.Policies.All(policy =>
                 ToolAuthorizationEvaluation.Visible(policy, request, unknownName: true)
             );
@@ -265,7 +268,10 @@ internal sealed partial class SessionManager
                 NodeForest: targets is not { Count: > 0 } ? null
                     : targetNode != context.CurrentNode && NodeProviders.IsWorkspace(targetNode)
                         ? context.Forest.WithRoot(targetNode) : context.Forest
-            );
+            )
+            {
+                StateDirectory = StateDirectory,
+            };
             return context.Policies.All(policy =>
                 ToolAuthorizationEvaluation.Visible(
                     policy,

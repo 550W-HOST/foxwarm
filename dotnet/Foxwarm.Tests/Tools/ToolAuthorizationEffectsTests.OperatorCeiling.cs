@@ -175,7 +175,7 @@ public sealed partial class ToolAuthorizationEffectsTests
         var context = new McpExternalContext(
             McpExternalPrincipal.Authenticate(access, InboundMcpFixture.Alpha)!
         );
-        var external = new McpExternalAuthorization(manager.Authorization, temp.Path);
+        var external = new McpExternalAuthorization(manager.Authorization, temp.Path, manager.StateDirectory);
         var request = external.Request(context, "builtin", "session", new JsonObject { ["action"] = "list" });
 
         // The ceiling doesn't match: the tenant's allow decides, for the external principal too.

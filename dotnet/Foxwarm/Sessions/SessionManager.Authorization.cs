@@ -11,6 +11,7 @@ internal sealed partial class SessionManager
     private readonly string toolWorkspace;
     internal ToolAuthorizationAuthority Authorization => authorization;
     internal string ToolWorkspace => toolWorkspace;
+    internal string StateDirectory => Path.Combine(root, "state");
 
     // The retained legacy isolation fields. Since R2 they are a downgrade fence and the
     // migration input only; nothing enforces them as authority.
@@ -91,7 +92,10 @@ internal sealed partial class SessionManager
             NodeTargets: targets,
             CurrentNode: CurrentNode(owner),
             NodeForest: targets is { Count: > 0 } ? Nodes.Registry.Forest() : null
-        );
+        )
+        {
+            StateDirectory = StateDirectory,
+        };
     }
 
     private ToolAuthorizationRequest PopulateAuthorizationTargets(
@@ -715,7 +719,7 @@ internal sealed partial class SessionManager
         var global = await authorization.LoadAsync(token);
         var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
             agent, id, node, toolWorkspace, agents.AuthorizationAgentRoot(agent), agents.AuthorizationMemoryRoot(agent),
-            NodeTargets: [node], CurrentNode: node, NodeForest: forest);
+            NodeTargets: [node], CurrentNode: node, NodeForest: forest) { StateDirectory = StateDirectory };
         return EffectivePolicies(agent, global).All(policy => ToolAuthorizationEvaluation.AllowsFreeExec(policy, request));
     }
 
@@ -728,7 +732,7 @@ internal sealed partial class SessionManager
         {
             var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
                 agent, SessionIdentity.Build(agent, "main"), "master", toolWorkspace, agents.AuthorizationAgentRoot(agent),
-                agents.AuthorizationMemoryRoot(agent), CurrentNode: agents.EffectiveDefaultNode(agent) ?? "master");
+                agents.AuthorizationMemoryRoot(agent), CurrentNode: agents.EffectiveDefaultNode(agent) ?? "master") { StateDirectory = StateDirectory };
             var policies = EffectivePolicies(agent, global);
             var unrestricted = Capabilities.MasterNode && policies.All(policy =>
                 ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(policy, request).Effect == ToolAuthorizationEffect.Allow);

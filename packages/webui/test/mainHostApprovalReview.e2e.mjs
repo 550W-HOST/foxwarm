@@ -32,6 +32,9 @@ const scripts = {
   patch: [functionCall('patch', 'edit', { apply_patch: '*** Begin Patch\n*** Add File: docs/refunds.md\n+# Refunds\n*** Update File: refunds.js\n@@\n-export const fee = 1\n+export const fee = 2\n*** End Patch' })],
   long: [functionCall('long', 'write', { filePath: 'rates.js', content: source })],
   large: [functionCall('large', 'write', { filePath: 'generated.js', content: large })],
+  deletes: [functionCall('deletes', 'edit', { apply_patch: `*** Begin Patch\n*** Add File: new.js\n${source.replace(/^/gm, '+')}\n*** Delete File: refunds.js\n*** End Patch` })],
+  empty: [functionCall('empty', 'write', { filePath: 'refunds.js', content: '', overwrite: true })],
+  replaces: [functionCall('replaces', 'edit', { filePath: 'refunds.js', edits: [{ oldText: 'cents', newText: 'amount', replaceAll: true }, { oldText: 'rewritten', newText: 'changed' }] })],
   many: [
     command('many-1', 'git log --oneline -8', locale === 'en' ? 'Show the last 8 commits' : '查看最近 8 条提交'),
     command('many-2', 'npm test', locale === 'en' ? 'Run the tests' : '运行测试'),
@@ -158,7 +161,30 @@ test('a patch shows each file, and an argument too large to store is loaded and 
   for (const part of ['docs/refunds.md', '# Refunds', 'refunds.js', 'export const fee = 2']) assert.ok(patch.includes(part), part)
   await decide('[data-approval-decision="reject"]')
   await finished('patch')
+  // Until the full arguments are there, the request can only be rejected.
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.argumentLoads = []
+    window.fetch = (url, options) => /\/approvals\/[^/]+$/.test(String(url)) && !options?.method
+      ? new Promise((resolve, reject) => window.argumentLoads.push({ fail: () => resolve(new Response('', { status: 503 })), go: () => original(url, options).then(resolve, reject) }))
+      : original(url, options)
+    window.restoreFetch = () => { window.fetch = original }
+  })
+  const decisions = () => page.$$eval('[data-approval-decision], [data-rule-add]', buttons => Object.fromEntries(buttons.map(button => [button.dataset.approvalDecision || 'rule', !button.disabled])))
   await send('large')
+  await page.waitForFunction(() => window.argumentLoads.length)
+  await visible('[data-approval-decision="reject"]:enabled')
+  assert.deepEqual(await decisions(), { reject: true, rule: false, approve: false })
+  await page.evaluate(() => window.argumentLoads.forEach(load => load.fail()))
+  await visible('[data-approval-args-retry]')
+  assert.deepEqual(await decisions(), { reject: true, rule: false, approve: false })
+  await shoot('arguments-failed')
+  await page.evaluate(() => { window.argumentLoads = [] })
+  await page.click('[data-approval-args-retry]')
+  await page.waitForFunction(() => window.argumentLoads.length)
+  await page.evaluate(() => { window.argumentLoads.forEach(load => load.go()); window.restoreFetch() })
+  await visible(approve + ':enabled')
+  assert.deepEqual(await decisions(), { reject: true, rule: true, approve: true })
   await page.waitForFunction(() => document.querySelector('[data-approval-change]')?.innerText.includes('const generated0 = 0'))
   assert.equal((await text('[data-approval-change]')).includes('const generated500 = 500'), false)
   await decide('[data-approval-decision="reject"]')
@@ -173,12 +199,15 @@ test('on a phone the buttons stay in view above a long file that folds', async (
   await visible('[data-approval-change]')
   assert.equal(await buttonsInView(), true)
   assert.equal((await text('[data-approval-change]')).includes('rate60 ='), false)
+  assert.ok(await page.$('[data-approval-actions][data-more-above]'))
   await shoot('phone-write')
   await page.$eval('[data-approval-change] [data-output-gap]', element => element.click())
   await page.waitForFunction(() => document.querySelector('[data-approval-change]').innerText.includes('rate60 ='))
   const scrolls = await page.$eval('[data-question-dock-body]', element => { element.scrollTop = element.scrollHeight / 2; return element.scrollTop > 0 })
   assert.equal(scrolls, true)
   assert.equal(await buttonsInView(), true)
+  await page.$eval('[data-question-dock-body]', element => { element.scrollTop = element.scrollHeight })
+  await page.waitForFunction(() => !document.querySelector('[data-approval-actions][data-more-above]'))
   // The rule form keeps its buttons in view too.
   await decide('[data-rule-add]')
   await visible('[data-rule-save]:enabled')
@@ -187,6 +216,26 @@ test('on a phone the buttons stay in view above a long file that folds', async (
   await page.$eval('[data-approval-actions] button', element => element.click())
   await decide('[data-approval-decision="reject"]')
   await finished('long')
+  // Folding shortens a file's text and never hides what happens to another file.
+  await send('deletes')
+  await visible('[data-approval-file="delete"]')
+  assert.match(await text('[data-approval-file="delete"]'), /refunds\.js/)
+  assert.equal(await page.$eval('[data-approval-file="delete"]', element => element.getBoundingClientRect().bottom < document.querySelector('[data-approval-actions]').getBoundingClientRect().top), true)
+  assert.match(await text('[data-approval-file="add"]'), /new\.js\s*\+90/)
+  await shoot('phone-patch-delete')
+  await decide('[data-approval-decision="reject"]')
+  await finished('deletes')
+  await send('empty')
+  await visible('[data-approval-file="write"]')
+  assert.equal(await page.$$eval('[data-approval-file-note]', notes => notes.length), 2)
+  await shoot('phone-overwrite-empty')
+  await decide('[data-approval-decision="reject"]')
+  await finished('empty')
+  await send('replaces')
+  await visible('[data-approval-file="update"]')
+  assert.equal(await page.$$eval('[data-approval-file-note]', notes => notes.length), 2)
+  await decide('[data-approval-decision="reject"]')
+  await finished('replaces')
   await page.setViewport({ width: 1440, height: 900 })
   await new Promise(done => setTimeout(done, 500))
 })

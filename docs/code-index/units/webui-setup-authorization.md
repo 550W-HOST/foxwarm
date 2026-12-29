@@ -33,7 +33,7 @@ The Tool authorization section of [Setup](./webui-setup-view.md): the global pol
 
 (user, 2026-12-21) An empty Tool authorization editor offers three localized, commented examples: read-only Node access first, then command and directory-write approvals (first match wins). A Node row's **Permissions…** opens it with the exact Node ID via `ManagementFocus`. The Node selection lasts for that visit. Only an untouched starter follows language and target changes; drafts and saved documents show the selector alongside.
 
-[2026-12-29] Both rule editors (the policy and an Agent's own layer) also offer **Insert example** with the same three rules and a link to the website's access control page. An example only changes the draft. It goes after the leading denies and before every other rule: a first-match allow or a closing deny can't hide it, and it can't turn an existing deny into a question. The text around it stays as written. It is unavailable while the YAML has errors or a script generates the rules.
+[2026-12-29] Both rule editors (the policy and an Agent's own layer) also offer **Insert example** with the same three rules and a link to the website's access control page. An example only changes the draft. It goes after the last deny, or first when there is none, so what a deny decided stays denied. An earlier allow or ask can still match first, and after a closing deny the example has no effect until it is moved up; the comment inserted with it explains the order. The text around it stays as written, comments included, and a layout the insertion can't handle is refused rather than broken. It is unavailable while the YAML has errors or a script generates the rules.
 
 ### D-setup-management-agents
 

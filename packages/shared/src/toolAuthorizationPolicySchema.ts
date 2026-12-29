@@ -113,11 +113,11 @@ const secretsMatcher = {
   },
 }
 
-// Only ${agent.dir}, ${agent.memoryDir} and ${workspace} are path variables.
+// Only ${agent.dir}, ${agent.memoryDir}, ${workspace} and ${stateDir} are path variables.
 const policyPath = {
   type: 'string',
   minLength: 1,
-  pattern: '^(?:[^$]|\\$(?!\\{[^}]+\\})|\\$\\{(?:agent\\.dir|agent\\.memoryDir|workspace)\\})*$',
+  pattern: '^(?:[^$]|\\$(?!\\{[^}]+\\})|\\$\\{(?:agent\\.dir|agent\\.memoryDir|workspace|stateDir)\\})*$',
 }
 
 const pathMatcher = {

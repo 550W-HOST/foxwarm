@@ -159,16 +159,23 @@ export function approvalTabLabel(record: ToolApprovalRecord): string {
 }
 
 /**
- * The write, edit or patch a request asks for, in the form tool cards show; null for other tools and
- * for arguments that don't state the change, which are then shown as they are.
+ * The write, edit, patch or deletion a request asks for, in the form tool cards show; null for tools
+ * other than Foxwarm's own file and memory tools, whatever their name, and for arguments that don't
+ * state the change, which are then shown as they are.
  */
-export function approvalFileChange(tool: string, value: unknown): { name: string; args: Record<string, unknown> } | null {
+export function approvalFileChange({ source, name: tool }: Pick<ToolApprovalRecord['tool'], 'source' | 'name'>, value: unknown): { name: string; args: Record<string, unknown> } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const args = value as Record<string, unknown>
   const isText = (...keys: string[]) => keys.every(key => typeof args[key] === 'string')
-  if (tool === 'write' || tool === 'write_memory') return isText('filePath', 'content') ? { name: 'write', args } : null
-  if (tool === 'apply_patch_memory') return isText('input') ? { name: tool, args } : null
-  if (tool === 'edit_memory') return isText('oldText', 'newText') ? { name: tool, args } : null
+  if (source === 'builtin') {
+    if (tool === 'write_memory') return isText('filePath', 'content') ? { name: 'write', args } : null
+    if (tool === 'delete_memory') return isText('filePath') ? { name: tool, args } : null
+    if (tool === 'apply_patch_memory') return isText('input') ? { name: tool, args } : null
+    return tool === 'edit_memory' && isText('filePath', 'oldText', 'newText') ? { name: tool, args } : null
+  }
+  if (source !== 'node') return null
+  if (tool === 'write') return isText('filePath', 'content') || isText('filePath', 'contentRef') ? { name: tool, args } : null
+  if (tool === 'apply_patch') return isText('input') ? { name: tool, args } : null
   if (tool !== 'edit') return null
   return isText('apply_patch') || isText('oldText', 'newText')
     || Array.isArray(args.edits) && args.edits.every(edit => typeof edit?.oldText === 'string' && typeof edit.newText === 'string') ? { name: tool, args } : null

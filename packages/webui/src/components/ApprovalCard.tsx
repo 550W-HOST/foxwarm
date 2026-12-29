@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
+import ApprovalActions from './ApprovalActions'
 import ApprovalRuleForm from './ApprovalRuleForm'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Trash2 } from 'lucide-react'
+import { approvalFileEffects } from '../approvalFileEffects'
 import { FileChangeContent } from './FileChangeContent'
 import {
   gitHubAccessLabel,
   ApprovalDecisionError,
-  approvalActionKind,
   approvalCommandAndArgs,
   approvalFileChange,
   approvalCheckLines,
@@ -33,18 +34,15 @@ function useNow(active: boolean, intervalMs = 15_000): number {
   return now
 }
 
-/** The decision buttons stay at the bottom of the card while the request above them scrolls; the rule form's do too. */
-const APPROVAL_ACTIONS_CLASS = 'sticky bottom-0 z-10 -mx-3 -mb-3 mt-3 rounded-b-lg border-t border-fw-border-muted bg-fw-surface px-3 py-2.5'
-
 /**
- * The request's arguments: as stored, or loaded in full when they were too large to store. A file
- * change loads by itself, since its preview can't be read as code or a diff.
+ * The request's arguments: as stored, or loaded in full when they were too large to store. A person
+ * decides on the full arguments, so `ready` is false until they are there.
  */
 function useApprovalArgs(record: ToolApprovalRecord, sessionId: string) {
   const { t } = useI18n()
   const [full, setFull] = useState<unknown>(undefined)
   const [error, setError] = useState<string | null>(null)
-  const automatic = !!record.argsTruncated && record.canDecide !== false && approvalActionKind(record.tool) === 'files'
+  const automatic = !!record.argsTruncated && record.canDecide !== false
   const [loading, setLoading] = useState(automatic)
   const load = async () => {
     setLoading(true)
@@ -54,7 +52,29 @@ function useApprovalArgs(record: ToolApprovalRecord, sessionId: string) {
     finally { setLoading(false) }
   }
   useEffect(() => { if (automatic) void load() }, [automatic, sessionId, record.id])
-  return { full, change: approvalFileChange(record.tool.name, full ?? record.args), loading, waiting: automatic && loading, error, load }
+  const complete: ToolApprovalRecord = full === undefined ? record : { ...record, args: full, argsTruncated: undefined }
+  return { complete, ready: !complete.argsTruncated, change: approvalFileChange(record.tool, complete.args), loading, waiting: automatic && loading, error, load }
+}
+
+const FILE_ACTIONS = { write: 'approvals.file.write', add: 'approvals.file.add', update: 'approvals.file.update', delete: 'approvals.file.delete' } as const
+
+/** What the change does to each file. Never folded, unlike the text below it. */
+function ApprovalFileList({ effects }: { effects: ReturnType<typeof approvalFileEffects> }) {
+  const { t } = useI18n()
+  return <>
+    <ul className="mb-2 space-y-1">
+      {effects.files.map((file, index) => <li key={index} data-approval-file={file.action}
+        className={`min-w-0 break-words rounded-fw-sm border px-2 py-1.5 [overflow-wrap:anywhere] ${file.action === 'delete' ? 'border-fw-danger-border bg-fw-danger-surface text-fw-danger' : 'border-fw-border-muted text-fw-text'}`}>
+        {file.action === 'delete' && <Trash2 size={13} aria-hidden="true" className="mr-1 inline-block align-[-2px]" />}
+        <span className="mr-2 font-sans font-semibold">{t(FILE_ACTIONS[file.action])}</span>
+        <span>{file.path}</span>
+        {!!file.added && <span className="ml-2 text-fw-diff-added-text">+{file.added}</span>}
+        {!!file.removed && <span className="ml-2 text-fw-diff-removed-text">−{file.removed}</span>}
+        {file.notes.map(note => <div key={note} data-approval-file-note className="font-sans text-fw-small font-medium text-fw-warning">{note}</div>)}
+      </li>)}
+    </ul>
+    {effects.other && <pre data-approval-other-args className="mb-2 whitespace-pre-wrap break-all rounded-fw-sm border border-fw-border-muted px-2 py-1.5">{JSON.stringify(effects.other, null, 2)}</pre>}
+  </>
 }
 
 /**
@@ -64,19 +84,20 @@ function useApprovalArgs(record: ToolApprovalRecord, sessionId: string) {
  * `part` splits them for the simple presentation: `request` is the change or the command alone, or
  * every argument of another tool; `rest` is the arguments beside a command, for its details.
  */
-function ApprovalArguments({ record, loaded, part = 'all' }: { record: ToolApprovalRecord; loaded: ReturnType<typeof useApprovalArgs>; part?: 'all' | 'request' | 'rest' }) {
+function ApprovalArguments({ loaded, part = 'all' }: { loaded: ReturnType<typeof useApprovalArgs>; part?: 'all' | 'request' | 'rest' }) {
   const { t } = useI18n()
-  const { full, change, loading, waiting, error, load } = loaded
+  const { complete, change, loading, waiting, error, load } = loaded
   const [open, setOpen] = useState(true)
   const [rawOpen, setRawOpen] = useState(false)
-  const shown = approvalCommandAndArgs(record)
-  const command = full === undefined && part !== 'rest' ? shown.command : null
-  const text = part === 'request' && shown.command ? '' : part === 'rest' && !shown.command ? '' : full === undefined ? shown.args : JSON.stringify(full, null, 2)
+  const shown = approvalCommandAndArgs(complete)
+  const command = part !== 'rest' ? shown.command : null
+  const text = (part === 'request' && shown.command) || (part === 'rest' && !shown.command) ? '' : shown.args
+  // The simple presentation says this once, beside the request.
+  if (waiting) return part === 'rest' ? null : <p role="status" className="mt-2 text-fw-small text-fw-text-muted">{t('common.loading')}</p>
   if (!text && !command) return null
-  if (waiting) return <p role="status" className="mt-2 text-fw-small text-fw-text-muted">{t('common.loading')}</p>
   if (change) return (
     <div className="mt-2 min-w-0">
-      <div data-approval-change className="min-w-0 font-mono text-fw-small text-fw-text"><FileChangeContent call={change} diffViewMode="unified" /></div>
+      <div data-approval-change className="min-w-0 font-mono text-fw-small text-fw-text"><ApprovalFileList effects={approvalFileEffects(change)} /><FileChangeContent call={change} diffViewMode="unified" review /></div>
       <button type="button" data-approval-raw aria-expanded={rawOpen} onClick={() => setRawOpen(value => !value)} className="foxwarm-touch-target mt-1.5 text-fw-small text-fw-text-muted hover:text-fw-text hover:underline">
         {rawOpen ? t('approvals.args.hideRaw') : t('approvals.args.showRaw')}
       </button>
@@ -86,13 +107,17 @@ function ApprovalArguments({ record, loaded, part = 'all' }: { record: ToolAppro
   return (
     <div className="mt-2 min-w-0">
       {command && <pre data-approval-command aria-label={t('approvals.command')} className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-fw-sm border border-fw-border bg-fw-surface-sunken px-2.5 py-2 font-mono text-fw-small text-fw-text-strong">{command}</pre>}
+      {error && <div role="alert" data-approval-args-failed className="mb-1.5 flex flex-wrap items-center gap-2 text-fw-small text-fw-danger">
+        <span>{error}</span>
+        <button type="button" data-approval-args-retry onClick={() => void load()} className="fw-button foxwarm-touch-target">{t('common.retry')}</button>
+      </div>}
       {text && part !== 'rest' && <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={`${command ? 'mt-1.5' : ''} text-fw-small text-fw-text-muted hover:text-fw-text hover:underline`}>
         {command ? open ? t('approvals.args.hideOther') : t('approvals.args.showOther') : open ? t('approvals.args.hide') : t('approvals.args.show')}
       </button>}
       {text && open && (
         <>
           <pre data-approval-args className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-fw-sm border border-fw-border-muted bg-fw-surface-sunken/50 px-2 py-1.5 font-mono text-fw-small text-fw-text">{text}</pre>
-          {record.argsTruncated && full === undefined && (
+          {complete.argsTruncated && !error && (
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fw-text-muted">
               <span>{t('approvals.args.shortened')}</span>
               <button type="button" data-approval-args-full disabled={loading} onClick={() => void load()} className="hover:text-fw-text hover:underline disabled:opacity-50">
@@ -100,7 +125,6 @@ function ApprovalArguments({ record, loaded, part = 'all' }: { record: ToolAppro
               </button>
             </div>
           )}
-          {error && <div role="alert" className="mt-1 text-xs text-fw-danger">{error}</div>}
         </>
       )}
     </div>
@@ -210,7 +234,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
       )}
       {summary && <div data-approval-summary className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm text-fw-text-strong">{summary}</div>}
       {workingDirectory && <div data-approval-cwd className="mt-0.5 min-w-0 truncate font-mono text-xs text-fw-text-muted" title={workingDirectory}>{workingDirectory}</div>}
-      <ApprovalArguments record={record} loaded={loaded} part={simple ? 'rest' : 'all'} />
+      <ApprovalArguments loaded={loaded} part={simple ? 'rest' : 'all'} />
       {!!targets.length && (
         <ul className="mt-1.5 flex flex-col gap-0.5 text-xs text-fw-text-muted">
           {targets.map(target => <li key={target} className="min-w-0 truncate font-mono" title={target}>{target}</li>)}
@@ -249,7 +273,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
             <div data-approval-plain-summary className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm text-fw-text-strong">{plainSummary}</div>
             {timeLeft && <span data-approval-deadline className="shrink-0 text-xs text-fw-text-muted">{timeLeft}</span>}
           </div>
-          <ApprovalArguments record={record} loaded={loaded} part="request" />
+          <ApprovalArguments loaded={loaded} part="request" />
           <button type="button" data-approval-details aria-expanded={detailsOpen} onClick={() => setDetailsOpen(value => !value)}
             className="mt-2 inline-flex items-center gap-1 text-xs text-fw-text-muted hover:text-fw-text hover:underline">
             <ChevronRight size={12} aria-hidden="true" className={detailsOpen ? 'rotate-90' : ''} />{t('approvals.plain.details')}
@@ -279,18 +303,18 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
               className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
           </label>
           {record.ruleUnavailable === 'multipleAsks' && <p className="mt-2 text-fw-small text-fw-text-muted">{t('approvals.rules.multiple')}</p>}
-          {adding && record.ruleOffer ? <ApprovalRuleForm offer={record.ruleOffer} approvalId={record.id} sessionId={sessionId} pending={pending} approvalBlocked={approvalBlocked}
+          {adding && record.ruleOffer && loaded.ready ? <ApprovalRuleForm offer={record.ruleOffer} approvalId={record.id} sessionId={sessionId} pending={pending} approvalBlocked={approvalBlocked}
             back={() => setAdding(false)} submit={rule => void send('approve', rule)} error={error} /> : (
-            <div data-approval-actions className={`${APPROVAL_ACTIONS_CLASS} flex flex-wrap items-center gap-2`}>
+            <ApprovalActions className="mt-3">
               {error && <div role="alert" className="w-full text-xs text-fw-danger">{error}</div>}
               <button type="button" data-approval-decision="reject" disabled={pending || approvalBlocked} onClick={() => void send('reject')}
                 className="fw-button foxwarm-touch-target">{remaining ? t('approvals.rejectOne') : t('approvals.reject')}</button>
               <span className="flex-1" />
-              {record.ruleOffer && <button type="button" data-rule-add disabled={pending || approvalBlocked} className="fw-button fw-button-ghost foxwarm-touch-target" onClick={() => setAdding(true)}>{t('approvals.rules.add')}</button>}
-              <button type="button" data-approval-decision="approve" disabled={pending || approvalBlocked} onClick={() => void send('approve')} className="fw-button fw-button-primary foxwarm-touch-target">
+              {record.ruleOffer && <button type="button" data-rule-add disabled={pending || approvalBlocked || !loaded.ready} className="fw-button fw-button-ghost foxwarm-touch-target" onClick={() => setAdding(true)}>{t('approvals.rules.add')}</button>}
+              <button type="button" data-approval-decision="approve" disabled={pending || approvalBlocked || !loaded.ready} onClick={() => void send('approve')} className="fw-button fw-button-primary foxwarm-touch-target">
                 {pending ? t('approvals.sending') : remaining ? t('approvals.approveOne', { count: remaining }) : t('approvals.approve')}
               </button>
-            </div>
+            </ApprovalActions>
           )}
         </>
       )}

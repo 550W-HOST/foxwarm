@@ -33,6 +33,7 @@ export default {
   'toolAuthorization.examples.writeLabel': 'Ask before writing to a folder',
   'toolAuthorization.examples.start': "To use a rule, remove the # from rules: and from that rule's lines.",
   'toolAuthorization.examples.order': 'First match wins. Agent rules may further restrict access.',
+  'toolAuthorization.examples.position': 'Rules are checked from top to bottom; the first match wins. Move this rule up if an earlier one already matches.',
   'toolAuthorization.examples.readOnly': 'Keep this Node read-only. Set exact to its ID.',
   'toolAuthorization.examples.exec': 'Ask before running any command.',
   'toolAuthorization.examples.write': 'Ask before writing to this folder on master. Change the path as needed.',

@@ -191,6 +191,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
             ["workspace"] = request.Workspace,
             ["agentDirectory"] = request.AgentDirectory,
             ["memoryDirectory"] = request.MemoryDirectory,
+            ["stateDirectory"] = request.StateDirectory,
             ["sourceParent"] = request.SourceParent,
             ["sessionTarget"] = request.SessionTarget is { } target ? TargetFact(target) : null,
             ["principal"] = request.Principal,

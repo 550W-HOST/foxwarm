@@ -24,7 +24,7 @@ internal sealed partial class McpInboundCatalog
         mcp = manager.OutboundMcp;
         ChannelRegistry = manager.ChannelRegistry;
         nodes = manager.Nodes;
-        authorization = new(manager.Authorization, manager.ToolWorkspace, nodes.Registry);
+        authorization = new(manager.Authorization, manager.ToolWorkspace, manager.StateDirectory, nodes.Registry);
         sessions = new(new SessionRuntime(manager), authorization);
         externalNodes = new(nodes, authorization);
     }

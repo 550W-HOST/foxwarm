@@ -55,6 +55,9 @@ internal sealed record ToolAuthorizationRequest(
 {
     // Where rule directories are on the Nodes of this request's remote paths, once resolved.
     internal IReadOnlyList<NodePathFacts>? NodePaths { get; init; }
+
+    // Main's state directory, which `${stateDir}` names.
+    internal string? StateDirectory { get; init; }
 }
 
 internal enum ToolAuthorizationEffect
@@ -1114,6 +1117,13 @@ internal static class ToolAuthorizationEvaluation
         if (request.Principal == "internal")
             text = text.Replace("${agent.dir}", request.AgentDirectory!, StringComparison.Ordinal)
                 .Replace("${agent.memoryDir}", request.MemoryDirectory!, StringComparison.Ordinal);
+        if (text.Contains("${stateDir}", StringComparison.Ordinal))
+            text = text.Replace(
+                "${stateDir}",
+                // A rule that names it can't be skipped quietly: it may be a denial.
+                request.StateDirectory ?? throw new InvalidDataException("The state directory is unavailable."),
+                StringComparison.Ordinal
+            );
         return AuthorizationPaths.CanonicalPotential(
             text.Replace("${workspace}", request.Workspace, StringComparison.Ordinal)
         );

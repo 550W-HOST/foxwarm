@@ -3,7 +3,7 @@
     "id": "no-foxwarm-state",
     "tool": { "source": "node" },
     "node": { "exact": "master" },
-    "path": { "allWithin": "${workspace}/../state" },
+    "path": { "allWithin": "${stateDir}" },
     "action": "deny",
     "reason": "Foxwarm keeps its configuration, keys and session data here."
   },

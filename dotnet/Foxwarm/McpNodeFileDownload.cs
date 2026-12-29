@@ -105,7 +105,10 @@ internal static class McpNodeFileDownload
                         ExternalId: principal.Id,
                         NodeTargets: targets,
                         NodeForest: targets is { Count: > 0 } ? sessions.Nodes.Registry.Forest() : null
-                    );
+                    )
+                    {
+                        StateDirectory = sessions.StateDirectory,
+                    };
                     return located is null
                         ? request
                         : request with { Paths = located.Paths, NodePaths = located.NodePaths };

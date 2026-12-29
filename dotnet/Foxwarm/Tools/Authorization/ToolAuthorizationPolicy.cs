@@ -264,7 +264,8 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             Regex
                 .Matches(text, @"\$\{[^}]+\}")
                 .Any(match =>
-                    match.Value is not ("${agent.dir}" or "${agent.memoryDir}" or "${workspace}")
+                    match.Value
+                        is not ("${agent.dir}" or "${agent.memoryDir}" or "${workspace}" or "${stateDir}")
                 )
         )
             throw new InvalidDataException("Unsupported policy path variable.");
@@ -285,17 +286,7 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         foreach (var key in new[] { "allWithin", "anyNotWithin" })
             if (map.ContainsKey(key))
             {
-                var text = String(map[key]);
-                if (
-                    Regex
-                        .Matches(text, @"\$\{[^}]+\}")
-                        .Any(match =>
-                            match.Value
-                                is not ("${agent.dir}" or "${agent.memoryDir}" or "${workspace}")
-                        )
-                )
-                    throw new InvalidDataException("Unsupported policy path variable.");
-                result[key] = text;
+                result[key] = PathRoot(map[key]);
             }
         return result;
     }

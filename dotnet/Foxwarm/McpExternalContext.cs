@@ -121,6 +121,7 @@ internal sealed class McpInboundSafeException(string message) : InvalidOperation
 internal sealed class McpExternalAuthorization(
     ToolAuthorizationAuthority authority,
     string workspace,
+    string stateDirectory,
     Foxwarm.Nodes.ApprovedNodeRegistry? nodes = null
 )
 {
@@ -151,7 +152,10 @@ internal sealed class McpExternalAuthorization(
             ExternalId: context.ExternalId,
             NodeTargets: targets,
             NodeForest: targets is { Count: > 0 } ? nodes?.Forest() : null
-        );
+        )
+        {
+            StateDirectory = stateDirectory,
+        };
     }
 
     // The request with its Node paths resolved for the directory rules that can match it.

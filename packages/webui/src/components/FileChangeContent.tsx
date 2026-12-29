@@ -106,11 +106,16 @@ export const hasLegacyDiffPayload = (call: FunctionCall): boolean => (
 /** Whether a complete call writes or edits files, as `FileChangeContent` shows it. */
 export const isFileChangeCall = (call: FunctionCall): boolean => call.name === 'write' || isLegacyDiffToolName(call.name) || isPatchCall(call)
 
-export function FileChangeContent({ call, diffViewMode, options = {}, match = null }: { call: FunctionCall; diffViewMode: 'unified' | 'split'; options?: CallDisplayOptions; match?: OutputMatch | null }) {
+/**
+ * The text of a file change. `review` is for a person deciding on it, below a list of what happens to each
+ * file: only the texts are shown, and each file of a patch folds by itself.
+ */
+export function FileChangeContent({ call, diffViewMode, options = {}, match = null, review = false }: { call: FunctionCall; diffViewMode: 'unified' | 'split'; options?: CallDisplayOptions; match?: OutputMatch | null; review?: boolean }) {
   if (call.name === 'write') {
+    if (review && !call.args.content) return null
     return (
       <div className="space-y-2">
-        <div className="whitespace-pre-wrap break-all"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
+        {!review && <div className="whitespace-pre-wrap break-all"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>}
         {typeof call.args.content === 'string' && (
           <CallText text={call.args.content} match={matchAfter(match, String(call.args.filePath ?? ''))} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={typeof call.args.filePath === 'string' ? call.args.filePath : undefined} />
         )}
@@ -120,7 +125,7 @@ export function FileChangeContent({ call, diffViewMode, options = {}, match = nu
 
   if (hasEditBatch(call)) {
     return <div className="space-y-2">
-      <div className="text-xs text-fw-text"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
+      {!review && <div className="text-xs text-fw-text"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>}
       <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={matchAfter(match, String(call.args.filePath ?? ''))} items={call.args.edits.flatMap((edit: EditItem, index: number): DiffItem[] => [
         ...(edit.replaceAll ? [{ key: `all-${index}`, className: 'mt-2', searchText: '', node: <div data-search-exclude className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div> }] : []),
         { key: `edit-${index}`, className: edit.replaceAll ? undefined : 'mt-2', diff: { oldText: edit.oldText, oldTextEnd: edit.oldTextEnd, replacedLineCount: spanLineCount(options.replacedLines, index), newText: edit.newText }, filePath: call.args.filePath },
@@ -132,8 +137,8 @@ export function FileChangeContent({ call, diffViewMode, options = {}, match = nu
     const hasLegacyDiff = hasLegacyDiffPayload(call)
     return hasLegacyDiff ? (
       <div className="space-y-2">
-        <div className="text-xs text-fw-text">{call.name === 'edit' ? <ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /> : call.args.filePath}</div>
-        {call.args.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
+        {!review && <div className="text-xs text-fw-text">{call.name === 'edit' ? <ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /> : call.args.filePath}</div>}
+        {!review && call.args.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
         <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={matchAfter(match, String(call.args.filePath ?? ''))} items={[{ key: 'edit', diff: { oldText: call.args.oldText, oldTextEnd: call.args.oldTextEnd, replacedLineCount: spanLineCount(options.replacedLines, 0), newText: call.args.newText }, filePath: call.args.filePath }]} />
       </div>
     ) : (
@@ -143,16 +148,16 @@ export function FileChangeContent({ call, diffViewMode, options = {}, match = nu
 
   if (isPatchCall(call)) {
     try {
-      const items = parseApplyPatchPreview(patchText(call)).flatMap((operation, index): DiffItem[] => {
+      const files = parseApplyPatchPreview(patchText(call)).map((operation, index): DiffItem[] => {
         const path = (prefix: string) => <ToolCodePath prefix={prefix} filePath={operation.filePath} target={resolvedCodePath(options.resolvedPaths, operation.filePath, index)} onOpenCodeFile={call.name !== 'apply_patch_memory' ? options.onOpenCodeFile : undefined} />
         const header = { key: `${index}`, className: 'mt-4', searchText: operation.filePath }
         if (operation.action === 'add') return [
-          { ...header, node: <div className="mb-1 text-xs font-semibold text-fw-diff-added-text">{path('Add ')}</div> },
+          { ...header, node: <div className="mb-1 text-xs font-semibold text-fw-diff-added-text">{path(review ? '' : 'Add ')}</div> },
           { key: `${index}-added`, diff: { oldText: '', newText: operation.lines.join('\n') }, filePath: operation.filePath },
         ]
-        if (operation.action !== 'update') return [{ ...header, node: <div className="rounded border border-fw-danger-border dark:border-fw-danger-border bg-fw-danger-surface dark:bg-fw-danger-surface-strong/20 px-3 py-2 text-xs text-fw-danger dark:text-fw-danger"><span data-search-exclude>Delete </span>{operation.filePath}</div> }]
+        if (operation.action !== 'update') return review ? [] : [{ ...header, node: <div className="rounded border border-fw-danger-border dark:border-fw-danger-border bg-fw-danger-surface dark:bg-fw-danger-surface-strong/20 px-3 py-2 text-xs text-fw-danger dark:text-fw-danger"><span data-search-exclude>Delete </span>{operation.filePath}</div> }]
         return [
-          { ...header, node: <div className="text-xs font-semibold text-fw-text">{path('Update ')}</div> },
+          { ...header, node: <div className="text-xs font-semibold text-fw-text">{path(review ? '' : 'Update ')}</div> },
           ...operation.hunks.flatMap((hunk, hunkIndex): DiffItem[] => {
             const { oldText, newText } = buildPatchHunkSnippets(hunk), key = `${index}-${hunkIndex}`
             return [
@@ -163,7 +168,8 @@ export function FileChangeContent({ call, diffViewMode, options = {}, match = nu
           }),
         ]
       })
-      return <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={match} items={items} />
+      return review ? <div className="space-y-3">{files.map((items, index) => items.length > 0 && <LimitedDiffs key={index} slot={`diff-${index}`} diffViewMode={diffViewMode} items={files.length > 1 ? items : items.slice(1)} />)}</div>
+        : <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={match} items={files.flat()} />
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e)
       return <div className="space-y-2"><div data-search-exclude className="whitespace-pre-wrap break-all">{error}</div><CallText text={String(patchText(call) || formatToolArguments(call.args))} match={match} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} /></div>

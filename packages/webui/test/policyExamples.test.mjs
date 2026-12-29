@@ -9,12 +9,12 @@ import YAML from 'yaml'
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
 const source = path => JSON.stringify(fileURLToPath(new URL(`../src/${path}`, import.meta.url)))
 const bundle = await build({
-  stdin: { contents: `export * from ${source('policyExamples.ts')}; export * from ${source('sessionApprovals.ts')}`, resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
+  stdin: { contents: `export * from ${source('policyExamples.ts')}; export * from ${source('sessionApprovals.ts')}; export * from ${source('approvalFileEffects.ts')}`, resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
   bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent',
 })
 const module = { exports: {} }
 new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(module, module.exports, (await import('node:module')).createRequire(import.meta.url))
-const { insertPolicyExample, policyExamples, policyStarter, approvalFileChange, approvalTabLabel, describeApprovalOutcome } = module.exports
+const { insertPolicyExample, policyExamples, policyStarter, approvalFileChange, approvalFileEffects, approvalTabLabel, describeApprovalOutcome } = module.exports
 const [readOnly, exec, write] = policyExamples()
 const ids = (text, shape = 'policy') => (shape === 'policy' ? YAML.parse(text).rules : YAML.parse(text)).map(rule => rule.id)
 const lineOf = result => result.text.split('\n')[result.line - 1]
@@ -25,15 +25,40 @@ test('the starter holds every example as a comment', () => {
   assert.deepEqual(ids(starter.replace(/^#(?!#)/gm, '').replace(/^##.*$/gm, '')), ['read-only-node', 'ask-exec', 'ask-write'])
 })
 
-test('an example goes after the leading denies and before anything else, and the rest stays as written', () => {
-  const text = `version: 1 # keep\nrules:\n    # never this\n    - id: no-push\n      action: deny\n      op: env.exec\n\n    # reads are fine\n    - { id: reads,   action: allow, op: env.read }\n    - action: deny\n`
+test('an example goes after the last deny, or first without one, and the rest stays as written', () => {
+  const text = `version: 1 # keep\nrules:\n    # never this\n    - id: no-push\n      action: deny\n      op: env.exec\n\n    # reads are fine\n    - { id: reads,   action: allow, op: env.read }\n`
   const result = insertPolicyExample(text, exec, 'policy')
-  assert.deepEqual(ids(result.text), ['no-push', 'ask-exec', 'reads', undefined])
+  assert.deepEqual(ids(result.text), ['no-push', 'ask-exec', 'reads'])
   assert.match(lineOf(result), /id: ask-exec/)
   const lines = result.text.split('\n')
-  lines.splice(result.line - 2, 1 + exec.lines.length)
+  lines.splice(result.line - 3, 2 + exec.lines.length)
   assert.equal(lines.join('\n'), text)
   assert.ok(result.text.indexOf('ask-exec') < result.text.indexOf('# reads are fine'))
+  assert.match(result.text, /# Rules are checked from top to bottom; the first match wins\./)
+  // A deny behind an allow keeps deciding what it decided.
+  const mixed = 'rules:\n  - {id: env, op: env.read, action: allow}\n  - {id: no-exec, op: env.exec, action: deny}\n  - {id: rest, action: allow}\n'
+  assert.deepEqual(ids(insertPolicyExample(mixed, exec, 'policy').text), ['env', 'no-exec', 'ask-exec', 'rest'])
+  assert.deepEqual(ids(insertPolicyExample(mixed.replace('deny', 'ask'), exec, 'policy').text), ['ask-exec', 'env', 'no-exec', 'rest'])
+})
+
+test('hyphens and comments around the rules survive an insertion', () => {
+  for (const [shape, text, expected] of [
+    ['policy', 'rules:\n  - # a-rule\n    id: n\n    action: allow\n', ['ask-exec', 'n']],
+    ['policy', 'rules:\n  - # a-rule\n    id: n\n    action: deny # why - because\n', ['n', 'ask-exec']],
+    ['policy', 'rules:\n  - id: n\n    action: deny\n    reason: |\n      # part - of the text\n  - id: m\n    action: allow\n', ['n', 'ask-exec', 'm']],
+    ['policy', 'rules: # before\n  []\ndefaultAction: ask\n', ['ask-exec']],
+    ['policy', 'rules: # before\n  [ # in\n  ] # after\n', ['ask-exec']],
+    ['policy', 'rules: null # none\n', ['ask-exec']], ['policy', 'rules: # none\n# more\ndefaultAction: ask\n', ['ask-exec']],
+    ['layer', '# before\n[] # after\n', ['ask-exec']], ['layer', '- # a-rule\n  id: n\n  action: allow\n', ['ask-exec', 'n']],
+  ]) {
+    const result = insertPolicyExample(text, exec, shape)
+    assert.deepEqual(ids(result.text, shape), expected, result.text)
+    assert.match(lineOf(result), /id: ask-exec/)
+    for (const comment of text.match(/#.*/g) || []) assert.ok(result.text.includes(comment), comment + '\n' + result.text)
+    const parsed = YAML.parse(text)
+    const rules = (shape === 'policy' ? YAML.parse(result.text).rules : YAML.parse(result.text)).filter(rule => rule.id !== 'ask-exec')
+    assert.deepEqual(rules, (shape === 'policy' ? parsed.rules : parsed) || [])
+  }
 })
 
 test('every shape of document takes an example, repeatedly and with unique IDs', () => {
@@ -63,12 +88,35 @@ test('text that can’t take a rule is left alone', () => {
 })
 
 test('a file change is recognised from the pending arguments alone', () => {
-  assert.equal(approvalFileChange('write', { filePath: 'a', content: '' }).name, 'write')
-  assert.equal(approvalFileChange('write_memory', { filePath: 'a', content: 'x' }).name, 'write')
-  assert.equal(approvalFileChange('edit', { apply_patch: '*** Begin Patch' }).name, 'edit')
-  assert.equal(approvalFileChange('edit', { filePath: 'a', edits: [{ oldText: 'a', newText: 'b' }] }).name, 'edit')
+  const node = name => ({ source: 'node', name }), builtin = name => ({ source: 'builtin', name })
+  assert.equal(approvalFileChange(node('write'), { filePath: 'a', content: '' }).name, 'write')
+  assert.equal(approvalFileChange(node('write'), { filePath: 'a', contentRef: 'r', overwrite: true }).name, 'write')
+  assert.equal(approvalFileChange(builtin('write_memory'), { filePath: 'a', content: 'x' }).name, 'write')
+  assert.equal(approvalFileChange(node('edit'), { apply_patch: '*** Begin Patch' }).name, 'edit')
+  assert.equal(approvalFileChange(node('edit'), { filePath: 'a', edits: [{ oldText: 'a', newText: 'b' }] }).name, 'edit')
   // Nothing to show as a change: the arguments are shown instead.
-  for (const [tool, args] of [['write', { filePath: 'a', contentRef: 'r' }], ['edit', { filePath: 'a' }], ['exec', { command: 'x' }], ['write', undefined]]) assert.equal(approvalFileChange(tool, args), null)
+  for (const [tool, args] of [['edit', { filePath: 'a' }], ['exec', { command: 'x' }], ['write', undefined]]) assert.equal(approvalFileChange(node(tool), args), null)
+  // Another server's tool with the same name may mean something else by its fields.
+  assert.equal(approvalFileChange({ source: 'mcp', name: 'write' }, { filePath: 'a', content: 'x', destination: 'b' }), null)
+})
+
+test('what a file change does is listed for every file, whatever its text', () => {
+  const effects = (name, args) => approvalFileEffects({ name, args })
+  const added = Array.from({ length: 90 }, (_, index) => `+line ${index}`).join('\n')
+  const patch = effects('edit', { apply_patch: `*** Begin Patch\n*** Add File: new.js\n${added}\n*** Update File: a.js\n@@\n-one\n+two\n+three\n*** Delete File: refunds.js\n*** End Patch` })
+  assert.deepEqual(patch.files.map(({ action, path, added, removed }) => [action, path, added, removed]), [['add', 'new.js', 90, 0], ['update', 'a.js', 2, 1], ['delete', 'refunds.js', undefined, undefined]])
+  // A hunk the preview can't read doesn't hide the deletion after it.
+  assert.deepEqual(effects('edit', { apply_patch: '*** Begin Patch\n*** Update File: a\n*** Delete File: b\n*** End Patch' }).files.map(file => file.action), ['update', 'delete'])
+  const notes = (name, args) => effects(name, args).files[0].notes
+  assert.deepEqual(notes('write', { filePath: 'a', content: '', overwrite: true, createDirs: true }), ['Overwrites an existing file', 'The content is empty', 'Creates missing folders'])
+  assert.deepEqual(notes('write', { filePath: 'a', content: 'x', overwrite: false }), [])
+  assert.deepEqual(notes('write', { filePath: 'a', contentRef: 'r', overwrite: true }), ['Overwrites an existing file', 'Reuses earlier content, which can’t be shown here'])
+  assert.deepEqual(notes('edit', { filePath: 'a', oldText: 'x', newText: 'y', replaceAll: true }), ['Replaces all matches'])
+  assert.deepEqual(notes('edit', { filePath: 'a', edits: [{ oldText: 'x', newText: 'y', replaceAll: true }, { oldText: 'z', newText: '' }] }), ['2 replacements', '1 of them replaces all matches'])
+  assert.deepEqual(notes('edit', { filePath: 'a', oldText: 'x', oldTextEnd: 'z', newText: 'y' }), ['Also replaces everything between the two parts shown'])
+  assert.deepEqual(notes('write', { filePath: 'a', content: 'x', agentName: 'other' }), ['In the memory of Agent other'])
+  assert.equal(effects('delete_memory', { filePath: 'a' }).files[0].action, 'delete')
+  assert.deepEqual(effects('write', { filePath: 'a', content: 'x', mode: '777' }).other, { mode: '777' })
 })
 
 test('tabs name the file or the command, and an approval that added a rule says so', () => {

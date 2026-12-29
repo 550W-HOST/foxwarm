@@ -31,6 +31,7 @@ const zh: Translation<typeof en> = {
   'toolAuthorization.examples.writeLabel': '写入某个目录前审批',
   'toolAuthorization.examples.start': '要启用某条规则，去掉 rules: 和这条规则各行开头的 #。',
   'toolAuthorization.examples.order': '规则按顺序匹配，第一条命中的规则生效。Agent 自己的规则还可以进一步收紧权限。',
+  'toolAuthorization.examples.position': '规则从上到下检查，第一条命中的规则生效。如果前面已有规则命中，请把这条规则上移。',
   'toolAuthorization.examples.readOnly': '节点只读：把 exact 的值换成节点 ID。',
   'toolAuthorization.examples.exec': '执行任何命令前都需要审批。',
   'toolAuthorization.examples.write': '写入 master 上的这个目录前需要审批。请按需修改路径。',
