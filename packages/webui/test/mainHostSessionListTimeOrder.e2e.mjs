@@ -148,7 +148,8 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
         // Hold any background invalidation. Neither click should wait for it.
         if (path.endsWith('/sidebar')) await resume
         else {
-          window.branchRequests.push([path, JSON.parse(args[1]?.body ?? '{}').parents])
+          const { parents, limit } = JSON.parse(args[1].body)
+          window.branchRequests.push([path, parents, limit])
           await more
         }
         // Like Main, reject a cursor from a previous revision.
@@ -172,9 +173,14 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     const expanded = await branchRows(page, 'lead')
     assert.equal(expanded.length, 23)
     assert.equal(new Set(expanded).size, 23)
-    assert.deepEqual(await page.evaluate(() => window.branchRequests), [
-      ['/api/session-list/children', [{ parentSessionId: 'lead' }]],
-      ['/api/session-list/children', [{ parentSessionId: 'lead' }]],
+    // A replay already past /sidebar can still finish the initial recent window (5) and
+    // its three-row top-up after the preview appears. Only the clicks grow that window.
+    const growth = await page.evaluate(() => window.branchRequests.filter(([, parents, limit]) =>
+      !(parents.length === 1 && parents[0].parentSessionId === 'lead' && !parents[0].cursor
+        && (limit === 5 && parents[0].window === 'recent' || limit === 3 && !parents[0].window))))
+    assert.deepEqual(growth, [
+      ['/api/session-list/children', [{ parentSessionId: 'lead' }], 13],
+      ['/api/session-list/children', [{ parentSessionId: 'lead' }], 23],
     ])
 
     await page.evaluate(() => window.resumeRefresh())
