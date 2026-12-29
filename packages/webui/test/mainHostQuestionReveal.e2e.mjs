@@ -162,6 +162,30 @@ try {
   const page = await fixture.openApp()
   await page.setViewport({ width: 1100, height: 900 })
   await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
+  // A cold notification arrives before the target chat is mounted. Simulate only the
+  // opaque lookup; the questions, navigation, active tab and visibility report are real.
+  const target = 'b'.repeat(32)
+  const request = view.questions.find(item => item.questions[0].question === SECOND).id
+  await page.setRequestInterception(true)
+  const intercept = req => {
+    if (new URL(req.url()).pathname !== '/api/push/resolve') return req.continue()
+    assert.deepEqual(JSON.parse(req.postData()), { target })
+    return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ session: sessionId, topic: sessionId, kind: 'question', request }) })
+  }
+  page.on('request', intercept)
+  const displayed = page.waitForRequest(req => req.url().endsWith('/api/push/seen') && JSON.parse(req.postData()).request === request)
+  await page.evaluate(() => { localStorage.removeItem('foxwarm_token'); document.cookie = 'foxwarm_token=; Max-Age=0; Path=/' })
+  await page.goto(fixture.origin + '/?launch=push#push=' + target)
+  await page.waitForSelector('input[type="password"]')
+  await page.type('input[type="password"]', fixture.token)
+  await page.click('button[type="submit"]')
+  await displayed
+  await revealed(page, SECOND, 'notification selects the second question')
+  assert.ok(!page.url().includes(target), 'the chat route replaced the opaque push target')
+  page.off('request', intercept)
+  await page.setRequestInterception(false)
+  await page.goto(fixture.origin + '/')
+  await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
   await open(page, sessionId, 'detailed', 'light')
   await until(async () => (await geometry(page, THIRD)).card, 'latest card')
   await toBottom(page)

@@ -44,6 +44,8 @@ An existing same-name/domain/path HttpOnly cookie blocks script replacement. The
 
 ## Authentication behavior
 
+An opaque [push target](./webui-session-idle-notifications.md#push-worker) arriving by fragment or worker message is kept in mount-specific tab storage through sign-in. Only the authenticated app resolves it. It carries no credential or destination URL.
+
 [HTTP ingress](./host-runtime.md#stable-methods-and-callers) keeps instance and scoped sign-in in the shared pipeline. Through `IHttpAuthentication`, the [tenant host](./hosted-runtime.md#d-hosted-tenant-server) also supports [method discovery and grant exchange](./hosted-accounts.md#tenant-http-api). The same cookie ownership applies to the per-login token returned by the exchange.
 
 `POST ./api/auth` remains relative to the deployment prefix and accepts administrator or restricted WebUI tokens without a new role selector. Pending state prevents duplicate submissions and keeps the input read-only. Invalid credentials, server errors, network failures and the 15-second timeout return to an editable form without persisting the attempted token or displaying response bodies. Errors clear when editing resumes.

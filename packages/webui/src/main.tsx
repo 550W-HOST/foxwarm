@@ -1,5 +1,7 @@
 import { setScopedChatDefault } from './chatPreferences'
 import { enterMember, isMember, sameAccess, ScopedWebUiContext, type MemberAccess } from './memberAccess'
+import { capturePushArrival } from './pushArrival'
+import { PersonalNotifications } from './components/PersonalNotifications'
 import { discardSignInLinks, renewAuthenticatedBrowserCookie, watchBrowserLogin } from './browserAuth'
 import { accountLoginId, setAccountLogin } from './accountLogin'
 import { webUiRealtime } from './realtime'
@@ -69,6 +71,7 @@ const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search, window.location.hash)
 // The standalone page's mode root signals boot readiness itself, once the chosen app has mounted.
 const modeRoot = !popupTarget && !embeddedTarget
+if (modeRoot && !previewEnter) capturePushArrival()
 const content = popupTarget
   ? <PopupWebUiApp target={popupTarget} />
   : embeddedTarget?.kind === 'sidebar'
@@ -152,6 +155,7 @@ function AuthenticatedWebUiRoot() {
     {previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}
     {(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}
     {isStandaloneWebUi() && <BuildUpdateNotice />}
+    {modeRoot && !previewEnter && auth.role === 'member' && <PersonalNotifications />}
     {/* Its own boundary: it opens over the page the user started from. */}
     {connectionArrival && auth.role === 'admin' && !previewEnter && <Suspense fallback={null}><ConnectionReturnDialog arrival={connectionArrival} /></Suspense>}
   </ScopedWebUiContext.Provider>

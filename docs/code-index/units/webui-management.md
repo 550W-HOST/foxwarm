@@ -23,6 +23,8 @@ Secondary files: packages/webui/src/App.tsx, packages/webui/src/workbench/utils.
 
 ## Entry and visibility
 
+The [Notifications](./webui-session-idle-notifications.md#push-devices) section also opens directly from the simple account menu. Members use the same personal form in a dialog from either mode, without access to administrator settings.
+
 - When WebUI settings expose the [space time zone](./hosted-config.md#d-hosted-time-zone), [Appearance](./webui-setup-view.md) shows `SpaceTimeZoneSettings` after instance identity ([Space time zone](#space-time-zone)). It saves only `timeZone`, independently of branding drafts. Management search offers the field under the same condition.
 - [2026-12-19, user decision] Appearance has Interface mode (`InterfaceModeSettings`), Simple or Full, only where the page can switch (the standalone administrator root); it checks the Models draft first. Search finds it by either mode's name. Channels says above its list where a new chat goes: a new Session, or in simple mode a new topic.
 

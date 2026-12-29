@@ -37,10 +37,20 @@ test('push shows the supplied visible text and a cold click opens the same mount
 
 test('an open conversation handles a click without navigating the page', async () => {
   const received = []
-  const w = worker([{ frameType: 'top-level', url: root, focus() {}, postMessage(message, [port]) {
+  const w = worker([{ frameType: 'top-level', url: root, focus() { received.push('focus') }, postMessage(message, [port]) {
     received.push(message.target); port.postMessage(true); port.close()
   } }])
   await w.dispatch('notificationclick', { notification: { data: { target }, close() {} } })
-  assert.deepEqual(received, [target])
+  assert.deepEqual(received, [target, 'focus'])
+  assert.deepEqual(w.opened, [])
+})
+
+test('the sign-in page can keep the target before focus consumes the click', async () => {
+  let pending, focused
+  const w = worker([{ frameType: 'top-level', url: root + 'login.html', focus() { focused = pending }, postMessage(message, [port]) {
+    pending = message.target; port.postMessage(true); port.close()
+  } }])
+  await w.dispatch('notificationclick', { notification: { data: { target }, close() {} } })
+  assert.equal(focused, target)
   assert.deepEqual(w.opened, [])
 })

@@ -62,7 +62,7 @@ const zh: Translation<typeof en> = {
   'management.description.transfers': '迁移和备份 Agent',
   'management.description.config': '应用和渠道设置',
   'management.description.appearance': '实例标识与设备偏好',
-  'management.description.notifications': '此浏览器的会话通知',
+  'management.description.notifications': '浏览器通知与设备推送',
 
   'management.keywords.overview': '系统 实时 总览',
   'management.keywords.sessions': '会话 运行中 等待 排队 状态 位置',

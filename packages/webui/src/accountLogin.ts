@@ -3,6 +3,7 @@
 import { API_BASE_PATH } from './config'
 import { clearBrowserAuth, setSigningOut } from './browserAuth'
 import { releaseModelsDraft } from './management/modelsDraft'
+import { disconnectPush } from './pushDevice'
 
 /** The signed-in account as the menu shows it: name, picture and the sign-in it came through. */
 export interface SignedInAccount {
@@ -54,6 +55,7 @@ export async function signOutAccount(): Promise<boolean> {
   // Revocation ends the live connection, whose login check must not redirect ahead of us: the
   // Models draft would still be protected and the browser would ask a second time.
   setSigningOut(true)
+  await disconnectPush().catch(() => {})
   if (accountId !== null) {
     try {
       const response = await fetch(`${API_BASE_PATH}/auth/signout`, { method: 'POST', credentials: 'same-origin', cache: 'no-store' })

@@ -18,19 +18,19 @@ async function openNotification(target) {
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
   for (const client of windows) {
     const url = new URL(client.url)
-    if (client.frameType !== 'top-level' || url.origin !== root.origin || url.pathname !== root.pathname
+    if (client.frameType !== 'top-level' || url.origin !== root.origin
+        || (url.pathname !== root.pathname && url.pathname !== root.pathname + 'login.html')
         || url.searchParams.has('foxwarmEmbed')) continue
     try {
-      await client.focus()
-      if (!destination.hash) return
-      // A login page or a tab still starting up can't handle the click.
+      if (!destination.hash) { await client.focus(); return }
+      // Preserve the click's one window action until the page has accepted the target.
       const channel = new MessageChannel()
       const acknowledged = new Promise(resolve => {
         channel.port1.onmessage = () => resolve(true)
         setTimeout(() => resolve(false), 750)
       })
       client.postMessage({ type: 'foxwarm-open-push', target }, [channel.port2])
-      if (await acknowledged) return
+      if (await acknowledged) { await client.focus(); return }
     } catch { /* the window may have closed */ }
     break
   }

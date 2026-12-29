@@ -21,6 +21,7 @@ import {
 } from '../sessionQuestions'
 import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
+import { clearPushTarget, useDisplayedRequest, usePushTarget } from '../pushNavigation'
 import QuestionContent from './QuestionContent'
 import DesktopAccessRequest, { useNodeName } from './DesktopAccessRequest'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
@@ -612,6 +613,18 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
   const currentKey = current ? dockItemKey(current) : null
   const settled = editingKey !== null && editingKey !== currentKey
   const isExpanded = expanded ?? waitingAny
+  const pushed = usePushTarget()
+  const matching = pushed && items.find(item => item.sessionId === pushed.session && item.id === pushed.request)
+  const dockRef = useDisplayedRequest(isExpanded && !settled ? current?.sessionId : undefined, current?.id)
+  useEffect(() => {
+    if (!matching || !pushed || uncapped || !dockRef.current?.getClientRects().length) return
+    const key = dockItemKey(matching)
+    setSelectedKey(key)
+    setEditingKey(null)
+    setExpanded(true)
+    requestReveal(key)
+    clearPushTarget(pushed)
+  }, [pushed, matching, uncapped, dockRef])
   // A user action that shows a question in the dock brings its card into view once the dock has
   // laid out (it shrinks the timeline). Automatic expansion and a card's own click don't.
   const [reveal, setReveal] = useState<{ key: string; nonce: number } | null>(null)
@@ -655,7 +668,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
     try { if (current.submit) await current.submit(body) } catch (error) { answeredKeyRef.current = null; throw error }
   }
   return (
-    <div data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
+    <div ref={dockRef} data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
       <button type="button" aria-expanded={isExpanded} onClick={() => { setExpanded(!isExpanded); if (!isExpanded) requestReveal(currentKey) }} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
         <span className="shrink-0 font-medium text-fw-text-strong">{sharingRequest ? t('desktopSharing.request.heading') : dockHeading(approvals, questionCount)}</span>

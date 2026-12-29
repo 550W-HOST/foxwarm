@@ -39,6 +39,8 @@ import { hasComposerDraft } from './composerDraft'
 import { useTopicActivity, type TopicNotice } from './topicActivity'
 import { PlainPresentationContext } from './plainPresentation'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
+import { usePushNavigation } from './pushNavigation'
+import { useNewResults } from './sessionSeen'
 import { tooltip } from './tooltip'
 import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozenAgents, transfersApi } from './agentTransfers'
 
@@ -298,8 +300,18 @@ export default function SimpleApp() {
 
   // Idle and question notifications follow the topic only; background work reports through it.
   const notified = useMemo(() => subtree?.root ? [subtree.root as SessionIdleNotificationSession] : [], [subtree?.root])
-  const visibleTopic = useMemo(() => topicId ? [topicId] : [], [topicId])
-  useSessionIdleNotifications(notified, { visibleSessionIds: visibleTopic, onOpenSession: openTopic })
+  const visibleTopic = topicId && !setupNonce && !(isMobile && (drawerOpen || detail)) ? [topicId] : []
+  const { closeNotification } = useSessionIdleNotifications(notified, { visibleSessionIds: visibleTopic, onOpenSession: openTopic })
+  useNewResults(notified, { visibleSessionIds: visibleTopic, onSeen: closeNotification })
+  const pushNotice = usePushNavigation(({ topic, session, request }) => {
+    if (setupNonce && !confirmDiscardModels()) return
+    setSetupNonce(0)
+    setDrawerOpen(false)
+    setStartError(null)
+    openTopic(topic)
+    setTopicName(null)
+    if (session !== topic && !request) setDetail({ id: session, displayName: null })
+  }, !!topicId || !!startError)
 
   const rootName = subtree?.root?.displayName?.trim() || topicName?.trim() || ''
   const title = rootName || t('simple.header.untitled')
@@ -464,6 +476,7 @@ export default function SimpleApp() {
     <PlainPresentationContext.Provider value={true}>
     <LiveCallPanel focused={topicId} open={id => { closeDrawer(); openTopic(id); setTopicName(null) }}
       title={id => [subtree?.root, ...subtree?.sessions ?? [], ...topics].find(session => session?.id === id)?.displayName?.trim() || t('simple.header.untitled')} />
+    {pushNotice}
     <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas">
       {!isMobile && (sidebarCollapsed
         ? <SimpleSidebar variant="rail" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('rail')} />

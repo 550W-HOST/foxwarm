@@ -1,5 +1,9 @@
-import { useEffect, useState } from 'react'
-import { requestSessionIdleNotificationPermission, useQuestionNotificationMode, type QuestionNotificationMode } from '../sessionIdleNotifications'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { pushChoices, requestSessionIdleNotificationPermission, useQuestionNotificationMode, type QuestionNotificationMode } from '../sessionIdleNotifications'
+import { enablePush, pushObstacle, pushRequest, pushSnapshot, refreshPush, removePush, subscribePush, testPush, type Platform } from '../pushDevice'
+import { formatRelativeTime } from '../i18n'
+import Switch from './Switch'
+import { useConfirm } from './ConfirmDialog'
 import { useI18n } from '../i18n/react'
 import type { PlainMessageKey } from '../i18n'
 import { SavedStatus, useSavedStatus } from './SaveBar'
@@ -21,13 +25,42 @@ const PERMISSION_LABEL: Record<PermissionState, PlainMessageKey> = {
   unsupported: 'notifications.permission.unsupported',
 }
 
-/** Browser-local notification preferences shown in Setup. */
+const platformName: Record<Platform, PlainMessageKey> = {
+  iphone: 'notifications.push.iphone', ipad: 'notifications.push.ipad', android: 'notifications.push.android', desktop: 'notifications.push.desktop',
+}
+
+function pushFailure(code: string): PlainMessageKey {
+  switch (code) {
+    case 'expired': return 'notifications.push.expired'
+    case 'rateLimited': return 'notifications.push.rateLimited'
+    case 'rejected': return 'notifications.push.rejected'
+    case 'unreachable': return 'notifications.push.unreachable'
+    case 'deviceLimit': return 'notifications.push.deviceLimit'
+    case 'deviceInUse': return 'notifications.push.deviceInUse'
+    default: return 'notifications.push.failed'
+  }
+}
+
 export default function NotificationSettings() {
   const { t, rich } = useI18n()
   const [permission, setPermission] = useState<PermissionState>(readPermission)
   const [requesting, setRequesting] = useState(false)
   const [questionMode, setQuestionMode] = useQuestionNotificationMode()
   const questionStatus = useSavedStatus()
+  const push = useSyncExternalStore(subscribePush, pushSnapshot)
+  const { confirm, dialog } = useConfirm()
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<PlainMessageKey | null>(null)
+  const obstacle = pushObstacle()
+  const current = push.current
+  const run = async (action: () => Promise<void>, success?: PlainMessageKey) => {
+    setBusy(true)
+    setMessage(null)
+    try { await action(); setMessage(success ?? null) }
+    catch (error) { setMessage(pushFailure(error instanceof Error ? error.message : '')) }
+    finally { setPermission(readPermission()); setBusy(false) }
+  }
+  useEffect(() => { void refreshPush(pushChoices()).catch(() => {}) }, [])
 
   useEffect(() => {
     // The user can change the permission in browser settings while the page stays open.
@@ -51,6 +84,35 @@ export default function NotificationSettings() {
 
   return (
     <div className="flex flex-col gap-6">
+      <section data-push-settings={current ? 'on' : 'off'}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('notifications.push.title')}</h2>
+          {push.unreadable ? <button type="button" className="fw-button foxwarm-touch-target" disabled={busy} onClick={async () => {
+            if (await confirm({ title: t('notifications.push.resetTitle'), body: t('notifications.push.resetHint'), confirmLabel: t('notifications.push.reset') })) {
+              void run(async () => { await pushRequest('reset', {}); await refreshPush(pushChoices()) })
+            }
+          }}>{t('notifications.push.reset')}</button> : current ? <Switch checked disabled={busy} aria-label={t('notifications.push.title')} onChange={() => void run(() => removePush(push.id!))} />
+            : !obstacle && <button type="button" className="fw-button fw-button-primary foxwarm-touch-target" disabled={busy} onClick={() => void run(() => enablePush(pushChoices()))}>{t('notifications.push.enable')}</button>}
+        </div>
+        <p className="mt-1 text-sm text-fw-text-muted">{t(push.unreadable ? 'notifications.push.unreadable' : obstacle ?? 'notifications.push.lead')}</p>
+        {current && <>
+          <div className="mt-3 divide-y divide-fw-border-muted">
+            <label className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+              {t('notifications.push.completion')}
+              <Switch checked={current.completion} disabled={busy} onChange={completion => void run(() => refreshPush(pushChoices(), { completion }))} />
+            </label>
+            <label className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+              <span>{t('notifications.push.preview')}<span className="block text-xs text-fw-text-muted">{t('notifications.push.previewHint')}</span></span>
+              <Switch checked={current.preview} disabled={busy} onChange={preview => void run(() => refreshPush(pushChoices(), { preview }))} />
+            </label>
+          </div>
+          <button type="button" className="fw-button foxwarm-touch-target mt-2" disabled={busy} onClick={() => void run(() => testPush(pushChoices()), 'notifications.push.sent')}>{t('notifications.push.test')}</button>
+        </>}
+        {(message || push.failed && !push.unreadable) && <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          <span className={message === 'notifications.push.sent' ? 'text-fw-success' : 'text-fw-danger'}>{t(message ?? 'notifications.push.syncFailed')}</span>
+          {push.failed && <button type="button" className="fw-button foxwarm-touch-target" disabled={busy} onClick={() => void run(() => refreshPush(pushChoices()))}>{t('common.retry')}</button>}
+        </div>}
+      </section>
       <section data-notification-permission={permission}>
         <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('notifications.permission.title')}</h2>
         <p className="mt-1 text-sm text-fw-text">{t('notifications.permission.lead')}</p>
@@ -89,6 +151,22 @@ export default function NotificationSettings() {
         <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('notifications.idle.title')}</h2>
         <p className="mt-1 text-sm text-fw-text">{t('notifications.idle.lead')}</p>
       </section>
+      {push.devices.length > 0 && <section className="border-t border-fw-border pt-5 dark:border-fw-border-muted">
+        <h2 className="text-fw-ui font-semibold text-fw-text-strong">{t('notifications.push.devices')}</h2>
+        <ul className="mt-2 divide-y divide-fw-border-muted">
+          {push.devices.map(device => <li key={device.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+            <span>{t(platformName[device.platform])}{device.id === push.id && <span className="ml-2 text-fw-text-muted">{t('notifications.push.here')}</span>}
+              <span className="block text-xs text-fw-text-muted">{formatRelativeTime(device.updated)}</span>
+              {device.error && <span className="block text-xs text-fw-danger">{t(pushFailure(device.error))}</span>}
+            </span>
+            <button type="button" disabled={busy} className="fw-button foxwarm-touch-target" onClick={async () => {
+              if (device.id !== push.id && !await confirm({ title: t('notifications.push.removeTitle'), body: t(platformName[device.platform]), confirmLabel: t('notifications.push.remove') })) return
+              void run(() => removePush(device.id))
+            }}>{t(device.id === push.id ? 'notifications.push.disable' : 'notifications.push.remove')}</button>
+          </li>)}
+        </ul>
+      </section>}
+      {dialog}
     </div>
   )
 }

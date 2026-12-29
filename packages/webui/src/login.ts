@@ -1,4 +1,5 @@
 import { currentLocale, LOCALE_STORAGE_KEY } from './i18n/locale'
+import { capturePushArrival, keepPushForSignIn } from './pushArrival'
 import { loginText, type LoginKey } from './loginText'
 import { recoverBrowserCookie, signedInDestination, writeBrowserAuthCookie } from './browserAuth'
 import { initializeThemeRuntime } from './theme/runtime'
@@ -12,6 +13,8 @@ import { fetchSignInMethods, isCloudSpace, rememberCloudSpace } from './cloudSpa
 if (location.hash.startsWith('#connection=') || location.hash.startsWith('#github-connection=')) {
   try { history.replaceState(null, '', location.pathname + location.search) } catch { /* History may be restricted in an embed. */ }
 }
+capturePushArrival()
+keepPushForSignIn()
 const arrivingGrant = location.hash.startsWith('#grant=')
 if (arrivingGrant) rememberCloudSpace(true)
 let cloud = arrivingGrant || isCloudSpace()

@@ -196,14 +196,17 @@ test('a Cloud space: welcome title, empty topics, allowance, help, account and n
     for (const [locale, viewport, name, text] of [['zh-CN', DESKTOP, 'zh-CN-desktop', notifications], ['zh-CN', MOBILE, 'zh-CN-mobile', notifications], [null, DESKTOP, 'en-desktop', notificationsEn], [null, MOBILE, 'en-mobile', notificationsEn]]) {
       await reopen(page, viewport, locale)
       await openMenu(page)
-      await page.click('[data-simple-menu-model]')
-      await page.waitForSelector('[data-simple-setup] [data-management-center]', { timeout: 15_000 })
-      if (viewport === MOBILE) {
-        await page.waitForSelector('[data-simple-setup] [data-management-section="models"] .mobile-header-circle', { visible: true })
-        await page.click('[data-simple-setup] [data-management-section="models"] .mobile-header-circle')
+      if (locale) await page.click('[data-simple-menu-notifications]')
+      else {
+        await page.click('[data-simple-menu-model]')
+        await page.waitForSelector('[data-simple-setup] [data-management-center]', { timeout: 15_000 })
+        if (viewport === MOBILE) {
+          await page.waitForSelector('[data-simple-setup] [data-management-section="models"] .mobile-header-circle', { visible: true })
+          await page.click('[data-simple-setup] [data-management-section="models"] .mobile-header-circle')
+        }
+        await page.waitForSelector('[data-simple-setup] [data-management-nav="notifications"]', { visible: true })
+        await page.click('[data-simple-setup] [data-management-nav="notifications"]')
       }
-      await page.waitForSelector('[data-simple-setup] [data-management-nav="notifications"]', { visible: true })
-      await page.click('[data-simple-setup] [data-management-nav="notifications"]')
       await page.waitForSelector('#setup-panel-notifications [data-question-notification-choice]', { visible: true })
       const body = await page.$eval('#setup-panel-notifications', element => element.textContent)
       for (const key of ['notifications.permission.title', 'notifications.questions.title', 'notifications.questions.watchedHint', 'notifications.idle.lead']) assert.ok(body.includes(text.text(key)), key)

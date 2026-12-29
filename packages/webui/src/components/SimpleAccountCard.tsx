@@ -1,6 +1,7 @@
 import { isMember } from '../memberAccess'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ChevronsUpDown, CircleHelp, Cpu, Download, LayoutPanelLeft, LogOut, MessageCircle } from 'lucide-react'
+import { Bell, ChevronsUpDown, CircleHelp, Cpu, Download, LayoutPanelLeft, LogOut, MessageCircle } from 'lucide-react'
+import { openPersonalNotifications } from './PersonalNotifications'
 import { useTheme } from '../theme/useTheme'
 import { LOCALE_NAMES, type LocalePreference } from '../i18n'
 import { useI18n, useLocalePreference } from '../i18n/react'
@@ -24,7 +25,7 @@ const COLOR_MODE_KEYS = {
   dark: 'sidebar.settings.colorMode.dark',
 } as const
 
-export type SimpleSettingsSection = 'models' | 'channels'
+export type SimpleSettingsSection = 'models' | 'channels' | 'notifications'
 
 /** Today's estimated spend from the usage ledger, refreshed on usage notices; null without prices. */
 function useTodaySpend(enabled: boolean): number | null {
@@ -209,6 +210,12 @@ export default function SimpleAccountCard({ variant = 'panel', instanceName, onO
               <LayoutPanelLeft className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('simple.menu.switchToFull')}
             </button>
             {switchError && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
+            <button type="button" data-simple-menu-notifications className={item} onClick={() => {
+              if (isMember()) { setOpen(false); openPersonalNotifications() }
+              else openSection('notifications')
+            }}>
+              <Bell size={16} aria-hidden="true" />{t('management.section.notifications')}
+            </button>
             <button type="button" data-download-browser-log className={item} onClick={() => { void downloadBrowserLog(); setOpen(false) }}>
               <Download className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('sidebar.settings.downloadBrowserLog')}
             </button>

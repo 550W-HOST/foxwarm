@@ -33,6 +33,7 @@ import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBrand
 import { isSessionRuntimeActive, isSessionTurnActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds } from './sessionIdleAttention'
 import { useNewResults } from './sessionSeen'
+import { usePushNavigation } from './pushNavigation'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useWorkbenchStore } from './workbench/store'
@@ -1331,6 +1332,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     )
   }
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId)
+  const pushNotice = usePushNavigation(({ session }) => openChatTab(session), !setupOobe)
   // Global search's Code page: the focused Session's folder, as its Code action opens it, else
   // the sidebar launcher's folder; only a Node whose folders Code can open now, by the rule the
   // launch buttons use. Not on the phone.
@@ -2464,6 +2466,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           <TaskLinkContext.Provider value={openTask}>
           <AutomationLinkContext.Provider value={isMember() ? null : openAutomation}>
             {moveDialog}
+            {pushNotice}
             <ManagementRuntimeProvider retainedOwners={retainedOwners} tabsById={tabsById} navigate={openManagementSection} taskFocus={taskFocus} proposalFocus={proposalFocus}
               system={{
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,

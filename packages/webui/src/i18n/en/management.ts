@@ -62,7 +62,7 @@ export default {
   'management.description.transfers': 'Move and back up Agents',
   'management.description.config': 'Application and channel settings',
   'management.description.appearance': 'Instance identity and device preferences',
-  'management.description.notifications': 'Session notifications in this browser',
+  'management.description.notifications': 'Browser and push notifications',
 
   'management.keywords.overview': 'system live now flow',
   'management.keywords.sessions': 'session running waiting queued state placement',
