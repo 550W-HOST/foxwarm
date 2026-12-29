@@ -3,7 +3,7 @@
 // memory and permissions, its timer only when chosen, and leaves the first message unsent.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 
@@ -25,6 +25,13 @@ async function choose(template) {
 }
 
 before(async () => {
+  // The installation's own templates: one like a built-in one, one that can't be read.
+  const shared = join(host.data, 'agents/@skills/agent-templates')
+  await mkdir(join(shared, 'broken'), { recursive: true })
+  await cp(new URL('../../../skills/agent-management/references/agent-templates/topic-watch', import.meta.url), join(shared, 'topic-watch'), { recursive: true })
+  await writeFile(join(shared, 'topic-watch/en.md'), (await readFile(join(shared, 'topic-watch/en.md'), 'utf8')).replace(/^name: .*$/m, 'name: Release watch'))
+  await writeFile(join(shared, 'broken/template.json'), '{"permissions":"everything"}')
+  await writeFile(join(shared, 'broken/en.md'), '---\nname: Broken\n---\n# Broken\n')
   await host.start()
   await host.save('default: local/model-a\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic-key\n    models: [model-a]\n')
   await host.api('POST', '/api/webui/settings', { mode: 'full' })
@@ -82,4 +89,14 @@ test('an unchecked schedule creates no timer, and a taken ID gets the next numbe
   await until(async () => (await host.api('GET', '/api/agents')).body.agents.some(row => row.id === 'docs-2'), 'docs-2')
   await until(async () => (await composer()).startsWith('Check the docs'), 'the first message')
   assert.equal((await timers()).length, 1)
+})
+
+test('a shared template is offered after the built-in ones, and a broken one says why', async () => {
+  await choose('shared:topic-watch')
+  assert.equal(await page.$$eval('[data-agent-template]', rows => rows.at(-1).dataset.agentTemplate), 'shared:topic-watch')
+  assert.match(await page.$eval('[data-agent-template="shared:topic-watch"]', row => row.textContent), /Release watch/)
+  assert.match(await page.$eval('[data-agent-template-invalid="broken"]', row => row.textContent), /permissions must be one of/)
+  await press('[data-agent-template-use]')
+  await visible('[data-agent-template-answer]')
+  assert.equal(await page.$eval('[data-agent-id]', input => input.value), 'topic-watch')
 })

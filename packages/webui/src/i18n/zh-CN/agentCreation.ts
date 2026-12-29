@@ -100,6 +100,8 @@ const zh: Translation<typeof en> = {
   'agentCreation.templates.addChannel': '添加渠道',
   'agentCreation.templates.openModels': '打开「模型」',
   'agentCreation.templates.unanswered': '无',
+  'agentCreation.templates.shared': '这个实例共享的模板',
+  'agentCreation.templates.invalid': '模板 {id} 不能用：{reason}',
   'agentCreation.templates.timer': '{schedule} 自动检查',
   'agentCreation.templates.timerHint': '不勾选就不建定时器。看过第一次结果后，也可以在 Agent 页新建。',
   'agentCreation.error.fillIn': '请填写“{field}”。',

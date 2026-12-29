@@ -459,6 +459,19 @@ internal sealed partial class WebUIChannel
                     : Results.NotFound(new JsonObject { ["error"] = "Agent not found." })
         );
         app.MapGet(
+            "/api/agent-templates",
+            async () =>
+                Results.Ok(new JsonObject
+                {
+                    ["templates"] = new JsonArray([.. (await sessions.SkillCatalog.SharedAgentTemplatesAsync()).Select(template =>
+                        new JsonObject
+                        {
+                            ["id"] = template.Id,
+                            ["files"] = new JsonObject(template.Files.Select(file => KeyValuePair.Create(file.Key, (JsonNode?)file.Value))),
+                        })]),
+                })
+        );
+        app.MapGet(
             "/api/agents/{agentId}/skills",
             async (string agentId) =>
             {

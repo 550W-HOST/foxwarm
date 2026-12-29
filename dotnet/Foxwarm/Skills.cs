@@ -159,6 +159,30 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
             : null;
     }
 
+    private const string AgentTemplates = "agent-templates";
+    private static readonly string[] AgentTemplateFiles = ["template.json", "en.md", "zh-CN.md"];
+
+    // The installation's own New agent templates, in @skills/agent-templates/<id>/. The WebUI
+    // reads them like the built-in ones and says what is wrong with one it can't use.
+    internal async Task<IReadOnlyList<(string Id, IReadOnlyDictionary<string, string> Files)>> SharedAgentTemplatesAsync()
+    {
+        var result = new List<(string, IReadOnlyDictionary<string, string>)>();
+        if (SharedRoot() is not { } root)
+            return result;
+        var directory = Path.Combine(root.Directory, AgentTemplates);
+        if (!root.Files.DirectoryExists(directory) || root.Files.IsLink(directory))
+            return result;
+        foreach (var entry in root.Files.Entries(directory).Where(entry => entry is { IsDirectory: true, IsLink: false }).OrderBy(entry => entry.Name, StringComparer.Ordinal))
+        {
+            var files = new Dictionary<string, string>();
+            foreach (var name in AgentTemplateFiles)
+                if (Path.Combine(entry.FullPath, name) is var path && root.Files.FileExists(path) && !root.Files.IsLink(path))
+                    files[name] = await root.Files.ReadAllTextAsync(path);
+            result.Add((entry.Name, files));
+        }
+        return result;
+    }
+
     // Locate the load to authorize before inspecting a proposed new file. Discovery stops
     // at the first manifest, even if the caller split the name and path differently.
     internal string? SharedSkillContaining(string skill, string path)

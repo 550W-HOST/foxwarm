@@ -87,6 +87,19 @@ export function builtInAgentTemplates(locale: Locale): AgentTemplate[] {
   return [...templates].sort(([left], [right]) => order.indexOf(left) - order.indexOf(right)).map(([id, files]) => readAgentTemplate(id, files, locale))
 }
 
+export type SharedAgentTemplates = { templates: AgentTemplate[]; invalid: Array<{ id: string; reason: string }> }
+
+/** The installation's own templates, from `agents/@skills/agent-templates/<id>/`. */
+export function readSharedAgentTemplates(entries: ReadonlyArray<{ id: string; files: AgentTemplateFiles }>, locale: Locale): SharedAgentTemplates {
+  const result: SharedAgentTemplates = { templates: [], invalid: [] }
+  for (const { id, files } of entries) {
+    // Its own namespace, so it can share a name with a built-in one.
+    try { result.templates.push({ ...readAgentTemplate(id, files, locale), id: `shared:${id}` }) }
+    catch (cause) { result.invalid.push({ id, reason: cause instanceof Error ? cause.message : String(cause) }) }
+  }
+  return result
+}
+
 /** The memory with the answer to the template's question in place; `unanswered` stands for an optional one left empty. */
 export const templateMemory = (template: AgentTemplate, answer: string, unanswered: string) =>
   template.field ? template.memory.replaceAll(`{{${template.field.id}}}`, answer.trim() || (template.field.required ? '' : unanswered)) : template.memory

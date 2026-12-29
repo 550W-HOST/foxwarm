@@ -99,6 +99,8 @@ export default {
   'agentCreation.templates.addChannel': 'Add channel',
   'agentCreation.templates.openModels': 'Open Models',
   'agentCreation.templates.unanswered': 'none',
+  'agentCreation.templates.shared': 'Shared in this installation',
+  'agentCreation.templates.invalid': 'Can’t use template {id}: {reason}',
   'agentCreation.templates.timer': 'Check automatically: {schedule}',
   'agentCreation.templates.timerHint': 'Off by default. You can add a timer on the agent’s page after you see the first result.',
   'agentCreation.error.fillIn': 'Fill in “{field}”.',

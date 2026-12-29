@@ -1,8 +1,8 @@
 // New agent's first step: choose what the Agent is for, seeing a sample result, its permissions
 // and what is still missing before anything is created. Loaded when New agent opens.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AlertTriangle, ArrowLeft, BookOpenCheck, Bot, ChevronRight, CircleCheck, Copy, GitPullRequest, MessagesSquare, Newspaper, Plus, Stethoscope, X, type LucideIcon } from 'lucide-react'
-import { builtInAgentTemplates, defaultModelSearchesWeb, type AgentTemplate, type AgentTemplateNeed } from '../agentTemplates'
+import { builtInAgentTemplates, defaultModelSearchesWeb, readSharedAgentTemplates, type AgentTemplate, type AgentTemplateFiles, type AgentTemplateNeed } from '../agentTemplates'
 import { makeApiUrl } from '../config'
 import type { ManagementSection } from '../management/sections'
 import type { WebUiNodeTarget } from '../nodeTargets'
@@ -96,7 +96,17 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
 }) {
   const { t, locale } = useI18n()
   const phone = usePhoneLayout()
-  const templates = useMemo(() => builtInAgentTemplates(locale), [locale])
+  const [sharedFiles, setSharedFiles] = useState<Array<{ id: string; files: AgentTemplateFiles }>>([])
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(makeApiUrl('/agent-templates'), { signal: controller.signal })
+      .then(response => response.ok ? response.json() : { templates: [] })
+      .then(payload => setSharedFiles(payload.templates || [])).catch(() => { /* The built-in ones still work. */ })
+    return () => controller.abort()
+  }, [])
+  const builtIn = useMemo(() => builtInAgentTemplates(locale), [locale])
+  const shared = useMemo(() => readSharedAgentTemplates(sharedFiles, locale), [sharedFiles, locale])
+  const templates = useMemo(() => [...builtIn, ...shared.templates], [builtIn, shared])
   const [picked, setPicked] = useState<string | null>(initial ?? null)
   // A wide dialog always shows one template beside the list; a phone shows the list first.
   const shown = templates.find(template => template.id === picked) ?? (phone ? undefined : templates[0])
@@ -119,12 +129,14 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
       <div className="flex min-h-0 flex-1">
         {detailOnly ? null : (
           <div ref={listRef} className="flex w-full shrink-0 flex-col gap-1 overflow-y-auto p-3 sm:w-[320px] sm:border-r sm:border-fw-border-muted">
-            {templates.map(template => {
+            {templates.map((template, index) => {
               const Icon = ICONS[template.icon]
               const missing = template.needs.find(need => ready[need] === false)
               const selected = !phone && template.id === shown?.id
               return (
-                <button key={template.id} type="button" data-agent-template={template.id} aria-pressed={phone ? undefined : selected} onClick={() => setPicked(template.id)}
+                <Fragment key={template.id}>
+                {index === builtIn.length ? <h2 className="px-3 pb-1 pt-3 text-fw-small text-fw-text-muted">{t('agentCreation.templates.shared')}</h2> : null}
+                <button type="button" data-agent-template={template.id} aria-pressed={phone ? undefined : selected} onClick={() => setPicked(template.id)}
                   className={`flex w-full items-start gap-3 rounded-fw-md border px-3 py-2.5 text-left outline-none transition-colors duration-fw focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring ${selected ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-transparent hover:bg-fw-hover max-sm:border-fw-border'}`}>
                   <Icon className={`mt-0.5 h-[18px] w-[18px] shrink-0 ${selected ? 'text-fw-accent' : 'text-fw-text-muted'}`} aria-hidden="true" />
                   <span className="min-w-0 flex-1">
@@ -133,8 +145,10 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
                   </span>
                   {phone ? <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" /> : null}
                 </button>
+                </Fragment>
               )
             })}
+            {shared.invalid.map(({ id, reason }) => <p key={id} data-agent-template-invalid={id} className="px-3 py-2 text-fw-small text-fw-warning">{t('agentCreation.templates.invalid', { id, reason })}</p>)}
             {canCopy ? <div className="mt-auto pt-2"><button type="button" data-agent-template-copy onClick={onCopyAgent} className="flex w-full items-center gap-3 rounded-fw-md px-3 py-2.5 text-left text-fw-control text-fw-text hover:bg-fw-hover"><Copy className="h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />{t('agentCreation.templates.copyAgent')}</button></div> : null}
           </div>
         )}
