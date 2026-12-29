@@ -17,7 +17,7 @@ internal sealed record ConversationQuery(
         ? value : null;
 }
 
-internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapshot snapshot)
+internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapshot snapshot, TurnFilesReader? files = null)
 {
     private readonly WebUiHistorySource source = new(archive, snapshot);
     private readonly long latest = snapshot.NextMessageSeq - 1;
@@ -175,6 +175,16 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
             }
             size += Encoding.UTF8.GetByteCount(data.ToJsonString());
             wire[i - min] = data;
+        }
+        if (files is not null)
+        {
+            var turns = new ConversationFiles(messages, clipped, archive, last => source.Rows(1, last, true, token).Select(row => row.Read()))
+                .Turns(rows, timing?.RuntimeState?["busy"]?.GetValue<bool>() == true && rows.Count > 0 && Seq(messages[^1]) == latest)
+                .Select(turn => (Index: rows.IndexOf(turn.Row), turn.First, turn.Row.Last))
+                .Where(turn => turn.Index >= start && turn.Index < end).ToArray();
+            var changed = turns.Length > 0 ? files(turns.Select(turn => (turn.First, turn.Last)).ToArray()) : [];
+            for (var i = 0; i < changed.Count; i++)
+                if (changed[i] is { } value) rows[turns[i].Index].Activity!["files"] = value;
         }
         page["rows"] = new JsonArray(wire[(start - min)..(end - min)]);
         Cursors(page, start, end, rows.Count, i => rows[i].Key);

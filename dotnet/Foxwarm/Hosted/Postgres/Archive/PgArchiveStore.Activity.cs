@@ -129,6 +129,20 @@ internal sealed partial class PgArchiveStore : IActivityStore
             }
         });
 
+    public void ReadTurnEffects(string session, long first, long last, string[] tools, Action<System.Data.Common.DbDataReader> take) =>
+        database.Read(tx =>
+        {
+            using var command = tx.Command($"""
+                SELECT session_id,seq,started_at,tool,node,refs,agent FROM archive_tool_effects
+                WHERE session_id=$1 AND seq BETWEEN $2 AND $3 AND {ArchiveToolEffects.FilePredicate(tools)}
+                ORDER BY seq DESC,part DESC,sub DESC
+                """, [session, first, last]);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                take(reader);
+            return 0;
+        });
+
     public JsonObject ActivityCoverage() => database.Read(tx => new JsonObject
     {
         ["complete"] = tx.Scalar("SELECT 1 " + PgActivityIndex.Missing + " LIMIT 1") is null,

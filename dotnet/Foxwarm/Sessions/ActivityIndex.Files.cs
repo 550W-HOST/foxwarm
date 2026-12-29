@@ -186,7 +186,8 @@ internal sealed partial class ActivityIndex
     private void Add(
         OrderedDictionary<string, JsonObject> files,
         string group,
-        System.Data.Common.DbDataReader reader
+        System.Data.Common.DbDataReader reader,
+        bool created = false
     )
     {
         JsonObject? refs;
@@ -206,14 +207,20 @@ internal sealed partial class ActivityIndex
         var node = reader.IsDBNull(4) ? null : reader.GetString(4);
         void Note(string id, Func<JsonObject> create, bool deleted = false)
         {
-            if (files.ContainsKey(id))
+            if (files.TryGetValue(id, out var known))
+            {
+                if (created && SessionCatalog.Flag(refs["created"]))
+                    known["created"] = true;
                 return;
+            }
             var item = create();
             item["lastAt"] = at;
             item["lastSeq"] = seq;
             item["sessionId"] = session;
             if (deleted)
                 item["deleted"] = true;
+            if (created && SessionCatalog.Flag(refs["created"]))
+                item["created"] = true;
             files.Add(id, item);
         }
         if (group == "sent")

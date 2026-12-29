@@ -182,6 +182,37 @@ public sealed class ActivityIndexTests
     }
 
     [Fact]
+    public async Task Turn_files_group_by_range_name_new_files_and_skip_what_was_only_read()
+    {
+        await using var f = await Fixture.Create();
+        File.WriteAllText(Path.Combine(f.Work, "guide.md"), "old");
+        await f.TurnAsync(
+            [
+                Call("a", "write", new() { ["filePath"] = "notes.md", ["content"] = "one" }),
+                Call("b", "write", new() { ["filePath"] = "guide.md", ["content"] = "new", ["overwrite"] = true }),
+            ],
+            [
+                Call("c", "edit", new() { ["filePath"] = "notes.md", ["oldText"] = "one", ["newText"] = "two" }),
+                Call("d", "read", new() { ["filePath"] = "guide.md" }),
+                Call("e", "write", new() { ["filePath"] = "guide.md", ["content"] = "refused" }),
+            ]
+        );
+        var tools = f.Owner.Entry.WithState(state => state.History.Snapshot())
+            .Where(row => row.Role == "tool").Select(row => row.Sequence!.Value).ToArray();
+        var read = f.Manager.Activity.TurnFiles(f.Owner.Id);
+        var both = Assert.Single(read([(1, tools[1])]))!;
+        Assert.Equal(2, (int)both["count"]!);
+        var items = both["items"]!.AsArray().ToDictionary(item => Path.GetFileName((string)item!["path"]!), item => item!.AsObject());
+        Assert.True((bool)items["notes.md"]["created"]!);
+        Assert.False(items["guide.md"].ContainsKey("created"));
+        Assert.Equal("master", (string?)items["guide.md"]["nodeId"]);
+        // Each range has its own files, and a range without changes has none.
+        var split = read([(1, tools[0]), (tools[0] + 1, tools[1]), (tools[1] + 1, tools[1] + 9)]);
+        Assert.Equal([2, 1], split.Take(2).Select(turn => (int)turn!["count"]!));
+        Assert.Null(split[2]);
+    }
+
+    [Fact]
     public async Task Live_tool_rows_are_indexed_with_target_rules_and_changes_hide_reads()
     {
         await using var f = await WithHistory();

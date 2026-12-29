@@ -70,6 +70,11 @@ public sealed class HostedActivityTests
         // Every batch continues where the last one ended: all rows once, in order.
         Assert.Equal(2000, rows.Count);
         Assert.Equal(rows.Distinct().OrderByDescending(row => row.At).ThenByDescending(row => row.Session, StringComparer.Ordinal).ThenByDescending(row => row.Part).ThenByDescending(row => row.Sub), rows);
+        // One Session's rows in a sequence range, for a Conversation page.
+        var turn = new List<long>();
+        archive.ReadTurnEffects(Fixture.SessionId, 2, 2, ["edit"], reader => turn.Add(reader.GetInt64(1)));
+        Assert.Equal(1000, turn.Count);
+        archive.ReadTurnEffects(Fixture.SessionId, 3, 9, ["edit"], _ => Assert.Fail("outside the range"));
         foreach (var later in new[] { false, true })
         {
             var plan = db.Read(tx =>

@@ -30,6 +30,8 @@ internal interface IActivityStore
     JsonObject ActivityCoverage();
     /// <summary>Passes the scope's successful rows of these tools, newest first, until <paramref name="take"/> declines.</summary>
     void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Func<System.Data.Common.DbDataReader, bool> take);
+    /// <summary>Passes one Session's successful rows of these tools within a sequence range, newest first.</summary>
+    void ReadTurnEffects(string session, long first, long last, string[] tools, Action<System.Data.Common.DbDataReader> take);
     List<(long Time, string Key, JsonObject Row)> ReadActivity(ActivityQuery query, int limit);
 }
 

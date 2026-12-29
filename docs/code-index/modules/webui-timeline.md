@@ -13,6 +13,7 @@ This is a render-only boundary. Provider data and persisted request timing remai
 - [Timeline renderer](../units/webui-chat-timeline.md) — maps derived rows to ordinary and nested surfaces.
 - [Timeline rows](../units/webui-timeline-rows.md) — grouping, Reasoning ownership, Conversation projection and Search disclosure.
 - [Usage and timing](../units/webui-timeline-usage-timing.md) — request attribution, Activity intervals and time markers.
+- [Turn files](../units/webui-turn-files.md) — the files a turn changed, under its last activity.
 - [Thread cards](../units/webui-timeline-thread-cards.md) and [tool timeline](../units/webui-tool-timeline.md) — native disclosure, headers and tool output.
 - [Shared rendering](../units/webui-chat-shared.md) and [pasted text](../units/webui-pasted-text.md) — sanitized readable content and Search projections.
 - [Message quotes](../units/webui-message-quote.md) — the selection bar, quote wire form and sent quotes.

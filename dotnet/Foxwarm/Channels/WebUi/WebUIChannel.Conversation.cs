@@ -83,9 +83,10 @@ internal sealed partial class WebUIChannel
         var options = new ConversationOptions(values.GetValueOrDefault("commentary") != "0", communications == "all",
             values.GetValueOrDefault("usage") != "0", values.GetValueOrDefault("dividers") != "0",
             communications == "parent" ? hosted.Metadata().ParentSessionId : null);
-        var history = new ConversationHistory(hosted.Archive, snapshot);
         var token = request.HttpContext.RequestAborted;
         var viewer = WebUiAccess.Request(request);
+        // Like the Session panel's files, changed files are for full access only.
+        var history = new ConversationHistory(hosted.Archive, snapshot, viewer is null && !details ? sessions.Activity.TurnFiles(canonical) : null);
         var page = asr ? AsrMessages(snapshot) : history.Page(new((int)(limit ?? 40), before, after, around, row, values.GetValueOrDefault("plain") == "1"), options, token,
             new ConversationTimingContext { RuntimeState = hosted.RuntimeSnapshot(), BusyStartedAt = snapshot.BusyStartedAt,
                 Now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });

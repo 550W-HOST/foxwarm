@@ -215,6 +215,14 @@ public sealed partial class LocalSessionTurnHost
                 meta["replacedLines"] = lines;
                 response["__meta"] = meta;
             }
+            // A write without overwrite succeeds only for a new file.
+            if (SessionWait.Text(call["name"]) == "write" && response["response"] is JsonObject written
+                && written["error"] is null && call["args"] is JsonObject writeArgs && !SessionCatalog.Flag(writeArgs["overwrite"]))
+            {
+                var meta = response["__meta"] as JsonObject ?? new JsonObject();
+                meta["created"] = true;
+                response["__meta"] = meta;
+            }
             if (result.Target is { } target)
             {
                 var meta = response["__meta"] as JsonObject ?? new JsonObject();

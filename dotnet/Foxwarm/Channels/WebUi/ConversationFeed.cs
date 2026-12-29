@@ -91,9 +91,9 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         return start;
     }
 
-    private JsonObject Read(SessionOwner owner, SessionSnapshot snapshot, JsonObject? state, CancellationToken token)
+    private JsonObject Read(SessionManager sessions, SessionOwner owner, SessionSnapshot snapshot, JsonObject? state, bool files, CancellationToken token)
     {
-        var history = new ConversationHistory(owner.Archive, snapshot);
+        var history = new ConversationHistory(owner.Archive, snapshot, files ? sessions.Activity.TurnFiles(owner.Id) : null);
         var page = history.Page(new(Plain: Query.EndsWith("&plain=1", StringComparison.Ordinal)), watch.Options(owner), token, new ConversationTimingContext
         {
             RuntimeState = state?["runtimeState"] as JsonObject, BusyStartedAt = snapshot.BusyStartedAt,
@@ -180,9 +180,9 @@ internal sealed class ConversationFeed(ConversationWatch watch)
             // No second read at subscription time: most panes never change. A first
             // update reconstructs its baseline from the immutable opening snapshot.
             if (opening is not null && opening.TryGetValue(owner, out var baseline))
-                lastRows = Read(owner, baseline, lastState, token);
+                lastRows = Read(sessions, owner, baseline, lastState, viewer is null, token);
             opening = null;
-            var page = Read(owner, snapshot, state, token);
+            var page = Read(sessions, owner, snapshot, state, viewer is null, token);
             Suffix(patch, lastRows, page);
             lastRows = page;
             if (next > latest)

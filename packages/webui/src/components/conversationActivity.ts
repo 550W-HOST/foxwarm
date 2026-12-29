@@ -5,6 +5,7 @@ import type { FunctionResponse, Message } from './chatShared'
 import type { SessionCommunication } from './sessionCommunications'
 import type { TimelineUsageBadgeView } from './timelineRows'
 import type { TimelineTimeMarker } from './timelineTime'
+import type { TurnFiles } from '../turnFiles'
 
 export interface ConversationActivity {
   detailCount: number
@@ -31,6 +32,8 @@ export interface ConversationActivity {
   switchedNode?: string
   approvals?: { approved: number; rejected: number }
   trigger?: AutomationTrigger
+  /** On a finished turn's last activity: the files the turn changed. */
+  files?: TurnFiles
 }
 
 export interface ConversationRow {

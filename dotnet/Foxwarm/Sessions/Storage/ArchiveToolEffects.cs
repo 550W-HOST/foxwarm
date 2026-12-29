@@ -99,11 +99,13 @@ internal static class ArchiveToolEffects
     internal sealed record FileGroup(string Name, string[] Tools)
     {
         internal string Index => $"idx_{Table}_files_{Name}";
-        internal string Predicate =>
-            $"outcome='ok' AND refs IS NOT NULL AND tool IN ({string.Join(',', Tools.Select(tool => "'" + tool + "'"))})";
+        internal string Predicate => FilePredicate(Tools);
         internal string IndexSql =>
             $"CREATE INDEX IF NOT EXISTS {Index} ON {Table}(session_id,started_at,seq,part,sub) WHERE {Predicate}";
     }
+
+    internal static string FilePredicate(string[] tools) =>
+        $"outcome='ok' AND refs IS NOT NULL AND tool IN ({string.Join(',', tools.Select(tool => "'" + tool + "'"))})";
 
     internal static readonly FileGroup[] FileGroups =
     [
@@ -445,6 +447,9 @@ internal static class ArchiveToolEffects
             if (resolved.Count > 0)
                 refs["paths"] = resolved;
         }
+        // Rows written before this was recorded have no such field; the index isn't rebuilt for it.
+        if (SessionCatalog.Flag(meta?["created"]))
+            refs["created"] = true;
         if (
             callTarget?["memory"] is JsonObject memory
             && Text(memory["agent"]) is { Length: <= MaxText } memoryAgent

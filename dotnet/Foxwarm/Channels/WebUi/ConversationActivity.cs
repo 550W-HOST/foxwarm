@@ -539,7 +539,7 @@ internal sealed partial class ConversationActivity
         return null;
     }
 
-    private static bool EndsTurn(JsonObject call)
+    internal static bool EndsTurn(JsonObject call)
     {
         if (Text(call["name"]) == "wait")
             return true;

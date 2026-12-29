@@ -76,6 +76,7 @@ import {
 } from './ToolTimelineItems'
 import { CodeLinkBaseProvider, useCodeLinkBase, useHasCodeLinkBases } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
+import TurnFilesLine from './TurnFilesLine'
 import { ExecLinkContext, withLeadingExecLink } from './execLinks'
 import ThreadLineButton from './ThreadLineButton'
 import PastedTextBlock from './PastedTextBlock'
@@ -1448,7 +1449,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const previewSearch = previewKey && rowProps.searchTarget?.rowKey === row.key
     ? { ...rowProps.searchTarget, rowKey: previewKey } : null
   // A background-work view leaves out an Activity with neither steps nor text (its start notice).
-  if (childView && rowProps.nestedDepth === 0 && !expandable && !preview) return null
+  if (childView && rowProps.nestedDepth === 0 && !expandable && !preview && !activity.files) return null
   return (
     <div ref={ref} data-timeline-activity data-activity-expanded={expanded}
       data-chat-message-anchor-key={row.anchorKey} data-context-scrollbar-anchor-key={row.scrollbarAnchorKey}
@@ -1491,6 +1492,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
         onClick={() => { prepare(); onToggle(identityKey, false); requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true })) }}>
         <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
       </button>}
+      {activity.files && <TurnFilesLine files={activity.files} isMobile={!!rowProps.isMobile} onOpenCodeFile={rowProps.onOpenCodeFile} onResize={prepareDetails} />}
       {showPreview && <div data-conversation-preview data-search-row={row.key} data-quote-source={quoteSource(preview.message)} className="min-w-0">
         <AssistantTextCard sessionId={rowProps.sessionId} conversation text={preview.message.parts[preview.partIndex].text || ''} message={preview.message} searchPartIndex={preview.partIndex} searchReveal={rowProps.searchTarget?.rowKey === row.key} onOpenCodeCommit={rowProps.onOpenCodeCommit} onOpenCodeFile={rowProps.onOpenCodeFile} />
       </div>}
