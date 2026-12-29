@@ -638,7 +638,7 @@ export default function SystemView({
     <>
       <ManagementSectionActions>
         <AgentCreationMenu kind="agent" agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} triggerLabel={t('agentCreation.title.agent')}
-          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} onShowAgent={showAgent} />
+          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} onShowAgent={showAgent} onOpenSection={setSection} />
       </ManagementSectionActions>
       <span className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
     </>

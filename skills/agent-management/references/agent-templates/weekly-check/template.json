@@ -1,0 +1,16 @@
+{
+  "agentId": "weekly-check",
+  "icon": "stethoscope",
+  "permissions": "restrictedWorker",
+  "directory": false,
+  "field": {
+    "id": "extra",
+    "required": false
+  },
+  "timer": {
+    "cron": "0 9 * * 1"
+  },
+  "needs": [
+    "node"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "agentId": "topic-watch",
+  "icon": "newspaper",
+  "permissions": "readOnly",
+  "directory": false,
+  "field": {
+    "id": "topics",
+    "required": true
+  },
+  "timer": {
+    "cron": "30 8 * * 1-5"
+  },
+  "needs": [
+    "webSearchModel"
+  ]
+}

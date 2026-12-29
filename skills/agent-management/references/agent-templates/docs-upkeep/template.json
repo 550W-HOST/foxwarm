@@ -1,0 +1,16 @@
+{
+  "agentId": "docs",
+  "icon": "book-open-check",
+  "permissions": "restrictedWorker",
+  "directory": true,
+  "field": {
+    "id": "docs",
+    "required": true
+  },
+  "timer": {
+    "cron": "0 16 * * 5"
+  },
+  "needs": [
+    "node"
+  ]
+}

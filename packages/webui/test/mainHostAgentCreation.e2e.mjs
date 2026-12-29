@@ -71,6 +71,7 @@ async function openAgents() {
 
 async function openNewAgent(id) {
   await page.click('[data-management-actions] button[aria-haspopup="dialog"]')
+  await press('[data-agent-template-blank]')
   await visible('[data-agent-id]')
   if (id) await page.type('[data-agent-id]', id)
 }
@@ -196,7 +197,7 @@ test('the button bar never covers what has keyboard focus', async () => {
       }, { timeout: 5000 })
       await page.keyboard.press('Enter')
       await visible('[data-permission-rules] [data-rule-list]')
-      await page.click(`${dialog} button[aria-label]`)
+      await page.click(`${dialog} button[aria-label="Close"]`)
       await discard()
     }
   } finally {
@@ -377,7 +378,7 @@ async function tour(suffix, locale, mode, phone) {
   await visible('[data-temporary-cleanup]'); await settle()
   await shoot(`cleanup-confirm-${suffix}.png`)
   await page.click('[data-confirm-dialog-cancel]')
-  const open = async () => { await page.click(phone ? '[data-management-actions] button[aria-haspopup="dialog"], .mobile-page-header button[aria-haspopup="dialog"]' : '[data-management-actions] button[aria-haspopup="dialog"]'); await visible('[data-agent-id]') }
+  const open = async () => { await page.click(phone ? '[data-management-actions] button[aria-haspopup="dialog"], .mobile-page-header button[aria-haspopup="dialog"]' : '[data-management-actions] button[aria-haspopup="dialog"]'); await press('[data-agent-template-blank]'); await visible('[data-agent-id]') }
   await open(); await settle(); await fits('dialog'); await shoot(`new-agent-default-${suffix}.png`)
   if (!phone) {
     for (const preset of ['restrictedWorker', 'channelAssistant', 'custom', 'agent']) {
@@ -508,6 +509,8 @@ test('the embedded sidebar opens the page of a Custom Agent and of one created h
   const create = async id => {
     await (await sidebar.waitForSelector('button[aria-haspopup="dialog"][aria-label="New session"]', { visible: true })).click()
     await (await sidebar.waitForSelector('button[aria-label="New agent"]', { visible: true })).click()
+    await (await sidebar.waitForSelector('[data-agent-template-blank]', { visible: true })).click()
+    await sidebar.waitForSelector('[data-agent-id]')
     await sidebar.type('[data-agent-id]', id)
   }
   await create('embedded-custom')

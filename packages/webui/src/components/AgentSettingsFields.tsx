@@ -8,6 +8,7 @@ import AgentPermissionPicker, { agentOptions, startsWhereRefused } from './Agent
 import { useAgentSkills } from './useAgentSkills'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { agentDisplayName, type AgentCreationRequest, type AgentSettingsChanges, type AgentSummary, type SkillCopy } from '../agentCreation'
+import { templateMemory, type AgentTemplate } from '../agentTemplates'
 import { chosenRules, NO_EXTRA_LIMITS, type PermissionChoice } from '../agentPermissions'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
@@ -25,25 +26,49 @@ export const EMPTY_AGENT_SETTINGS: AgentSettingsDraft = { displayName: '', descr
 
 /** What only New agent can choose: a memory source, skills to copy and the first rules. */
 export type AgentCreationChoices = {
-  memory: 'empty' | 'copy' | 'share'
+  memory: 'empty' | 'template' | 'copy' | 'share'
   copyMemoryFrom: string
   copySkills: SkillCopy[]
   permissions: PermissionChoice
+  /** Set when New agent started from a purpose template. */
+  template?: {
+    source: AgentTemplate
+    answer: string
+    /** The memory as edited; null follows the template and the answer. */
+    memory: string | null
+    timer: boolean
+  }
 }
 
 export const DEFAULT_CREATION_CHOICES: AgentCreationChoices = { memory: 'empty', copyMemoryFrom: '', copySkills: [], permissions: NO_EXTRA_LIMITS }
 
+/** What New agent starts with for a template. The first Node other than master is filled in when it needs one. */
+export function templateDraft(source: AgentTemplate, nodes: readonly WebUiNodeTarget[], installDefaultNode: string | null | undefined): { settings: AgentSettingsDraft; choices: AgentCreationChoices } {
+  const separate = source.needs.includes('node') && (!installDefaultNode || installDefaultNode === 'master')
+    ? nodes.find(node => node.id !== 'master' && node.online)?.id : undefined
+  return {
+    settings: { ...EMPTY_AGENT_SETTINGS, displayName: source.name, description: source.summary, defaultNode: separate || '' },
+    choices: { ...DEFAULT_CREATION_CHOICES, memory: 'template', permissions: { preset: source.permissions, source: null }, template: { source, answer: '', memory: null, timer: false } },
+  }
+}
+
 /** The first unfinished choice, or null when New agent can be submitted. */
-export function unfinishedCreationChoice(settings: AgentSettingsDraft, choices: AgentCreationChoices): 'memory' | 'permissions' | null {
+export function unfinishedCreationChoice(settings: AgentSettingsDraft, choices: AgentCreationChoices): 'memory' | 'permissions' | 'directory' | 'answer' | null {
+  if (choices.template?.source.directory && !settings.defaultCwd.trim()) return 'directory'
+  if (choices.memory === 'template' && choices.template?.source.field?.required && !choices.template.answer.trim()) return 'answer'
   if (choices.memory === 'copy' && !choices.copyMemoryFrom || choices.memory === 'share' && !settings.inheritAgent) return 'memory'
   return chosenRules(choices.permissions) === null ? 'permissions' : null
 }
 
-export function agentCreationRequest(agentId: string, settings: AgentSettingsDraft, choices: AgentCreationChoices): AgentCreationRequest {
+export function agentCreationRequest(agentId: string, settings: AgentSettingsDraft, choices: AgentCreationChoices, unanswered = ''): AgentCreationRequest {
+  const { template } = choices
   return {
     agentId: agentId.trim(),
     settings: agentSettingsChanges({ ...settings, inheritAgent: choices.memory === 'share' ? settings.inheritAgent : '' }),
     ...(choices.memory === 'copy' ? { copyMemoryFrom: choices.copyMemoryFrom } : {}),
+    ...(choices.memory === 'template' && template ? { initialMemory: template.memory ?? templateMemory(template.source, template.answer, unanswered) } : {}),
+    ...(template ? { firstMessage: template.source.firstMessage } : {}),
+    ...(template?.timer && template.source.timer ? { timer: { cron: template.source.timer.cron, message: template.source.timerMessage! } } : {}),
     copySkills: choices.copySkills,
     rules: chosenRules(choices.permissions) ?? [],
     editRules: choices.permissions.preset === 'custom',
@@ -176,6 +201,8 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
   const inheritable = others.filter(agent => agent.inheritable !== false)
   const choose = (patch: Partial<AgentCreationChoices>) => creation?.onChange({ ...creation.value, ...patch })
   const memory = creation?.value.memory
+  const template = creation?.value.template
+  const setTemplate = (patch: Partial<NonNullable<AgentCreationChoices['template']>>) => template && choose({ template: { ...template, ...patch } })
   const memorySource = agents.find(agent => agent.id === (memory === 'copy' ? creation!.value.copyMemoryFrom : memory === 'share' ? value.inheritAgent : ''))
   const startNodeLabel = placeholderNode ? nodeDisplayName(nodeOptions, placeholderNode) : t('agentCreation.settings.noNode')
   // New agent folds the Session defaults away, except while the permissions ask for another Node.
@@ -191,10 +218,10 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
   const nameFields = (
     <>
       {idField ? <div className="grid gap-3 sm:grid-cols-2">{idField}{displayName}</div> : displayName}
-      <label className={labelClass}>
+      {template ? null : <label className={labelClass}>
         {t('agentCreation.settings.description')}
         <textarea data-agent-description value={value.description} disabled={disabled} onChange={event => set({ description: event.target.value })} placeholder={t('agentCreation.settings.descriptionPlaceholder')} rows={creation ? 2 : 3} className={`${controlClass} resize-y py-1.5`} style={{ height: 'auto' }} />
-      </label>
+      </label>}
     </>
   )
   const defaultFields = (
@@ -208,7 +235,7 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
         ]} />
       </label>
       <label className={labelClass}>
-        {t('agentCreation.settings.cwd')}
+        {template?.source.directoryLabel ?? t('agentCreation.settings.cwd')}
         <input data-agent-default-cwd value={value.defaultCwd} disabled={disabled} onChange={event => set({ defaultCwd: event.target.value })} placeholder={placeholderNode ? t('agentCreation.settings.cwdPlaceholder', { node: nodeDisplayName(nodeOptions, placeholderNode) }) : undefined} spellCheck={false} autoComplete="off" className={`${controlClass} font-mono`} />
         {creation ? null : <span className={`mt-1 block ${hintClass}`}>{t('agentCreation.settings.cwdHint')}</span>}
       </label>
@@ -217,17 +244,28 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
 
   return (
     <div data-agent-settings className="space-y-4">
-      {creation ? nameFields : <section className="space-y-3"><SectionHeading level="inspector" title={t('agentCreation.settings.identity')} />{nameFields}</section>}
+      {template ? <>
+        {nameFields}
+        <div className="grid gap-3 sm:grid-cols-2">{defaultFields}</div>
+        {template.source.field ? (
+          <label className={labelClass}>
+            {template.source.fieldLabel}{template.source.field.required ? null : <span className="font-normal text-fw-text-muted"> {t('agentCreation.optional')}</span>}
+            <input data-agent-template-answer value={template.answer} disabled={disabled} onChange={event => setTemplate({ answer: event.target.value })} placeholder={template.source.fieldPlaceholder} autoComplete="off" className={controlClass} />
+          </label>
+        ) : null}
+      </> : creation ? nameFields : <section className="space-y-3"><SectionHeading level="inspector" title={t('agentCreation.settings.identity')} />{nameFields}</section>}
 
       <section className={sectionClass} data-agent-memory>
         <SectionHeading level="inspector" title={t('agentCreation.settings.memory')} />
         {inheritanceChain}
         {creation ? <>
           <SegmentedControl label={t('agentCreation.settings.memory')} attribute="data-agent-memory-choice" value={creation.value.memory} fill onChange={next => choose({ memory: next })} options={[
-            { value: 'empty', label: t('agentCreation.memory.empty') },
+            template ? { value: 'template', label: t('agentCreation.memory.template') } : { value: 'empty', label: t('agentCreation.memory.empty') },
             { value: 'copy', label: t('agentCreation.memory.copy') },
             { value: 'share', label: t('agentCreation.memory.share') },
           ]} />
+          {memory === 'template' && template ? <textarea data-agent-template-memory aria-label={t('agentCreation.settings.memory')} value={template.memory ?? templateMemory(template.source, template.answer, t('agentCreation.templates.unanswered'))} disabled={disabled}
+            onChange={event => setTemplate({ memory: event.target.value })} rows={6} className="fw-field resize-y py-1.5 text-fw-small leading-relaxed" style={{ height: 'auto' }} /> : null}
           {memory === 'copy' ? <Select data-agent-memory-copy aria-label={t('agentCreation.memory.copySource')} value={creation.value.copyMemoryFrom} disabled={disabled} className="fw-field" searchable={others.length > 8}
             placeholder={t('agentCreation.chooseAgent')} onChange={copyMemoryFrom => choose({ copyMemoryFrom })} options={agentOptions(others)} />
             : memory === 'share' ? <Select data-agent-settings-inherit aria-label={t('agentCreation.settings.inherit')} value={value.inheritAgent} disabled={disabled} className="fw-field" searchable={inheritable.length > 8}
@@ -241,7 +279,17 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
         )}
       </section>
 
-      {creation ? <SkillCopyFields value={creation.value.copySkills} onChange={copySkills => choose({ copySkills })} agents={others} sharedFrom={memory === 'share' ? memorySource : undefined} disabled={disabled} />
+      {template?.source.timer ? (
+        <section className={sectionClass}>
+          <SectionHeading level="inspector" title={t('agentCreation.templates.schedule')} />
+          <label className="flex items-start gap-2 text-fw-control text-fw-text">
+            <input type="checkbox" data-agent-template-timer checked={template.timer} disabled={disabled} onChange={event => setTemplate({ timer: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 accent-fw-accent" />
+            <span><span className="text-fw-text-strong">{t('agentCreation.templates.timer', { schedule: template.source.timerLabel! })}</span><span className={`mt-0.5 block ${hintClass}`}>{t('agentCreation.templates.timerHint')}</span></span>
+          </label>
+        </section>
+      ) : null}
+
+      {template ? null : creation ? <SkillCopyFields value={creation.value.copySkills} onChange={copySkills => choose({ copySkills })} agents={others} sharedFrom={memory === 'share' ? memorySource : undefined} disabled={disabled} />
         : <section className={sectionClass} data-agent-skills-summary><SectionHeading level="inspector" title={t('agentCreation.skills.title')} />{skillsSummary}</section>}
 
       <section className={sectionClass}>
@@ -249,7 +297,7 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
         {creation ? <AgentPermissionPicker value={creation.value.permissions} onChange={permissions => choose({ permissions })} agents={others} targetId={agentId.trim()} startNode={placeholderNode} startNodeLabel={startNodeLabel} disabled={disabled} /> : permissionsSummary}
       </section>
 
-      {creation ? (
+      {template ? null : creation ? (
         <details data-agent-session-defaults className="group border-t border-fw-border-muted pt-4" open={defaultsOpen ?? nodeRefused}>
           <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 text-fw-control font-semibold text-fw-text-strong [&::-webkit-details-marker]:hidden"
             onClick={event => { event.preventDefault(); setDefaultsOpen(!(defaultsOpen ?? nodeRefused)) }}>

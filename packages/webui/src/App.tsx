@@ -2608,6 +2608,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           noTerminalNode={noTerminalNode}
           onCreateAgent={handleCreateAgent}
             onShowAgent={openAgent}
+            onOpenSection={openManagementSection}
           onCreateSession={handleCreateSession}
           idleNotificationModes={idleNotificationModes}
           newResultIds={newResultIds}
@@ -2645,6 +2646,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             nodesMenu={nodesMenuOptions}
             onCreateAgent={handleCreateAgent}
             onShowAgent={openAgent}
+            onOpenSection={openManagementSection}
             onCreateSession={handleCreateSession}
             onToggleCollapsed={() => setSidebarCollapsed(true)}
             isPeek={false}

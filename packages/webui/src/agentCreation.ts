@@ -124,6 +124,12 @@ export type AgentCreationRequest = {
   agentId: string
   settings: AgentSettingsChanges
   copyMemoryFrom?: string
+  /** The new Agent's own memory, instead of a copy. */
+  initialMemory?: string
+  /** A repeating message to its main Session, created after the Agent. */
+  timer?: { cron: string; message: string }
+  /** Put in the main Session's composer for the user to send. */
+  firstMessage?: string
   copySkills?: SkillCopy[]
   rules?: AgentRuleLayer
   /** Show the new Agent's Rules tab instead of its main Session. */
@@ -131,13 +137,14 @@ export type AgentCreationRequest = {
 }
 
 /** Creation sends only the settings that were chosen. */
-export function buildAgentCreationBody({ agentId, settings, copyMemoryFrom, copySkills, rules }: AgentCreationRequest): Record<string, unknown> {
+export function buildAgentCreationBody({ agentId, settings, copyMemoryFrom, initialMemory, copySkills, rules }: AgentCreationRequest): Record<string, unknown> {
   const body: Record<string, unknown> = { agentId: agentId.trim() }
   for (const key of ['displayName', 'description', 'inheritAgent', 'defaultNode', 'defaultCwd'] as const) {
     const value = settings[key]?.trim()
     if (value) body[key] = value
   }
   if (copyMemoryFrom) body.copyMemoryFrom = copyMemoryFrom
+  if (initialMemory) body.initialMemory = initialMemory
   if (copySkills?.length) body.copySkills = copySkills
   if (rules && (!Array.isArray(rules) || rules.length)) body.rules = rules
   return body

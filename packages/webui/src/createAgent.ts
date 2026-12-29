@@ -1,13 +1,14 @@
 import { buildAgentCreationBody, type AgentCreationRequest } from './agentCreation'
+import { prefillComposer } from './composerSubmissions'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 
 /** The Agent exists, but a later step of its creation failed. Creating it again can't succeed. */
 export class AgentPartlyCreatedError extends Error {
-  constructor(readonly agentId: string, message: string) { super(message) }
+  constructor(readonly agentId: string, message: string, readonly step?: 'timer') { super(message) }
 }
 
-/** Creates an Agent and returns its main Session's ID. */
+/** Creates an Agent, then its timer and first message, and returns its main Session's ID. */
 export async function createAgent(request: AgentCreationRequest): Promise<string> {
   const response = await fetch(`${API_BASE_PATH}/agents`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(request)),
@@ -15,5 +16,12 @@ export async function createAgent(request: AgentCreationRequest): Promise<string
   const payload = await response.json().catch(() => ({}))
   if (payload.agentCreated === true) throw new AgentPartlyCreatedError(request.agentId, payload.error || t('agentCreation.error.createAgent'))
   if (!response.ok || typeof payload.sessionId !== 'string') throw new Error(payload.error || t('agentCreation.error.createAgent'))
+  if (request.firstMessage) prefillComposer(payload.sessionId, request.firstMessage)
+  if (request.timer) {
+    const timer = await fetch(`${API_BASE_PATH}/timers`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: payload.sessionId, ...request.timer }),
+    }).catch(() => null)
+    if (!timer?.ok) throw new AgentPartlyCreatedError(request.agentId, (await timer?.json().catch(() => null))?.error || t('agentCreation.error.createTimer'), 'timer')
+  }
   return payload.sessionId
 }

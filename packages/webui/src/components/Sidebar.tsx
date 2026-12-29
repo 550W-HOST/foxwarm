@@ -1,3 +1,4 @@
+import type { ManagementSection } from '../management/sections'
 import { isMember, workAgents } from '../memberAccess'
 import { PanelLeftClose, PanelLeftOpen, LayoutDashboard, Server, Lightbulb } from 'lucide-react'
 import { ProposalCount } from './ProposalCount'
@@ -36,6 +37,7 @@ interface SidebarProps {
   nodesMenu: NodesMenuOptions
   onCreateAgent: (request: AgentCreationRequest) => Promise<void>
   onShowAgent: (agent: string, tab?: 'overview' | 'rules') => void
+  onOpenSection?: (section: ManagementSection) => void
   onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   onToggleCollapsed: () => void
   isPeek?: boolean
@@ -67,6 +69,7 @@ export default function Sidebar({
   nodesMenu,
   onCreateAgent,
   onShowAgent,
+  onOpenSection,
   onCreateSession,
   onToggleCollapsed,
   isPeek = false,
@@ -143,7 +146,7 @@ export default function Sidebar({
               <AgentCreationMenu
                 agents={agents}
                 currentAgent={currentSessionRecord?.agent}
-                onCreateAgent={onCreateAgent} onShowAgent={onShowAgent}
+                onCreateAgent={onCreateAgent} onShowAgent={onShowAgent} onOpenSection={onOpenSection}
                 onCreateSession={onCreateSession}
                 creationRequest={creationRequest}
                 onCreationRequestHandled={() => setCreationRequest(null)}

@@ -319,7 +319,7 @@ test('an example joins the draft, and saved installation rules reach an open Rul
 
 test('New agent asks before it drops what was filled in, and Read-only works on master', async () => {
   const dialog = 'form[role="dialog"]', question = '[data-confirm-dialog]'
-  const open = async () => { await page.click('[data-management-actions] button[aria-haspopup="dialog"]'); await visible('[data-agent-id]') }
+  const open = async () => { await page.click('[data-management-actions] button[aria-haspopup="dialog"]'); await visible('[data-agent-template-blank]'); await page.click('[data-agent-template-blank]'); await visible('[data-agent-id]') }
   await open()
   await page.keyboard.press('Escape')
   await page.waitForSelector(dialog, { hidden: true })

@@ -1,11 +1,11 @@
 # Unit: webui-agent-creation
 
-Files: packages/webui/src/agentPermissions.ts, packages/webui/src/temporaryAgents.ts, packages/webui/src/components/AgentPermissionPicker.tsx, packages/webui/src/components/AgentSettingsSummaries.tsx, packages/webui/src/components/TemporaryAgents.tsx, packages/webui/src/components/useAgentSkills.ts, packages/webui/test/agentPermissions.test.mjs, packages/webui/test/mainHostAgentCreation.e2e.mjs
+Files: packages/webui/src/agentTemplates.ts, packages/webui/src/components/AgentTemplateChooser.tsx, packages/webui/test/mainHostAgentTemplates.e2e.mjs, packages/webui/src/agentPermissions.ts, packages/webui/src/temporaryAgents.ts, packages/webui/src/components/AgentPermissionPicker.tsx, packages/webui/src/components/AgentSettingsSummaries.tsx, packages/webui/src/components/TemporaryAgents.tsx, packages/webui/src/components/useAgentSkills.ts, packages/webui/test/agentPermissions.test.mjs, packages/webui/test/mainHostAgentCreation.e2e.mjs
 Secondary files: packages/webui/src/agentCreation.ts, packages/webui/src/createAgent.ts, packages/webui/src/components/AgentCreationMenu.tsx, packages/webui/src/components/AgentSettingsFields.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemView.tsx, skills/agent-management/references/memory-templates/restricted-worker.rules.json, skills/agent-management/references/memory-templates/channel-assistant.rules.json
 
 ## Purpose
 
-What New agent can choose beyond names and placement (memory source, skill copies, permissions), how an existing Agent's permissions are summarised and replaced, and the cleanup of [temporary Agents](../behaviors/sessions-and-agents.md#temporary-agents). The form itself follows [D-webui-agent-settings-form](./webui-system-agents.md#d-webui-agent-settings-form); the routes are in [dotnet-webui-agents-setup](./dotnet-webui-agents-setup.md).
+The purpose templates New agent starts from, what it can choose beyond names and placement (memory source, skill copies, permissions), how an existing Agent's permissions are summarised and replaced, and the cleanup of [temporary Agents](../behaviors/sessions-and-agents.md#temporary-agents). The form itself follows [D-webui-agent-settings-form](./webui-system-agents.md#d-webui-agent-settings-form); the routes are in [dotnet-webui-agents-setup](./dotnet-webui-agents-setup.md).
 
 ## Key Exports
 
@@ -14,6 +14,16 @@ What New agent can choose beyond names and placement (memory source, skill copie
 - `AgentPermissionPicker` — the choice, its explanation and its warnings. `AgentPermissionsSummary` and `AgentSkillsSummary` — the inspector's counterparts.
 - `cleanableAgents`, `cleanUpAgents`, `deleteAgent`, `isFinishedTemporary` (`temporaryAgents.ts`); `FinishedTemporaryAgents`, `TemporaryAgentCleanup` (`TemporaryAgents.tsx`).
 - `useAgentSkills(agentId)` — the skill listing with refresh on return, shared with the Skills tab.
+
+## Purpose templates
+
+[2026-12-29, user decision] New agent first asks what the Agent is for. Each template shows a sample result, what it does first, its permissions with the reason, its schedule and what it needs, before anything is created. Blank agent is one click away and gives the plain form; Copy an existing agent opens it with memory and permissions set to copy.
+
+- Built-in templates are files of the agent-management skill, `references/agent-templates/<id>/`: `template.json` (suggested ID, icon, permission preset, whether it works in one directory, its one question, cron, needs) and `en.md`/`zh-CN.md`, whose front matter is UI copy and whose body is the memory. They are bundled with the chooser, which loads only when New agent opens. Keeping them in the skill gives models the same starting files.
+- A template uses an existing permission preset and never widens one. What the memory asks for but the preset doesn't enforce ("don't change code") is stated as such in `permissionReason`.
+- **Needs** are checked against the installation: a Node other than master, an enabled and configured chat channel, a default model with web search on (read from `models.yaml`; unknown shows no state). A missing one is named with a link to its section, and doesn't block creation. [user decision] On an installation with only master the user adds a Node or chooses wider permissions in the form; Foxwarm doesn't widen them by itself.
+- The form is the shared one, without description, skills and the folded defaults: Node and directory come first. The first online Node other than master is filled in when the template needs one. The memory shows the answer in place and stops following it once edited.
+- Create makes the Agent with `initialMemory` and `rules`, puts the first message in the main Session's composer unsent, then creates the timer, only when it was checked. A timer that can't be created is reported on the created Agent. Nothing records which template an Agent came from.
 
 ## Permissions
 
@@ -32,7 +42,7 @@ What New agent can choose beyond names and placement (memory source, skill copie
 
 ## Memory and skills
 
-- Memory starts empty, is copied once (`copyMemoryFrom`) or stays shared (`inheritAgent`). Copying is an action at creation, so the inspector shows only the share.
+- Memory starts empty or from the template (`initialMemory`), is copied once (`copyMemoryFrom`) or stays shared (`inheritAgent`). Copying is an action at creation, so the inspector shows only the share.
 - Skills to copy come from the own and inherited skills of any Agent (`copySkills: [{agent, name}]`, `agent` being the Agent whose lookup finds the skill). Several source Agents may be used; a name equal to, inside or around a chosen one is disabled, as Main refuses overlapping destinations. An existing Agent has no copy route, so the inspector only counts its skills and links to the Skills tab.
 
 ## Creation that stopped halfway
