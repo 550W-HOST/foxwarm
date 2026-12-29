@@ -26,7 +26,7 @@ export class ChatTimelineSpace {
     void content.offsetHeight
   }
 
-  get needsFirstReserve() { return this.earlier && this.top === 0 }
+  get needsFirstReserve() { return this.earlier && this.top >= 0 && this.top < 1 }
 
   layout(content: HTMLElement, earlier: boolean, later: boolean, positioning: boolean, mounted: number) {
     this.content = content
@@ -85,7 +85,7 @@ export class ChatTimelineSpace {
     this.placeHeader(distance)
     const pastEnd = this.after() - (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
     if (this.newer) this.newer.style.transform = pastEnd > 0 ? `translateY(${pastEnd}px)` : ''
-    const needsOrigin = this.earlier ? this.top < RESERVE / 4 : this.top < 0 || this.top > 0 && distance < scroller.clientHeight
+    const needsOrigin = this.earlier ? this.top < RESERVE / 4 : this.top < 0 || this.top >= 1 && distance < scroller.clientHeight
     const outside = distance < -scroller.clientHeight || pastEnd > scroller.clientHeight
     if ((!needsOrigin && !outside) || this.frame) return
     let idleFrames = 0
@@ -102,9 +102,12 @@ export class ChatTimelineSpace {
         return
       }
       const offset = scroller.scrollTop - this.top
+      // The browser can round scrollTop to whole pixels. Translate the
+      // origin by whole pixels too, keeping fractional layout in the spacer.
+      const fraction = this.top - Math.floor(this.top)
       let next = this.top
-      if (this.earlier && next < RESERVE / 4) next = RESERVE
-      if (!this.earlier && (next < 0 || offset < scroller.clientHeight)) next = 0
+      if (this.earlier && next < RESERVE / 4) next = RESERVE + fraction
+      if (!this.earlier && (next < 0 || offset < scroller.clientHeight)) next = fraction
       const upper = offset < -scroller.clientHeight ? 0 : offset
       const lower = scroller.scrollHeight - this.top - this.after() - scroller.clientHeight
       const target = Math.max(0, next + Math.min(upper, Math.max(0, lower)))

@@ -389,6 +389,31 @@ for (const event of ['touchend', 'touchcancel']) test(`${event} on a detached to
   await page.close()
 })
 
+test('calibrating the beginning preserves the exact row offset after fractional growth', async () => {
+  const page = await open('/?two-pages', true)
+  await page.$eval(SCROLLER, s => {
+    for (const [type, clientY] of [['touchstart', 100], ['touchmove', 200]]) {
+      s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY }] }))
+    }
+    s.scrollTop = parseFloat(s.querySelector('.foxwarm-chat-messages-content').style.paddingTop) + 50
+  })
+  await page.waitForSelector(row(1))
+  const before = await page.$eval(SCROLLER, async s => {
+    const frame = () => new Promise(requestAnimationFrame)
+    s.scrollTop = parseFloat(s.querySelector('.foxwarm-chat-messages-content').style.paddingTop) + 300
+    await frame()
+    s.querySelector('.foxwarm-chat-timeline').style.paddingTop = '7.375px'
+    await frame()
+    await frame()
+    const y = s.querySelector('[data-chat-message-anchor-key]').getBoundingClientRect().top
+    s.dispatchEvent(new Event('touchend', { bubbles: true }))
+    return y
+  })
+  await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages').scrollTop < 400, { timeout: 4000 })
+  assert.equal(await page.$eval(row(1), e => e.getBoundingClientRect().top), before)
+  await page.close()
+})
+
 test('a held touch and a long frame during momentum both postpone calibration at the beginning', async () => {
   const page = await open('/?two-pages', true)
   await page.$eval(SCROLLER, s => {
