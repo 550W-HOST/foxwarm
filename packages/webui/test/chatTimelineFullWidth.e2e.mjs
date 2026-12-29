@@ -122,6 +122,7 @@ before(async () => {
           { key: '11:0:text:0', kind: 'text', seq: 11, lastSeq: 11, partIndex: 0,
             message: { role: 'model', __meta: { seq: 11, timestamp: messages[10].__meta.timestamp }, parts: [{ text: messages[10].parts[0].text }] } },
         ]
+    if (params.has('foldedInput')) conversationRows[1].role = 'user'
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
     const conversationTail = { session, queueLength: 0, queuedMessages: [],
       controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
@@ -200,6 +201,21 @@ test('non-user messages fill the timeline width; user bubbles keep the 80% cap (
     return { right: bubble.right, width: bubble.width }
   })
   assert.ok(near(user.right, timeline.right) && user.width <= timeline.width * 0.8 + 1, JSON.stringify({ user, timeline }))
+})
+
+for (const width of [1200, 390]) test(`an Activity that starts with a folded input keeps its usage at the right edge (${width}px)`, async () => {
+  await page.setViewport({ width, height: 1000 })
+  await page.goto(`${fixtureUrl}/?view=conversation&foldedInput=1`)
+  await page.waitForSelector('[data-timeline-activity] [data-conversation-usage-toggle]')
+  const { activity, usage, bubble } = await page.evaluate(() => {
+    const box = element => { const { left, right, width } = element.getBoundingClientRect(); return { left, right, width } }
+    const activity = document.querySelector('[data-timeline-activity]')
+    return { activity: box(activity), usage: box(activity.querySelector('[data-conversation-usage-toggle]')), bubble: box(document.querySelector('.foxwarm-user-message-bubble')) }
+  })
+  const timeline = await timelineBox()
+  assert.ok(near(activity.left, timeline.left) && near(activity.right, timeline.right), JSON.stringify({ activity, timeline }))
+  assert.ok(near(usage.right, timeline.right, 10), JSON.stringify({ usage, timeline }))
+  assert.ok(near(bubble.right, timeline.right) && bubble.width <= timeline.width * 0.8 + 1, JSON.stringify({ bubble, timeline }))
 })
 
 test('a long channel sender stays in the user column on a phone; plain WebUI input has no source', async () => {

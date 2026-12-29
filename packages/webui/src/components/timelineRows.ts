@@ -682,8 +682,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       systemLikeMessage,
       interleavedToolGroup: pairedToolResponse !== null,
       marginClass: activityDetails ? '' : nestedDepth > 0 ? 'mt-2' : (shouldSkipMargin ? '' : 'mt-4'),
-      // Non-user messages fill the timeline's content width; user bubbles keep their cap.
-      widthClass: !systemLikeMessage && msg.role === 'user'
+      // Non-user messages fill the timeline's content width; user bubbles keep their cap. An
+      // activity can start with a folded input, whose role is also user.
+      widthClass: !threadLikeMessage && msg.role === 'user'
         ? (nestedDepth > 0 ? 'max-w-[85%]' : 'max-w-[80%]')
         : 'w-full',
       ...(nestedDepth === 0 && ownsAnchor ? { anchorKey: getMessageViewportAnchorKey(msg) || undefined } : {}),
