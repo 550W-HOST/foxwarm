@@ -451,6 +451,16 @@ export function useMessageRevealRequests(sessionIds: readonly (string | undefine
   const changeView = useRef(setView)
   changeView.current = setView
   const key = sessionIds.filter(Boolean).join('\n')
+  // Choosing another view gives a waiting jump up; the switch to Conversation made for it doesn't.
+  const lastView = useRef(view)
+  useEffect(() => {
+    if (lastView.current === view) return
+    lastView.current = view
+    for (const id of key.split('\n')) {
+      const waiting = pendingReveals.get(id)
+      if (waiting && !(waiting.returnTo && view === 'conversation')) pendingReveals.delete(id)
+    }
+  }, [key, view])
   useEffect(() => {
     if (!ready) return
     const ids = key.split('\n')

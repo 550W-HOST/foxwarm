@@ -266,6 +266,22 @@ try {
   await until(async () => (await flashed()).includes('Read the early log'), 'the jump after Retry', 15000)
   await stays('the retried jump stays', () => shown('Read the early log'), 1500)
 
+  // Choosing another view after the failure gives the jump up too.
+  const choose = async name => {
+    await page.click(`.foxwarm-chat-root[data-chat-session-id="${old.id}"] [data-timeline-view-switch="${name}"]`)
+    await page.waitForFunction(name => localStorage.getItem('foxwarm_timeline_view_v1') === name, {}, name)
+  }
+  await useView('grouped')
+  historyReply = fail
+  await openStep(old, 'echo early-step')
+  await until(async () => (await retry()).asElement(), 'the failed history', 10000)
+  await choose('detailed')
+  historyReply = null
+  await sleep(500)
+  await choose('conversation')
+  await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-root')].some(root => root.checkVisibility() && root.textContent.includes('Plain reply.')))
+  await stays('a jump given up by choosing a view does not run later', async () => !await flashed() && !await shown('Read the early log'), 4000)
+
   // Of two steps asked for one after the other, the later one is shown.
   await useView('conversation')
   historyReply = late
