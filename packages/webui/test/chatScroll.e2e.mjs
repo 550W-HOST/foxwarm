@@ -110,9 +110,9 @@ before(async () => {
       }
       if (url.pathname.endsWith('/history')) {
         window.rawReads += 1
-        if (params.has('restore')) {
+        if (params.has('restore') || params.has('slow')) {
           const prefix = url.searchParams.has('prefixLength')
-          if (prefix) await new Promise(resolve => (window.release ??= []).push(resolve))
+          if (prefix || params.has('slow')) await new Promise(resolve => (window.release ??= []).push(resolve))
           return Response.json({ session, messages: prefix ? active.slice(0, -100) : active.slice(-100), historyVersion: 1, latestSeq: LAST, nextMessageSeq: LAST + 1, windowedHistory: acp, hasEarlier: true, prefixLength: acp ? 0 : active.length - 100 })
         }
         return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, historyComplete: true })
@@ -485,6 +485,44 @@ for (const acp of [true, false]) test(`a ${acp ? 'windowed ACP' : 'local'} reade
     const row = document.querySelector('[data-chat-message-anchor-key="seq-local-601"]')
     return row && Math.abs(row.getBoundingClientRect().top - row.closest('.foxwarm-chat-messages').getBoundingClientRect().top + 5) <= 1
   }, { timeout: 5000 })
+  await page.close()
+})
+
+test('switching to a slow local view shows loading through both the tail and prefix requests', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.goto(`${fixtureUrl}/?slow&images=none&view=conversation`)
+  await page.evaluate(() => window.ready())
+  const question = '[data-chat-message-anchor-key="seq-local-757"]'
+  await page.waitForFunction(selector => {
+    const s = document.querySelector('.foxwarm-chat-messages'), row = s.querySelector(selector)
+    const deltaY = row ? row.getBoundingClientRect().top - s.getBoundingClientRect().top + 5 : -600
+    if (Math.abs(deltaY) <= 1) return true
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }))
+    s.scrollTop += deltaY
+    return false
+  }, { polling: 60, timeout: 8000 }, question)
+  await pause(300)
+  const offset = () => page.$eval(question, row => row.getBoundingClientRect().top - row.closest('.foxwarm-chat-messages').getBoundingClientRect().top)
+  const before = await offset()
+  await page.evaluate(() => window.show('grouped'))
+  await page.waitForFunction(() => window.release?.length === 1)
+  const indicator = '[data-local-history-loading]'
+  assert.equal(await page.$(indicator), null)
+  await page.waitForSelector(indicator, { timeout: 3000 })
+  for (let request = 1; request <= 2; request++) {
+    await page.waitForFunction(count => window.release.length === count, {}, request)
+    if (request === 2) await page.waitForSelector('[data-chat-message-anchor-key="seq-local-900"]')
+    assert.ok(await page.$eval(indicator, el => {
+      const view = document.querySelector('.foxwarm-chat-messages').getBoundingClientRect(), box = el.getBoundingClientRect()
+      return el.textContent.includes('Loading') && box.top >= view.top && box.bottom <= view.bottom
+    }))
+    await page.evaluate(index => window.release[index](), request - 1)
+  }
+  await page.waitForSelector(indicator, { hidden: true, timeout: 5000 })
+  await page.waitForSelector(question, { timeout: 5000 })
+  const after = await offset()
+  assert.ok(Math.abs(after - before) <= 2, JSON.stringify({ before, after }))
   await page.close()
 })
 

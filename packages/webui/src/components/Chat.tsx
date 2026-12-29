@@ -2193,6 +2193,19 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     applyViewportState(fallbackState)
   }, [applyViewportState, extendTimelineForAnchor, conversation, isFullHistoryLoaded, earlierHistoryError, isContentLayoutReady, messages, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, visibleMessages])
 
+  // A partial local tail may already be mounted outside the viewport while
+  // the saved line waits for the prefix. Keep feedback outside virtual space.
+  const [showHistoryLoading, setShowHistoryLoading] = useState(false)
+  const waitingForLocalHistory = historyMode === 'active' && !isFullHistoryLoaded && !earlierHistoryError && !sessionMissing
+  useEffect(() => {
+    if (!waitingForLocalHistory) return
+    const timer = window.setTimeout(() => setShowHistoryLoading(true), 500)
+    return () => { window.clearTimeout(timer); setShowHistoryLoading(false) }
+  }, [waitingForLocalHistory, viewportSessionId])
+  useLayoutEffect(() => {
+    if (showHistoryLoading && messages.length && !pendingViewportRestoreRef.current) setShowHistoryLoading(false)
+  }, [showHistoryLoading, messages, timelineMessages])
+
   // Carries on with a jump in each commit from the one it asked for: lands, mounts a loaded
   // message, loads the pages around an unloaded one, or gives up.
   useLayoutEffect(() => {
@@ -2961,6 +2974,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       )}
 
       <div className="foxwarm-chat-message-region relative min-h-0 flex-1">
+        {showHistoryLoading && waitingForLocalHistory && (
+          <div role="status" data-local-history-loading className="pointer-events-none absolute inset-x-0 top-4 z-10 text-center text-xs text-fw-text-muted">{t('chat.history.loading')}</div>
+        )}
         {/* A new Session's starting hint, a little above the middle of the space over the composer. */}
         {workbench && !noControls && historyLoaded && !sessionMissing && !sessionBusy && !pendingSend && (tail?.controls.isEmpty ?? activeMessages.length === 0) && messages.length === 0 && queuedMessages.length === 0 && (
           <div data-chat-empty className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center px-6 pb-[10%] text-center text-fw-ui text-fw-text-muted" style={{ bottom: 'var(--chat-composer-offset, 224px)' }}>
