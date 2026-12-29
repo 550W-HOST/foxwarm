@@ -29,6 +29,8 @@ Check out the branch, edit, install dependencies, build, test and commit without
 
 ## Push and open a pull request
 
+Before the push, inspect .git/config again without a connection, because builds can change it. Stop if it has a proxy, TLS, URL rewrite or program setting you didn't add. Git LFS files aren't uploaded by this connection. If the repository uses LFS, tell the user before pushing.
+
 When both operations are requested, use one `push_pr` command after reviewing the changes. Replace the example branch names and text. Use a branch in the same repository.
 
 ```sh

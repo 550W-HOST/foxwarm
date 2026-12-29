@@ -130,7 +130,7 @@ internal sealed partial class TenantConnections : ICommandConnections
             ["GIT_AUTHOR_NAME"] = author, ["GIT_COMMITTER_NAME"] = author,
             ["GIT_AUTHOR_EMAIL"] = email, ["GIT_COMMITTER_EMAIL"] = email,
             ["GIT_TERMINAL_PROMPT"] = "0", ["GIT_ASKPASS"] = "/bin/false", ["GIT_CONFIG_NOSYSTEM"] = "1",
-            ["GIT_CONFIG_GLOBAL"] = "/dev/null", ["GIT_TRACE"] = "0", ["GIT_TRACE_CURL"] = "0", ["GIT_CURL_VERBOSE"] = "",
+            ["GIT_CONFIG_GLOBAL"] = "/dev/null", ["GIT_TRACE"] = "0", ["GIT_TRACE_CURL"] = "0",
             ["GIT_TRACE2"] = "0", ["GIT_TRACE2_EVENT"] = "0", ["GIT_TRACE2_PERF"] = "0",
             ["GIT_CONFIG_COUNT"] = "5",
             ["GIT_CONFIG_KEY_0"] = "credential.helper", ["GIT_CONFIG_VALUE_0"] = "",

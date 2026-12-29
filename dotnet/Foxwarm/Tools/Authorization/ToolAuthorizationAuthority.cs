@@ -104,7 +104,7 @@ internal sealed class ToolApprovalRequiredException(
         return new(
             "tool_approval_unavailable",
             check.Assessment.Request.Connection is not null
-                ? "The command, Node or Cloudflare connection changed during approval. The command was not started."
+                ? "The command, Node or connection changed during approval. The command was not started."
                 : $"This call changed while it waited for approval: {check.Resolved.Source} `{check.Resolved.Name}` now needs approval under rule {RuleId(check.Assessment)}, which the approval did not cover. It was not executed."
         );
     }
