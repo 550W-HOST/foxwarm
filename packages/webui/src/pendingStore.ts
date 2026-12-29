@@ -7,9 +7,14 @@ const database = `foxwarm-pending:${API_BASE_PATH}`
 const table = 'queues'
 interface SavedQueue { scope: string; sessionId: string; owner: string; rows: PendingSend[]; expires: number }
 let owner = 'instance'
+let verified = false
+
+/** Prefix of what this verified login keeps in the browser for this installation; empty until the login is known. */
+export const ownStorageKey = (key: string) => verified ? `${key}:${API_BASE_PATH}:${owner}` : ''
 
 /** The same verified auth payload that owns the browser log, including individual guests. */
 export function setPendingOwner(auth: { accountId?: string; identityId?: string }) {
+  verified = true
   owner = auth.accountId ? `account:${auth.accountId}` : auth.identityId ? `identity:${auth.identityId}` : 'instance'
 }
 let connection: Promise<IDBDatabase> | undefined

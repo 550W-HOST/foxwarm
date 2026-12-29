@@ -6,7 +6,7 @@ import type { MessageKey } from '../i18n/core'
 import { useI18n } from '../i18n/react'
 import { makePlainComposerDraft } from '../composerDraft'
 import { DocNotesContext } from '../docNotesContext'
-import { addNote, formatLines, MAX_NOTES, moveNotes, NOTE_COMMENT_LIMIT, noteDocumentName, parseLines, readNotes, relocateNote, removeNotes, serializeNotes, sourceLines, updateNotes, useNotes, type DocNote } from '../docNotes'
+import { formatLines, markChanged, MAX_NOTES, moveNotes, newNoteId, NOTE_COMMENT_LIMIT, noteDocumentName, notesAvailable, notesUnchanged, noteText, parseLines, putNote, readNotes, relocateNote, removeNotes, sameDocument, serializeNotes, SOURCE_LIMIT, sourceLines, useNotes, type DocNote } from '../docNotes'
 import { clipQuoteText, QUOTE_SELECTION_LIMIT, type DocumentQuote } from '../messageQuote'
 import { isMember } from '../memberAccess'
 import { pendingQueue } from '../pendingQueue'
@@ -20,13 +20,15 @@ import { readTimelineRange } from './timelineSelection'
 export type NotePlace = Pick<DocNote, 'quote' | 'lines' | 'region'>
 /** What the comment box is beside, in viewport pixels at the time. */
 type Anchor = { left: number; top: number; bottom: number }
-type Editing = { place: NotePlace; anchor: Anchor; note?: DocNote }
+type Editing = { note: DocNote; anchor: Anchor }
+/** The document as read just before sending: its text, that it is gone, or null when it can't be told. */
+export type Fresh = { text?: string } | 'missing' | null
 
 export type DocNotesController = ReturnType<typeof useDocNotes>
 
-export function useDocNotes(document: DocumentQuote | null, { text, fixed, title }: { text?: string; /** The document belongs to this Session. */ fixed?: string; title?: string } = {}) {
+export function useDocNotes(document: DocumentQuote | null, { text, fixed, title, aside }: { text?: string; /** The document belongs to this Session. */ fixed?: string; title?: string; /** Shown along with other things, so an unfinished comment waits to be opened. */ aside?: boolean } = {}) {
   const host = useContext(DocNotesContext)
-  const key = document && host ? JSON.stringify([document.file, document.node, document.brief]) : ''
+  const key = document && host && notesAvailable() ? JSON.stringify([document.file, document.node, document.brief]) : ''
   const source = useMemo<DocumentQuote | null>(() => {
     if (!key) return null
     const [file, node, brief] = JSON.parse(key)
@@ -34,59 +36,73 @@ export function useDocNotes(document: DocumentQuote | null, { text, fixed, title
   }, [key])
   const [chosen, setChosen] = useState<string | null>(null)
   const target = fixed ?? chosen ?? host?.target?.id ?? ''
-  const notes = useNotes(target, source ?? undefined)
+  const stored = useNotes(target, source ?? undefined)
+  // Each view places the notes in the text it shows; the stored ones keep where they were written.
+  const notes = useMemo(() => text === undefined ? stored : stored.map(note => relocateNote(note, text)), [stored, text])
   const [editing, setEditing] = useState<Editing | null>(null)
   const [picking, setPicking] = useState(false)
   const [listOpen, setListOpen] = useState(false)
   const [error, setError] = useState<{ key: MessageKey; count?: number } | null>(null)
+  const [sending, setSending] = useState(false)
 
-  useEffect(() => { setEditing(null); setPicking(false) }, [key])
-  // A new version of the document moves the notes with their text.
+  // A comment left unfinished is open again.
   useEffect(() => {
-    if (source && text !== undefined && notes.length) updateNotes(target, note => notes.includes(note) ? relocateNote(note, text) : note)
-  }, [source, text, notes, target])
+    const unfinished = source && !aside ? readNotes(target).find(note => note.draft?.trim() && sameDocument(note, source)) : undefined
+    setEditing(unfinished ? { note: unfinished, anchor: { left: window.innerWidth / 2 - 170, top: window.innerHeight / 3, bottom: window.innerHeight / 3 } } : null)
+    setPicking(false)
+  }, [key])
 
   const begin = useCallback((place: NotePlace, anchor: Anchor) => {
+    if (!source) return
     setPicking(false)
     setError(null)
-    setEditing({ place, anchor })
-  }, [])
-  const save = (comment: string) => {
-    if (!source || !editing) return
-    const { note, place } = editing
-    const saved = note ? updateNotes(target, other => other.id === note.id ? { ...other, comment } : other)
-      : addNote(target, { ...source, ...place, comment, source: text === undefined ? undefined : sourceLines(text, place.lines) })
-    if (!saved) setError(!note && readNotes(target).length >= MAX_NOTES ? { key: 'notes.full', count: MAX_NOTES } : { key: 'notes.storeFailed' })
-    else setEditing(null)
+    const lines = text === undefined ? undefined : sourceLines(text, place.lines)
+    const found = lines !== undefined && lines.length <= SOURCE_LIMIT
+    setEditing({ note: { id: newNoteId(), ...source, ...place, comment: '', lines: found ? place.lines : undefined, source: found ? lines : undefined }, anchor })
+  }, [source, text])
+  const put = (note: DocNote): boolean => {
+    const kept = putNote(target, note)
+    setError(kept ? null : readNotes(target).length >= MAX_NOTES ? { key: 'notes.full', count: MAX_NOTES } : { key: 'notes.storeFailed' })
+    return kept
   }
   const choose = (session: string) => {
     if (moveNotes(target, session, new Set(notes.map(note => note.id)))) { setChosen(session); setError(null) }
     else setError({ key: 'notes.full', count: MAX_NOTES })
   }
   /** Queues the notes as one message of the target; true when they are no longer here. */
-  const send = (): boolean => {
-    if (!target || !notes.length) return false
+  const send = async (read?: () => Promise<Fresh>): Promise<boolean> => {
+    if (!target || !stored.length || sending) return false
     setError(null)
-    const ids = new Set(notes.map(note => note.id))
-    if (!pendingQueue(target).append({ draft: makePlainComposerDraft(serializeNotes(notes)), files: [] }, 'now')) { setError({ key: 'notes.sendFailed' }); return false }
-    removeNotes(target, ids)
+    setSending(true)
+    const fresh = read ? await read() : { text }
+    setSending(false)
+    if (!fresh) return false
+    // Reading takes time: another tab may have sent, moved or changed them meanwhile. Then nothing is sent.
+    if (!notesUnchanged(target, stored)) return false
+    const placed = stored.map(note => fresh === 'missing' ? markChanged(note) : fresh.text === undefined ? note : relocateNote(note, fresh.text))
+    if (!pendingQueue(target).append({ draft: makePlainComposerDraft(serializeNotes(placed)), files: [] }, 'now')) { setError({ key: 'notes.sendFailed' }); return false }
+    removeNotes(target, new Set(stored.map(note => note.id)))
+    setEditing(null)
     if (target !== host?.target?.id) host?.openSession?.(target)
     return true
   }
+  /** Drops what was typed since the comment was last saved. */
+  const cancel = () => { if (editing) put({ ...editing.note, draft: undefined }); setEditing(null) }
   /** Leaves what is in progress, for Escape; false when nothing was. */
   const escape = () => {
-    if (editing) setEditing(null)
+    if (editing) cancel()
     else if (picking) setPicking(false)
     else return false
     return true
   }
   return {
-    enabled: !!source, source, notes, target, editing, picking, listOpen, error, text,
+    enabled: !!source, source, notes, target, editing, picking, listOpen, error, sending,
     targetTitle: fixed ? title ?? fixed : chosen ? null : host?.target?.title ?? null,
     canChoose: !fixed && !!host?.openSession && !isMember(),
-    begin, save, choose, send, escape, setPicking, setListOpen,
-    edit: (note: DocNote, anchor: Anchor) => { setError(null); setEditing({ note, place: note, anchor }) },
-    cancel: () => setEditing(null),
+    begin, put, choose, send, cancel, fail: setError, escape, setPicking, setListOpen,
+    edit: ({ id }: DocNote, anchor: Anchor) => { const note = readNotes(target).find(other => other.id === id); setError(null); setEditing(note ? { note, anchor } : null) },
+    /** Closes the box; what it has stays with the notes. */
+    close: () => setEditing(null),
     remove: (id: string) => { removeNotes(target, new Set([id])) },
   }
 }
@@ -103,33 +119,30 @@ export function NotePlaceText({ note, document: named }: { note: DocumentQuote &
   return <>{[name, place].filter(Boolean).join(' · ')}</>
 }
 
-function CommentBox({ initial = '', saveLabel, onSave, onCancel, error, tall }: { initial?: string; saveLabel: string; onSave: (comment: string) => void; onCancel: () => void; error?: ReactNode; tall?: boolean }) {
+/** The box for one note. What is typed is kept as the note's draft at once, so closing the reader or the page loses nothing. */
+function CommentBox({ note, put, onClose, error, tall }: { note: DocNote; put: (note: DocNote) => boolean; onClose: () => void; error?: ReactNode; tall?: boolean }) {
   const { t } = useI18n()
-  const [comment, setComment] = useState(initial)
+  const [comment, setComment] = useState(note.draft ?? note.comment)
   const field = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { field.current?.focus({ preventScroll: true }) }, [])
-  // Closing the reader around it keeps what was written.
-  const latest = useRef({ comment, onSave, settled: false })
-  latest.current = { ...latest.current, comment, onSave }
-  useEffect(() => () => {
-    const { comment, onSave, settled } = latest.current
-    if (!settled && comment.trim() && comment !== initial) onSave(comment.trim())
+  useEffect(() => {
+    const element = field.current!
+    element.focus({ preventScroll: true })
+    element.setSelectionRange(element.value.length, element.value.length)
   }, [])
-  // A refused save leaves the box open; writing on makes it unsaved again.
-  const save = () => { if (comment.trim()) { latest.current.settled = true; onSave(comment.trim()) } }
-  const cancel = () => { latest.current.settled = true; onCancel() }
+  const save = () => { if (comment.trim() && put({ ...note, comment: comment.trim(), draft: undefined })) onClose() }
+  const cancel = () => { put({ ...note, draft: undefined }); onClose() }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel() }
     else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); save() }
   }
-  return <div onKeyDown={onKeyDown}>
+  return <div data-note-box onKeyDown={onKeyDown}>
     <textarea ref={field} data-note-comment aria-label={t('notes.write')} placeholder={t('notes.placeholder')} value={comment} maxLength={NOTE_COMMENT_LIMIT} rows={tall ? 5 : 3}
-      onChange={event => { latest.current.settled = false; setComment(event.target.value) }} className="fw-field block !h-auto w-full resize-none !py-2" />
+      onChange={event => { setComment(event.target.value); put({ ...note, draft: event.target.value }) }} className="fw-field block !h-auto w-full resize-none !py-2" />
     {error}
     <div className={`mt-2 flex gap-2 ${tall ? '[&>*]:h-11 [&>*]:flex-1' : 'justify-end'}`}>
       <button type="button" onClick={cancel} className={`fw-button ${tall ? 'fw-button-secondary' : 'fw-button-ghost'}`}>{t('common.cancel')}</button>
-      <button type="button" data-note-save disabled={!comment.trim()} onClick={save} className="fw-button fw-button-primary">{saveLabel}</button>
+      <button type="button" data-note-save disabled={!comment.trim()} onClick={save} className="fw-button fw-button-primary">{t(note.comment ? 'notes.save' : 'notes.add')}</button>
     </div>
   </div>
 }
@@ -144,7 +157,7 @@ export function NoteEditor({ notes, container }: { notes: DocNotesController; co
   const { t } = useI18n()
   const mobile = useMobileChatViewport()
   const box = useRef<HTMLDivElement>(null)
-  const { editing, source } = notes
+  const { editing } = notes
   useLayoutEffect(() => {
     const element = box.current
     if (!element || !editing) return
@@ -153,15 +166,15 @@ export function NoteEditor({ notes, container }: { notes: DocNotesController; co
     element.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - element.offsetWidth - 8))}px`
     element.style.top = `${Math.max(8, below ? anchor.bottom + 8 : Math.min(anchor.top, window.innerHeight) - element.offsetHeight - 8)}px`
   }, [editing, mobile])
-  if (!editing || !source) return null
-  const key = editing.note?.id ?? JSON.stringify(editing.place)
-  const label = editing.note ? t('notes.edit') : t('notes.write')
-  const comment = (tall: boolean) => <CommentBox key={key} tall={tall} initial={editing.note?.comment} saveLabel={editing.note ? t('notes.save') : t('notes.add')} onSave={notes.save} onCancel={notes.cancel} error={<ErrorText error={notes.error} />} />
-  if (mobile) return <BottomSheet onClose={notes.cancel} aria-label={label} data-note-editor="" container={container ?? undefined} onClick={event => event.stopPropagation()}
+  if (!editing) return null
+  const { note } = editing
+  const label = note.comment ? t('notes.edit') : t('notes.write')
+  const comment = (tall: boolean) => <CommentBox key={note.id} tall={tall} note={note} put={notes.put} onClose={notes.close} error={<ErrorText error={notes.error} />} />
+  if (mobile) return <BottomSheet onClose={notes.close} aria-label={label} data-note-editor="" container={container ?? undefined} onClick={event => event.stopPropagation()}
     heading={<div className="px-4 pb-1 text-fw-ui font-semibold">{label}</div>}>
     <div className="px-4 pb-6 pt-1">
-      <p className="m-0 text-fw-small text-fw-text-muted"><NotePlaceText note={{ ...source, ...editing.place }} document /></p>
-      {editing.place.quote && <blockquote className="my-2 line-clamp-3 border-l-2 border-fw-accent pl-3 text-fw-control text-fw-text-muted">{editing.place.quote}</blockquote>}
+      <p className="m-0 text-fw-small text-fw-text-muted"><NotePlaceText note={note} document /></p>
+      {note.quote && <blockquote className="my-2 line-clamp-3 border-l-2 border-fw-accent pl-3 text-fw-control text-fw-text-muted">{note.quote}</blockquote>}
       <div className="mt-2">{comment(true)}</div>
     </div>
   </BottomSheet>
@@ -187,14 +200,14 @@ const Marker = ({ number }: { number: number }) => <span aria-hidden="true" clas
 /** Unsent notes, each editable in place. */
 export function NoteList({ session, notes, named, onReveal }: { session: string; notes: readonly DocNote[]; named?: boolean; onReveal?: (note: DocNote) => void }) {
   const { t } = useI18n()
-  const [editing, setEditing] = useState('')
+  const [editing, setEditing] = useState<DocNote | null>(null)
   const [failed, setFailed] = useState(false)
   const iconButton = 'foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-fw-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong'
   return <ol data-note-list className="m-0 list-none divide-y divide-fw-border-muted p-0">
     {notes.map((note, index) => {
       const Icon = note.brief ? ScrollText : note.region ? Image : File
       const text = <>
-        <span className="block whitespace-pre-wrap break-words text-fw-control text-fw-text-strong">{note.comment}</span>
+        <span className="block whitespace-pre-wrap break-words text-fw-control text-fw-text-strong">{noteText(note)}</span>
         <span className={`mt-0.5 flex min-w-0 items-center gap-1.5 text-fw-small ${note.changed ? 'text-fw-warning' : 'text-fw-text-muted'}`}>
           {named && <Icon size={13} aria-hidden="true" className="shrink-0" />}
           <span className="max-w-[60%] shrink-0 truncate"><NotePlaceText note={note} document={named} /></span>
@@ -203,11 +216,11 @@ export function NoteList({ session, notes, named, onReveal }: { session: string;
       </>
       return <li key={note.id} data-note={note.id} className="flex min-w-0 items-start gap-2.5 px-4 py-2">
         <Marker number={index + 1} />
-        {editing === note.id ? <div className="min-w-0 flex-1"><CommentBox initial={note.comment} saveLabel={t('notes.save')} onCancel={() => setEditing('')}
-          onSave={comment => { const saved = updateNotes(session, other => other.id === note.id ? { ...other, comment } : other); setFailed(!saved); if (saved) setEditing('') }}
+        {editing?.id === note.id ? <div className="min-w-0 flex-1"><CommentBox note={editing} onClose={() => setEditing(null)}
+          put={next => { const kept = putNote(session, next); setFailed(!kept); return kept }}
           error={failed && <p role="alert" className="m-0 mt-1 text-fw-small text-fw-danger">{t('notes.storeFailed')}</p>} /></div> : <>
           {onReveal ? <button type="button" onClick={() => onReveal(note)} className="min-w-0 flex-1 text-left">{text}</button> : <div className="min-w-0 flex-1">{text}</div>}
-          <button type="button" aria-label={t('notes.edit')} data-tooltip onClick={() => { setFailed(false); setEditing(note.id) }} className={iconButton}><Pencil size={15} aria-hidden="true" /></button>
+          <button type="button" aria-label={t('notes.edit')} data-tooltip onClick={() => { setFailed(false); setEditing(readNotes(session).find(other => other.id === note.id) ?? null) }} className={iconButton}><Pencil size={15} aria-hidden="true" /></button>
           <button type="button" aria-label={t('notes.delete')} data-tooltip onClick={() => removeNotes(session, new Set([note.id]))} className={iconButton}><Trash2 size={15} aria-hidden="true" /></button>
         </>}
       </li>
@@ -219,21 +232,16 @@ export function NoteList({ session, notes, named, onReveal }: { session: string;
 export function NotesBar({ notes, onReveal, beforeSend, onSent, narrow }: {
   notes: DocNotesController
   onReveal?: (note: DocNote) => void
-  /** Checks the document again; false stops the sending. */
-  beforeSend?: () => Promise<boolean>
+  /** Reads the document again. */
+  beforeSend?: () => Promise<Fresh>
   onSent?: () => void
   /** Inside the Session panel. */
   narrow?: boolean
 }) {
   const { t } = useI18n()
   const [choosing, setChoosing] = useState(false)
-  const [checking, setChecking] = useState(false)
   if (!notes.enabled || !notes.notes.length) return null
-  const send = async () => {
-    setChecking(true)
-    try { if (beforeSend && !await beforeSend()) return } finally { setChecking(false) }
-    if (notes.send()) onSent?.()
-  }
+  const send = async () => { if (await notes.send(beforeSend)) onSent?.() }
   const selecting = notes.canChoose && (choosing || !notes.targetTitle)
   const Chevron = notes.listOpen ? ChevronDown : ChevronUp
   return <div data-notes-bar className={`shrink-0 border-t border-fw-border bg-fw-surface ${narrow ? 'mt-2 rounded-fw-md border' : ''}`}>
@@ -251,7 +259,7 @@ export function NotesBar({ notes, onReveal, beforeSend, onSent, narrow }: {
           {notes.canChoose ? <button type="button" data-notes-target aria-label={t('notes.changeSession')} data-tooltip onClick={() => setChoosing(true)} className="fw-button fw-button-ghost min-w-0 !shrink !px-1.5"><span className="min-w-0 truncate">{notes.targetTitle}</span><ChevronDown size={14} aria-hidden="true" className="shrink-0" /></button>
             : <span className="truncate">{notes.targetTitle}</span>}
         </span>)}
-      <button type="button" data-notes-send disabled={checking || !notes.target} aria-busy={checking || undefined} onClick={() => void send()} className={`fw-button fw-button-primary shrink-0 ${narrow ? 'fw-button-compact' : ''}`}><Send size={15} aria-hidden="true" />{t('notes.send')}</button>
+      <button type="button" data-notes-send disabled={notes.sending || !notes.target} aria-busy={notes.sending || undefined} onClick={() => void send()} className={`fw-button fw-button-primary shrink-0 ${narrow ? 'fw-button-compact' : ''}`}><Send size={15} aria-hidden="true" />{t('notes.send')}</button>
     </div>
   </div>
 }
@@ -281,7 +289,7 @@ export function NotedText({ notes, revision, scroller, className = '', children 
       const range = note.changed ? null : locateNote(element, note.quote, note.lines)
       return range ? [{ note, number: index + 1, range }] : []
     })
-    const writing = editing && !editing.note ? locateNote(element, editing.place.quote, editing.place.lines) : null
+    const writing = editing && !list.some(note => note.id === editing.note.id) ? locateNote(element, editing.note.quote, editing.note.lines) : null
     const ranges = [...found.map(entry => entry.range), ...(writing ? [writing] : [])]
     for (const range of ranges) highlight?.add(range)
     const place = () => {

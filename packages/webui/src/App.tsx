@@ -2037,7 +2037,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (tab.type === 'brief') {
       const record = sessions.find(row => row.id === tab.sessionId || row.aliases?.includes(tab.sessionId))
       const id = record?.id || tab.sessionId
-      return visible && <BriefReader key={id} id={id} title={sessionTitle(id)} stamp={record?.brief} currentNode={record?.currentNode} cwd={record?.cwd} onSent={() => { void openChatTab(id) }} {...briefActions} />
+      return visible && <BriefReader key={id} id={id} title={sessionTitle(id)} stamp={record?.brief} agent={record?.agent} currentNode={record?.currentNode} cwd={record?.cwd} onSent={() => { void openChatTab(id) }} {...briefActions} />
     }
 
     if (tab.type === 'chat') {

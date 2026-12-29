@@ -1,79 +1,94 @@
 // Notes on a document, kept in this browser until they are sent. They belong to the Session they
 // will go to, like its composer draft; notes written where no Session is chosen yet wait under ''.
 import { useMemo, useSyncExternalStore } from 'react'
-import { personalKey } from './memberAccess'
+import { ownStorageKey } from './pendingStore'
 import { documentQuoteName, serializeDocumentQuote, type DocumentQuote } from './messageQuote'
 
 export interface DocNote extends DocumentQuote {
   id: string
   /** The quoted text; empty for a place in an image or a whole file. */
   quote: string
-  /** The source text of `lines`, by which a new version is searched. */
+  /** The whole source lines of `lines` when written: the paragraph or table row it is looked for by. */
   source?: string
+  /** Empty until the note is added. */
   comment: string
+  /** What the open comment box has, until it is saved or cancelled. */
+  draft?: string
 }
+
+/** What a note says if it is sent now. */
+export const noteText = (note: DocNote) => note.draft?.trim() || note.comment
 
 export const MAX_NOTES = 50
 export const NOTE_COMMENT_LIMIT = 2000
-const SOURCE_LIMIT = 4000
 
-const PREFIX = personalKey('foxwarm_doc_notes_v1') + ':'
-const cache = new Map<string, readonly DocNote[]>()
+const PREFIX = 'foxwarm_doc_notes_v1'
+const storageKey = (session: string) => { const own = ownStorageKey(PREFIX); return own && `${own}:${session}` }
+/** Notes need a verified login, whose own they are. */
+export const notesAvailable = () => !!ownStorageKey(PREFIX)
+const cache = new Map<string, { raw: string; notes: readonly DocNote[] }>()
 const listeners = new Set<() => void>()
 const NONE: readonly DocNote[] = []
 const text = (value: unknown) => typeof value === 'string'
 
+/** The stored notes, also those another tab wrote a moment ago. */
 export function readNotes(session: string): readonly DocNote[] {
-  const cached = cache.get(session)
-  if (cached) return cached
+  const key = storageKey(session)
+  if (!key) return NONE
+  let raw = ''
+  try { raw = localStorage.getItem(key) || '' } catch { /* Browser storage unavailable. */ }
+  const cached = cache.get(key)
+  if (cached?.raw === raw) return cached.notes
   let notes = NONE
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(PREFIX + session) || '[]')
+    const saved: unknown = JSON.parse(raw || '[]')
     if (Array.isArray(saved)) notes = saved.filter(note => note && text(note.id) && text(note.quote) && text(note.comment) && (text(note.file) || text(note.brief)))
-  } catch { /* Browser storage unavailable or damaged: start empty. */ }
-  cache.set(session, notes)
+  } catch { /* Damaged: start empty. */ }
+  cache.set(key, { raw, notes })
   return notes
 }
 
 /** False when the browser can't keep the notes; the previous ones stay. */
 function write(session: string, notes: readonly DocNote[]): boolean {
+  const key = storageKey(session)
+  if (!key) return false
   try {
-    if (notes.length) localStorage.setItem(PREFIX + session, JSON.stringify(notes))
-    else localStorage.removeItem(PREFIX + session)
+    if (notes.length) localStorage.setItem(key, JSON.stringify(notes))
+    else localStorage.removeItem(key)
   } catch { return false }
-  cache.set(session, notes)
   for (const listener of listeners) listener()
   return true
 }
 
 if (typeof window !== 'undefined') window.addEventListener?.('storage', event => {
-  if (event.key !== null && !event.key.startsWith(PREFIX)) return
-  if (event.key === null) cache.clear()
-  else cache.delete(event.key.slice(PREFIX.length))
-  for (const listener of listeners) listener()
+  if (event.key === null || event.key.startsWith(PREFIX)) for (const listener of listeners) listener()
 })
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
 export const sameDocument = (a: DocumentQuote, b: DocumentQuote) => a.brief !== undefined || b.brief !== undefined ? a.brief === b.brief : a.file === b.file && a.node === b.node
 
-/** A Session's notes, or only those on one document. */
+/** A Session's notes that say something, or only those on one document. */
 export function useNotes(session: string, document?: DocumentQuote): readonly DocNote[] {
   const notes = useSyncExternalStore(subscribe, () => readNotes(session))
-  return useMemo(() => document ? notes.filter(note => sameDocument(note, document)) : notes, [notes, document])
+  return useMemo(() => notes.filter(note => noteText(note) && (!document || sameDocument(note, document))), [notes, document])
 }
 
-export function addNote(session: string, note: Omit<DocNote, 'id'>): boolean {
+export const newNoteId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+/** Adds or replaces a note; one left without words is dropped. */
+export function putNote(session: string, note: DocNote): boolean {
   const notes = readNotes(session)
-  if (notes.length >= MAX_NOTES) return false
-  const { source, ...rest } = note
-  return write(session, [...notes, { ...rest, ...(source && source.length <= SOURCE_LIMIT ? { source } : {}), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }])
-}
-export const updateNotes = (session: string, change: (note: DocNote) => DocNote): boolean => {
-  const before = readNotes(session)
-  const after = before.map(change)
-  return after.every((note, index) => note === before[index]) || write(session, after)
+  const known = notes.some(other => other.id === note.id)
+  if (!noteText(note)) return !known || removeNotes(session, new Set([note.id]))
+  if (!known && notes.length >= MAX_NOTES) return false
+  return write(session, known ? notes.map(other => other.id === note.id ? note : other) : [...notes, note])
 }
 export const removeNotes = (session: string, ids: ReadonlySet<string>): boolean => write(session, readNotes(session).filter(note => !ids.has(note.id)))
+/** Whether every note is still stored as it is here. */
+export const notesUnchanged = (session: string, notes: readonly DocNote[]): boolean => {
+  const stored = new Map(readNotes(session).map(note => [note.id, JSON.stringify(note)]))
+  return notes.every(note => stored.get(note.id) === JSON.stringify(note))
+}
 
 /** Gives notes to another Session; false when it has no room or the browser can't keep them. */
 export function moveNotes(from: string, to: string, ids: ReadonlySet<string>): boolean {
@@ -83,9 +98,9 @@ export function moveNotes(from: string, to: string, ids: ReadonlySet<string>): b
   return removeNotes(from, ids)
 }
 
-/** The notes as message text: each quote, then what was written about it. */
-export const serializeNotes = (notes: readonly DocNote[]): string =>
-  notes.map(note => `${serializeDocumentQuote(note, note.quote)}\n${note.comment.trim()}`).join('\n\n')
+/** The notes as message text: each quote, then what was written about it. `unchecked` lines are those at the time of writing. */
+export const serializeNotes = (notes: readonly DocNote[], unchecked = false): string =>
+  notes.map(note => `${serializeDocumentQuote(unchecked && note.lines ? { ...note, unchecked } : note, note.quote)}\n${noteText(note).trim()}`).join('\n\n')
 
 export const noteDocumentName = documentQuoteName
 
@@ -95,42 +110,30 @@ export const parseLines = (lines: string | undefined): { start: number; end: num
 }
 export const formatLines = (start: number, end = start) => end > start ? `${start}-${end}` : String(start)
 
+/** Longer passages are quoted without lines, since they could not be looked for again. */
+export const SOURCE_LIMIT = 20_000
+
 const splitLines = (value: string) => value.replace(/\r\n?/g, '\n').split('\n')
 export const sourceLines = (value: string, lines: string | undefined): string | undefined => {
   const range = parseLines(lines)
   return range ? splitLines(value).slice(range.start - 1, range.end).join('\n') : undefined
 }
 
-const compact = (value: string) => value.replace(/\s+/g, '')
+/** A note whose text can't be pointed at: it keeps its quote and names no lines. */
+export const markChanged = (note: DocNote): DocNote => ({ ...note, lines: undefined, changed: true })
 
 /**
- * Finds a note's text in the document as it is now: the same source lines where they were, then
- * the one place that has them, then the one place that has the quoted words. Without a single
- * match the note is `changed`: it keeps its quote and names no place.
+ * Where a note's lines are in the document as it is now: in place, or at the one place that has
+ * all of them. Anything else counts as changed, even where the quoted words still appear.
+ * Views and the message derive this; the stored note keeps the place it was written at.
  */
 export function relocateNote(note: DocNote, document: string): DocNote {
-  if (!note.quote || note.lines === undefined && !note.changed) return note
-  const settle = (lines: string): DocNote => {
-    if (note.lines === lines && !note.changed) return note
-    const { changed: _, ...rest } = note
-    return { ...rest, lines, source: sourceLines(document, lines) }
-  }
+  const start = parseLines(note.lines)?.start
+  if (!start || note.source === undefined) return note
   const all = splitLines(document)
-  if (note.source !== undefined) {
-    const wanted = note.source.split('\n')
-    const at = (index: number) => wanted.every((line, offset) => all[index + offset] === line)
-    const start = parseLines(note.lines)?.start
-    if (start && at(start - 1)) return settle(formatLines(start, start + wanted.length - 1))
-    const found = all.flatMap((_, index) => at(index) ? [index + 1] : []).slice(0, 2)
-    if (found.length === 1) return settle(formatLines(found[0], found[0] + wanted.length - 1))
-  }
-  const words = compact(note.quote.replace(/…$/, ''))
-  let joined = ''
-  const starts = all.map(line => { const start = joined.length; joined += compact(line); return start })
-  const first = words ? joined.indexOf(words) : -1
-  if (first >= 0 && joined.indexOf(words, first + 1) < 0) {
-    const lineOf = (offset: number) => starts.findLastIndex((start, index) => start <= offset && compact(all[index]) !== '') + 1
-    return settle(formatLines(lineOf(first), lineOf(first + words.length - 1)))
-  }
-  return note.changed ? note : { ...note, changed: true }
+  const wanted = note.source.split('\n')
+  const at = (index: number) => wanted.every((line, offset) => all[index + offset] === line)
+  if (at(start - 1)) return note
+  const found = all.flatMap((_, index) => at(index) ? [index + 1] : [])
+  return found.length === 1 ? { ...note, lines: formatLines(found[0], found[0] + wanted.length - 1) } : markChanged(note)
 }

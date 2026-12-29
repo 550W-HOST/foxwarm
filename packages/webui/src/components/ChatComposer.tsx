@@ -8,7 +8,7 @@ import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { QuoteReference } from '../messageQuote'
-import { removeNotes, serializeNotes, useNotes } from '../docNotes'
+import { noteText, readNotes, removeNotes, serializeNotes, useNotes } from '../docNotes'
 import ComposerNotes from './ComposerNotes'
 import { ArrowUp, BellOff, ChevronUp, Hourglass, Paperclip, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
@@ -602,8 +602,10 @@ const ChatComposer = memo(function ChatComposer({
       setDismissedSlashQuery(submittedInput)
       return
     }
-    const noted = command ? [] : notes
-    const content = { draft: noted.length ? makeComposerDraft([{ type: 'text', text: serializeNotes(noted) + (submittedInput.trim() || attachments.length ? '\n\n' : '') }, ...submittedDraft.segments]) : submittedDraft, files: attachments }
+    // As stored now, whatever another tab did. Nothing waits for the documents to be read again.
+    const noted = command ? [] : readNotes(sessionId).filter(noteText)
+    if (!submittedInput.trim() && !attachments.length && !noted.length) return
+    const content = { draft: noted.length ? makeComposerDraft([{ type: 'text', text: serializeNotes(noted, true) + (submittedInput.trim() || attachments.length ? '\n\n' : '') }, ...submittedDraft.segments]) : submittedDraft, files: attachments }
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
     const focusRequest = origin && rootRef.current?.contains(origin) ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest

@@ -7,13 +7,16 @@ globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (ke
 globalThis.window = { location: { pathname: '/', origin: 'https://example.test' }, addEventListener() {} }
 globalThis.location = globalThis.window.location
 const result = await build({
-  stdin: { contents: "export * from './src/docNotes.ts'; export * from './src/messageQuote.ts'", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' },
+  stdin: { contents: "export * from './src/docNotes.ts'; export * from './src/messageQuote.ts'; export { setPendingOwner } from './src/pendingStore.ts'", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent', external: ['react'],
 })
 const module = { exports: {} }
 const { createRequire } = await import('node:module')
 new Function('module', 'exports', 'require', result.outputFiles[0].text)(module, module.exports, createRequire(import.meta.url))
-const { addNote, moveNotes, readNotes, relocateNote, removeNotes, serializeNotes, parseUserTextSegments, serializeDocumentQuote, withoutQuotes, MAX_NOTES } = module.exports
+const { putNote, notesAvailable, notesUnchanged, setPendingOwner, moveNotes, readNotes, relocateNote, removeNotes, serializeNotes, parseUserTextSegments, serializeDocumentQuote, withoutQuotes, MAX_NOTES } = module.exports
+assert.equal(notesAvailable(), false)
+assert.equal(putNote('', { id: 'early', file: '/a', quote: '', comment: 'x' }), false)
+setPendingOwner({})
 
 const note = (over = {}) => ({ id: 'n', file: '/w/a.md', node: 'box', lines: '3', quote: 'stop the job', source: '2. stop the job, wait', comment: 'say how', ...over })
 
@@ -45,39 +48,70 @@ test('a malformed document quote stays text', () => {
     assert.deepEqual(parseUserTextSegments(`<quote ${attributes}>x</quote>`).map(segment => segment.kind), ['text'], attributes)
 })
 
-test('a note follows its text into a new version, or is marked changed', () => {
-  const document = 'title\n\n2. stop the job, wait\n3. deploy\n'
-  const placed = note()
+test('a note follows its whole paragraph or row; anything less is marked changed', () => {
+  const row = '| Upgrade | 4 days | 4.5 days refunded |'
+  const document = `title\n\n${row}\nend\n`
+  const placed = note({ lines: '3', quote: '4.5 days refunded', source: row })
   assert.equal(relocateNote(placed, document), placed)
   assert.equal(relocateNote(placed, 'new line\r\n' + document.replaceAll('\n', '\r\n')).lines, '4')
-  // The line was edited around the quoted words, or the words now span two lines.
-  assert.equal(relocateNote(placed, document.replace('wait', 'then wait')).lines, '3')
-  assert.equal(relocateNote(placed, document.replace('stop the', 'stop\nthe')).lines, '3-4')
-  const gone = relocateNote(placed, 'title\n\n2. pause the job\n')
-  assert.equal(gone.changed, true)
-  assert.equal(relocateNote(gone, 'title\n'), gone)
-  // Back again, or found twice.
-  const back = relocateNote(gone, document)
-  assert.deepEqual([back.changed, back.lines], [undefined, '3'])
-  assert.equal(relocateNote(placed, 'x\nstop the job\ny\nstop the job\n').changed, true)
-  const image = note({ lines: undefined, quote: '', region: '1,2' })
+  const changed = text => { const { changed, lines } = relocateNote(placed, text); return changed === true && lines === undefined }
+  // The words are still there once, in another row.
+  assert.ok(changed(document.replace('4.5 days', '4.7 days') + '| Other plan | 4.5 days refunded |\n'))
+  assert.ok(changed(document.replace('4 days', '5 days')))
+  assert.ok(changed(`a\n${row}\nb\nc\n${row}\n`))
+  assert.ok(changed(''))
+  // The stored note isn't touched, so an older or restored version still places it.
+  assert.deepEqual([placed.lines, placed.changed], ['3', undefined])
+  const image = note({ lines: undefined, source: undefined, quote: '', region: '1,2' })
   assert.equal(relocateNote(image, 'anything'), image)
 })
 
+test('lines sent without looking at the document say so; a changed place has none', () => {
+  const [text] = [serializeNotes([note(), note({ lines: undefined, region: '1,2', quote: '' }), relocateNote(note(), 'gone')], true)]
+  assert.deepEqual([...text.matchAll(/<quote ([^>]*)>/g)].map(match => match[1]), ['file="/w/a.md" node="box" lines="3" state="unchecked"', 'file="/w/a.md" node="box" region="1,2"', 'file="/w/a.md" node="box" state="changed"'])
+  assert.deepEqual(parseUserTextSegments(text).find(segment => segment.kind === 'quote').document, { file: '/w/a.md', node: 'box', lines: '3', unchecked: true })
+})
+
+test('what is typed is sent as it is, a cancelled edit keeps the note, and one without words is dropped', () => {
+  putNote('drafts', note({ draft: 'say how, please ' }))
+  assert.match(serializeNotes(readNotes('drafts')), /say how, please$/)
+  putNote('drafts', note())
+  assert.match(serializeNotes(readNotes('drafts')), /say how$/)
+  putNote('drafts', note({ id: 'new', comment: '', draft: 'half' }))
+  assert.equal(readNotes('drafts').length, 2)
+  putNote('drafts', note({ id: 'new', comment: '' }))
+  assert.equal(readNotes('drafts').length, 1)
+  const [before] = readNotes('drafts')
+  putNote('drafts', note({ id: 'later' }))
+  assert.equal(notesUnchanged('drafts', [before]), true)
+  putNote('drafts', note({ comment: 'other words' }))
+  assert.equal(notesUnchanged('drafts', [before]), false)
+  assert.equal(notesUnchanged('elsewhere', [before]), false)
+})
+
 test('notes belong to a Session, can move to another, and a full store keeps what it had', () => {
-  const { id: _, ...draft } = note()
-  assert.equal(addNote('', draft), true)
-  assert.equal(addNote('', { ...draft, comment: 'second' }), true)
-  const [first, second] = readNotes('')
-  assert.equal(moveNotes('', 'main/a', new Set([first.id])), true)
-  assert.deepEqual([readNotes('').map(item => item.id), readNotes('main/a').map(item => item.id)], [[second.id], [first.id]])
+  const add = (session, id) => putNote(session, note({ id }))
+  assert.ok(add('', 'first') && add('', 'second'))
+  assert.equal(moveNotes('', 'main/a', new Set(['first'])), true)
+  assert.deepEqual([readNotes('').map(item => item.id), readNotes('main/a').map(item => item.id)], [['second'], ['first']])
   globalThis.full = true
-  assert.equal(addNote('main/a', draft), false)
-  assert.equal(moveNotes('', 'main/a', new Set([second.id])), false)
+  assert.equal(add('main/a', 'x'), false)
+  assert.equal(moveNotes('', 'main/a', new Set(['second'])), false)
   globalThis.full = false
   assert.deepEqual([readNotes('').length, readNotes('main/a').length], [1, 1])
-  while (readNotes('main/a').length < MAX_NOTES) addNote('main/a', draft)
-  assert.equal(addNote('main/a', draft), false)
+  for (let index = readNotes('main/a').length; index < MAX_NOTES; index++) add('main/a', `n${index}`)
+  assert.equal(add('main/a', 'over'), false)
   removeNotes('main/a', new Set(readNotes('main/a').map(item => item.id)))
   assert.equal([...saved.keys()].filter(key => key.endsWith(':main/a')).length, 0)
+})
+
+test('each verified login has its own notes, and none are read before it is known', () => {
+  putNote('shared', note())
+  setPendingOwner({ identityId: 'guest-1' })
+  assert.equal(readNotes('shared').length, 0)
+  putNote('shared', note({ comment: 'mine' }))
+  setPendingOwner({ accountId: 'guest-1' })
+  assert.equal(readNotes('shared').length, 0)
+  setPendingOwner({})
+  assert.equal(readNotes('shared')[0].comment, 'say how')
 })

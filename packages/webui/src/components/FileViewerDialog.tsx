@@ -8,7 +8,7 @@ import type { CodeLinkActivate } from './CodeFileLink'
 import type { CodeLinkBase } from '../codeFileLinks'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import ContextMenu from './ContextMenu'
-import { NoteButton, NotedText, NoteEditor, NotePickHint, NotesBar, revealNote, useDocNotes, type NotePlace } from './DocNotes'
+import { NoteButton, NotedText, NoteEditor, NotePickHint, NotesBar, revealNote, useDocNotes, type Fresh, type NotePlace } from './DocNotes'
 import { RangeSelectionBar } from './SelectionActionBar'
 import { useMobileChatViewport } from '../chatPreferences'
 import type { CodeEditorHandle } from '../codeEditor/runtime'
@@ -50,7 +50,7 @@ export type FileViewerContent =
 type Loaded =
   | { state: 'loading' }
   | { state: 'media'; media: 'video' | 'audio' }
-  | { state: 'error'; message: string; tooLarge?: boolean }
+  | { state: 'error'; message: string; tooLarge?: boolean; missing?: boolean }
   | { state: 'binary'; size?: number }
   | { state: 'text'; text: string; shownBytes: number; size?: number; truncated: boolean }
 
@@ -95,7 +95,7 @@ const textKind = (name: string, mimeType?: string): 'markdown' | 'json' | 'text'
 }
 
 async function failure(response: Response): Promise<Loaded> {
-  if (response.status === 404) return { state: 'error', message: translate('timeline.files.fileUnavailable') }
+  if (response.status === 404) return { state: 'error', message: translate('timeline.files.fileUnavailable'), missing: true }
   if (response.status === 413) return { state: 'error', message: translate('fileViewer.tooLarge'), tooLarge: true }
   const payload = await response.json().catch(() => null) as { error?: unknown } | null
   return { state: 'error', message: typeof payload?.error === 'string' && payload.error ? payload.error : translate('fileViewer.loadFailed') }
@@ -224,7 +224,10 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   const [copied, setCopied] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [markdownMode, setMarkdownMode] = useState<'rendered' | 'source'>(revealLine ? 'source' : 'rendered')
-  const revealRequest = useMemo(() => revealLine ? { line: revealLine, column: 1 } : null, [revealLine])
+  const kind = content.kind === 'text' ? content.language ?? 'text' : textKind(title, content.mimeType)
+  // A quoted part of rendered Markdown is found there; of anything else, by its line.
+  const shownLine = revealLine ?? (kind === 'markdown' ? undefined : parseLines(reveal?.lines)?.start)
+  const revealRequest = useMemo(() => shownLine ? { line: shownLine, column: 1 } : null, [shownLine])
   const overLimit = content.kind === 'file' && !!content.overReadLimit
   // Video and audio play from their source in the native player; the file isn't read as text.
   const media = content.kind === 'file' && !overLimit ? fileMediaKind(title, content.mimeType) : null
@@ -264,6 +267,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         return
       }
       if (event.key !== 'Escape' || event.isComposing) return
+      // A comment box cancels itself.
+      if (event.target instanceof Element && event.target.closest('[data-note-box]')) return
       if (notesRef.current.escape()) { event.preventDefault(); event.stopPropagation(); return }
       event.preventDefault()
       event.stopPropagation()
@@ -284,21 +289,30 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   const scrollRef = useRef<HTMLDivElement>(null)
   const [newer, setNewer] = useState<Loaded | null>(null)
   useEffect(() => { setNewer(null) }, [fileUrl, snapshotVersion])
-  /** Reads the file again; true when it still reads as shown. */
+  const reading = useRef<Promise<Loaded | null> | null>(null)
+  /** Reads the file again, once at a time, and offers a new version. */
   const recheck = useCallback(async () => {
-    if (!fileUrl || loaded.state !== 'text') return true
-    const next = await readTextPrefix(fileUrl, undefined, new AbortController().signal).catch(() => null)
-    if (!mountedRef.current || next?.state !== 'text' || next.text === loaded.text) return true
-    setNewer(next)
-    return false
+    if (!fileUrl) return null
+    const next = await (reading.current ??= readTextPrefix(fileUrl, undefined, new AbortController().signal).catch(() => null).finally(() => { reading.current = null }))
+    const changed = next?.state === 'text' && loaded.state === 'text' && next.text !== loaded.text
+    if (changed && mountedRef.current) setNewer(next)
+    return { next, changed }
   }, [fileUrl, loaded])
+  const readForSend = async (): Promise<Fresh> => {
+    if (loaded.state !== 'text' || !fileUrl) return {}
+    const read = await recheck()
+    if (read?.next?.state === 'error' && read.next.missing) return 'missing'
+    if (read?.next?.state !== 'text') { notes.fail({ key: 'notes.readFailed' }); return null }
+    return read.changed ? null : { text: read.next.text }
+  }
+  const watching = notes.notes.length > 0 && loaded.state === 'text'
   useEffect(() => {
-    if (!notes.enabled || loaded.state !== 'text') return
+    if (!watching) return
     const check = () => { if (!document.hidden) void recheck() }
     window.addEventListener('focus', check)
     document.addEventListener('visibilitychange', check)
     return () => { window.removeEventListener('focus', check); document.removeEventListener('visibilitychange', check) }
-  }, [notes.enabled, loaded.state, recheck])
+  }, [watching, recheck])
   useEffect(() => {
     if (!reveal || loaded.state !== 'text') return
     const frame = requestAnimationFrame(() => revealNote(scrollRef.current, reveal))
@@ -333,15 +347,14 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   useEffect(() => { if (memoryText !== null) setLoaded({ state: 'text', text: memoryText, shownBytes: 0, truncated: false }) }, [memoryText])
   useEffect(() => { setCopied(false) }, [snapshotVersion])
 
-  const kind = content.kind === 'text' ? content.language ?? 'text' : textKind(title, content.mimeType)
   const text = loaded.state === 'text' ? loaded.text : ''
   // A complete JSON file is shown indented, each value spelled as in the file; in-memory JSON is
   // already formatted.
   const shownText = useMemo(() => {
     // A link to a line keeps the file's own lines.
-    if (kind !== 'json' || content.kind !== 'file' || loaded.state !== 'text' || loaded.truncated || revealLine) return text
+    if (kind !== 'json' || content.kind !== 'file' || loaded.state !== 'text' || loaded.truncated || shownLine) return text
     return formatJson(text) ?? text
-  }, [kind, content.kind, loaded, text, revealLine])
+  }, [kind, content.kind, loaded, text, shownLine])
   const loading = content.kind === 'text' ? !!content.loading : loaded.state === 'loading'
   const viewKind = loaded.state === 'text' ? kind : loaded.state === 'binary' ? 'unsupported' : loaded.state === 'media' ? loaded.media : loaded.state
   // The player's error (a format the browser can't decode, an unreadable file) is the
@@ -543,7 +556,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
             </div>
           ) : null}
         </div>
-        <NotesBar notes={notes} onReveal={loaded.state === 'text' ? revealInViewer : undefined} beforeSend={recheck} onSent={onClose} />
+        <NotesBar notes={notes} onReveal={loaded.state === 'text' ? revealInViewer : undefined} beforeSend={readForSend} onSent={onClose} />
         <NoteEditor notes={notes} />
       </div>
     </div>

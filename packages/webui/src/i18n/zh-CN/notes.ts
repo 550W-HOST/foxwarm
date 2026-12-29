@@ -20,6 +20,7 @@ const zh: Translation<typeof en> = {
   'notes.chooseSession': '选择会话',
   'notes.send': '发送',
   'notes.sendFailed': '发送失败，意见还在这里',
+  'notes.readFailed': '无法核对文件，请重新发送。',
   'notes.full': '每个会话最多存 {count} 条未发送的意见，请先发送或删除一些',
   'notes.storeFailed': '意见没能存进这个浏览器',
   'notes.newVersion': '文件有更新',

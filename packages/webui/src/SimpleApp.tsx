@@ -473,7 +473,7 @@ export default function SimpleApp() {
     <SimpleAccountCard variant={variant} instanceName={branding.instanceName} onOpenSettings={section => { if (isMobile) closeDrawer(); openSettings(section) }} onSwitchToFull={switchToFull} />
   )
 
-  const briefNotes = topicId && canWork(subtree?.root?.agent) && !paused ? { target: { id: topicId, title } } : null
+  const briefNotes = topicId && !paused ? { target: { id: topicId, title } } : null
 
   return (
     <PlainPresentationContext.Provider value={true}>

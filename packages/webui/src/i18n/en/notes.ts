@@ -18,6 +18,7 @@ export default {
   'notes.chooseSession': 'Choose a session',
   'notes.send': 'Send',
   'notes.sendFailed': 'Couldn’t send. Your comments are still here.',
+  'notes.readFailed': 'Couldn’t check the file. Try sending again.',
   'notes.full': 'A session can hold {count} unsent comments. Send or delete some first.',
   'notes.storeFailed': 'Couldn’t save the comment in this browser.',
   'notes.newVersion': 'This file has changed.',

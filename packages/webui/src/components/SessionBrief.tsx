@@ -16,6 +16,7 @@ import BottomSheet from './BottomSheet'
 import { MarkdownContent } from './AssistantMarkdown'
 import { pageLinkRenderer } from './pageLinks'
 import { codeFileLinkRenderer, type OpenCodeFileHandler } from './CodeFileLink'
+import { useAgentFrozen } from '../agentTransfers'
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import { formatFileSize } from './FileViewerDialog'
 import { renderBrief } from './briefMarkdown'
@@ -68,7 +69,7 @@ function BriefCommit({ target, onOpen }: { target: CodeCommitTarget; onOpen?: Op
   </>
 }
 
-export function BriefBody({ id, brief, compact, title, onSent, actionsSlot, currentNode, cwd, onOpenTask, onOpenMessage, onOpenCodeFile, onOpenCodeCommit }: BriefActions & { id: string; brief: BriefDocument; compact?: boolean; title?: string; onSent?: () => void; /** Where the reader's header takes the Comment button. */ actionsSlot?: HTMLElement | null }) {
+export function BriefBody({ id, brief, compact, title, agent, onSent, actionsSlot, currentNode, cwd, onOpenTask, onOpenMessage, onOpenCodeFile, onOpenCodeCommit }: BriefActions & { id: string; brief: BriefDocument; compact?: boolean; title?: string; /** Of a brief shown outside its Chat, whose own readers already know whether it can be written to. */ agent?: string | null; onSent?: () => void; /** Where the reader's header takes the Comment button. */ actionsSlot?: HTMLElement | null }) {
   const { t } = useI18n()
   const [{ briefExpanded }, update] = useSessionPanelPreference()
   const box = useRef<HTMLDivElement>(null)
@@ -103,7 +104,8 @@ export function BriefBody({ id, brief, compact, title, onSent, actionsSlot, curr
     return () => { observer.disconnect(); window.removeEventListener('resize', measure) }
   }, [compact, parts])
   const source = useMemo(() => ({ brief: id }), [id])
-  const notes = useDocNotes(brief.state === 'ok' ? source : null, { text, fixed: id, title })
+  const frozen = useAgentFrozen(agent)
+  const notes = useDocNotes(brief.state === 'ok' && !frozen ? source : null, { text, fixed: id, title, aside: compact })
   const jump = (event: MouseEvent) => {
     const raw = (event.target as Element).closest(`a[${REFERENCE_ATTRIBUTE}]`)?.getAttribute(REFERENCE_ATTRIBUTE)
     if (!raw) return
@@ -150,7 +152,7 @@ export function BriefBody({ id, brief, compact, title, onSent, actionsSlot, curr
 type ReaderProps = BriefActions & { id: string; title: string; stamp?: BriefStamp }
 
 /** A reader always follows its own Session, including when its Chat tab has closed. */
-export function BriefReader({ id, title, stamp, onClose, onSent, side, ...actions }: ReaderProps & { onClose?: () => void; /** After notes were queued for its Session; closes the reader by default. */ onSent?: () => void; side?: boolean }) {
+export function BriefReader({ id, title, agent, stamp, onClose, onSent, side, ...actions }: ReaderProps & { agent?: string | null; onClose?: () => void; /** After notes were queued for its Session; closes the reader by default. */ onSent?: () => void; side?: boolean }) {
   const { t } = useI18n()
   useEffect(() => {
     if (!side || !onClose) return
@@ -160,7 +162,7 @@ export function BriefReader({ id, title, stamp, onClose, onSent, side, ...action
   }, [side, onClose])
   const brief = useBriefDocument(id, stamp)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
-  const body = brief && hasBrief(brief) ? <BriefBody id={id} brief={brief} title={title} onSent={onSent ?? onClose} actionsSlot={slot} {...actions} />
+  const body = brief && hasBrief(brief) ? <BriefBody id={id} brief={brief} title={title} agent={agent} onSent={onSent ?? onClose} actionsSlot={slot} {...actions} />
     : <p className="text-fw-control text-fw-text-muted">{t(brief ? 'sessionPanel.brief.none' : 'common.loading')}</p>
   if (onClose) {
     const heading = <div className="flex shrink-0 items-center gap-3 border-b border-fw-border px-4 pb-3">

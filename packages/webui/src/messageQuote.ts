@@ -7,7 +7,8 @@
 //   <quote file="/work/a.md" node="box" lines="22-24">excerpt</quote>     part of a file
 //   <quote file="/work/a.png" node="box" region="620,40,240,110"></quote>  a place in an image, in its pixels
 //   <quote brief="tidepool/release" lines="9">excerpt</quote>              part of a Session's brief
-// A document quote whose text has changed since says state="changed" and names no lines.
+// A document quote whose text has changed since says state="changed" and names no lines; one sent
+// without looking at the document again says state="unchecked", with the lines it was written at.
 // Inside the excerpt only the quote tags themselves are escaped, so every other character stays
 // as it was read: `<quote` and `</quote` become `&lt;quote` and `&lt;/quote`, and text that already
 // looks like such an escape gets one more `amp;`.
@@ -27,6 +28,8 @@ export interface DocumentQuote {
   /** `x,y` or `x,y,width,height` in the image's own pixels. */
   region?: string
   changed?: boolean
+  /** The lines are those at the time of writing; the document may have changed since. */
+  unchecked?: boolean
 }
 
 const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -35,7 +38,7 @@ const unescapeAttribute = (value: string) => value.replace(/&quot;/g, '"').repla
 export function serializeDocumentQuote(source: DocumentQuote, text: string): string {
   const attributes: Array<[string, string | undefined]> = [
     ['file', source.file], ['node', source.node], ['brief', source.brief],
-    ['lines', source.changed ? undefined : source.lines], ['region', source.region], ['state', source.changed ? 'changed' : undefined],
+    ['lines', source.changed ? undefined : source.lines], ['region', source.region], ['state', source.changed ? 'changed' : source.unchecked ? 'unchecked' : undefined],
   ]
   return `<quote${attributes.map(([name, value]) => value ? ` ${name}="${escapeAttribute(value)}"` : '').join('')}>${escapeQuoteText(text)}${QUOTE_CLOSE}`
 }
@@ -48,8 +51,8 @@ function parseDocumentQuote(attributes: string): DocumentQuote | null {
   }
   const { file, node, brief, lines, region, state } = values
   if (!file === !brief || (brief && (node || region))) return null
-  if (lines !== undefined && !/^[1-9]\d{0,8}(?:-[1-9]\d{0,8})?$/.test(lines) || region !== undefined && !/^\d{1,6},\d{1,6}(?:,\d{1,6},\d{1,6})?$/.test(region) || state !== undefined && state !== 'changed') return null
-  return { ...(file ? { file } : { brief }), ...(node ? { node } : {}), ...(lines ? { lines } : {}), ...(region ? { region } : {}), ...(state ? { changed: true } : {}) }
+  if (lines !== undefined && !/^[1-9]\d{0,8}(?:-[1-9]\d{0,8})?$/.test(lines) || region !== undefined && !/^\d{1,6},\d{1,6}(?:,\d{1,6},\d{1,6})?$/.test(region) || state !== undefined && state !== 'changed' && state !== 'unchecked') return null
+  return { ...(file ? { file } : { brief }), ...(node ? { node } : {}), ...(lines ? { lines } : {}), ...(region ? { region } : {}), ...(state === 'changed' ? { changed: true } : state ? { unchecked: true } : {}) }
 }
 
 /** A document quote's name in one line of text: the file's name, or the Session whose brief it is. */

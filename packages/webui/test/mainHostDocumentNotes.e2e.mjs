@@ -181,7 +181,7 @@ try {
   await page.keyboard.press('Enter')
   await page.keyboard.up('Control')
   await idle(id, 8)
-  assert.match(received.at(-1), /lines=\\"4\\">A new first line\.<\/quote>\\nShorter\.\\n\\nPlease fix this too\./)
+  assert.match(received.at(-1), /lines=\\"4\\" state=\\"unchecked\\">A new first line\.<\/quote>\\nShorter\.\\n\\nPlease fix this too\./)
 
   // Another Session can be chosen; it opens and has the message.
   await openFile(page)

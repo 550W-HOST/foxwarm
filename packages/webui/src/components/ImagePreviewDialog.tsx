@@ -88,7 +88,7 @@ function ImageNotes({ notes, natural, reveal }: { notes: DocNotesController; nat
   }
   const area = (from: { x: number; y: number }, to: { x: number; y: number }): Area => ({ x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) })
   const style = ({ x, y, width, height }: Area) => ({ left: `${x / natural.width * 100}%`, top: `${y / natural.height * 100}%`, width: `${width / natural.width * 100}%`, height: `${height / natural.height * 100}%` })
-  const writing = notes.editing && !notes.editing.note ? parseRegion(notes.editing.place.region) : null
+  const writing = parseRegion(notes.editing?.note.region)
   const box = 'pointer-events-none absolute rounded-fw-sm border-2 border-fw-accent bg-fw-accent/15'
   return <div ref={layer} data-image-notes className={`absolute inset-0 ${notes.picking ? 'pointer-events-auto cursor-crosshair touch-none' : 'pointer-events-none'}`}
     onClick={event => event.stopPropagation()}
