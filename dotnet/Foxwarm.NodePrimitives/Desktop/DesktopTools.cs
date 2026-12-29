@@ -347,8 +347,6 @@ internal sealed partial class DesktopTools : INodeHostTools
         var actions = DesktopActions.Parse(args["actions"], frame, driver.CanPress);
         await lane.WaitAsync(call.Token);
         var performed = 0;
-        var background = false;
-        var verified = true;
         var pressedKeys = new List<string>();
         var pressedButtons = new List<DesktopButton>();
         try
@@ -361,22 +359,10 @@ internal sealed partial class DesktopTools : INodeHostTools
                 window = await Window(original.Id, call.Token, original);
                 frame = frame with { Target = window };
                 CheckDialog(window, 0);
-                background = CanRunInBackground(window, frame, actions, call.Token);
-                if (!background)
-                {
-                    await driver.Activate(window, call.Token);
-                    call.Token.ThrowIfCancellationRequested();
-                    if (!driver.IsForeground(window, null))
-                        throw new HostToolException("window_activation_failed", "The window could not be brought to the front. No actions were sent.");
-                    for (var i = 0; i < actions.Count; i++)
-                    {
-                        if (actions[i].Type != DesktopActionType.SetValue)
-                            continue;
-                        call.Token.ThrowIfCancellationRequested();
-                        if (Control(window, frame, actions[i], execute: false) != DesktopControlResult.Available)
-                            throw NoTextField(i, preflight: true);
-                    }
-                }
+                await driver.Activate(window, call.Token);
+                call.Token.ThrowIfCancellationRequested();
+                if (!driver.IsForeground(window, null))
+                    throw new HostToolException("window_activation_failed", "The window could not be brought to the front. No actions were sent.");
             }
             for (var index = 0; index < actions.Count; index++)
             {
@@ -385,33 +371,6 @@ internal sealed partial class DesktopTools : INodeHostTools
                 var action = actions[index];
                 if (window is not null)
                     CheckDialog(window, index);
-                if (window is not null && (background || action.Type == DesktopActionType.SetValue))
-                {
-                    call.Token.ThrowIfCancellationRequested();
-                    if (!background && !driver.IsForeground(window, null))
-                        throw new HostToolException("window_not_foreground", "The window lost focus. " + Performed(index));
-                    var outcome = Control(window, frame, action, execute: true);
-                    if (outcome == DesktopControlResult.Unavailable && action.Type == DesktopActionType.SetValue)
-                        throw NoTextField(index);
-                    if (outcome == DesktopControlResult.SentWithoutReply)
-                    {
-                        return new JsonObject
-                        {
-                            ["frame"] = frame.Id,
-                            ["method"] = "background",
-                            ["performed"] = index + 1,
-                            ["message"] = "The control did not reply after the click. " + Performed(index + 1)
-                                + " Take a screenshot to check the result before continuing or retrying.",
-                        };
-                    }
-                    if (outcome is not (DesktopControlResult.Sent or DesktopControlResult.Verified))
-                        throw new HostToolException("control_failed", "Could not confirm delivery of actions[" + index + "]. "
-                            + Performed(index) + " Take a screenshot before trying again.");
-                    verified &= outcome == DesktopControlResult.Verified;
-                    performed = index + 1;
-                    continue;
-                }
-                verified = false;
                 foreach (var step in DesktopActions.Plan(action, frame))
                 {
                     call.Token.ThrowIfCancellationRequested();
@@ -458,12 +417,7 @@ internal sealed partial class DesktopTools : INodeHostTools
             Release(pressedKeys, pressedButtons);
             lane.Release();
         }
-        var result = new JsonObject { ["frame"] = frame.Id, ["performed"] = performed };
-        if (frame.Target is DesktopWindow)
-            result["method"] = background ? "background" : "foreground";
-        if (verified)
-            result["verified"] = true;
-        return result;
+        return new JsonObject { ["frame"] = frame.Id, ["performed"] = performed };
     }
 
     private void CheckDialog(DesktopWindow window, int performed)
@@ -472,30 +426,6 @@ internal sealed partial class DesktopTools : INodeHostTools
             throw new HostToolException("window_blocked_by_dialog", "The window isn't accepting input. A dialog of this app may be blocking it. "
                 + "If no dialog is in desktop_windows, take a new screenshot; if it is still blocked, use desktop_request_access to ask the person to share the app. " + Performed(performed));
     }
-
-    private bool CanRunInBackground(DesktopWindow window, DesktopFrame frame, IReadOnlyList<DesktopAction> actions, CancellationToken token)
-    {
-        foreach (var action in actions)
-        {
-            token.ThrowIfCancellationRequested();
-            if (action.Type != DesktopActionType.SetValue && action is not { Type: DesktopActionType.Click, Button: DesktopButton.Left, Modifiers.Count: 0 })
-                return false;
-            if (Control(window, frame, action, execute: false) != DesktopControlResult.Available)
-                return false;
-        }
-        return true;
-    }
-
-    private DesktopControlResult Control(DesktopWindow window, DesktopFrame frame, DesktopAction action, bool execute)
-    {
-        var result = driver.Control(window, frame.ToScreen(action.X, action.Y), action.Type == DesktopActionType.SetValue ? action.Text : null, execute);
-        if (result == DesktopControlResult.SingleLine)
-            throw new HostToolException("invalid_arguments", "This field does not accept line breaks.");
-        return result;
-    }
-
-    private static HostToolException NoTextField(int index, bool preflight = false) =>
-        new("no_text_field", "No editable, non-password field was recognized at actions[" + index + "]. " + Performed(preflight ? 0 : index));
 
     private bool CanSend(DesktopWindow window, DesktopInput input)
     {

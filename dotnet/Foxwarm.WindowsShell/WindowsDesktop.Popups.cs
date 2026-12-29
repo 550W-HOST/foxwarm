@@ -28,8 +28,6 @@ internal sealed unsafe partial class WindowsDesktop
         return kind == "ComboLBox" && (GetAncestor(GetWindow(popup, 4), 2) == owner || GetAncestor(info.Focus, 2) == owner);
     }
 
-    private static bool HasPopup(nint owner) => GetForegroundWindow() == owner && TopLevelWindows().Any(h => OwnsPopup(owner, h));
-
     // Clip native menu and combo surfaces to the original image. Preserve its
     // coordinate map, and never copy the screen between the popup and its owner.
     private static void IncludePopups(DesktopWindow window, byte[] pixels, int stride)

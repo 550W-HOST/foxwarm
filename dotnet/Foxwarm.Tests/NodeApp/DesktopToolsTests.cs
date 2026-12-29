@@ -7,7 +7,7 @@ using Foxwarm.Nodes;
 namespace Foxwarm.Tests;
 
 // The shared desktop tools over a fake driver: geometry, validation, input planning,
-// window listing and capture, control and foreground input, per-connection access, serialization and cancellation.
+// window listing and capture, foreground input, per-connection access, serialization and cancellation.
 // The platform drivers themselves are qualified on real desktops.
 public sealed class DesktopToolsTests
 {
@@ -28,10 +28,6 @@ public sealed class DesktopToolsTests
         internal List<DesktopWindow> Activated { get; } = [];
         internal List<(DesktopWindow Window, (int X, int Y)? Point)> ForegroundChecks { get; } = [];
         internal Func<DesktopWindow, (int X, int Y)?, bool> Foreground { get; set; } = (_, _) => true;
-        internal readonly record struct ControlCall(DesktopWindow Window, (int X, int Y) Point, string? Value, bool Execute);
-        internal List<ControlCall> ControlCalls { get; } = [];
-        internal Func<DesktopWindow, (int X, int Y), string?, bool, DesktopControlResult> OnControl { get; set; } =
-            (_, _, _, _) => DesktopControlResult.Unavailable;
         internal Action<DesktopWindow>? OnCaptureWindow { get; set; }
         internal int WindowListCalls { get; private set; }
         // Refuses the send with this zero-based index.
@@ -97,13 +93,6 @@ public sealed class DesktopToolsTests
             lock (gate)
                 ForegroundChecks.Add((window, point));
             return Foreground(window, point);
-        }
-
-        public DesktopControlResult Control(DesktopWindow window, (int X, int Y) point, string? value, bool execute)
-        {
-            lock (gate)
-                ControlCalls.Add(new ControlCall(window, point, value, execute));
-            return OnControl(window, point, value, execute);
         }
 
         public (int X, int Y)? Cursor() => Pointer;
@@ -753,7 +742,7 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
-    public async Task Window_action_maps_through_the_latest_position_and_title_and_reports_foreground()
+    public async Task Window_action_activates_the_window_and_maps_through_its_latest_position_and_title()
     {
         var driver = new FakeDriver();
         var original = Window(handle: 0x200, processId: 0x30, left: 100, top: 50, width: 1000, height: 500);
@@ -770,7 +759,7 @@ public sealed class DesktopToolsTests
         );
         Assert.Equal(frame, receipt["frame"]!.ToString());
         Assert.Equal(1, receipt["performed"]!.GetValue<int>());
-        Assert.Equal("foreground", receipt["method"]!.ToString());
+        Assert.Equal(2, receipt.Count);
         var activated = Assert.Single(driver.Activated);
         Assert.Equal(moved, activated);
         Assert.Equal(
@@ -791,84 +780,13 @@ public sealed class DesktopToolsTests
         return (driver, tools, frame);
     }
 
-    private static JsonObject Replace(string text) => new() { ["type"] = "set_value", ["x"] = 200, ["y"] = 100, ["text"] = text };
-    private static JsonObject ClickControl() => new() { ["type"] = "click", ["x"] = 10, ["y"] = 20 };
-
     [Fact]
-    public async Task Background_controls_avoid_activation_and_only_report_verification_for_a_complete_readback()
-    {
-        var (driver, tools, frame) = await ControlWindow();
-        driver.OnControl = (_, _, value, execute) => !execute ? DesktopControlResult.Available
-            : value is null ? DesktopControlResult.Sent : DesktopControlResult.Verified;
-        var receipt = await Call(tools, DesktopToolCopy.Action, Action(frame, Replace("")));
-        Assert.True(receipt["verified"]!.GetValue<bool>());
-        Assert.Contains(driver.ControlCalls, call => call.Execute && call.Value == "" && call.Point == (300, 150));
-        receipt = await Call(tools, DesktopToolCopy.Action, Action(frame, ClickControl(), Replace("draft")));
-        Assert.Equal(("background", 2), (receipt["method"]!.ToString(), receipt["performed"]!.GetValue<int>()));
-        Assert.False(receipt.ContainsKey("verified"));
-        Assert.Empty(driver.Activated);
-        Assert.Empty(driver.Sent);
-    }
-
-    [Fact]
-    public async Task Type_forces_the_whole_group_to_the_foreground_but_replacement_still_uses_the_field()
-    {
-        var (driver, tools, frame) = await ControlWindow();
-        driver.OnControl = (_, _, _, execute) => execute ? DesktopControlResult.Verified : DesktopControlResult.Available;
-        var receipt = await Call(tools, DesktopToolCopy.Action,
-            Action(frame, ClickControl(), Replace("new"), new JsonObject { ["type"] = "type", ["text"] = "!" }));
-        Assert.Equal("foreground", receipt["method"]!.ToString());
-        Assert.False(receipt.ContainsKey("verified"));
-        Assert.Single(driver.Activated);
-        Assert.Contains(DesktopInput.MoveTo(110, 70), driver.Sent);
-        Assert.Contains(DesktopInput.Type("!"), driver.Sent);
-        Assert.Equal("new", Assert.Single(driver.ControlCalls, call => call.Execute).Value);
-    }
-
-    [Fact]
-    public async Task Invalid_replacements_reject_the_group_before_input_even_after_activation()
-    {
-        var (driver, tools, frame) = await ControlWindow();
-        var display = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
-        Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Action, Action(display, Replace("")))).Code);
-        foreach (var first in new[] { ClickControl(), new JsonObject { ["type"] = "type", ["text"] = "never" } })
-            Assert.Equal("no_text_field", (await Fails(tools, DesktopToolCopy.Action, Action(frame, first, Replace("x")))).Code);
-        Assert.DoesNotContain(driver.ControlCalls, call => call.Execute);
-        Assert.Equal(2, driver.Activated.Count);
-        Assert.Empty(driver.Sent);
-    }
-
-    [Fact]
-    public async Task Covered_field_is_hit_tested_after_activation_before_any_replacement()
-    {
-        var (driver, tools, frame) = await ControlWindow();
-        driver.OnControl = (_, _, value, execute) => driver.Activated.Count == 0 ? DesktopControlResult.Unavailable
-            : execute ? DesktopControlResult.Verified : DesktopControlResult.Available;
-        var receipt = await Call(tools, DesktopToolCopy.Action, Action(frame, Replace("first\nsecond")));
-        Assert.Equal("foreground", receipt["method"]!.ToString());
-        Assert.Equal("first\nsecond", Assert.Single(driver.ControlCalls, call => call.Execute).Value);
-        Assert.Empty(driver.Sent);
-    }
-
-    [Fact]
-    public async Task Single_line_field_rejects_newlines_before_a_group_is_sent()
-    {
-        var (driver, tools, frame) = await ControlWindow();
-        driver.OnControl = (_, _, value, _) => value?.Contains('\n') == true ? DesktopControlResult.SingleLine : DesktopControlResult.Available;
-        var error = await Fails(tools, DesktopToolCopy.Action, Action(frame, ClickControl(), Replace("a\r\nb")));
-        Assert.Equal("invalid_arguments", error.Code);
-        Assert.DoesNotContain(driver.ControlCalls, call => call.Execute);
-        Assert.Empty(driver.Sent);
-    }
-
-    [Fact]
-    public async Task Modal_dialog_stops_background_and_foreground_actions_before_input()
+    public async Task Modal_dialog_stops_window_actions_before_input()
     {
         var (driver, tools, frame) = await ControlWindow();
         driver.Blocked = true;
-        foreach (var action in new[] { Replace("blocked"), new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("escape") } })
+        foreach (var action in new[] { new JsonObject { ["type"] = "click", ["x"] = 10, ["y"] = 20 }, new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("escape") } })
             Assert.Equal("window_blocked_by_dialog", (await Fails(tools, DesktopToolCopy.Action, Action(frame, action))).Code);
-        Assert.Empty(driver.ControlCalls);
         Assert.Empty(driver.Activated);
         Assert.Empty(driver.Sent);
     }
@@ -880,34 +798,6 @@ public sealed class DesktopToolsTests
         Assert.Equal(first, DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-2.4\edit.exe"));
         Assert.NotEqual(first, DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-release\edit.exe"));
         Assert.NotEqual(first, DesktopAccess.WindowsAppId(@"C:\Programs\Other\app-1.2.3\edit.exe"));
-    }
-
-    [Fact]
-    public async Task Press_without_a_reply_counts_once_and_stops_the_group()
-    {
-        var (driver, tools, frame) = await ControlWindow();
-        driver.OnControl = (_, _, value, execute) => !execute ? DesktopControlResult.Available
-            : value is null ? DesktopControlResult.SentWithoutReply : DesktopControlResult.Verified;
-        var receipt = await Call(tools, DesktopToolCopy.Action, Action(frame, Replace("draft"), ClickControl(), ClickControl()));
-        Assert.Equal(("background", 2), (receipt["method"]!.ToString(), receipt["performed"]!.GetValue<int>()));
-        Assert.False(receipt.ContainsKey("verified"));
-        Assert.NotNull(receipt["message"]);
-        Assert.Equal(2, driver.ControlCalls.Count(call => call.Execute));
-        Assert.Empty(driver.Sent);
-    }
-
-    [Fact]
-    public async Task Control_failure_stops_the_group_without_retrying_or_sending_global_input()
-    {
-        var (driver, tools, frame) = await ControlWindow();
-        driver.OnControl = (_, _, value, execute) => !execute ? DesktopControlResult.Available
-            : value == "fail" ? DesktopControlResult.Failed : DesktopControlResult.Sent;
-        var error = await Fails(tools, DesktopToolCopy.Action, Action(frame, ClickControl(), Replace("fail"), ClickControl()));
-        Assert.Equal("control_failed", error.Code);
-        Assert.Contains("actions[0] was performed", error.Message);
-        Assert.Equal(2, driver.ControlCalls.Count(call => call.Execute));
-        Assert.Empty(driver.Activated);
-        Assert.Empty(driver.Sent);
     }
 
     [Fact]
@@ -1358,7 +1248,7 @@ public sealed class DesktopToolsTests
             DesktopToolCopy.Action,
             Action(frame, new JsonObject { ["type"] = "click", ["x"] = 10, ["y"] = 10 })
         );
-        Assert.Equal(("foreground", 1), (receipt["method"]!.ToString(), (int)receipt["performed"]!));
+        Assert.Equal(1, (int)receipt["performed"]!);
         Assert.Equal([terminal], driver.Activated);
 
         // Off: no tools at all.

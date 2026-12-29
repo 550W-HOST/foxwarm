@@ -72,8 +72,6 @@ internal readonly record struct DesktopInput(DesktopInputKind Kind)
 // A captured, scaled and encoded screenshot.
 internal sealed record DesktopImage(byte[] Data, string MimeType, int Width, int Height, bool Foreground = false);
 
-internal enum DesktopControlResult { Unavailable, Available, SingleLine, Sent, SentWithoutReply, Verified, Failed }
-
 // The platform half of the desktop tools: OS state, displays, capture and input injection.
 // The shared DesktopTools owns validation, frames, serialization and cancellation, and calls
 // the driver from one call at a time.
@@ -103,11 +101,6 @@ internal interface IDesktopDriver
     Task Activate(DesktopWindow window, CancellationToken token);
 
     bool IsForeground(DesktopWindow window, (int X, int Y)? point);
-
-    // Resolve within the named window, even if covered. Null means a plain click.
-    // An unsuccessful execution must never be retried as physical input.
-    DesktopControlResult Control(DesktopWindow window, (int X, int Y) point, string? value, bool execute) =>
-        DesktopControlResult.Unavailable;
 
     // The cursor in screen coordinates, if known.
     (int X, int Y)? Cursor();

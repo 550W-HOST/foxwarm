@@ -152,14 +152,6 @@ internal sealed partial class MacDesktop
             await Task.Delay(50, token);
     }
 
-    public DesktopControlResult Control(DesktopWindow window, (int X, int Y) point, string? value, bool execute)
-    {
-        var menus = new List<long>();
-        if (InFront(window, null, menus) && menus.Count > 0)
-            return DesktopControlResult.Unavailable;
-        return MacWindowAccess.Control(window, point, value, execute);
-    }
-
     public bool IsForeground(DesktopWindow window, (int X, int Y)? point) => InFront(window, point, []);
 
     private static bool InFront(DesktopWindow window, (int X, int Y)? point, List<long> menus)

@@ -12,7 +12,6 @@ internal enum DesktopActionType
     Keypress,
     Type,
     Wait,
-    SetValue,
 }
 
 // One validated step of a desktop_action group, in image pixels of its frame.
@@ -56,7 +55,7 @@ internal static class DesktopActions
     internal const int MaxKeys = 5;
 
     internal static readonly IReadOnlyList<string> TypeNames =
-        ["move", "click", "double_click", "drag", "scroll", "keypress", "type", "wait", "set_value"];
+        ["move", "click", "double_click", "drag", "scroll", "keypress", "type", "wait"];
 
     private static readonly HashSet<string> Fields =
         ["type", "x", "y", "toX", "toY", "button", "modifiers", "direction", "amount", "keys", "text", "ms"];
@@ -95,8 +94,6 @@ internal static class DesktopActions
                 "scroll" => new DesktopAction(DesktopActionType.Scroll),
                 "keypress" => new DesktopAction(DesktopActionType.Keypress),
                 "type" => new DesktopAction(DesktopActionType.Type),
-                "set_value" when frame.Target is DesktopWindow => new DesktopAction(DesktopActionType.SetValue),
-                "set_value" => throw new DesktopArgumentException(label + ": set_value requires a window screenshot."),
                 "wait" => new DesktopAction(DesktopActionType.Wait),
                 _ => throw new DesktopArgumentException(label + ".type '" + type + "' is not one of " + string.Join(", ", TypeNames) + "."),
             };
@@ -108,7 +105,6 @@ internal static class DesktopActions
                 DesktopActionType.Scroll => ["x", "y", "direction", "amount", "modifiers"],
                 DesktopActionType.Keypress => ["keys"],
                 DesktopActionType.Type => ["text"],
-                DesktopActionType.SetValue => ["x", "y", "text"],
                 _ => ["ms"],
             };
             foreach (var (key, _) in item)
@@ -152,11 +148,10 @@ internal static class DesktopActions
                     action = action with { Keys = KeyList(item["keys"], label, canPress) };
                     break;
                 case DesktopActionType.Type:
-                case DesktopActionType.SetValue:
                     var text = item["text"] is JsonValue textValue && textValue.TryGetValue<string>(out var literal) ? literal : null;
-                    if (text is null || (text.Length == 0 && action.Type == DesktopActionType.Type))
-                        throw new DesktopArgumentException(label + (action.Type == DesktopActionType.Type ? ".text must be a nonempty string." : ".text must be a string."));
-                    CheckText(text, label, action.Type == DesktopActionType.SetValue);
+                    if (string.IsNullOrEmpty(text))
+                        throw new DesktopArgumentException(label + ".text must be a nonempty string.");
+                    CheckText(text, label);
                     textUnits += text.Length;
                     if (textUnits > MaxTextUnits)
                         throw new DesktopArgumentException("Total text in one group is limited to " + MaxTextUnits + " UTF-16 units; split it across calls.");
@@ -342,7 +337,7 @@ internal static class DesktopActions
         return result;
     }
 
-    internal static void CheckText(string text, string label, bool allowLineBreaks = false)
+    internal static void CheckText(string text, string label)
     {
         for (var index = 0; index < text.Length; index++)
         {
@@ -356,7 +351,7 @@ internal static class DesktopActions
             }
             if (char.IsLowSurrogate(unit))
                 throw new DesktopArgumentException(label + ".text contains an unpaired surrogate at " + index + ".");
-            if (char.IsControl(unit) && !(allowLineBreaks && unit is '\r' or '\n'))
+            if (char.IsControl(unit))
                 throw new DesktopArgumentException(
                     label + ".text contains a control character (U+" + ((int)unit).ToString("X4") + ")."
                 );
