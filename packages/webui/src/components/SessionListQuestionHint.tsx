@@ -10,6 +10,7 @@ interface SessionListQuestionHintProps {
   section: HTMLElement | null
   /** Sessions in the section. */
   count: number
+  currentSession?: string
 }
 
 function readPlacement(scroller: HTMLElement | null, section: HTMLElement | null): QuestionSectionPlacement {
@@ -24,30 +25,46 @@ function readPlacement(scroller: HTMLElement | null, section: HTMLElement | null
  * scrolled out of view. It overlays the list, so showing it never moves rows; activating it scrolls
  * back to the top and moves focus to the section.
  */
-export default function SessionListQuestionHint({ scroller, section, count }: SessionListQuestionHintProps) {
+export default function SessionListQuestionHint({ scroller, section, count, currentSession }: SessionListQuestionHintProps) {
   useI18n()
   const [placement, setPlacement] = useState<QuestionSectionPlacement>('none')
   const [announcement, setAnnouncement] = useState('')
   const baselineRef = useRef(0)
+  const layer = useRef<HTMLDivElement>(null)
+  const visible = shouldShowQuestionHint(count, placement)
 
   useLayoutEffect(() => {
-    setPlacement(readPlacement(scroller, section))
-    if (!scroller || !section) return
+    if (!scroller || !section) { setPlacement('none'); return }
+    const hint = layer.current
+    const current = currentSession ? scroller.querySelector<HTMLElement>('[data-session-current]') : null
+    const measure = () => {
+      setPlacement(readPlacement(scroller, section))
+      if (!hint || !current) return
+      const row = current.getBoundingClientRect()
+      const top = scroller.getBoundingClientRect().top
+      // The layer includes the phone header inset. Move it only until the current row clears it.
+      const inset = parseFloat(getComputedStyle(hint).paddingTop) || 0
+      const overlap = row.top < top + hint.offsetHeight && row.bottom > top + inset
+      hint.style.top = overlap ? `${row.bottom - top - inset}px` : ''
+    }
+    measure()
     let frame = 0
     const update = () => {
       if (frame) return
-      frame = requestAnimationFrame(() => { frame = 0; setPlacement(readPlacement(scroller, section)) })
+      frame = requestAnimationFrame(() => { frame = 0; measure() })
     }
     scroller.addEventListener('scroll', update, { passive: true })
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
     observer?.observe(scroller)
     observer?.observe(section)
+    if (current) observer?.observe(current)
+    if (hint) observer?.observe(hint)
     return () => {
       scroller.removeEventListener('scroll', update)
       observer?.disconnect()
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [scroller, section])
+  }, [scroller, section, visible, currentSession])
 
   // A changed count resizes the section; read the committed layout rather than a placement that
   // may predate it, so the announcement matches what the list now shows.
@@ -59,7 +76,6 @@ export default function SessionListQuestionHint({ scroller, section, count }: Se
     else if (!shouldShowQuestionHint(count, current)) setAnnouncement('')
   }, [count, placement, scroller, section])
 
-  const visible = shouldShowQuestionHint(count, placement)
   const showSection = () => {
     if (!scroller || !section) return
     const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -72,7 +88,7 @@ export default function SessionListQuestionHint({ scroller, section, count }: Se
     <>
       <div role="status" className="sr-only" data-session-question-hint-status>{announcement}</div>
       {visible && (
-        <div className="session-question-hint-layer pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center px-3 pt-1.5">
+        <div ref={layer} className="session-question-hint-layer pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center px-3 pt-1.5">
           <button
             type="button"
             onClick={showSection}
