@@ -97,7 +97,7 @@ internal sealed class ConversationFeed(ConversationWatch watch)
         var page = history.Page(new(Plain: Query.EndsWith("&plain=1", StringComparison.Ordinal)), watch.Options(owner), token, new ConversationTimingContext
         {
             RuntimeState = state?["runtimeState"] as JsonObject, BusyStartedAt = snapshot.BusyStartedAt,
-            Now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            TurnStart = owner.Entry.TurnStart, Now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         })!;
         return page;
     }

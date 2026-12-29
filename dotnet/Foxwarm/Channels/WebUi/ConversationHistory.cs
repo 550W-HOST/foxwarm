@@ -24,6 +24,7 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
     private readonly HashSet<long> restoreContent = [];
     private readonly Dictionary<long, JsonObject> attachments = [];
     private readonly Dictionary<long, JsonObject> linkBases = [];
+    private readonly Dictionary<long, long> turnStarts = [];
 
     // Only restore content selected for this response. Coalesce nearby parts without
     // bridging a large folded activity or reading through holes in effective membership.
@@ -57,6 +58,7 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
             var raw = read();
             if (ConversationAttachments.Read(raw) is { } receipt) attachments[Seq(raw)] = receipt;
             if (ConversationAttachments.LinkBase(raw) is { } linkBase) linkBases[Seq(raw)] = linkBase;
+            if (files is not null && Text(raw["role"]) == "tool" && ConversationFiles.TurnStart(raw) is { } turn) turnStarts[Seq(raw)] = turn;
             var message = ConversationEvidence.Read(raw);
             if (message != raw && Text(message["role"]) == "model" && Parts(message).Any(part =>
                 Body(part) || Image(part) || part["functionCall"] is JsonObject call && Question(call)))
@@ -68,14 +70,17 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
                 // A tool receipt between two visible breaks always owns a displayed
                 // activity. Count only this certain extra row, never the three guards.
                 if (haveBoundary && hasReceipt && boundaries > 4) boundaries--;
-                if (--boundaries == 0) break;
+                boundaries--;
                 haveBoundary = true;
                 hasReceipt = false;
             }
             else if (Text(message["role"]) == "tool") hasReceipt = true;
+            // Forwards, the next receipt or answer tells whether the page's last turn goes on.
+            if (boundaries <= 0 && (files is null || descending || Text(message["role"]) == "tool"
+                || Text(message["role"]) == "model" && !Notice(message) && !ConversationUsage.HasTool(message))) break;
         }
         if (descending) messages.Reverse();
-        return (messages, boundaries == 0);
+        return (messages, boundaries <= 0);
 
         bool Boundary(JsonObject message)
         {
@@ -178,9 +183,7 @@ internal sealed class ConversationHistory(IArchiveSession archive, SessionSnapsh
         }
         if (files is not null)
         {
-            var turns = new ConversationFiles(messages, clipped, archive, last => source.Rows(1, last, true, token).Select(row => row.Read()))
-                .Turns(rows, timing?.RuntimeState?["busy"]?.GetValue<bool>() == true && rows.Count > 0 && Seq(messages[^1]) == latest)
-                .Select(turn => (Index: rows.IndexOf(turn.Row), turn.First, turn.Row.Last))
+            var turns = ConversationFiles.Rows(rows, turnStarts, timing?.TurnStart, timing?.RuntimeState?["busy"]?.GetValue<bool>() == true)
                 .Where(turn => turn.Index >= start && turn.Index < end).ToArray();
             var changed = turns.Length > 0 ? files(turns.Select(turn => (turn.First, turn.Last)).ToArray()) : [];
             for (var i = 0; i < changed.Count; i++)

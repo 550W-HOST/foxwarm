@@ -177,7 +177,7 @@ public sealed partial class LocalSessionTurnHost
                 token,
                 modelCalls: result is not null
             );
-            StampInitiator(parts);
+            StampTurn(parts);
             var rows = await FinishParallelAsync("fast", assistant,
                 new JsonObject { ["role"] = "tool", ["parts"] = parts }, result);
             executor.ConsumeReceipts();

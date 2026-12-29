@@ -89,7 +89,7 @@ internal sealed partial class WebUIChannel
         var history = new ConversationHistory(hosted.Archive, snapshot, viewer is null && !details ? sessions.Activity.TurnFiles(canonical) : null);
         var page = asr ? AsrMessages(snapshot) : history.Page(new((int)(limit ?? 40), before, after, around, row, values.GetValueOrDefault("plain") == "1"), options, token,
             new ConversationTimingContext { RuntimeState = hosted.RuntimeSnapshot(), BusyStartedAt = snapshot.BusyStartedAt,
-                Now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+                TurnStart = hosted.Entry.TurnStart, Now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
         if (page is null) return Changed();
         if (tail)
         {

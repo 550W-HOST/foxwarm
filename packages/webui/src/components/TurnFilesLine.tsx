@@ -50,7 +50,7 @@ export default function TurnFilesLine({ files, isMobile, onOpenCodeFile, onResiz
     const folder = file.memory ? '' : shortFolder(file.path)
     const content = <>
       <Icon file={file} />
-      <span className={`min-w-0 max-w-full shrink-0 truncate text-fw-text ${file.deleted ? 'line-through' : ''}`}>{name}</span>
+      <span className={`min-w-0 truncate text-fw-text ${file.deleted ? 'line-through' : ''}`}>{name}</span>
       {file.memory && <span className={TAG}>{t('timeline.changed.memory')}</span>}
       {file.created && !file.deleted && <span className={TAG}>{t('timeline.changed.created')}</span>}
       <span className="min-w-0 flex-1 truncate text-fw-text-subtle">{folder}</span>
@@ -68,7 +68,7 @@ export default function TurnFilesLine({ files, isMobile, onOpenCodeFile, onResiz
   }
 
   return <div data-turn-files className="min-w-0">
-    <button type="button" data-turn-files-toggle aria-expanded={open} aria-controls={listId} onClick={() => change(() => setOpen(!open))} className={`${TOGGLE} max-w-full py-1`}>
+    <button type="button" data-turn-files-toggle aria-expanded={open} aria-controls={listId} onClick={() => change(() => setOpen(!open))} className={`${TOGGLE} max-w-full py-1 ${isMobile ? 'min-h-11' : ''}`}>
       <ChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
       <span className="min-w-0 truncate">{t(files.count > 2 ? 'timeline.changed.more' : 'timeline.changed.files', { count: files.count, names })}</span>
     </button>

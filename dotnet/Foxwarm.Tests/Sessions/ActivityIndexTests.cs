@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Channels.WebUi;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
@@ -210,6 +211,41 @@ public sealed class ActivityIndexTests
         var split = read([(1, tools[0]), (tools[0] + 1, tools[1]), (tools[1] + 1, tools[1] + 9)]);
         Assert.Equal([2, 1], split.Take(2).Select(turn => (int)turn!["count"]!));
         Assert.Null(split[2]);
+        // Every tool row names the turn it ran in, and the turn is over.
+        Assert.Equal([tools[0], tools[0]], f.Owner.Entry.WithState(state => state.History.Snapshot())
+            .Where(row => row.Role == "tool").Select(row => ConversationFiles.TurnStart(row.ToJson())!.Value));
+        Assert.Null(f.Owner.Entry.TurnStart);
+    }
+
+    [Fact]
+    public async Task A_sent_file_hides_only_the_same_file_from_what_its_turn_changed()
+    {
+        await using var f = await Fixture.Create();
+        foreach (var folder in new[] { "en", "zh" })
+            Directory.CreateDirectory(Path.Combine(f.Work, folder));
+        await f.TurnAsync(
+            [
+                Call("a", "write", new() { ["filePath"] = "en/index.html", ["content"] = "one" }),
+                Call("b", "write", new() { ["filePath"] = "zh/index.html", ["content"] = "two" }),
+            ]
+        );
+        var tool = f.Owner.Entry.WithState(state => state.History.Snapshot()).Single(row => row.Role == "tool").Sequence!.Value;
+        var paths = (f.Manager.Activity.TurnFiles(f.Owner.Id)([(1, tool)])[0]!["items"]!.AsArray()).Select(item => (string)item!["path"]!).ToArray();
+        Assert.Equal(2, paths.Length);
+        void Send(long seq, string path) => f.Owner.Archive.WriteMessages([ArchiveMessageRecord.Create(f.Owner.Id, "main", seq, 1000, new JsonObject
+        {
+            ["role"] = "tool", ["__meta"] = new JsonObject { ["seq"] = seq, ["timestamp"] = 1000 },
+            ["parts"] = new JsonArray(new JsonObject { ["functionResponse"] = new JsonObject
+            {
+                ["name"] = "send_file", ["tool_use_id"] = "s" + seq,
+                ["response"] = new JsonObject { ["output"] = "sent", ["fileDelivery"] = new JsonObject { ["fileName"] = "index.html", ["downloadPath"] = path, ["downloadNodeId"] = "master" } },
+            } }),
+        })]);
+        Send(tool + 100, "/elsewhere/index.html");
+        Assert.Equal(2, (int)f.Manager.Activity.TurnFiles(f.Owner.Id)([(1, tool + 100)])[0]!["count"]!);
+        Send(tool + 101, paths[0]);
+        var left = f.Manager.Activity.TurnFiles(f.Owner.Id)([(1, tool + 101)])[0]!;
+        Assert.Equal(paths[1], (string?)Assert.Single(left["items"]!.AsArray())!["path"]);
     }
 
     [Fact]

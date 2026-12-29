@@ -12,6 +12,9 @@ internal sealed record ConversationTimingContext
 {
     internal JsonObject? RuntimeState { get; init; }
     internal double? BusyStartedAt { get; init; }
+
+    /// <summary>The running turn, by the start its tool rows name.</summary>
+    internal long? TurnStart { get; init; }
     internal double? Now { get; init; }
 }
 

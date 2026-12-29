@@ -65,6 +65,12 @@ public sealed class SessionEntry
     /// <summary>Who started the current turn: the latest committed input that names a starter.</summary>
     internal ToolEffectInitiator? ActivityInitiator { get; set; }
 
+    /// <summary>
+    /// The sequence from which the running turn's tool rows count, set at its first one. Each
+    /// row keeps it as display metadata, so a page can group them without reading back.
+    /// </summary>
+    internal long? TurnStart { get; set; }
+
     // Input rows the current turn has committed; one busy period can run several turns.
     internal List<JsonObject> TurnInputs { get; } = [];
     // Queue provenance for the same inputs, never copied to history or the model.

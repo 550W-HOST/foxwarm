@@ -292,6 +292,8 @@ public sealed partial class LocalSessionTurnHost
                                 .ConfigureAwait(false);
                             continue;
                         }
+                        // Input already queued starts another turn below.
+                        entry.TurnStart = null;
                         await FinalizeAssistantControlsAsync(assistant).ConfigureAwait(false);
                         // Held when-idle input is released by the runner once nothing else is queued.
                         if (
@@ -366,7 +368,7 @@ public sealed partial class LocalSessionTurnHost
                             ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt, entry.State.Clock.Zone),
                             ["durationMs"] = duration,
                         };
-                    StampInitiator(toolParts);
+                    StampTurn(toolParts);
                     if (paired && tools is SessionToolExecutor { EndingRequested: true })
                         await Fast!.StopAsync();
                     var toolMessage = new JsonObject { ["role"] = "tool", ["parts"] = toolParts };
@@ -450,6 +452,7 @@ public sealed partial class LocalSessionTurnHost
         finally
         {
             entry.Steering = null;
+            entry.TurnStart = null;
             entry.ProviderContinuationPending = false;
             try
             {
@@ -1171,8 +1174,14 @@ public sealed partial class LocalSessionTurnHost
         return null;
     }
 
-    private void StampInitiator(JsonArray parts)
+    private void StampTurn(JsonArray parts)
     {
+        if (parts.OfType<JsonObject>().Select(part => part["functionResponse"]).OfType<JsonObject>().FirstOrDefault() is { } first)
+        {
+            var own = first["__meta"] as JsonObject ?? new JsonObject();
+            own[Foxwarm.Channels.WebUi.ConversationFiles.Field] = entry.WithState(state => entry.TurnStart ??= state.NextMessageSeq);
+            first["__meta"] = own;
+        }
         if (CurrentInitiator() is not { } initiator)
             return;
         foreach (

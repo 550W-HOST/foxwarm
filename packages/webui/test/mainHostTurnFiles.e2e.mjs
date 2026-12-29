@@ -101,6 +101,19 @@ try {
     await look.screenshot({ path: join(shots, `${size}-${locale}-${mode}-closed.png`), captureBeyondViewport: false })
     await look.click('[data-turn-files-toggle]')
     await sleep(500)
+    if (size === 'phone') {
+      assert.ok(await look.$eval('[data-turn-files-toggle]', button => button.getBoundingClientRect().height) >= 44)
+      const [right, edge] = await look.evaluate(() => {
+        const row = document.querySelector('[data-turn-file]')
+        const name = [...row.querySelectorAll('span')].find(span => span.textContent.endsWith('.md'))
+        const text = name.textContent
+        name.textContent = 'a-long-file-name-'.repeat(6) + '.md'
+        const result = [Math.max(...[...row.querySelectorAll('span')].map(span => span.getBoundingClientRect().right)), row.parentElement.getBoundingClientRect().right]
+        name.textContent = text
+        return result
+      })
+      assert.ok(right <= edge + 1, `${right} > ${edge}`)
+    }
     await look.screenshot({ path: join(shots, `${size}-${locale}-${mode}-open.png`), captureBeyondViewport: false })
     await look.close()
   }

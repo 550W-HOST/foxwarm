@@ -14,8 +14,8 @@ internal sealed partial class ActivityIndex
     /// <summary>
     /// The files each turn of a Session changed through file tools, newest first:
     /// <c>{count, items: [{nodeId, path, created?, located?} | {agent, path, fullPath, memory, deleted?}]}</c>,
-    /// or null for a turn without any. A file the turn also sent is left out by name, because the
-    /// sent copy is shown on its own. One range read of the Session's index rows serves a page.
+    /// or null for a turn without any. A file the turn also sent from
+    /// the same Node and path is left out, because it is shown on its own. One range read of the Session's index rows serves a page.
     /// </summary>
     internal TurnFilesReader TurnFiles(string session) => ranges =>
     {
@@ -54,11 +54,12 @@ internal sealed partial class ActivityIndex
                     Take(reader);
             }
         }
+        static (string?, string?) Place(JsonObject file) => (SessionWait.Text(file["nodeId"]), SessionWait.Text(file["path"]));
         return turns.Select(groups =>
         {
-            var sent = groups["sent"].Values.Select(file => SessionWait.Text(file["name"])).ToHashSet(StringComparer.Ordinal);
+            var sent = groups["sent"].Values.Select(Place).ToHashSet();
             var files = groups["changed"].Values.Concat(groups["memory"].Values.Select(file => { file["memory"] = true; return file; }))
-                .Where(file => !sent.Contains(SessionWait.Text(file["path"])!.Split('/', '\\')[^1]))
+                .Where(file => file["located"] is not null || !sent.Contains(Place(file)))
                 .OrderByDescending(file => SessionWait.Number(file["lastSeq"])).ToArray();
             if (files.Length == 0)
                 return null;
