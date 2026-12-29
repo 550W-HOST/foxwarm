@@ -1,5 +1,5 @@
 // A call whose arguments a tool refused stays in history, so its card has to render: folded and
-// open, for every shape a model has sent or could send.
+// open, for every shape a model has sent or could send. So does the approval review of such a call.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -16,14 +16,17 @@ globalThis.window ??= {
 globalThis.localStorage ??= storage
 
 const dir = await mkdtemp(join(root, 'node_modules/.tool-args-'))
-let render
+let render, renderApproval
 try {
   const file = join(dir, 'render.cjs')
   const bundle = await build({
     stdin: { resolveDir: join(root, 'src'), loader: 'tsx', contents: `
       import { renderToStaticMarkup } from 'react-dom/server'
       import { ToolCallsBlock } from './components/ToolTimelineItems'
-      export const render = (call, open) => renderToStaticMarkup(<ToolCallsBlock msg={{ role: 'model', parts: [{ functionCall: call }] }} expandedToolKeys={new Set(open ? ['call-id-' + call.id] : [])} />)` },
+      import { ApprovalDecisionForm } from './components/ApprovalCard'
+      export const render = (call, open) => renderToStaticMarkup(<ToolCallsBlock msg={{ role: 'model', parts: [{ functionCall: call }] }} expandedToolKeys={new Set(open ? ['call-id-' + call.id] : [])} />)
+      export const renderApproval = args => renderToStaticMarkup(<ApprovalDecisionForm sessionId="main/a" adding={false} setAdding={() => {}} lastView={{ current: null }} onDecide={async () => {}}
+        record={{ id: 'ap-1', status: 'pending', requestedAt: 1, origin: 'turn', tool: { source: 'node', name: 'edit', executionNode: 'master' }, args, rules: [], canDecide: true }} />)` },
     bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'error', jsx: 'automatic', external: ['react', 'react-dom', 'vega', 'vega-*'],
     // Editor workers and charts load on demand in a browser; a card's markup needs neither.
     plugins: [{ name: 'no-workers', setup(plugin) {
@@ -33,7 +36,7 @@ try {
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'dataurl' }, define: { 'import.meta.env': '{}', 'import.meta.url': '"http://localhost/"' },
   })
   await writeFile(file, bundle.outputFiles[0].text)
-  ;({ render } = createRequire(import.meta.url)(file))
+  ;({ render, renderApproval } = createRequire(import.meta.url)(file))
 } finally { await rm(dir, { recursive: true, force: true }) }
 
 // Server rendering warns about every layout effect; the markup is all this reads.
@@ -63,4 +66,19 @@ test('an edit with values of the wrong type renders without counts', () => {
 test('counts come from the replacement the arguments do state', () => {
   both(edit({ filePath: 'notes.txt', oldText: 'one', newText: 'ONE\ntwo', edits: [null] }), html => assert.match(html, /data-edit-counts/))
   both(edit({ filePath: 'notes.txt', edits: [{ oldText: 'one', newText: 'ONE\nmore' }, { oldText: 'three', newText: 'THREE' }] }), html => assert.match(html.replace(/<[^>]*>/g, ''), /-2\/\+3/))
+})
+
+test('an approval shows what such an edit does state, and the arguments as they are otherwise', () => {
+  const empty = renderApproval({ filePath: 'notes.txt', edits: [] })
+  assert.match(empty, /data-approval-change/)
+  assert.match(empty, /notes\.txt/)
+  const one = { filePath: 'notes.txt', oldText: 'one', newText: 'ONE' }
+  assert.match(renderApproval(one), /data-approval-change/)
+  for (const args of [{}, { filePath: 'notes.txt', edits: [{}] }, { filePath: 'notes.txt', edits: [null] }, { filePath: 'notes.txt', edits: 'x' }, { filePath: 'notes.txt', edits: [{ oldText: 1, newText: [] }] },
+    // One replacement beside edits that are none: the approver sees both.
+    { ...one, edits: [null] }, { ...one, edits: [{}] }]) {
+    const html = renderApproval(args)
+    assert.doesNotMatch(html, /data-approval-change/, JSON.stringify(args))
+    if (Object.keys(args).length) assert.match(html, /data-approval-args/, JSON.stringify(args))
+  }
 })

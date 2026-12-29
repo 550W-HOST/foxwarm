@@ -1,7 +1,7 @@
 // What a pending file change does, file by file, for the list an approver reads before its text: the text
 // below it folds, these lines never do. Everything comes from the call's own arguments; a patch is read by
 // the server, with the parser that runs it.
-import { getLegacyEditLineCounts } from './components/legacyEditCounts'
+import { getLegacyEditLineCounts, isEditBatch } from './components/legacyEditCounts'
 import { t } from './i18n/core'
 import type { ApprovalPatch } from './sessionApprovals'
 
@@ -48,7 +48,7 @@ export function approvalFileEffects({ name, args }: { name: string; args: Record
     ] }]
   } else if (name === 'delete_memory') files = [{ action: 'delete', path, notes: [] }]
   else if (typeof (name === 'edit' ? args.apply_patch : args.input) === 'string') files = (patch?.files || []).map(({ action, path, added, removed, empty }) => ({ action, path, ...(action === 'delete' ? {} : { added, removed }), notes: empty ? [t('approvals.file.empty')] : [] }))
-  else files = [editEffects(path, (Array.isArray(args.edits) ? args.edits : [args]) as Edit[])]
+  else files = [editEffects(path, (name === 'edit' && isEditBatch(args.edits) ? args.edits : [args]) as Edit[])]
   if (typeof args.agentName === 'string' && args.agentName) for (const file of files) file.notes.push(t('approvals.file.agentMemory', { agent: args.agentName }))
   const rest = Object.entries(args).filter(([key]) => !KNOWN.includes(key))
   return { files, other: rest.length ? Object.fromEntries(rest) : null }

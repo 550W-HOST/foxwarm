@@ -260,9 +260,10 @@ try {
   await useView('grouped')
   historyReply = fail
   await openStep(old, 'echo early-step')
-  const again = await until(async () => (await retry()).asElement(), 'the failed history', 10000)
+  await until(async () => (await retry()).asElement(), 'the failed history', 10000)
   historyReply = null
-  await again.click()
+  // The page also retries by itself every second, which may take the button away first.
+  await page.evaluate(button => button?.click(), await retry())
   await until(async () => (await flashed()).includes('Read the early log'), 'the jump after Retry', 15000)
   await stays('the retried jump stays', () => shown('Read the early log'), 1500)
 

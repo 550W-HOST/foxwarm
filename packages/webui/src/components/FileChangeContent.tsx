@@ -9,7 +9,7 @@ import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from '.
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import { LimitedDiffs, type DiffItem } from './DiffPreview'
 import { LimitedText, matchAfter, type OutputMatch } from './LimitedOutput'
-import { getLegacyEditLineCounts } from './legacyEditCounts'
+import { getLegacyEditLineCounts, isEditBatch } from './legacyEditCounts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
 import type { ApprovalPatch } from '../sessionApprovals'
@@ -99,7 +99,7 @@ export const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpen
 export const isLegacyDiffToolName = (name: string): boolean => name === 'edit' || name === 'edit_memory'
 export const isPatchCall = (call: FunctionCall): boolean => call.name === 'apply_patch' || call.name === 'apply_patch_memory' || (call.name === 'edit' && typeof call.args?.apply_patch === 'string')
 export const patchText = (call: FunctionCall): string => call.name === 'edit' ? call.args.apply_patch : call.args.input
-export const hasEditBatch = (call: FunctionCall): boolean => call.name === 'edit' && Array.isArray(call.args?.edits) && call.args.edits.every((item: any) => item && typeof item.oldText === 'string' && typeof item.newText === 'string')
+export const hasEditBatch = (call: FunctionCall): boolean => call.name === 'edit' && isEditBatch(call.args?.edits)
 export const hasLegacyDiffPayload = (call: FunctionCall): boolean => (
   typeof call.args.oldText === 'string' && typeof call.args.newText === 'string'
 )

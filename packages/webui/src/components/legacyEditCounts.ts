@@ -5,6 +5,10 @@ export interface LegacyEditLineCounts {
   added: number
 }
 
+/** Whether `edits` states replacements. A model can send anything, and what it sent stays in history. */
+export const isEditBatch = (edits: unknown): edits is Array<{ oldText: string; newText: string }> =>
+  Array.isArray(edits) && edits.every(edit => typeof edit?.oldText === 'string' && typeof edit.newText === 'string')
+
 /**
  * Removed and added lines of a legacy edit, from the same line diff the expanded card shows, so
  * unchanged lines inside the replaced block count as neither.

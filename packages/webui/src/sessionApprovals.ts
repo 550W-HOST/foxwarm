@@ -1,3 +1,4 @@
+import { isEditBatch } from './components/legacyEditCounts'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 
@@ -181,8 +182,8 @@ export function approvalFileChange({ source, name: tool }: Pick<ToolApprovalReco
   if (tool === 'write') return isText('filePath', 'content') || isText('filePath', 'contentRef') ? { name: tool, args } : null
   if (tool === 'apply_patch') return isText('input') ? { name: tool, args } : null
   if (tool !== 'edit') return null
-  return isText('apply_patch') || isText('oldText', 'newText')
-    || Array.isArray(args.edits) && args.edits.every(edit => typeof edit?.oldText === 'string' && typeof edit.newText === 'string') ? { name: tool, args } : null
+  // Beside `edits` that state nothing, one replacement alone would hide them from the approver.
+  return isText('apply_patch') || (args.edits == null ? isText('oldText', 'newText') : isEditBatch(args.edits)) ? { name: tool, args } : null
 }
 
 export function approvalStatusLabel(status: ToolApprovalStatus): string {
