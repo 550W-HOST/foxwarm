@@ -86,6 +86,7 @@ export { ManagementSectionActions } from './sectionActions'
 interface ManagementRuntimeProps {
   /** Workbench tabs outlive their visible hosts, e.g. when their pane is collapsed. */
   tabsById?: Readonly<Record<string, WorkbenchTab>>
+  retainedOwners?: { current: Set<string> }
   navigate: SystemViewProps['navigate']
   system?: Omit<SystemViewProps, 'targets' | 'navigate' | 'onOpenSetupAuthorization'>
   setup: Omit<SetupViewProps, 'targets' | 'navigate'>
@@ -102,7 +103,7 @@ interface ManagementRuntimeProps {
  * sits. The last place that displayed an editor owns its lifetime until closed. This also
  * covers an inactive child tab after merging panes, and the phone's visited home pages.
  */
-export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
+export function ManagementRuntimeProvider({ children, tabsById, retainedOwners, navigate, system, setup, taskFocus, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
   const { t } = useI18n()
   const focus = useState<ManagementFocusTarget | null>(initialFocus)
   const [hosts, setHosts] = useState<Map<string, ManagementHost>>(() => new Map())
@@ -153,6 +154,8 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
       }
     }
     previous.current = containers
+    if (retainedOwners) retainedOwners.current = new Set([...containers]
+      .filter(([section]) => RETAINED_SECTIONS.has(section)).map(([, item]) => item.owner))
   })
   const navigation = [...hosts.values()].some(host => host.visible && host.navigation)
   const webhooks = useManagementWebhooks(!!system && (shown.has('webhooks') || navigation))

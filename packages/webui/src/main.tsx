@@ -66,7 +66,7 @@ delete window.foxwarmBoot?.connection
 setConnectionFlowTopic(connectionArrival?.topic)
 const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
-const popupTarget = parseFoxwarmPopupTarget(window.location.search)
+const popupTarget = parseFoxwarmPopupTarget(window.location.search, window.location.hash)
 // The standalone page's mode root signals boot readiness itself, once the chosen app has mounted.
 const modeRoot = !popupTarget && !embeddedTarget
 const content = popupTarget

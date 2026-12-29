@@ -25,7 +25,7 @@ interface WorkbenchTabsProps extends WorkbenchTabMenuOptions {
   onSelectTab: (tabId: string) => void
 }
 
-function TabIcon({ tab }: { tab: WorkbenchTab }) {
+export function TabIcon({ tab }: { tab: WorkbenchTab }) {
   const { type } = tab
   if (type === 'brief') return <NotebookText className="h-4 w-4 shrink-0" />
   if (type === 'chat') return <MessageSquareText className="h-4 w-4 shrink-0" />
@@ -469,8 +469,10 @@ export default function WorkbenchTabs({
   canMoveTabToNewWindow,
   onCloseOtherTabs,
   onCloseAllTabs,
+  canReopenClosedTabs,
+  onReopenClosedTabs,
 }: WorkbenchTabsProps) {
-  const { openContextMenu, openMenuAtElement, menuTabId, menu } = useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs })
+  const { openContextMenu, openMenuAtElement, menuTabId, menu } = useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs, canReopenClosedTabs, onReopenClosedTabs })
 
   return (
     <WorkbenchPaneDragArea paneId={paneId} enabled={paneDragEnabled} frameRow className="foxwarm-workbench-tab-strip overflow-hidden border-b border-fw-border bg-fw-neutral-surface px-3 pt-2 dark:border-fw-border dark:bg-fw-canvas">

@@ -210,6 +210,19 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     assert.doesNotMatch(await page.evaluate(() => window.__historySearches.at(-1)), /agentName/)
     assert.equal(await page.$eval('.foxwarm-workbench-tab[data-tab-active]', tab => tab.dataset.tabId), 'history:tab_legacy')
 
+    // A move carries the submitted query and scope. The draft stays out of the HTTP URL.
+    await pick(fix)
+    const movedSearch = new Promise(resolve => page.once('popup', resolve))
+    await page.click('[data-tab-id="history:tab_legacy"]', { button: 'right' })
+    await page.locator('[data-context-menu-key="move-new-window"]').click()
+    const moved = await movedSearch
+    await moved.bringToFront()
+    await moved.waitForSelector(`[data-search-scope="session"][data-scope-value="${fix}"]`)
+    assert.equal(await moved.$eval('[data-history-query-input]', input => input.value), 'invoice')
+    assert.doesNotMatch(new URL(moved.url()).search, /invoice/)
+    await moved.close()
+    await page.bringToFront()
+
     // A popped-out Search window can't open Sessions at a message or Tasks: no Go to rows, and
     // a reference opens in its results. Its Agent scope lists the Agents.
     const popup = await page.browser().newPage()

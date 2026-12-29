@@ -1,7 +1,7 @@
 import { isMember, personalKey } from '../memberAccess'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import type { WorkbenchLayoutNode, WorkbenchPaneNode, WorkbenchPersistedState, WorkbenchTab } from './types'
+import type { ClosedTabBatch, ClosedTabEntry, WorkbenchLayoutNode, WorkbenchPaneNode, WorkbenchPersistedState, WorkbenchTab } from './types'
 import {
   createPaneNode,
   createWorkbenchId,
@@ -18,6 +18,7 @@ import {
 const WORKBENCH_STATE_STORAGE_KEY = 'foxwarm_workbench_state_v4'
 const LEGACY_TABS_STORAGE_KEY = 'foxwarm_workbench_tabs_v3'
 const LEGACY_ACTIVE_TAB_STORAGE_KEY = 'foxwarm_last_active_tab_v1'
+export const CLOSED_TAB_HISTORY_LIMIT = 10
 
 function readJsonStorageItem<T>(key: string): T | null {
   try {
@@ -58,6 +59,8 @@ function getDefaultWorkbenchState(): WorkbenchPersistedState {
 }
 
 export type WorkbenchStoreState = WorkbenchPersistedState & {
+  /** Recent close operations, newest first, kept only in this window's memory. */
+  closedTabBatches: ClosedTabBatch[]
   focusPane: (paneId: string) => void
   setPaneCollapsed: (paneId: string, collapsed: boolean) => void
   activateTab: (tabId: string, options?: { expandPane?: boolean }) => void
@@ -75,6 +78,8 @@ export type WorkbenchStoreState = WorkbenchPersistedState & {
   mergePaneInto: (sourcePaneId: string, targetPaneId: string) => void
   updateSplitSizes: (splitId: string, sizes: number[]) => void
   reconcileTabs: (updater: (tabsById: Record<string, WorkbenchTab>, root: WorkbenchLayoutNode) => { tabsById: Record<string, WorkbenchTab>; root: WorkbenchLayoutNode }) => void
+  recordClosedTabs: (paneId: string, entries: ClosedTabEntry[], activeTabId: string | null) => void
+  reopenLastClosedTabs: () => { paneId: string; tabId: string | null; restoredTabIds: string[] } | null
 }
 
 function insertIntoArray<T>(items: T[], value: T, index?: number): T[] {
@@ -180,8 +185,9 @@ function getInsertedPane(pane: WorkbenchPaneNode, tabId: string, options?: { bef
 
 const initialState = getDefaultWorkbenchState()
 
-export const useWorkbenchStore = create<WorkbenchStoreState>()(persist((set) => ({
+export const useWorkbenchStore = create<WorkbenchStoreState>()(persist((set, get) => ({
   ...initialState,
+  closedTabBatches: [],
 
   focusPane: (paneId) => {
     set((state) => {
@@ -584,6 +590,74 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()(persist((set) => 
       ...state,
       ...updater(state.tabsById, state.root),
     }))
+  },
+
+  // One user close operation is one batch; the window keeps the last ten, newest first.
+  recordClosedTabs: (paneId, entries, activeTabId) => {
+    if (!entries.length) return
+    set((state) => ({
+      closedTabBatches: [
+        { paneId, entries: entries.map((entry) => ({ tab: entry.tab, index: entry.index })), activeTabId },
+        ...state.closedTabBatches,
+      ].slice(0, CLOSED_TAB_HISTORY_LIMIT),
+    }))
+  },
+
+  // Restores the latest batch into its original pane at the tabs' old places. When that pane is
+  // gone (closing its last tabs removed it), the batch joins the current pane in its own order.
+  reopenLastClosedTabs: () => {
+    const state = get()
+    const batch = state.closedTabBatches[0]
+    if (!batch) return null
+
+    const originalPane = findPaneNode(state.root, batch.paneId)
+    const targetPane = originalPane
+      || (state.focusedPaneId ? findPaneNode(state.root, state.focusedPaneId) : null)
+      || findPaneNode(state.root, getPaneIds(state.root)[0] || '')
+    if (!targetPane) return null
+
+    const restorable = batch.entries
+      .filter((entry) => !state.tabsById[entry.tab.id] && !targetPane.tabIds.includes(entry.tab.id))
+      .sort((left, right) => left.index - right.index)
+    const nextTabsById = { ...state.tabsById }
+    for (const entry of restorable) nextTabsById[entry.tab.id] = entry.tab
+
+    const nextTabIds = [...targetPane.tabIds]
+    if (originalPane) {
+      for (const entry of restorable) {
+        const insertAt = Math.min(Math.max(entry.index, 0), nextTabIds.length)
+        nextTabIds.splice(insertAt, 0, entry.tab.id)
+      }
+    } else {
+      for (const entry of restorable) nextTabIds.push(entry.tab.id)
+    }
+
+    const restoredTabIds = restorable.map((entry) => entry.tab.id)
+    const requestedActive = batch.activeTabId && nextTabIds.includes(batch.activeTabId) ? batch.activeTabId : null
+    const nextActiveTabId = requestedActive || restoredTabIds[restoredTabIds.length - 1] || targetPane.activeTabId || nextTabIds[0] || null
+    const nextRoot = mapLayoutTree(state.root, (node) => {
+      if (node.kind !== 'pane' || node.id !== targetPane.id) return node
+      return {
+        ...node,
+        tabIds: nextTabIds,
+        activeTabId: nextActiveTabId,
+        collapsed: false,
+        recentTabIds: normalizeRecentIds([
+          ...(nextActiveTabId ? [nextActiveTabId] : []),
+          ...restoredTabIds,
+          ...(node.recentTabIds || []),
+        ], nextActiveTabId, nextTabIds),
+      }
+    })
+    const nextPaneIds = getPaneIds(nextRoot)
+    set({
+      tabsById: nextTabsById,
+      root: nextRoot,
+      focusedPaneId: targetPane.id,
+      recentPaneIds: recordRecentPaneIds(state.recentPaneIds, state.focusedPaneId, targetPane.id, nextPaneIds),
+      closedTabBatches: state.closedTabBatches.slice(1),
+    })
+    return { paneId: targetPane.id, tabId: nextActiveTabId, restoredTabIds }
   },
 }), {
   name: personalKey(WORKBENCH_STATE_STORAGE_KEY),

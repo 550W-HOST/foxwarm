@@ -37,10 +37,11 @@ import { useBoundedSessionList } from './boundedSessionList'
 import { useWorkbenchStore } from './workbench/store'
 import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import ManagementCenter, { type ManagementBadges } from './components/ManagementCenter'
+import { useConfirm } from './components/ConfirmDialog'
 import { ManagementRuntimeProvider } from './management/ManagementRuntime'
 import { WorkbenchPageCatalog } from './management/pageSearch'
 import { confirmDiscardModels } from './management/modelsDraft'
-import { sectionLabel, LEGACY_TAB_SECTIONS, MANAGEMENT_TAB_ID, availableCenterSection, RETAINED_SECTIONS, detachedTabId, detachedTabSection, type ManagementSection } from './management/sections'
+import { sectionLabel, LEGACY_TAB_SECTIONS, MANAGEMENT_TAB_ID, availableCenterSection, detachedTabId, detachedTabSection, type ManagementSection } from './management/sections'
 import { managementAvailability, type ManagementAvailability } from './management/offered'
 import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findAdjacentPanes, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
@@ -472,6 +473,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const mergePaneInto = useWorkbenchStore((state) => state.mergePaneInto)
   const setPaneCollapsed = useWorkbenchStore((state) => state.setPaneCollapsed)
   const updateSplitSizes = useWorkbenchStore((state) => state.updateSplitSizes)
+  const recordClosedTabs = useWorkbenchStore((state) => state.recordClosedTabs)
+  const reopenLastClosedTabs = useWorkbenchStore((state) => state.reopenLastClosedTabs)
+  const canReopenClosedTabs = useWorkbenchStore((state) => state.closedTabBatches.length > 0)
 
   const [draggingItem, setDraggingItem] = useState<{ type: 'tab' | 'session' | 'pane'; id: string; title: string; tabId?: string; active?: boolean; more?: number; preview?: ReactNode } | null>(null)
   const [dropSucceeded, setDropSucceeded] = useState(false)
@@ -856,7 +860,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   useEffect(() => {
     if (masterState !== false) return
     const tab = allTabs.find(item => item.type === 'vscode' ? item.nodeId === 'master' : item.type === 'terminal' && normalizeNodeId(item.nodeId) === 'master')
-    if (tab) void closeWorkbenchTab(tab.id)
+    if (tab) void closeWorkbenchTab(tab.id, { skipReopen: true })
   }, [masterState, allTabs])
 
   useEffect(() => {
@@ -1467,7 +1471,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const closeTerminalTabsFor = (terminalId: string) => {
     const current = useWorkbenchStore.getState().tabsById
     Object.values(current).forEach((tab) => {
-      if (tab.type === 'terminal' && tab.terminalId === terminalId) void closeWorkbenchTab(tab.id)
+      if (tab.type === 'terminal' && tab.terminalId === terminalId) void closeWorkbenchTab(tab.id, { skipReopen: true })
     })
   }
 
@@ -1537,7 +1541,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     openTerminalTab({ terminalId: detached?.id, nodeId: statusTerminalTarget.nodeId, path: statusTerminalTarget.cwd, sourcePaneId: focusedPaneId || undefined, preferPanel: true })
   }
 
-  const closeWorkbenchTab = async (tabId: string, options?: { bulkClose?: boolean }) => {
+  const closeWorkbenchTab = async (tabId: string, options?: { bulkClose?: boolean; skipReopen?: boolean }) => {
     const targetTab = tabsById[tabId] || null
     if (targetTab?.id === MANAGEMENT_TAB_ID && setupOobe) {
       return
@@ -1549,6 +1553,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     const paneBeforeClose = findPaneContainingTab(stateBeforeClose.root, tabId)
     const wasFocusedActiveTab = paneBeforeClose?.activeTabId === tabId
       && stateBeforeClose.focusedPaneId === paneBeforeClose.id
+
+    if (!options?.skipReopen && targetTab && paneBeforeClose) {
+      recordClosedTabs(paneBeforeClose.id, [{ tab: targetTab, index: paneBeforeClose.tabIds.indexOf(tabId) }], tabId)
+    }
 
     if (targetTab?.type === 'vscode') {
       closeCodeFrame(frameKey(targetTab))
@@ -1610,9 +1618,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (!closed.length) return
     if (missing.has(loadStoredLastVisitedSession())) localStorage.removeItem(LAST_VISITED_SESSION_STORAGE_KEY)
     const current = closed.find(tab => tab.id === route.tabId) ?? closed.find(tab => tab.id === focusedActiveTabId)
-    for (const tab of closed) if (tab !== current) void closeWorkbenchTab(tab.id, { bulkClose: true })
+    for (const tab of closed) if (tab !== current) void closeWorkbenchTab(tab.id, { bulkClose: true, skipReopen: true })
     if (current) {
-      void closeWorkbenchTab(current.id)
+      void closeWorkbenchTab(current.id, { skipReopen: true })
       const fallback = sidebarSessions[0]
       if (fallback && !currentRouteTabIdRef.current) {
         const tab = makeChatTab(fallback.id, sessionTitle(fallback.id), { preview: true })
@@ -1626,7 +1634,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (focusedActiveTabId) void closeWorkbenchTab(focusedActiveTabId)
   }
 
-  const moveWorkbenchTabToNewWindow = (tabId: string) => {
+  const retainedOwners = useRef(new Set<string>())
+  const { confirm: confirmMove, dialog: moveDialog } = useConfirm()
+  const moveWorkbenchTabToNewWindow = async (tabId: string) => {
     const targetTab = tabsById[tabId]
     if (!targetTab || targetTab.type === 'brief') return
     if (targetTab.type === 'terminal' && !targetTab.terminalId) return
@@ -1634,8 +1644,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if ((targetTab.type === 'terminal' || targetTab.type === 'vscode' && !targetTab.agentFiles)
       && !targetTab.workSessionId && !nodeTargetAllowed(targetTab.type === 'terminal' ? normalizeNodeId(targetTab.nodeId) : targetTab.nodeId, masterState)) return
 
-    if ((targetTab.type === 'agents' || targetTab.type === 'manage' && RETAINED_SECTIONS.has(targetTab.section))
-      && !window.confirm(t('management.moveWindow'))) return
+    if (retainedOwners.current.has(tabId) && !await confirmMove({
+      title: t('management.moveWindow'), confirmLabel: t('workbench.menu.moveToWindow'), tone: 'default',
+    })) return
 
     let url: URL
     if (targetTab.type === 'vscode') {
@@ -1646,7 +1657,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         : targetTab.type === 'terminal'
           ? { kind: 'terminal', terminalId: targetTab.terminalId!, ...(targetTab.nodeId ? { nodeId: targetTab.nodeId } : {}), title: targetTab.title }
           : targetTab.type === 'search'
-            ? { kind: 'search' }
+            ? { kind: 'search', draft: {
+                query: targetTab.searchQuery || '', agentName: targetTab.searchAgentName || '', sessionId: targetTab.searchSessionId || '',
+              }, submit: !!targetTab.searchStarted && targetTab.searchSubmittedQuery === targetTab.searchQuery?.trim() }
             : { kind: 'manage', section: targetTab.section || 'overview' }
       url = makeFoxwarmPopupUrl(window.location.href, popupTarget)
     }
@@ -1716,6 +1729,14 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       .filter(predicate)
 
     if (!confirmDiscardModels(tabsToClose.map(tab => tab.id))) return
+    const closableTabs = tabsToClose.filter((tab) => tab.id !== MANAGEMENT_TAB_ID || !setupOobe)
+    if (closableTabs.length) {
+      recordClosedTabs(
+        pane.id,
+        closableTabs.map((tab) => ({ tab, index: pane.tabIds.indexOf(tab.id) })),
+        pane.activeTabId || closableTabs[0].id,
+      )
+    }
     tabsToClose.forEach((tab) => {
       if (tab.id !== MANAGEMENT_TAB_ID || !setupOobe) {
         closingRouteTabIdsRef.current.add(tab.id)
@@ -1723,8 +1744,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     })
 
     try {
-      for (const tab of tabsToClose) {
-        await closeWorkbenchTab(tab.id, { bulkClose: true })
+      for (const tab of closableTabs) {
+        await closeWorkbenchTab(tab.id, { bulkClose: true, skipReopen: true })
       }
     } finally {
       const stateAfterClose = useWorkbenchStore.getState()
@@ -1745,6 +1766,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         navigateToTab(nextTabId)
       }
     }
+  }
+
+  // Restores the latest close operation as one batch in its pane, or in the current pane when that
+  // pane is gone, and shows the tab it brings back.
+  const reopenClosedTabs = () => {
+    const reopened = reopenLastClosedTabs()
+    if (reopened?.tabId) navigateToTab(reopened.tabId)
   }
 
   const handleTerminalReady = (draftTabId: string, terminal: { id: string; cwd: string; nodeId?: string }) => {
@@ -2183,6 +2211,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       },
       onCloseOtherTabs: (tabId) => { void closePaneTabsByPredicate(paneId, (tab) => tab.id !== tabId) },
       onCloseAllTabs: () => { void closePaneTabsByPredicate(paneId, () => true) },
+      canReopenClosedTabs,
+      onReopenClosedTabs: reopenClosedTabs,
       onSplitRight: () => handleSplit('right'),
       onSplitDown: () => handleSplit('bottom'),
       getMergeTargets,
@@ -2419,7 +2449,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       <WorkbenchContentProvider layout={workbenchContentLayout}>
         <SessionMessageNamesContext.Provider value={communicationNames}>
           <TaskLinkContext.Provider value={openTask}>
-            <ManagementRuntimeProvider tabsById={tabsById} navigate={openManagementSection} taskFocus={taskFocus} proposalFocus={proposalFocus}
+            {moveDialog}
+            <ManagementRuntimeProvider retainedOwners={retainedOwners} tabsById={tabsById} navigate={openManagementSection} taskFocus={taskFocus} proposalFocus={proposalFocus}
               system={{
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,

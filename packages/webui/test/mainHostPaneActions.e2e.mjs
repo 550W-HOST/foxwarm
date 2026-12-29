@@ -74,7 +74,11 @@ try {
     `split-down|${copy.text('workbench.pane.splitDown')}`,
     ...(tabCount > 1 ? [] : [`split-note|${copy.text('workbench.pane.splitNeedsTab')}`]),
   ]
-  const menuItems = () => page.$$eval('[role="menu"] > *', nodes => nodes.map(node => node.getAttribute('role') === 'separator' ? '---' : `${node.dataset.contextMenuKey ?? 'split-note'}|${node.textContent.trim()}`))
+  const menuItems = () => page.$$eval('[role="menu"] > *', nodes => nodes.map(node => {
+    if (node.getAttribute('role') === 'separator') return '---'
+    if (node.hasAttribute('data-context-menu-header')) return `header|${node.textContent.trim()}`
+    return `${node.dataset.contextMenuKey ?? 'split-note'}|${node.textContent.trim()}`
+  }))
   const openPaneMenu = async paneId => {
     await page.waitForSelector(actions(paneId), { visible: true })
     await page.click(actions(paneId))
@@ -212,13 +216,15 @@ try {
   assert.deepEqual(terminalDeletes, [], 'closing Terminal tabs detaches without ending the PTY')
   assert.equal(await terminalAlive(server), true); assert.equal(await terminalAlive(client), true)
   assert.equal((await fixture.api('GET', '/api/sessions/' + encodeURIComponent(research) + '/history')).status, 200, 'the closed Chat\'s Session remains')
-  // One pane with one tab: the pane menu can't split yet, and the tab menu has no redundant bulk items.
-  assert.deepEqual(await openPaneMenu(state.root.id), splits(1))
-  assert.deepEqual(await page.$$eval('[role="menu"] [data-context-menu-key]', nodes => nodes.map(node => node.disabled || node.getAttribute('aria-disabled') === 'true')), [true, true])
+  // One pane with one tab: the pane menu can't split yet, the tab menu has no redundant bulk items,
+  // and reopening is offered after the close.
+  assert.deepEqual(await openPaneMenu(state.root.id), [...splits(1), '---', `reopen-closed-tab|${en.text('workbench.menu.reopenClosed')}`])
+  assert.deepEqual(await page.$$eval('[role="menu"] [data-context-menu-key]', nodes => nodes.map(node => node.disabled || node.getAttribute('aria-disabled') === 'true')), [true, true, false])
   await closeMenu()
   await page.click(`[data-tab-id="${T.notes}"]`, { button: 'right' })
   await page.waitForSelector('[role="menu"]', { visible: true })
   assert.deepEqual((await menuItems()).filter(item => /^close/.test(item)), [`close|${(await catalog('common')).text('common.close')}`])
+  assert((await menuItems()).includes(`reopen-closed-tab|${en.text('workbench.menu.reopenClosed')}`))
   await closeMenu()
   // The menu button's tooltip stays away while its menu is open, and returns after it.
   const tooltipShown = async () => { await page.mouse.move(700, 500); await page.hover(actions(state.root.id)); return page.$$eval('[data-tooltip-bubble]', nodes => nodes.length) }
@@ -306,6 +312,100 @@ try {
   await page.click('[role="menu"] [data-context-menu-key="merge:c"]')
   await page.waitForSelector('[role="menu"]', { hidden: true })
   assert.equal(JSON.stringify((await layout()).root), before, 'no merge into a pane that no longer touches B')
+
+  // ── Reopening restores the last close operation as one batch in its pane and order.
+  await seed(split('root', 'row', [pane('left', [T.research, T.notes, T.review], { activeTabId: T.notes }), pane('right', [T.server])], [60, 40]), { focus: 'left', route: T.notes })
+  await page.click(`[data-tab-id="${T.notes}"]`, { button: 'right' })
+  await page.waitForSelector('[role="menu"]', { visible: true })
+  assert.equal((await menuItems()).some(item => item.startsWith('reopen-closed-tab|')), false, 'no close history yet')
+  await page.click('[role="menu"] [data-context-menu-key="close-others"]')
+  await page.waitForFunction((a, b) => !document.querySelector(`[data-tab-id="${a}"]`) && !document.querySelector(`[data-tab-id="${b}"]`), {}, T.research, T.review)
+  state = await layout()
+  assert.deepEqual(state.root.children[0].tabIds, [T.notes])
+  await page.click(`[data-tab-id="${T.notes}"]`, { button: 'right' })
+  await page.waitForSelector('[role="menu"]', { visible: true })
+  assert((await menuItems()).includes(`reopen-closed-tab|${en.text('workbench.menu.reopenClosed')}`))
+  await page.click('[role="menu"] [data-context-menu-key="reopen-closed-tab"]')
+  await page.waitForSelector(`[data-pane-id="left"] [data-tab-id="${T.research}"]`)
+  await page.waitForSelector(`[data-tab-id="${T.review}"]`)
+  state = await layout()
+  assert.deepEqual(state.root.children[0].tabIds, [T.research, T.notes, T.review], 'original places around the surviving tab')
+  assert.equal(state.root.children[0].activeTabId, T.notes)
+  assert.equal(state.tabsById[T.research].preview, true, 'the restored preview stays a preview')
+  assert.deepEqual(state.root.children[1].tabIds, [T.server], 'the other pane is untouched')
+  assert.equal(state.focusedPaneId, 'left')
+  assert.equal(await route(), '#tab/' + T.notes)
+
+  // Closing a pane's last tabs removes the pane; reopening puts the batch in the current pane.
+  await seed(split('root', 'row', [pane('stay', [T.notes]), pane('gone', [T.research, T.server, T.client], { activeTabId: T.server })], [50, 50]), { focus: 'gone', route: T.server })
+  await openPaneMenu('gone')
+  await page.click('[role="menu"] [data-context-menu-key="close-tabs"]')
+  await page.waitForSelector('[data-pane-id="gone"]', { hidden: true })
+  await page.waitForFunction(id => decodeURIComponent(location.hash) === '#tab/' + id, {}, T.notes)
+  state = await layout()
+  assert.equal(state.root.kind, 'pane'); assert.deepEqual(state.root.tabIds, [T.notes])
+  assert.deepEqual(await openPaneMenu(state.root.id), [...splits(1), '---', `reopen-closed-tab|${en.text('workbench.menu.reopenClosed')}`])
+  await page.click('[role="menu"] [data-context-menu-key="reopen-closed-tab"]')
+  await page.waitForFunction(id => decodeURIComponent(location.hash) === '#tab/' + id, {}, T.server)
+  await page.waitForSelector(`[data-workbench-content-tab="${T.server}"] .xterm-screen`)
+  state = await layout()
+  assert.equal(state.root.kind, 'pane')
+  assert.deepEqual(state.root.tabIds, [T.notes, T.research, T.server, T.client], 'batch order in the current pane')
+  assert.equal(state.root.activeTabId, T.server)
+  assert.equal(state.focusedPaneId, state.root.id)
+  assert.equal(await terminalAlive(server), true); assert.equal(await terminalAlive(client), true)
+  assert.deepEqual(await openPaneMenu(state.root.id), [...splits(4), '---', `close-tabs|${en.text('workbench.pane.closeTabs', { count: 4 })}`], 'reopening consumed the history')
+  await closeMenu()
+
+  // A single tab close reopens at its old place and is shown, even when it was not the shown tab.
+  await seed(pane('only', [T.notes, T.research, T.review], { activeTabId: T.research }), { focus: 'only', route: T.research })
+  await page.click(`[data-tab-id="${T.notes}"] button[aria-label="${en.text('workbench.closeTab')}"]`)
+  await page.waitForFunction(id => !document.querySelector(`[data-tab-id="${id}"]`), T.notes)
+  state = await layout(); assert.deepEqual(state.root.tabIds, [T.research, T.review])
+  await openPaneMenu('only')
+  assert.deepEqual(await menuItems(), [
+    ...splits(2), '---',
+    `close-tabs|${en.text('workbench.pane.closeTabs', { count: 2 })}`,
+    `reopen-closed-tab|${en.text('workbench.menu.reopenClosed')}`,
+  ])
+  await page.click('[role="menu"] [data-context-menu-key="reopen-closed-tab"]')
+  await page.waitForFunction(id => decodeURIComponent(location.hash) === '#tab/' + id, {}, T.notes)
+  state = await layout()
+  assert.deepEqual(state.root.tabIds, [T.notes, T.research, T.review])
+  assert.equal(state.root.activeTabId, T.notes)
+  assert.equal(state.focusedPaneId, 'only')
+
+  // ── Only when the tabs don't all fit, the pane menu lists every tab and can select any of them.
+  const extraSessions = []
+  for (let index = 1; index <= 7; index += 1) extraSessions.push(await session(`overflow-${index}`))
+  const crowdedTabs = {
+    ...tabs,
+    ...Object.fromEntries(extraSessions.map((id, index) => [`chat:${id}`, chatTab(id, { title: `Overflow session ${index + 1}` })])),
+  }
+  const crowdedTabIds = [T.notes, T.research, T.review, ...extraSessions.map(id => `chat:${id}`)]
+  const crowdedActive = crowdedTabIds[crowdedTabIds.length - 1]
+  await page.setViewport({ width: 1000, height: 800 })
+  await seed(pane('crowded', crowdedTabIds, { activeTabId: crowdedActive }), { focus: 'crowded', route: crowdedActive, tabsById: crowdedTabs })
+  const rowOverflows = () => page.$eval('[data-pane-id="crowded"] .foxwarm-workbench-tab-row', element => element.scrollWidth > element.clientWidth + 1)
+  await until(rowOverflows, 'a strip whose tabs do not fit')
+  const firstInView = () => page.$eval(`[data-tab-id="${T.notes}"]`, element => {
+    const strip = element.closest('.foxwarm-workbench-tab-row').getBoundingClientRect(), own = element.getBoundingClientRect()
+    return own.left >= strip.left - 1 && own.right <= strip.right + 1
+  })
+  await until(async () => !(await firstInView()), 'the first tab scrolled out of view')
+  const crowdedMenu = await openPaneMenu('crowded')
+  assert(crowdedMenu.includes(`header|${en.text('workbench.pane.tabsList')}`), JSON.stringify(crowdedMenu))
+  assert.equal(crowdedMenu.filter(item => item.startsWith('tab:')).length, crowdedTabIds.length)
+  for (const tabId of crowdedTabIds) assert(crowdedMenu.some(item => item.startsWith(`tab:${tabId}|`)), tabId)
+  assert.equal(await page.$eval(`[role="menu"] [data-context-menu-key="tab:${crowdedActive}"]`, element => `${element.getAttribute('role')}:${element.getAttribute('aria-checked')}`), 'menuitemradio:true')
+  assert.equal(await page.$eval(`[role="menu"] [data-context-menu-key="tab:${T.notes}"]`, element => element.getAttribute('aria-checked')), 'false')
+  await shot('pane-menu-tab-list-en')
+  await page.click(`[role="menu"] [data-context-menu-key="tab:${T.notes}"]`)
+  await page.waitForFunction(id => decodeURIComponent(location.hash) === '#tab/' + id, {}, T.notes)
+  await page.waitForSelector(`[data-tab-id="${T.notes}"][data-tab-active]`)
+  await until(firstInView, 'the chosen tab revealed')
+  await page.setViewport({ width: 1280, height: 800 })
+  await closeMenu()
 
   // ── Chinese copy.
   // Three panes along one edge, two of them Terminals with the same title: their place on screen

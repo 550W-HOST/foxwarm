@@ -123,7 +123,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
       ? <PopupLeafFallback label="terminal" />
       : <TerminalView initialTerminalId={target.terminalId} initialNodeId={nodeTargetAllowed(target.nodeId, masterOffered) ? target.nodeId : undefined} />
   } else if (target.kind === 'search') {
-    content = <SearchView isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} agents={agents} />
+    content = <SearchView initialDraft={target.draft} submitNonce={target.submit ? 1 : undefined} isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} agents={agents} />
   } else {
     content = <Suspense fallback={<PopupLeafFallback label={title} />}>
       <StandaloneManagement initialSection={section!} onSelectSession={sessionId => navigate({ kind: 'chat', sessionId })} />

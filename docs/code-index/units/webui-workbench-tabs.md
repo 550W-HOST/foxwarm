@@ -44,6 +44,12 @@ Manual wheel/range scrolling remains in place through Session metadata updates, 
 - **Persistence**: Both `recentTabIds` and `recentPaneIds` are stored in the existing `foxwarm_workbench_state_v4` layout without a new storage version, so MRU close order survives reload. Normalization deduplicates, prunes removed IDs, keeps the active tab/focused pane first, and seeds older v4 states lacking history fields.
 - **User paths**: Tab-strip Close button, middle-click, tab context-menu Close, keyboard Close (`Enter`/`Space` on focused Close controls or keyboard-invoked tab menu) and, in the Desktop app, Ctrl/Cmd+W ([D-webui-workbench-shortcuts](./webui-workbench.md#d-webui-workbench-shortcuts)) all flow through `closeWorkbenchTab` and `removeTab`.
 
+## Closing and moving tabs
+
+- The pane and tab menus reopen the most recent close operation. The window keeps ten batches in memory, with the original tab positions, pane and active tab. When the pane is gone the batch joins the focused pane in order. Moves and automatic cleanup are not user closes. The browser retains its own reopen shortcut.
+- The pane menu lists the pane’s tabs when the strip overflows. Choosing one activates and reveals it.
+- Moving Management opens its current section. Owners of retained editors confirm potential draft loss through the in-app dialog. A Search move carries query and scope in the URL fragment and reruns a submitted search; a draft stays editable.
+
 ## Verification
 
 - `mainHostTabPointer.e2e.mjs` covers double-clicks, closing several tabs at one place, switch-then-drag, taps, keeping the current tab in view, very narrow panes, and the keyboard paths of the tabs and both menus, with a layout between presses.

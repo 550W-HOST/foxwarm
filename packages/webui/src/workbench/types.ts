@@ -61,6 +61,20 @@ export type WorkbenchPersistedState = {
   recentPaneIds?: string[]
 }
 
+/** A tab closed in a pane, with the place it held in that pane's tab order. */
+export type ClosedTabEntry = {
+  tab: WorkbenchTab
+  index: number
+}
+
+/** One close operation kept in the window's memory so it can be reopened as a batch. */
+export type ClosedTabBatch = {
+  paneId: string
+  entries: ClosedTabEntry[]
+  /** The tab the pane shows again when the batch reopens. */
+  activeTabId: string | null
+}
+
 export type WorkbenchDropTarget =
   | { type: 'tab'; paneId: string; tabId: string }
   | { type: 'pane-center'; paneId: string }
