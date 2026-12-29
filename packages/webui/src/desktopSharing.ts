@@ -50,20 +50,28 @@ export interface DesktopSharing {
   /** Listed while `listWindows` is set and the computer shares selected windows. */
   windows: DesktopWindow[] | null
   loading: boolean
-  /** The last load failed; what was loaded before stays. */
+  /** The computer couldn't be read or reached; its windows aren't listed then. */
   failure: DesktopSharingFailure | null
   /** The last share or stop failed. */
   notice: DesktopSharingFailure | null
   /** The window or app a request is running for. */
   pending: string | null
   reload: () => void
+  /** Reads the state alone; null when that failed, which `failure` then says. */
+  check: () => Promise<DesktopSharingStatus | null>
   act: (key: string, action: DesktopSharingAction) => Promise<void>
 }
 
+/** Failures after which nothing about the computer is known, so nothing can be shared or stopped. */
+const LOST: ReadonlySet<DesktopSharingFailure> = new Set(['unsupported', 'offline', 'forbidden'])
+
 /**
  * One computer's window sharing. Window titles are read only while `listWindows` is set, stay in
- * this component's memory and are dropped with it. A conflict (the window closed, or someone
- * changed the setting on the computer) reads everything again.
+ * this component's memory and are dropped with it.
+ *
+ * This is the panel's only source of state. A read never overlaps a share or stop: starting one
+ * drops the read that is under way, and reads asked for meanwhile run after it. A conflict (the
+ * window closed, or someone changed the setting on the computer) reads everything again.
  */
 export function useDesktopSharing(nodeId: string, { enabled = true, listWindows = false }: { enabled?: boolean; listWindows?: boolean } = {}): DesktopSharing {
   const [status, setStatus] = useState<DesktopSharingStatus | null>(null)
@@ -72,64 +80,95 @@ export function useDesktopSharing(nodeId: string, { enabled = true, listWindows 
   const [failure, setFailure] = useState<DesktopSharingFailure | null>(null)
   const [notice, setNotice] = useState<DesktopSharingFailure | null>(null)
   const [pending, setPending] = useState<string | null>(null)
-  const loadRef = useRef<AbortController | null>(null)
+  const readRef = useRef<AbortController | null>(null)
+  const actingRef = useRef(false)
+  const readAfterRef = useRef(false)
   const mountedRef = useRef(true)
+  const windowsRef = useRef(windows)
+  windowsRef.current = windows
 
-  const load = useCallback(async () => {
-    loadRef.current?.abort()
+  /** Shows what the computer reported. A list belongs to Selected windows only. */
+  const show = useCallback((next: DesktopSharingStatus) => {
+    setStatus(next)
+    setFailure(null)
+    if (next.mode !== 'selected') setWindows(null)
+  }, [])
+  const lose = useCallback((cause: DesktopSharingFailure) => { setFailure(cause); setWindows(null) }, [])
+
+  /** Reads the state, and the windows with it where they are listed. Resolves to the state unless it failed or was dropped. */
+  const read = useCallback(async (withWindows: boolean): Promise<DesktopSharingStatus | null> => {
+    if (actingRef.current) { readAfterRef.current = true; return null }
+    readRef.current?.abort()
     const controller = new AbortController()
-    loadRef.current = controller
+    readRef.current = controller
     const { signal } = controller
     setLoading(true)
     try {
       let next = await request<DesktopSharingStatus>(nodeId, '', { signal })
       let list: DesktopWindow[] | null = null
-      if (listWindows && next.mode === 'selected') {
+      if (withWindows && next.mode === 'selected') {
         try { list = (await request<{ windows: DesktopWindow[] }>(nodeId, '/windows', { signal })).windows }
         catch (error) {
           if (failureOf(error) !== 'changed') throw error
           next = await request<DesktopSharingStatus>(nodeId, '', { signal })
         }
       }
-      if (signal.aborted) return
-      setStatus(next)
-      setWindows(list)
-      setFailure(null)
+      if (signal.aborted) return null
+      show(next)
+      if (withWindows) setWindows(list)
+      return next
     } catch (error) {
-      if (signal.aborted) return
-      setWindows(null)
-      setFailure(failureOf(error))
+      if (!signal.aborted) lose(failureOf(error))
+      return null
     } finally {
-      if (!signal.aborted) setLoading(false)
+      if (!signal.aborted) { readRef.current = null; setLoading(false) }
     }
-  }, [nodeId, listWindows])
+  }, [nodeId, show, lose])
+
+  const load = useCallback(() => read(listWindows), [read, listWindows])
+  const loadRef = useRef(load)
+  loadRef.current = load
 
   useEffect(() => {
     if (!enabled) return
     setNotice(null)
     void load()
-    return () => { loadRef.current?.abort(); setWindows(null) }
+    return () => { readRef.current?.abort(); readRef.current = null; setLoading(false); setWindows(null) }
   }, [enabled, load])
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
 
   const act = useCallback(async (key: string, action: DesktopSharingAction) => {
+    if (actingRef.current) return
+    actingRef.current = true
+    readAfterRef.current = readRef.current !== null
+    readRef.current?.abort()
+    readRef.current = null
     setPending(key)
     setNotice(null)
     try {
       const next = await request<DesktopSharingStatus>(nodeId, '', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action) })
-      if (mountedRef.current) setStatus(next)
+      if (!mountedRef.current) return
+      show(next)
+      // Selected windows was set again on the computer: the list is due.
+      if (next.mode === 'selected' && !windowsRef.current) readAfterRef.current = true
     } catch (error) {
       if (!mountedRef.current) return
       const cause = failureOf(error)
-      setNotice(cause)
-      if (cause === 'window' || cause === 'changed') await load()
+      if (LOST.has(cause)) lose(cause)
+      else { setNotice(cause); readAfterRef.current = true }
     } finally {
-      if (mountedRef.current) setPending(null)
+      actingRef.current = false
+      if (mountedRef.current) {
+        setPending(null)
+        if (readAfterRef.current) void loadRef.current()
+        else setLoading(false)
+      }
     }
-  }, [nodeId, load])
+  }, [nodeId, show, lose])
 
-  const reload = useCallback(() => { setNotice(null); void load() }, [load])
-  return { status, windows, loading, failure, notice, pending, reload, act }
+  const reload = useCallback(() => { setNotice(null); void loadRef.current() }, [])
+  const check = useCallback(() => { setNotice(null); return read(false) }, [read])
+  return { status, windows, loading, failure, notice, pending, reload, check, act }
 }
 
 export interface DesktopWindowGroup {

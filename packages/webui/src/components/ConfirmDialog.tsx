@@ -1,7 +1,7 @@
 import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Loader2 } from 'lucide-react'
-import { useBackdropDismiss } from './backdropDismiss'
+import { onDialogCancel, useBackdropDismiss } from './backdropDismiss'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 
@@ -71,7 +71,7 @@ export function ConfirmDialog({ title, body, confirmLabel, tone = 'danger', onCo
   }
   return createPortal(
     <dialog ref={dialog} role="alertdialog" aria-labelledby={titleId} aria-describedby={body ? bodyId : undefined} data-confirm-dialog {...backdrop}
-      onCancel={event => { event.preventDefault(); dismiss() }}
+      onCancel={onDialogCancel(dismiss)}
       className="m-auto w-[min(440px,calc(100vw-32px))] max-h-[90dvh] overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface-raised p-0 text-fw-text shadow-fw-float backdrop:bg-fw-overlay/70">
       <div className="px-5 pb-4 pt-5">
         <h2 id={titleId} className="text-fw-title font-semibold text-fw-text-strong">{title}</h2>

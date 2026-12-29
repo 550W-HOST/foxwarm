@@ -29,7 +29,8 @@ function RequestReason({ node, reason }: { node: string; reason: string }) {
 
 /**
  * The dock's form for a request. Sharing takes effect at once, window by window; Done then tells
- * the agent that something is shared, or skips when nothing is. The agent never learns titles.
+ * the agent that something is shared, or skips when nothing is, as the computer says at that
+ * moment. The agent never learns titles.
  */
 export default function DesktopAccessRequest({ record, onSubmit, focusToken = 0 }: { record: QuestionRecord; onSubmit: (body: QuestionAnswerBody) => Promise<void>; focusToken?: number }) {
   const { question: reason, desktopAccess } = record.questions[0]
@@ -58,11 +59,18 @@ function RequestChoice({ node, onSubmit }: { node: string; onSubmit: (body: Ques
   const [error, setError] = useState<string | null>(null)
   const { status } = sharing
   const mode = sharing.failure ? undefined : status?.mode
-  const available = mode === 'all' || mode === 'selected' && sharedCount(status) > 0
-  const send = async (body: QuestionAnswerBody) => {
+  const send = async (skip: boolean) => {
     setSending(true)
     setError(null)
-    try { await onSubmit(body) } catch (cause) {
+    try {
+      if (!skip) {
+        const now = await sharing.check()
+        // The card says why, and leaves Retry and Skip.
+        if (!now || now.mode === 'off') return
+        skip = now.mode === 'selected' && !sharedCount(now)
+      }
+      await onSubmit(skip ? { skip: true } : { answers: [{ shared: true }] })
+    } catch (cause) {
       setError(cause instanceof QuestionAnswerError && cause.notOpen ? t('questions.alreadyResolved') : cause instanceof Error ? cause.message : t('questions.sendFailed'))
     } finally { setSending(false) }
   }
@@ -70,15 +78,15 @@ function RequestChoice({ node, onSubmit }: { node: string; onSubmit: (body: Ques
   return (
     <>
       <div className="mt-3">
-        <DesktopWindowPicker sharing={sharing} hint={t('desktopSharing.request.hint')} modeText={mode => t(mode === 'all' ? 'desktopSharing.request.all' : 'desktopSharing.request.off')} />
+        <DesktopWindowPicker sharing={sharing} locked={sending} hint={t('desktopSharing.request.hint')} modeText={mode => t(mode === 'all' ? 'desktopSharing.request.all' : 'desktopSharing.request.off')} />
       </div>
       {/* Stays in reach under a long list. */}
       <div className="sticky -bottom-3 -mx-3 -mb-3 mt-3 rounded-b-lg border-t border-fw-border-muted bg-fw-surface px-3 py-2">
         {error && <div role="alert" className="mb-2 text-xs text-fw-danger">{error}</div>}
         <div className="flex items-center gap-2">
-          <button type="button" data-desktop-skip disabled={disabled} onClick={() => void send({ skip: true })} className="fw-button fw-button-ghost foxwarm-touch-target">{t('questions.skip')}</button>
+          <button type="button" data-desktop-skip disabled={disabled} onClick={() => void send(true)} className="fw-button fw-button-ghost foxwarm-touch-target">{t('questions.skip')}</button>
           <span className="flex-1" />
-          <button type="button" data-desktop-done disabled={disabled || !mode || mode === 'off'} onClick={() => void send(available ? { answers: [{ shared: true }] } : { skip: true })} className="fw-button fw-button-primary foxwarm-touch-target">
+          <button type="button" data-desktop-done disabled={disabled || !mode || mode === 'off'} onClick={() => void send(false)} className="fw-button fw-button-primary foxwarm-touch-target">
             {sending ? t('approvals.sending') : t('desktopSharing.done')}
           </button>
         </div>

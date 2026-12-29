@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal, flushSync } from 'react-dom'
+import { onDialogCancel } from './backdropDismiss'
 import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { requestImageDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import { ImageGalleryContext, type ImageGalleryEntry } from './imageGallery'
@@ -388,7 +389,7 @@ export default function ImagePreviewDialog({ src, mimeType, title, onClose, onDo
     }
   }, [])
   return createPortal(<dialog ref={dialogRef} data-image-preview data-frame-layer className="image-preview-dialog" aria-labelledby={titleId}
-    onCancel={event => { event.preventDefault(); onClose() }} onClick={event => event.stopPropagation()}>
+    onCancel={onDialogCancel(onClose)} onClick={event => event.stopPropagation()}>
     <Preview key={`${current.key}\n${current.mimeType}\n${current.src}`} image={current} own={current === ownImage ? { onDownload, downloadPending, downloadError } : undefined}
       index={index} count={count} titleId={titleId} onNavigate={navigate} onClose={onClose} />
   </dialog>, document.body)

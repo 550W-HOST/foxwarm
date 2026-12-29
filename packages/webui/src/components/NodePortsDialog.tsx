@@ -1,6 +1,7 @@
 // System › Nodes › Ports: a Node's listening ports, manual port entry and the Node's previews.
 // Opening a preview opens its window synchronously in the click handler, then sends it to a grant.
 import { createPortal } from 'react-dom'
+import { onDialogCancel } from './backdropDismiss'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ExternalLink, RefreshCw, Trash2, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
@@ -101,7 +102,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
   )
 
   return createPortal(<dialog ref={dialog} data-node-ports={node.id} aria-labelledby="node-ports-title"
-    onCancel={event => { event.preventDefault(); onClose() }}
+    onCancel={onDialogCancel(onClose)}
     onClick={event => { if (event.target === event.currentTarget) onClose() }}
     className="m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-5 text-fw-text shadow-xl backdrop:bg-black/50">
     <div className="mb-4 flex items-start justify-between gap-3">

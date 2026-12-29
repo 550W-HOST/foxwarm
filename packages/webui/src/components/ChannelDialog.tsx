@@ -8,7 +8,7 @@ import {
   adapters, channelError, channelNames, credentials, fields, idProblem, labels, methods, nextName, setupRequest,
   type Adapter, type ChannelChanges, type ChannelReceipt, type ChannelStatus, type Field, type Instance, type Method, type Values,
 } from '../setupChannels'
-import { useBackdropDismiss } from './backdropDismiss'
+import { onDialogCancel, useBackdropDismiss } from './backdropDismiss'
 import { OverlayOwnerVisible } from './menuPositioning'
 import ChannelMark from './ChannelMark'
 import Select from './Select'
@@ -274,7 +274,7 @@ export default function ChannelDialog({ action, baseline, callback, channels, sh
   }
   const cancel = <button className="channel-button" type="button" disabled={saving} onClick={() => exit()}>{t('common.cancel')}</button>
   return createPortal(<dialog className="channel-dialog" ref={dialog} data-channel-dialog={kind} aria-labelledby="channel-title" {...backdrop}
-    onCancel={event => { event.preventDefault(); exit() }}>
+    onCancel={onDialogCancel(exit)}>
     <header>
       {!instance && type && !discard && <button className="channel-icon -ml-2" aria-label={t('common.back')} data-tooltip disabled={saving} onClick={() => exit('back')}><ArrowLeft size={18} /></button>}
       {type && <ChannelMark kind={type} />}

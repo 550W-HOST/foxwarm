@@ -34,7 +34,7 @@ Lets an administrator who isn't at a computer see and change which of its window
 A request is a [question](./session-questions.md) whose only item carries `desktopAccess: {node}` and the agent's reason. It reuses the question record, notifications, dock and card.
 
 - The reason is quoted under a label that says the agent wrote it, apart from the interface's own words.
-- Several windows and apps can be shared before Done. Done answers `{answers: [{shared: true}]}` when the computer shares anything at that moment (or shares its entire desktop), and skips when nothing is shared. It looks at the current state rather than at what was pressed here, so a reload on a phone, or a window shared earlier, isn't reported as a refusal.
+- Several windows and apps can be shared before Done. Done reads the state again and answers `{answers: [{shared: true}]}` when the computer shares anything at that moment (or shares its entire desktop), and skips when nothing is shared. When that read fails, or desktop control is off, nothing is answered and the card says why. It looks at the current state rather than at what was pressed here, so a reload on a phone, or a window shared earlier, isn't reported as a refusal.
 - `canDecide: false` shows the reason and that an administrator has to share; nothing is read from the computer. A message in the composer doesn't answer a request.
 
 ## Behavior
@@ -42,6 +42,7 @@ A request is a [question](./session-questions.md) whose only item carries `deskt
 - **`apps[].id` is opaque.** It identifies an app for stopping and for grouping windows (`appId` on listed windows); the UI shows only names. Windows whose app can't be shared are grouped by app name.
 - **Conflicts.** A 409 (the window closed, or the setting changed on the computer) reads everything again and says which it was. 501, 503 and 403 mean an app that can't manage sharing, a computer that is offline and a user who isn't an administrator.
 - **Where the section shows.** On Nodes that declare the `desktop-sharing` service. A connected Windows or macOS Foxwarm Node app without it is told to update; other Nodes show nothing. The service isn't listed among the Node's capability tags.
+- **One source of state.** `useDesktopSharing` keeps reads and writes of a panel apart: a share or stop drops the read under way, and reads asked for meanwhile, such as the one when the picker closes, run after it. A state other than Selected windows drops the list, and so does losing the computer; the Node dialog also follows the directory's online state. While an answer is being sent, the list is locked.
 - With desktop control off or the computer unreachable, only Skip is available.
 - Any `desktop_request_access` call is a question card. One that returned at once says that the entire desktop is already available or that desktop control is off (`mode` in its result).
 - The footer with Skip and Done stays in view under a long list, and every button in the list is at least 44px high on touch screens.

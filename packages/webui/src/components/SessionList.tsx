@@ -19,7 +19,7 @@ import type { AgentCreationRequest, AgentSummary, SessionRuntimeSelection } from
 import { defaultNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
 import { useI18n } from '../i18n/react'
-import { useBackdropDismiss } from './backdropDismiss'
+import { onDialogCancel, useBackdropDismiss } from './backdropDismiss'
 
 export type HomeTab = 'sessions' | 'search' | 'manage'
 interface SessionListProps {
@@ -194,7 +194,7 @@ export default function SessionList({
           onClick={() => onSelectTab(id)} className={`${navClass} ${primaryTab === id ? 'text-fw-accent' : 'text-fw-text-muted'}`}><Icon className="h-5 w-5" /><span>{label}</span></button>)}
       </nav>
       {utility && createPortal(
-        <dialog ref={dialogRef} aria-labelledby="mobile-tool-title" onCancel={event => {event.preventDefault(); setUtility(null)}}
+        <dialog ref={dialogRef} aria-labelledby="mobile-tool-title" onCancel={onDialogCancel(() => setUtility(null))}
           {...utilityBackdrop}
           className="m-auto max-h-[calc(var(--foxwarm-app-height,100dvh)-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-4 text-fw-text shadow-xl backdrop:bg-fw-overlay/40">
           <header className="mb-2 flex items-center justify-between gap-3"><h2 id="mobile-tool-title" className="text-base font-semibold text-fw-text-strong">{utility === 'code' ? 'Code' : t('sidebar.mobile.terminal')}</h2>

@@ -39,15 +39,15 @@ function SharingRow({ icon, title, detail, shared, action, ...data }: {
   )
 }
 
-const RowButton = ({ label, children, disabled, onClick }: { label: string; children: ReactNode; disabled: boolean; onClick: () => void }) => (
-  // Not `disabled`, which would drop the keyboard focus while the request runs.
-  <button type="button" aria-label={label} aria-disabled={disabled || undefined} onClick={() => { if (!disabled) onClick() }} className={`fw-button fw-button-compact shrink-0 ${touch}`}>{children}</button>
+const RowButton = ({ label, children, busy, locked, onClick }: { label: string; children: ReactNode; busy: boolean; locked?: boolean; onClick: () => void }) => (
+  // While a share or stop runs it isn't `disabled`, which would drop the keyboard focus.
+  <button type="button" aria-label={label} disabled={locked} aria-disabled={busy || undefined} onClick={() => { if (!busy) onClick() }} className={`fw-button fw-button-compact shrink-0 ${touch}`}>{children}</button>
 )
 
-function RefreshButton({ sharing }: { sharing: Sharing }) {
+function RefreshButton({ sharing, locked }: { sharing: Sharing; locked?: boolean }) {
   const { t } = useI18n()
   return (
-    <button type="button" aria-label={sharing.failure ? t('common.retry') : t('common.refresh')} data-tooltip disabled={sharing.loading} onClick={sharing.reload}
+    <button type="button" aria-label={sharing.failure ? t('common.retry') : t('common.refresh')} data-tooltip disabled={sharing.loading || locked} onClick={sharing.reload}
       className={`fw-button fw-button-compact fw-button-icon fw-button-ghost shrink-0 ${touch} [@media(pointer:coarse)]:min-w-11`}>
       <RefreshCw size={14} className={sharing.loading ? 'animate-spin motion-reduce:animate-none' : ''} />
     </button>
@@ -58,13 +58,16 @@ function RefreshButton({ sharing }: { sharing: Sharing }) {
  * The open windows of a computer that shares selected windows, by app. Each window is shared or
  * stopped with its own button at once; sharing a whole app is confirmed first. Its first line says
  * how much is shared (`hint` while nothing is), or why there is no list: `modeText` for Off and
- * Entire desktop.
+ * Entire desktop. `locked` keeps it from changing anything, while an answer is being sent.
  */
-export function DesktopWindowPicker({ sharing, hint, modeText }: { sharing: Sharing; hint?: string; modeText: (mode: 'off' | 'all') => string }) {
+export function DesktopWindowPicker({ sharing, hint, locked, modeText }: { sharing: Sharing; hint?: string; locked?: boolean; modeText: (mode: 'off' | 'all') => string }) {
   const { t } = useI18n()
   const { confirm, dialog } = useConfirm()
   const [filter, setFilter] = useState('')
-  const { status, windows, loading, failure, notice, pending, act } = sharing
+  // Once used, the filter stays however few windows are left, so it can always be changed.
+  const [filtered, setFiltered] = useState(false)
+  const { status, loading, failure, notice, pending, act } = sharing
+  const windows = failure ? null : sharing.windows
   const apps = new Set(status?.apps.map(app => app.id))
   const shared = new Set(status?.windows.map(window => window.id))
   const groups = windows ? groupDesktopWindows(windows, filter) : []
@@ -75,17 +78,17 @@ export function DesktopWindowPicker({ sharing, hint, modeText }: { sharing: Shar
   return (
     <div data-desktop-picker className="min-w-0">
       <div className="flex min-w-0 items-center gap-2">
-        {windows && windows.length >= FILTER_FROM
-          ? <input type="search" value={filter} onChange={event => setFilter(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }}
+        {windows && (filtered || windows.length >= FILTER_FROM)
+          ? <input type="search" value={filter} onChange={event => { setFilter(event.target.value); setFiltered(true) }} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }}
               aria-label={t('desktopSharing.filter')} placeholder={t('desktopSharing.filter')} className={`fw-field min-w-0 flex-1 ${touch}`} />
           : failure ? <p role="alert" data-desktop-failure={failure} className="min-w-0 flex-1 text-fw-control text-fw-danger">{t(failure === 'failed' ? 'desktopSharing.failure.load' : FAILURE[failure])}</p>
           : !status ? <p role="status" className="min-w-0 flex-1 text-fw-control text-fw-text-muted">{t('desktopSharing.loadingWindows')}</p>
           : status.mode !== 'selected' ? <p data-desktop-mode={status.mode} className="min-w-0 flex-1 text-fw-control text-fw-text">{modeText(status.mode)}</p>
           : <p className="min-w-0 flex-1 text-fw-small text-fw-text-muted">{sharedCount(status) ? t('desktopSharing.count', { count: sharedCount(status) }) : hint ?? t('desktopSharing.nothingShared')}</p>}
-        <RefreshButton sharing={sharing} />
+        <RefreshButton sharing={sharing} locked={locked} />
       </div>
       {notice ? <p role="alert" data-desktop-notice={notice} className="my-1 text-fw-control text-fw-warning">{t(FAILURE[notice])}</p> : null}
-      {!windows ? loading && status?.mode === 'selected' ? <p role="status" className="py-2 text-fw-control text-fw-text-muted">{t('desktopSharing.loadingWindows')}</p> : null
+      {!windows ? loading && !failure && status?.mode === 'selected' ? <p role="status" className="py-2 text-fw-control text-fw-text-muted">{t('desktopSharing.loadingWindows')}</p> : null
         : !windows.length ? <p data-desktop-empty className="py-2 text-fw-control text-fw-text-muted">{t('desktopSharing.noWindows')}</p>
         : !groups.length ? <p className="py-2 text-fw-control text-fw-text-muted">{t('desktopSharing.noMatch')}</p>
         : groups.map(group => {
@@ -100,14 +103,14 @@ export function DesktopWindowPicker({ sharing, hint, modeText }: { sharing: Shar
                   return <SharingRow key={window.id} data-desktop-window={window.id} icon={<AppWindow size={16} />} title={title} shared={own || appShared}
                     detail={[appShared ? t('desktopSharing.sharedWithApp') : own ? t('desktopSharing.sharedMark') : '', window.minimized ? t('desktopSharing.minimized') : ''].filter(Boolean).join(' · ')}
                     action={appShared ? null : own
-                      ? <RowButton label={t('desktopSharing.stopWindow', { title })} disabled={busy} onClick={() => void act(window.id, { action: 'stop', scope: 'window', id: window.id })}>{t('desktopSharing.stop')}</RowButton>
-                      : <RowButton label={t('desktopSharing.shareWindow', { title })} disabled={busy} onClick={() => void act(window.id, { action: 'share', window: window.id, scope: 'window' })}>{t('desktopSharing.share')}</RowButton>} />
+                      ? <RowButton label={t('desktopSharing.stopWindow', { title })} busy={busy} locked={locked} onClick={() => void act(window.id, { action: 'stop', scope: 'window', id: window.id })}>{t('desktopSharing.stop')}</RowButton>
+                      : <RowButton label={t('desktopSharing.shareWindow', { title })} busy={busy} locked={locked} onClick={() => void act(window.id, { action: 'share', window: window.id, scope: 'window' })}>{t('desktopSharing.share')}</RowButton>} />
                 })}
                 {group.app ? <SharingRow data-desktop-all={group.app.id} icon={<Layers size={16} />} title={t('desktopSharing.allWindows', { app: group.application })} shared={appShared}
                   detail={appShared ? t('desktopSharing.appScope') : undefined}
                   action={appShared
-                    ? <RowButton label={t('desktopSharing.stopApp', { app: group.application })} disabled={busy} onClick={() => void act(`app:${group.app!.id}`, { action: 'stop', scope: 'app', id: group.app!.id })}>{t('desktopSharing.stop')}</RowButton>
-                    : <RowButton label={t('desktopSharing.shareApp', { app: group.application })} disabled={busy} onClick={() => void shareApp(group.application, group.app!.id, group.app!.window)}>{t('desktopSharing.shareMore')}</RowButton>} /> : null}
+                    ? <RowButton label={t('desktopSharing.stopApp', { app: group.application })} busy={busy} locked={locked} onClick={() => void act(`app:${group.app!.id}`, { action: 'stop', scope: 'app', id: group.app!.id })}>{t('desktopSharing.stop')}</RowButton>
+                    : <RowButton label={t('desktopSharing.shareApp', { app: group.application })} busy={busy} locked={locked} onClick={() => void shareApp(group.application, group.app!.id, group.app!.window)}>{t('desktopSharing.shareMore')}</RowButton>} /> : null}
               </ul>
             </section>
           )
@@ -145,11 +148,11 @@ export default function DesktopSharing({ nodeId, nodeName, online, supported }: 
             {notice && !picking ? <p role="alert" data-desktop-notice={notice} className="my-1 text-fw-warning">{t(FAILURE[notice])}</p> : null}
             {count ? <ul className="divide-y divide-fw-border-muted" data-desktop-shared>
               {status.apps.map(app => <SharingRow key={`app:${app.id}`} data-desktop-all={app.id} icon={<Layers size={16} />} title={t('desktopSharing.allWindows', { app: app.name })} detail={t('desktopSharing.appScope')}
-                action={<RowButton label={t('desktopSharing.stopApp', { app: app.name })} disabled={pending !== null} onClick={() => void act(`app:${app.id}`, { action: 'stop', scope: 'app', id: app.id })}>{t('desktopSharing.stop')}</RowButton>} />)}
+                action={<RowButton label={t('desktopSharing.stopApp', { app: app.name })} busy={pending !== null} onClick={() => void act(`app:${app.id}`, { action: 'stop', scope: 'app', id: app.id })}>{t('desktopSharing.stop')}</RowButton>} />)}
               {status.windows.map(window => {
                 const title = window.title.trim() || t('desktopSharing.untitled')
                 return <SharingRow key={window.id} data-desktop-window={window.id} icon={<AppWindow size={16} />} title={title} detail={window.application}
-                  action={<RowButton label={t('desktopSharing.stopWindow', { title })} disabled={pending !== null} onClick={() => void act(window.id, { action: 'stop', scope: 'window', id: window.id })}>{t('desktopSharing.stop')}</RowButton>} />
+                  action={<RowButton label={t('desktopSharing.stopWindow', { title })} busy={pending !== null} onClick={() => void act(window.id, { action: 'stop', scope: 'window', id: window.id })}>{t('desktopSharing.stop')}</RowButton>} />
               })}
             </ul> : <p data-desktop-empty className="text-fw-text-muted">{t('desktopSharing.nothingShared')}</p>}
           </> : null}
@@ -158,7 +161,7 @@ export default function DesktopSharing({ nodeId, nodeName, online, supported }: 
       {picking ? (
         <FormDialog data-desktop-picker-dialog title={t('desktopSharing.picker', { node: nodeName })} submitLabel={t('desktopSharing.done')} hideCancel onSubmit={() => setPicking(false)} onClose={() => setPicking(false)}>
           <div className="-mr-2 max-h-[min(60dvh,34rem)] overflow-y-auto overscroll-contain pr-2">
-            <DesktopWindowPicker sharing={sharing} modeText={mode => `${t(MODE[mode])} · ${t(ABOUT[mode])}`} />
+            <DesktopWindowPicker sharing={problem ? { ...sharing, failure: problem } : sharing} modeText={mode => `${t(MODE[mode])} · ${t(ABOUT[mode])}`} />
           </div>
         </FormDialog>
       ) : null}

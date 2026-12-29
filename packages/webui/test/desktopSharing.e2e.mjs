@@ -32,9 +32,17 @@ const record = (number, status, extra = {}) => ({ id: `q-000000000${number}`, st
   questions: [{ question: ['Open the meeting notes in Writer.', 'Check the next appointment in Calendar.', REASON][number - 1], desktopAccess: { node: 'studio' } }], ...extra })
 
 let browser, server, origin, page
-let state, calls
+let state, calls, holds
+/** Keeps the reply to the next such request, made from the state when it came, until `release()`. */
+function hold(route) {
+  const item = { route, reached: false }
+  item.released = new Promise(resolve => { item.release = resolve })
+  holds.push(item)
+  return item
+}
 beforeEach(() => {
   calls = []
+  holds = []
   state = { mode: 'selected', windows: [], apps: [], list: LIST, fail: null, failPost: null,
     questions: [record(1, 'answered', { answer: { status: 'answered', answers: [{ shared: true }] } }), record(2, 'skipped', { answer: { status: 'skipped' } }), record(3, 'open')] }
 })
@@ -95,6 +103,11 @@ before(async () => {
       node('studio', 'Studio Mac', { 'desktop-sharing': 1 }), node('older', 'Front desk', {}), node('away', 'Laptop', { 'desktop-sharing': 1 }, { online: false }), node('server', 'Build server', { 'vscode-fs': 1 }, { launch: { method: 'service', platform: 'linux' } }),
     ] })
     useNodeDirectoryState.setState({ nodes, loaded: true })
+    const Nodes = () => {
+      const [online, setOnline] = React.useState(true)
+      window.setOnline = setOnline
+      return <SystemNodes nodes={nodes.map(item => item.id === 'studio' ? { ...item, online } : item)} sessions={[]} sessionCounts={new Map()} phone={phone} onNodesChanged={async () => {}} onShowSessions={() => {}} />
+    }
     let seq = 0
     const row = (role, parts, meta = {}) => { seq += 1; return { role, parts, __meta: { seq, timestamp: 1798444800000 + seq * 1000, ...meta } } }
     const ask = (number, args, response) => [row('model', [{ functionCall: { id: 'call_' + number, name: 'desktop_request_access', args: { node: 'studio', reason: args } } }]), row('tool', [{ functionResponse: { tool_use_id: 'call_' + number, name: 'desktop_request_access', response } }])]
@@ -127,7 +140,7 @@ before(async () => {
     }
     setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(params.get('page') === 'chat'
       ? <div className="h-full bg-fw-canvas"><Chat sessionId={id} canonicalSessionId={id} sessionDisplayName="Project documents" timelineView="detailed" isMobile={phone} fullWidth /></div>
-      : <main className="h-full overflow-y-auto bg-fw-canvas p-4 text-fw-text"><SystemNodes nodes={nodes} sessions={[]} sessionCounts={new Map()} phone={phone} onNodesChanged={async () => {}} onShowSessions={() => {}} /></main>))
+      : <main className="h-full overflow-y-auto bg-fw-canvas p-4 text-fw-text"><Nodes /></main>))
   `
   const bundle = await build({ stdin: { contents: entry, resolveDir: webui, sourcefile: 'desktop-sharing-fixture.tsx', loader: 'tsx' }, absWorkingDir: webui, bundle: true, format: 'iife', platform: 'browser', target: 'es2022', write: false, alias: webuiReactAliases, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`
@@ -135,6 +148,8 @@ before(async () => {
     let body = ''; for await (const chunk of request) body += chunk
     const path = new URL(request.url, 'http://fixture').pathname
     const result = path.startsWith('/api/') ? api(request.method, path, body ? JSON.parse(body) : undefined) ?? [404, {}] : null
+    const held = holds.findIndex(hold => hold.route === `${request.method} ${path}`)
+    if (held >= 0) { const [hold] = holds.splice(held, 1); hold.reached = true; await hold.released }
     if (!result) { response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); response.end(html); return }
     response.writeHead(result[0], { 'Content-Type': 'application/json' }); response.end(JSON.stringify(result[1]))
   })
@@ -355,6 +370,145 @@ test('settled requests say only whether anything was shared', async () => {
   await shows('[data-ask-user-card="q-0000000002"]', /Not shared Check the next appointment/)
   await shows('[data-ask-user-card="call_8"]', /Entire desktop already available/)
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-question-answer-bubble]')].map(item => item.innerText.replace(/\s+/g, ' ').trim())), ['Open the meeting notes in Writer. Shared', 'Check the next appointment in Calendar. Not shared'])
+})
+
+test('a read that began before a share never undoes it', async () => {
+  await request()
+  await page.waitForSelector(row('w34-134'))
+  const refresh = hold(`GET ${API}`)
+  await click('[data-desktop-request] button[aria-label="Refresh"]')
+  await until(() => refresh.reached, 'the refresh is under way')
+  await click(`${row('w34-134')} button`)
+  await shows(row('w34-134'), /Stop sharing$/)
+  refresh.release(); await pause(200)
+  assert.match(await text(row('w34-134')), /Stop sharing$/)
+  await click('[data-desktop-done]')
+  await gone('[data-question-dock]')
+  assert.deepEqual(posts().at(-1), { answers: [{ shared: true }] })
+})
+
+test('closing the picker reads once the share is through, and that read gives way to a stop', async () => {
+  await details()
+  await click('[data-desktop-pick]')
+  await page.waitForSelector(row('w34-134'))
+  const share = hold(`POST ${API}`)
+  await click(`${row('w34-134')} button`)
+  await until(() => share.reached, 'the share is under way')
+  await click('[data-form-dialog-submit]')
+  await gone('[data-desktop-picker]')
+  const reads = calls.filter(call => call[0] === 'GET').length
+  const read = hold(`GET ${API}`)
+  await pause(200)
+  assert.equal(calls.filter(call => call[0] === 'GET').length, reads, 'no read overlaps the share')
+  share.release()
+  await until(() => read.reached, 'the read after the share')
+  await shows('[data-desktop-shared]', /Project timeline\.pdf/)
+  await click('[data-desktop-shared] [data-desktop-window="w34-134"] button')
+  await gone('[data-desktop-shared]')
+  read.release(); await pause(200)
+  assert.equal(await page.$('[data-desktop-shared]'), null, 'the older read is dropped')
+})
+
+test('Done asks the computer again before it answers', async () => {
+  await request()
+  await page.waitForSelector(row('w34-134'))
+  state.windows = [TIMELINE]
+  const answer = hold('POST /api/sessions/editor%2Fmain/questions/q-0000000003/answer')
+  await click('[data-desktop-done]')
+  await until(() => answer.reached, 'the answer is under way')
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-desktop-request] button')].every(button => button.disabled)), true, 'nothing can be changed meanwhile')
+  answer.release()
+  await gone('[data-question-dock]')
+  assert.deepEqual(posts(), [{ answers: [{ shared: true }] }], 'shared elsewhere since the list was read')
+
+  for (const [change, back, selector] of [[{ fail: 'offline' }, { fail: null }, '[data-desktop-failure="offline"]'], [{ mode: 'off' }, { mode: 'selected' }, '[data-desktop-mode="off"]']]) {
+    calls = []; state.questions[2] = record(3, 'open'); state.windows = [TIMELINE]
+    await request()
+    await page.waitForSelector(row('w34-134'))
+    Object.assign(state, change)
+    await click('[data-desktop-done]')
+    await page.waitForSelector(`[data-desktop-request] ${selector}`)
+    await until(() => page.evaluate(() => !document.querySelector('[data-desktop-skip]').disabled), 'Skip stays possible')
+    assert.equal(await page.$eval('[data-desktop-done]', button => button.disabled), true)
+    assert.equal(await page.$(row('w34-134')), null, 'no window can be shared')
+    assert.deepEqual(posts(), [], 'nothing was answered')
+    Object.assign(state, back)
+    await click(`[data-desktop-request] button[aria-label="${change.fail ? 'Retry' : 'Refresh'}"]`)
+    await page.waitForSelector(row('w34-134'))
+    await click('[data-desktop-done]')
+    await gone('[data-question-dock]')
+    assert.deepEqual(posts(), [{ answers: [{ shared: true }] }])
+  }
+})
+
+test('a stop that finds the computer offline leaves Retry and Skip', async () => {
+  state.windows = [TIMELINE]
+  await request()
+  await page.waitForSelector(row('w34-134'))
+  state.failPost = 'offline'
+  await click(`${row('w34-134')} button`)
+  await shows('[data-desktop-request] [data-desktop-failure="offline"]', /offline/)
+  assert.equal(await page.$(row('w34-134')), null)
+  assert.equal(await page.$eval('[data-desktop-done]', button => button.disabled), true)
+})
+
+test('a list goes with the setting and the connection it belongs to', async () => {
+  state.list = Array.from({ length: 12 }, (_, index) => ({ id: `w-${index}`, application: 'Editor', title: `Document ${index}`, canShareApp: true, appId: 'app-editor' }))
+  state.windows = [{ id: 'w-3', application: 'Editor', title: 'Document 3' }]
+  await details()
+  await click('[data-desktop-pick]')
+  await page.waitForSelector(row('w-3'))
+  state.mode = 'off'
+  await click(`${row('w-3')} button`)
+  await shows('[data-desktop-picker] [data-desktop-mode="off"]', /^Off/)
+  assert.equal(await page.$('[data-desktop-picker] [data-desktop-window]'), null)
+  assert.equal(await page.$('[data-desktop-picker] input'), null)
+  state.mode = 'selected'
+  await click('[data-desktop-picker] button[aria-label="Refresh"]')
+  await page.waitForSelector(row('w-3'))
+  await page.evaluate(() => window.setOnline(false))
+  await shows('[data-desktop-picker] [data-desktop-failure="offline"]', /offline/)
+  assert.equal(await page.$('[data-desktop-picker] [data-desktop-window]'), null)
+  await page.evaluate(() => window.setOnline(true))
+  await page.waitForSelector(row('w-3'))
+})
+
+test('Escape closes one dialog at a time and returns the focus', async () => {
+  await details()
+  await click('[data-desktop-pick]')
+  const app = `[data-desktop-picker] [data-desktop-all="${PREVIEW.id}"] button`
+  await page.waitForSelector(app)
+  const focused = selector => page.evaluate(selector => document.activeElement === document.querySelector(selector), selector)
+  await page.focus(app)
+  await page.keyboard.press('Enter')
+  await until(() => focused('[data-confirm-dialog-cancel]'), 'Cancel has the focus')
+  await page.keyboard.press('Escape')
+  await gone('[data-confirm-dialog]')
+  await pause(150)
+  assert.ok(await page.$('[data-desktop-picker-dialog][open]'), 'the picker stays')
+  assert.equal(await focused(app), true)
+  await page.keyboard.press('Escape')
+  await gone('[data-desktop-picker-dialog]')
+  assert.equal(await focused('[data-desktop-pick]'), true)
+  assert.deepEqual(posts(), [])
+})
+
+test('a filter in use stays however few windows are left', async () => {
+  state.list = [...LIST, ...[1, 2, 3].map(index => ({ id: `x-${index}`, application: 'Extra', title: `Extra ${index}`, canShareApp: false }))]
+  await details()
+  await click('[data-desktop-pick]')
+  await page.waitForSelector(row('x-1'))
+  const input = '[data-desktop-picker] input[type="search"]'
+  await page.type(input, 'Design')
+  await gone(row('x-1'))
+  state.list = LIST
+  await click('[data-desktop-picker] button[aria-label="Refresh"]')
+  await until(() => calls.filter(call => call[1] === '/windows').length === 2, 'the list is read again'); await pause(150)
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-desktop-picker] [data-desktop-window]').length), 1)
+  await page.focus(input)
+  for (let index = 0; index < 6; index += 1) await page.keyboard.press('Backspace')
+  await page.waitForSelector(row('w83-521'))
+  assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector), input), true, 'clearing it keeps the field')
 })
 
 // For looking at: the main states, or with FOXWARM_DESKTOP_SHARING_SHOTS=all every state in both languages and themes.

@@ -1,6 +1,6 @@
 import { useContext, useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useBackdropDismiss } from './backdropDismiss'
+import { onDialogCancel, useBackdropDismiss } from './backdropDismiss'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 
@@ -47,7 +47,7 @@ export default function FormDialog({ title, description, submitLabel, hideCancel
   }
   return createPortal(
     <dialog ref={dialog} aria-labelledby={titleId} {...rest} {...backdrop}
-      onCancel={event => { event.preventDefault(); dismiss() }}
+      onCancel={onDialogCancel(dismiss)}
       className="m-auto w-[min(520px,calc(100vw-32px))] max-h-[90dvh] overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface-raised p-0 text-fw-text shadow-fw-float backdrop:bg-fw-overlay/70">
       <form onSubmit={submit} aria-busy={busy || undefined}>
         <div className="px-5 pb-4 pt-5">
