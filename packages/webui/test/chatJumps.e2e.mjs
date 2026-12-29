@@ -234,13 +234,16 @@ test('the overview reaches rows that are not mounted', async () => {
   const page = await open('detailed')
   const box = await page.$eval('.foxwarm-context-scrollbar', element => element.getBoundingClientRect().toJSON())
   assert.equal(await page.$(row(41)), null)
-  await page.mouse.click(box.left + box.width / 2, box.top + box.height * 0.1)
-  await frames(page, 10)
-  const seqs = await page.evaluate(scroller => {
-    const view = document.querySelector(scroller).getBoundingClientRect()
-    return [...document.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')].filter(element => { const rect = element.getBoundingClientRect(); return rect.bottom > view.top && rect.top < view.bottom }).map(element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1)))
-  }, SCROLLER)
-  assert.ok(seqs.length && Math.min(...seqs) > 20 && Math.max(...seqs) < 120, `messages ${seqs} are near a tenth of the history`)
+  for (const fraction of [0.1, 0.5, 0.75, 0.3]) {
+    await page.mouse.click(box.left + box.width / 2, box.top + box.height * fraction)
+    await frames(page, 10)
+    const seqs = await page.evaluate(scroller => {
+      const view = document.querySelector(scroller).getBoundingClientRect()
+      return [...document.querySelectorAll('[data-chat-message-anchor-key^="seq-local-"]')].filter(element => { const rect = element.getBoundingClientRect(); return rect.bottom > view.top && rect.top < view.bottom }).map(element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1)))
+    }, SCROLLER)
+    // The history begins with a summary, followed by nearly equal-weight turns.
+    assert.ok(seqs.length && Math.abs(seqs[0] - fraction * 400) < 20, `messages ${seqs} at ${fraction}`)
+  }
   await page.close()
 })
 
@@ -267,6 +270,21 @@ test('the turn scrollbar reaches a loaded turn and one it has to load', async ()
   assert.ok(around?.includes('aroundSeq=21') && around.includes('tail=1'), 'an around page asks for its tail')
   assert.equal(await page.evaluate(() => window.rawReads), 0)
   assert.equal(await page.$('.fw-exec-link-flash'), null, 'a turn is not highlighted')
+  await page.close()
+})
+
+test('a turn jump replaces the current tick even when the new page has the same geometry', async () => {
+  const page = await open('conversation')
+  let previous
+  for (const index of [30, 60]) {
+    await railTo(page, 'Home', index)
+    await staysAt(page, row(4 * (index + 1) + 1), 8)
+    await frames(page, 5)
+    const position = await page.$eval(SCROLLER, s => [s.scrollTop, s.scrollHeight])
+    if (previous) assert.deepEqual(position, previous)
+    previous = position
+    assert.equal(await page.$eval('.foxwarm-turn-rail-current', e => Number(e.dataset.turnIndex)), index)
+  }
   await page.close()
 })
 

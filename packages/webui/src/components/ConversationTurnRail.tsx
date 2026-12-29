@@ -83,7 +83,7 @@ function indexOfSeq(turns: readonly ConversationTurn[], seq: number) {
   return index >= 0 && turns[index].seq === seq ? index : -1
 }
 
-const ConversationTurnRail = memo(function ConversationTurnRail({ turns: liveTurns, hasEarlier: liveHasEarlier, onNeedEarlier, range, containerRef, timelineRef, following, atLatest, onNavigate }: {
+const ConversationTurnRail = memo(function ConversationTurnRail({ turns: liveTurns, hasEarlier: liveHasEarlier, onNeedEarlier, range, containerRef, timelineRef, firstSeq, following, atLatest, onNavigate }: {
   turns: readonly ConversationTurn[]
   /** Turns before the first of `turns` exist but are not loaded. */
   hasEarlier: boolean
@@ -91,6 +91,8 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns: liveTur
   range: TurnRailRange
   containerRef: RefObject<HTMLDivElement>
   timelineRef: RefObject<HTMLDivElement>
+  /** Equal-sized pages can replace each other without scrolling or resizing. */
+  firstSeq: number | undefined
   following: boolean
   /** The mounted window ends at the latest row. */
   atLatest: boolean
@@ -269,7 +271,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns: liveTur
       if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current)
       frameRef.current = null
     }
-  }, [containerRef, measure, timelineRef])
+  }, [containerRef, firstSeq, measure, timelineRef])
 
   useEffect(() => () => {
     if (touchTimerRef.current !== null) window.clearTimeout(touchTimerRef.current)

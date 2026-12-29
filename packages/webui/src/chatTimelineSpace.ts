@@ -32,7 +32,7 @@ export class ChatTimelineSpace {
     this.content = content
     this.earlier = earlier
     this.later = later
-    this.header = content.querySelector('[data-continuous-history]')
+    this.header = content.querySelector('[data-continuous-history], [data-local-history]')
     this.footer = content.querySelector('[data-chat-composer-spacer]')
     this.newer = content.querySelector('[data-load-newer]')
     // Only the opening layout may choose an origin immediately. A short
@@ -44,12 +44,18 @@ export class ChatTimelineSpace {
     if (positioning && !this.needsFirstReserve) {
       cancelAnimationFrame(this.frame)
       this.frame = 0
-      if (this.header) this.header.style.transform = ''
+      this.placeHeader(0)
     }
     if (positioning || !later) {
       this.floor = 0
       content.style.minHeight = ''
     }
+  }
+
+  private placeHeader(distance: number) {
+    if (!this.header) return
+    if (this.header.hasAttribute('data-local-history')) this.header.hidden = distance > -32
+    this.header.style.transform = distance < 0 ? `translateY(${distance}px)` : ''
   }
 
   private setTop(value: number) {
@@ -76,7 +82,7 @@ export class ChatTimelineSpace {
     const distance = scroller.scrollTop - this.top
     // Bring the existing loading/retry actions into view even when a fast
     // gesture has overtaken the response. They stay in reading order.
-    if (this.header) this.header.style.transform = distance < 0 ? `translateY(${distance}px)` : ''
+    this.placeHeader(distance)
     const pastEnd = this.after() - (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
     if (this.newer) this.newer.style.transform = pastEnd > 0 ? `translateY(${pastEnd}px)` : ''
     const needsOrigin = this.earlier ? this.top < RESERVE / 4 : this.top < 0 || this.top > 0 && distance < scroller.clientHeight
@@ -119,7 +125,7 @@ export class ChatTimelineSpace {
   dispose() {
     cancelAnimationFrame(this.frame)
     this.frame = 0
-    if (this.header) this.header.style.transform = ''
+    this.placeHeader(0)
     if (this.newer) this.newer.style.transform = ''
     if (this.content) {
       this.setTop(0)

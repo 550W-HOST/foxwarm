@@ -213,7 +213,11 @@ try {
     const value = await history()
     return !value.session?.busy && JSON.stringify(value.messages).includes(text)
   }, text, 60000)
-  const bottom = () => page.evaluate(() => { const box = document.querySelector('[data-chat-timeline="committed"]').closest('.overflow-y-auto'); box.scrollTop = box.scrollHeight })
+  // After the detached batch, explicitly resume follow before recording the next one.
+  const bottom = async () => {
+    const button = await page.$('[data-chat-scroll-button="bottom"]')
+    if (button) await button.click()
+  }
   await send('Fill the screen.'); await settled('FILLER line 40'); await sleep(500)
 
   const report = { label }
