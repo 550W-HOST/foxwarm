@@ -91,6 +91,33 @@ public sealed class ProviderBrowserTests
         var shot = await Call("browser_screenshot", new() { ["tabId"] = tab });
         Assert.NotNull(shot["inlineData"]);
 
+        // An incompressible full page would exceed the shared channel's frame limit.
+        // The same tab must still answer a viewport capture afterwards.
+        if (hosted)
+        {
+            var draw = await Call("browser_evaluate", new()
+            {
+                ["tabId"] = tab,
+                ["code"] = """
+                    (() => {
+                      const canvas = document.body.appendChild(document.createElement('canvas'));
+                      canvas.width = 1800; canvas.height = 12000;
+                      const ctx = canvas.getContext('2d');
+                      const row = ctx.createImageData(1800, 1);
+                      for (let y = 0; y < canvas.height; y++) {
+                        crypto.getRandomValues(row.data);
+                        ctx.putImageData(row, 0, y);
+                      }
+                      return true;
+                    })()
+                    """,
+            });
+            Assert.Null(draw["error"]);
+            var large = await Call("browser_screenshot", new() { ["tabId"] = tab, ["fullPage"] = true });
+            Assert.Contains("32 MiB", (string?)large["error"]);
+            Assert.NotNull((await Call("browser_screenshot", new() { ["tabId"] = tab }))["inlineData"]);
+        }
+
         using var cancel = new CancellationTokenSource();
         var pending = Call("browser_open", new() { ["url"] = url + "/stall" }, cancel.Token);
         await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -100,6 +127,8 @@ public sealed class ProviderBrowserTests
         await aborted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var tabs = await Call("browser_tabs", new());
         Assert.Equal(tab, (int)Assert.Single(tabs["tabs"]!.AsArray())!["tabId"]!);
+        Assert.False(tabs.ContainsKey("__foxwarmResolvedToolPaths"));
+        Assert.False(tabs.ContainsKey("__foxwarmExecPlacement"));
 
         // Killing only the relay closes the CLI's input. The browser must follow it down.
         var relay = File.ReadLines(Path.Combine(target.Path, "channel.jsonl"))
@@ -107,5 +136,10 @@ public sealed class ProviderBrowserTests
         using var process = Process.GetProcessById((int)relay["pid"]!);
         process.Kill();
         await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        var replacement = await Call("browser_open", new() { ["url"] = url + "/" });
+        Assert.NotEqual(tab, (int)replacement["tabId"]!);
+        Assert.NotNull((await Call("browser_close", new() { ["tabId"] = tab }))["error"]);
+        Assert.Equal((int)replacement["tabId"]!,
+            (int)Assert.Single((await Call("browser_tabs", new()))["tabs"]!.AsArray())!["tabId"]!);
     }
 }

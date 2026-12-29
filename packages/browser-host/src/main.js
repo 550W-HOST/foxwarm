@@ -15,9 +15,7 @@ if (process.argv.includes('--describe')) {
   if (!found.path) description.reason = found.reason;
   protocolOutput.write(JSON.stringify(description) + '\n', () => process.exit(0));
 } else {
-  const manager = process.argv.includes('--provider')
-    ? new BrowserManager(5 * 60 * 1000, process.env.FOXWARM_BROWSER_INSTALL_HINT)
-    : new BrowserManager();
+  const manager = new BrowserManager({ provider: process.argv.includes('--provider') });
   const stop = () => void manager.close().finally(() => process.exit(0));
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);

@@ -79,7 +79,8 @@ internal sealed partial class NodeProviderRegistry : IAsyncDisposable
         var channel = Channel(id);
         // A live generation avoids rediscovery: every Code request would otherwise pay a new launch.
         if (
-            channel.Live is { } live
+            service != BrowserHost.Service
+            && channel.Live is { } live
             && discovered.TryGetValue(id, out var known)
             && SessionWait.Text(known["availability"]) == "ready"
             && Admitted(id)
@@ -89,7 +90,10 @@ internal sealed partial class NodeProviderRegistry : IAsyncDisposable
         JsonObject? descriptor;
         try
         {
-            descriptor = await SharedResolveAsync(id).WaitAsync(token);
+            // Browser calls reuse the exact tool resolution, including a fresh lookup after approval.
+            descriptor = service == BrowserHost.Service
+                ? await ResolveForToolCallAsync(id, token)
+                : await SharedResolveAsync(id).WaitAsync(token);
         }
         catch (NodeProviderException error)
         {
@@ -105,13 +109,6 @@ internal sealed partial class NodeProviderRegistry : IAsyncDisposable
                 $"Node '{id}' does not advertise '{service}' version {minimumVersion} or newer.",
                 501
             );
-        return await ConnectServiceAsync(id, channel, service, minimumVersion, token);
-    }
-
-    private async Task<NodeServiceTarget> ConnectServiceAsync(
-        string id, ProviderServiceChannel channel, string service, int minimumVersion, CancellationToken token
-    )
-    {
         try
         {
             return channel.Target(await channel.EnsureAsync(token), service, minimumVersion);

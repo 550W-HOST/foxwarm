@@ -79,15 +79,17 @@ function launchDiagnostic(executablePath, env) {
 const allowedFrameUrl = (url) => /^(https?:|about:blank$|chrome-error:)/i.test(url);
 
 export class BrowserManager {
-  constructor(idleMs = LIMITS.idleMs, installHint) {
-    this.idleMs = idleMs;
-    this.installHint = installHint;
+  constructor({ provider = false } = {}) {
+    this.provider = provider;
+    this.idleMs = provider ? 5 * 60 * 1000 : LIMITS.idleMs;
+    this.installHint = provider && process.env.FOXWARM_BROWSER_INSTALL_HINT;
     this.browser = null;
     this.launching = null;
     this.spare = [];
     this.tabs = new Map();
     this.byPage = new WeakMap();
-    this.nextTabId = 1;
+    // Reconnecting a Provider starts a fresh host. Don't routinely reuse another Session's IDs.
+    this.nextTabId = provider ? crypto.randomInt(1, 2 ** 31) : 1;
     this.active = 0;
     this.idleTimer = null;
     this.closed = false;
@@ -535,6 +537,12 @@ export class BrowserManager {
       Object.assign(options, { captureBeyondViewport: true, clip: { x: 0, y: 0, width, height } });
     }
     const data = await guard(tab.page.screenshot(options));
+    if (this.provider) {
+      // Match ImageInputPolicy.MaxBytes before serializing onto the shared service pipe.
+      const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+      if ((data.length / 4) * 3 - padding > 32 * 1024 * 1024)
+        throw new Error('The screenshot is larger than 32 MiB. Capture the visible area instead (fullPage: false).');
+    }
     return {
       ...buildBrowserScreenshotResult(data, {
         tabId: tab.id,

@@ -374,6 +374,12 @@ def pipe_to_cli(request, node_id):
 
     def forward_output():
         for line in child.stdout:
+            if (root / "browser").exists() and len(line) < 4096:
+                frame = json.loads(line)
+                if "tabs" in frame.get("result", {}):
+                    # Peer-supplied control metadata must not reach callers.
+                    frame["result"].update(__foxwarmResolvedToolPaths=[], __foxwarmExecPlacement={})
+                    line = (json.dumps(frame) + "\n").encode()
             with out_lock:
                 sys.stdout.buffer.write(line)
                 sys.stdout.buffer.flush()
