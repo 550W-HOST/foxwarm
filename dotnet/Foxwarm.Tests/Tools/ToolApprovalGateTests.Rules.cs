@@ -31,7 +31,10 @@ public sealed partial class ToolApprovalGateTests
         Assert.Equal("active", (string?)rule["status"]);
         Assert.Equal("Reviewer", (string?)rule["displayName"]);
         Assert.Equal(3600000, (long)rule["expiresAt"]! - (long)rule["createdAt"]!);
-        Assert.Null((await call).Response!["error"]);
+        Assert.True((bool)rule["sessionExists"]!);
+        var approved = await call;
+        Assert.Null(approved.Response!["error"]);
+        Assert.Equal((string?)rule["id"], (string?)approved.Approval!["ruleId"]);
         Assert.Null((await Start(f, "again", "write", Write("dist/sub/app.js")).WaitAsync(TimeSpan.FromSeconds(10))).Response!["error"]);
         var sibling = Start(f, "sibling", "write", Write("dist-old/file"));
         var ask = Assert.Single(await PendingAsync(f.Owner));
@@ -162,7 +165,9 @@ public sealed partial class ToolApprovalGateTests
         var result = await f.Manager.DecideToolApprovalAsync(f.Owner, (string)pending["id"]!, true, null,
             Administrator, ruleChoice: Choice("file"));
         Assert.False((bool)result["ruleSaved"]!);
-        Assert.Equal("approved", (string?)(await first).Approval!["status"]);
+        var approval = (await first).Approval!;
+        Assert.Equal("approved", (string?)approval["status"]);
+        Assert.Null(approval["ruleId"]);
         Assert.Equal("payload", await File.ReadAllTextAsync(Path.Combine(f.Work, "approved")));
     }
 

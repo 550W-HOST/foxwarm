@@ -1,6 +1,4 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { normalizeCodePath } from '../vscodeWeb'
-import { isAgentFolderNode } from '../codeFileLinks'
 import type { ReactNode } from 'react'
 import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon, Music } from 'lucide-react'
 import {
@@ -39,23 +37,22 @@ import AudioParts, { isAudioPart } from './AudioParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import { getSendFileDownload, type ToolDownload } from './sendFileDownload'
-import { LimitedDiffs, getUnifiedDiffSearchText, type DiffItem } from './DiffPreview'
+import { getUnifiedDiffSearchText } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
 import { LimitedText, OpenOutputsContext, OutputCardContext, matchAfter, type OutputMatch } from './LimitedOutput'
 import { ansiText } from './outputWindow'
 import { withLeadingExecLink } from './execLinks'
-import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
-import { useCodeLinkMenu } from './CodeLinkMenu'
+import type { OpenCodeFileHandler } from './CodeFileLink'
 import ThreadLineButton from './ThreadLineButton'
 import { quoteSource } from './MessageQuote'
 import { formatCompactDuration } from '../usageTiming'
 import type { SessionSearchMatch } from './chatSessionSearch'
-import { getLegacyEditLineCounts } from './legacyEditCounts'
+import { CallText, FILE_TEXT_CLASS, FILE_TEXT_INSET, FileChangeContent, ToolCodePath, editLineCounts, hasEditBatch, hasLegacyDiffPayload, isFileChangeCall, isLegacyDiffToolName, isPatchCall, patchText, resolvedCodePath, spanLineCount, type CallDisplayOptions, type EditItem } from './FileChangeContent'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
 import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
 import ReasoningTokenBadge from './ReasoningTokenBadge'
 import { AskUserToolCard } from './QuestionCard'
-import { ToolApprovalNotice } from './ApprovalCard'
+import { ToolApprovalNotice } from './ToolApprovalNotice'
 import { useSessionQuestionsContext } from '../sessionQuestionsState'
 import { isAskUserCall } from '../sessionQuestions'
 import type { ReasoningBadgeInfo } from './reasoningParts'
@@ -92,14 +89,6 @@ const isYamlArgumentsText = (args: unknown): boolean => {
 }
 
 /** A long text of an expanded call: its start, and the rest on request. */
-const CallText = ({ text, match, slot = 'text', className = 'whitespace-pre-wrap break-all cursor-text', inset, words, language, filePath }: { text: string; match?: OutputMatch | null; slot?: string; className?: string; inset?: number; words?: boolean; language?: 'yaml'; filePath?: string }) => (
-  <LimitedText text={text} match={match} slot={slot} inset={inset} words={words} render={(start, end) => <pre className={className}>{language || filePath ? <SyntaxHighlightedText text={text.slice(start, end)} language={language} filePath={filePath} /> : text.slice(start, end)}</pre>} />
-)
-/** Files wrap between words; a line without any breaks where it has to. */
-const FILE_TEXT_CLASS = 'whitespace-pre-wrap [overflow-wrap:anywhere] text-xs bg-fw-surface dark:bg-fw-canvas p-2 rounded border border-fw-border-strong dark:border-fw-border-strong cursor-text'
-/** Padding and borders of the framed text above. */
-const FILE_TEXT_INSET = 18
-
 /** Expanded argument text, highlighted where it is YAML; the text itself is `formatToolArguments`'. */
 const ToolArgumentsText = memo(function ToolArgumentsText({ args, match }: { args: unknown; match?: OutputMatch | null }) {
   const text = formatToolArguments(args)
@@ -370,87 +359,8 @@ const ExecResult = ({ output, command, match }: { output: string; command?: stri
 
 export type { OpenCodeFileHandler } from './CodeFileLink'
 
-type DisplayResolvedPaths = NonNullable<FunctionResponse['__meta']>['resolvedPaths']
-type EditItem = { oldText: string; oldTextEnd?: string; newText: string; replaceAll?: boolean }
-type CallDisplayOptions = {
-  partial?: boolean
-  purposeOnly?: boolean
-  onOpenCodeFile?: OpenCodeFileHandler
-  resolvedPaths?: DisplayResolvedPaths
-  replacedLines?: NonNullable<FunctionResponse['__meta']>['replacedLines']
-}
-
-const spanLineCount = (ranges: CallDisplayOptions['replacedLines'], index: number): number | undefined => {
-  const range = ranges?.find(item => item?.editIndex === index)
-  return range && Number.isSafeInteger(range.startLine) && Number.isSafeInteger(range.endLine)
-    && range.startLine > 0 && range.endLine >= range.startLine ? range.endLine - range.startLine + 1 : undefined
-}
-
-const editLineCounts = (edit: EditItem, removed?: number) => {
-  if (typeof edit.oldTextEnd !== 'string') return getLegacyEditLineCounts(edit.oldText, edit.newText)
-  if (removed === undefined) return { removed: 0, added: 0 }
-  return { removed, added: getLegacyEditLineCounts('', edit.newText.replace(/\r\n?/g, '\n')).added }
-}
-
-/** The file a path resolved to; null for a file in the Agent's folder (`@agent`), which is no Node's. */
-const resolvedCodePath = (paths: DisplayResolvedPaths | undefined, raw: unknown, index = 0): ResolvedCodePath | null | undefined => {
-  if (typeof raw !== 'string') return undefined
-  const match = paths?.[index]
-  if (!match || match.raw !== raw) return undefined
-  if (isAgentFolderNode(match.nodeId)) return null
-  if (typeof match.resolved !== 'string' || !normalizeCodePath(match.resolved)
-    || typeof match.nodeId !== 'string') return undefined
-  return { nodeId: match.nodeId, resolvedPath: match.resolved }
-}
-
-/**
- * A direct file-tool path. Collapsed headers keep plain text so the whole surface toggles the
- * card; in an expanded card the path itself is the Code link.
- */
-const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFile, target, prefix, collapsed = false }: {
-  filePath?: unknown
-  lines?: { startLine?: number; endLine?: number }
-  onOpenCodeFile?: OpenCodeFileHandler
-  // null: an Agent-folder file, shown as a plain path.
-  target?: ResolvedCodePath | null
-  prefix?: string
-  collapsed?: boolean
-}) {
-  useI18n()
-  const pathFade = useThreadCardOverflowFade<HTMLSpanElement>('right', collapsed)
-  const codeLinks = useCodeLinkMenu(onOpenCodeFile)
-  const displayPath = typeof filePath === 'string' ? filePath : t('tools.pathUnavailable')
-  const canOpenCode = !collapsed && target !== null && typeof filePath === 'string' && !!codeLinks.activate && (!!target || !!normalizeCodePath(filePath))
-  const layoutClass = collapsed
-    ? 'foxwarm-tool-code-path-collapsed min-w-0 max-w-full truncate whitespace-nowrap'
-    : 'min-w-0 max-w-full whitespace-normal break-words'
-  const pathClass = collapsed
-    ? 'foxwarm-tool-code-path min-w-0 truncate whitespace-nowrap'
-    : 'foxwarm-tool-code-path whitespace-normal break-words'
-  if (!canOpenCode) return <span ref={pathFade.ref} {...pathFade.overflowFadeProps} className={`${layoutClass} ${pathClass}`}>{prefix && <span data-search-exclude>{prefix}</span>}{displayPath}</span>
-  const definedLines = lines && (lines.startLine !== undefined || lines.endLine !== undefined)
-    ? { ...(lines.startLine !== undefined ? { startLine: lines.startLine } : {}), ...(lines.endLine !== undefined ? { endLine: lines.endLine } : {}) }
-    : undefined
-  return (
-    <span className={layoutClass}>
-      {prefix && <span data-search-exclude>{prefix}</span>}
-      <CodeFileLink label={displayPath} lines={definedLines} target={target} onActivate={codeLinks.activate!} className={pathClass}>{displayPath}</CodeFileLink>
-      {codeLinks.element}
-    </span>
-  )
-})
-
-
-const isLegacyDiffToolName = (name: string): boolean => name === 'edit' || name === 'edit_memory'
-const isPatchCall = (call: FunctionCall): boolean => call.name === 'apply_patch' || call.name === 'apply_patch_memory' || (call.name === 'edit' && typeof call.args?.apply_patch === 'string')
-const patchText = (call: FunctionCall): string => call.name === 'edit' ? call.args.apply_patch : call.args.input
-const hasEditBatch = (call: FunctionCall): boolean => call.name === 'edit' && Array.isArray(call.args?.edits) && call.args.edits.every((item: any) => item && typeof item.oldText === 'string' && typeof item.newText === 'string')
 const isInterSessionToolName = (name: string): boolean => name === 'send_to_session' || name === 'create_child_session'
 const isSpecialSessionAlias = (sessionId: string): boolean => sessionId === '<main>' || sessionId === '<parent>'
-
-const hasLegacyDiffPayload = (call: FunctionCall): boolean => (
-  typeof call.args.oldText === 'string' && typeof call.args.newText === 'string'
-)
 
 /** The arguments of the MCP tool a unified call names, shown as a direct call shows its own. */
 const mcpToolArgs = (call: FunctionCall): Record<string, unknown> | undefined => {
@@ -636,68 +546,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     return <div className="flex items-center gap-2 whitespace-pre-wrap break-all"><ToolCodePath filePath={call.args.filePath} lines={{ startLine: call.args.startLine, endLine: call.args.endLine }} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} />{extra && <span className="text-fw-text-muted">{extra}</span>}</div>
   }
 
-  if (call.name === 'write') {
-    return (
-      <div className="space-y-2">
-        <div className="whitespace-pre-wrap break-all"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
-        {typeof call.args.content === 'string' && (
-          <CallText text={call.args.content} match={matchAfter(match, String(call.args.filePath ?? ''))} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} filePath={typeof call.args.filePath === 'string' ? call.args.filePath : undefined} />
-        )}
-      </div>
-    )
-  }
-
-  if (hasEditBatch(call)) {
-    return <div className="space-y-2">
-      <div className="text-xs text-fw-text"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
-      <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={matchAfter(match, String(call.args.filePath ?? ''))} items={call.args.edits.flatMap((edit: EditItem, index: number): DiffItem[] => [
-        ...(edit.replaceAll ? [{ key: `all-${index}`, className: 'mt-2', searchText: '', node: <div data-search-exclude className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div> }] : []),
-        { key: `edit-${index}`, className: edit.replaceAll ? undefined : 'mt-2', diff: { oldText: edit.oldText, oldTextEnd: edit.oldTextEnd, replacedLineCount: spanLineCount(options.replacedLines, index), newText: edit.newText }, filePath: call.args.filePath },
-      ])} />
-    </div>
-  }
-
-  if (isLegacyDiffToolName(call.name) && !isPatchCall(call)) {
-    const hasLegacyDiff = hasLegacyDiffPayload(call)
-    return hasLegacyDiff ? (
-      <div className="space-y-2">
-        <div className="text-xs text-fw-text">{call.name === 'edit' ? <ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /> : call.args.filePath}</div>
-        {call.args.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
-        <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={matchAfter(match, String(call.args.filePath ?? ''))} items={[{ key: 'edit', diff: { oldText: call.args.oldText, oldTextEnd: call.args.oldTextEnd, replacedLineCount: spanLineCount(options.replacedLines, 0), newText: call.args.newText }, filePath: call.args.filePath }]} />
-      </div>
-    ) : (
-      <CallText text={formatToolArguments(call.args)} match={match} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} />
-    )
-  }
-
-  if (isPatchCall(call)) {
-    try {
-      const items = parseApplyPatchPreview(patchText(call)).flatMap((operation, index): DiffItem[] => {
-        const path = (prefix: string) => <ToolCodePath prefix={prefix} filePath={operation.filePath} target={resolvedCodePath(options.resolvedPaths, operation.filePath, index)} onOpenCodeFile={call.name !== 'apply_patch_memory' ? options.onOpenCodeFile : undefined} />
-        const header = { key: `${index}`, className: 'mt-4', searchText: operation.filePath }
-        if (operation.action === 'add') return [
-          { ...header, node: <div className="mb-1 text-xs font-semibold text-fw-diff-added-text">{path('Add ')}</div> },
-          { key: `${index}-added`, diff: { oldText: '', newText: operation.lines.join('\n') }, filePath: operation.filePath },
-        ]
-        if (operation.action !== 'update') return [{ ...header, node: <div className="rounded border border-fw-danger-border dark:border-fw-danger-border bg-fw-danger-surface dark:bg-fw-danger-surface-strong/20 px-3 py-2 text-xs text-fw-danger dark:text-fw-danger"><span data-search-exclude>Delete </span>{operation.filePath}</div> }]
-        return [
-          { ...header, node: <div className="text-xs font-semibold text-fw-text">{path('Update ')}</div> },
-          ...operation.hunks.flatMap((hunk, hunkIndex): DiffItem[] => {
-            const { oldText, newText } = buildPatchHunkSnippets(hunk), key = `${index}-${hunkIndex}`
-            return [
-              ...hunk.anchors.map((anchor, anchorIndex) => ({ key: `${key}-anchor-${anchorIndex}`, searchText: anchor, node: <div className="text-[11px] text-fw-text-muted"><span data-search-exclude>@@ </span>{anchor}</div> })),
-              oldText || newText ? { key, className: hunk.anchors.length ? 'mt-1' : undefined, diff: { oldText, newText }, filePath: operation.filePath }
-                : { key, searchText: '', node: <div data-search-exclude className="rounded border border-fw-border-strong bg-fw-surface-sunken px-2 py-1 font-mono text-[11px] text-fw-text-muted dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted">{t('tools.patch.anchorOnly')}</div> },
-            ]
-          }),
-        ]
-      })
-      return <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={match} items={items} />
-    } catch (e) {
-      const error = e instanceof Error ? e.message : String(e)
-      return <div className="space-y-2"><div data-search-exclude className="whitespace-pre-wrap break-all">{error}</div><CallText text={String(patchText(call) || formatToolArguments(call.args))} match={match} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} /></div>
-    }
-  }
+  if (isFileChangeCall(call)) return <FileChangeContent call={call} diffViewMode={diffViewMode} options={options} match={match} />
 
   if (call.name === 'exec' || call.name === 'run_script') return <ExecutionArguments call={call} match={match} />
 

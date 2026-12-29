@@ -94,6 +94,8 @@ export interface ToolApprovalMeta {
   approvedBy?: ToolApprovalRecord['decidedBy']
   approvedAt?: number
   note?: string
+  /** The approval rule added with the decision. */
+  ruleId?: string
 }
 
 export interface ApprovalDecisionBody {
@@ -144,6 +146,34 @@ export function approvalToolLabel(tool: ToolApprovalRecord['tool']): string {
   return tool.source === 'mcp' && tool.server ? `${tool.server} · ${name}` : name
 }
 
+/** The names of the files a file tool changes, "refunds.js" or "a.ts +2 more"; empty for other tools. */
+export function approvalFileLabel(record: Pick<ToolApprovalRecord, 'tool' | 'facts'>): string {
+  if (approvalActionKind(record.tool) !== 'files') return ''
+  const names = [...new Set((record.facts?.paths || []).map(path => (path.raw || path.resolved || '').split(/[\\/]/).filter(Boolean).at(-1) || '').filter(Boolean))]
+  return names.length > 1 ? t('tools.patch.moreFiles', { path: names[0], count: names.length - 1 }) : names[0] || ''
+}
+
+/** What tells one pending request from another in a row of tabs: the file it changes, its command's summary, else the tool. */
+export function approvalTabLabel(record: ToolApprovalRecord): string {
+  return approvalFileLabel(record) || record.summary || approvalToolLabel(record.tool)
+}
+
+/**
+ * The write, edit or patch a request asks for, in the form tool cards show; null for other tools and
+ * for arguments that don't state the change, which are then shown as they are.
+ */
+export function approvalFileChange(tool: string, value: unknown): { name: string; args: Record<string, unknown> } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const args = value as Record<string, unknown>
+  const isText = (...keys: string[]) => keys.every(key => typeof args[key] === 'string')
+  if (tool === 'write' || tool === 'write_memory') return isText('filePath', 'content') ? { name: 'write', args } : null
+  if (tool === 'apply_patch_memory') return isText('input') ? { name: tool, args } : null
+  if (tool === 'edit_memory') return isText('oldText', 'newText') ? { name: tool, args } : null
+  if (tool !== 'edit') return null
+  return isText('apply_patch') || isText('oldText', 'newText')
+    || Array.isArray(args.edits) && args.edits.every(edit => typeof edit?.oldText === 'string' && typeof edit.newText === 'string') ? { name: tool, args } : null
+}
+
 export function approvalStatusLabel(status: ToolApprovalStatus): string {
   switch (status) {
     case 'approved': return t('approvals.status.approved')
@@ -166,7 +196,8 @@ export function approvalDeciderLabel(approval: Pick<ToolApprovalMeta, 'status' |
 }
 
 /** One-line outcome, for example "Approved by reviewer" or "Approved by reviewer · cancelled by Stop". */
-export function describeApprovalOutcome(approval: Pick<ToolApprovalMeta, 'status' | 'decidedBy' | 'approvedBy'>): string {
+export function describeApprovalOutcome(approval: Pick<ToolApprovalMeta, 'status' | 'decidedBy' | 'approvedBy' | 'ruleId'>): string {
+  if (approval.status === 'approved' && approval.ruleId) return t('approvals.outcome.withRule')
   if (approval.status === 'cancelled' && approval.approvedBy) {
     const approver = approvalDeciderLabel({ status: 'approved', decidedBy: approval.approvedBy })
     const approved = approver ? t('approvals.outcome.withDecider', { status: t('approvals.status.approved'), decider: approver }) : t('approvals.status.approved')

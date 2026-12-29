@@ -47,9 +47,13 @@ internal sealed partial class SessionManager
             var row = rule.DeepClone().AsObject();
             var scope = (string)rule["scope"]!;
             var session = (string)rule["session"]!;
+            var target = await Catalog.QueryAsync(() => FindCanonical(session)?.Metadata() ?? CatalogMetadata(session));
+            row["sessionExists"] = target is not null;
+            if (SessionWait.Text(target?.Display["displayName"]) is { Length: > 0 } name)
+                row["sessionName"] = name;
             var reason = (long?)rule["expiresAt"] <= now ? "expired"
                 : scope != "all" && !agents.Exists((string)rule["agent"]!) ? "agentMissing"
-                : scope == "session" && !await Catalog.QueryAsync(() => FindCanonical(session) is not null || CatalogMetadata(session) is not null) ? "sessionMissing"
+                : scope == "session" && target is null ? "sessionMissing"
                 : ApprovalRuleCurrent(rule, global) ? null
                 : (string?)rule["anchor"]!["layer"] == ApprovalRuleOffer.ConnectionLayer ? "connectionChanged" : "triggerChanged";
             row["inactiveReason"] = reason;

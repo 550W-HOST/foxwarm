@@ -27,7 +27,7 @@ import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
 import { useApprovalDock } from './ApprovalRuleForm'
-import { approvalPlainSummary, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
+import { approvalFileLabel, approvalPlainSummary, approvalTabLabel, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
@@ -581,8 +581,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const cards = useContext(QuestionCardRevealContext)
-  const approvalItems = items.filter(item => item.kind === 'approval')
-  const approvals = approvalItems.length
+  const approvals = items.filter(item => item.kind === 'approval').length
   // Questions count one by one, as the timeline card and the form's "Question 1 of 2" do.
   const questionCount = items.reduce((sum, item) => sum + (item.kind === 'question' ? item.record.questions.length : 0), 0)
   const waitingAny = items.some(item => item.waiting)
@@ -665,14 +664,16 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
         <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
-        <div data-question-dock-body className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] overflow-y-auto '}border-t border-fw-border px-3 pb-3 pt-2`}>
+        <div data-question-dock-body
+          // The space below is content, not padding: sticky approval buttons stop at padding, and text would show under them.
+          className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] scroll-pb-16 overflow-y-auto '}border-t border-fw-border px-3 pt-2 after:block after:h-3 after:content-['']`}>
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
               {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (
                 <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => { if (dockItemKey(item) !== currentKey) setEditingKey(null); setSelectedKey(dockItemKey(item)); requestReveal(dockItemKey(item)) }}
                   className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${dockItemKey(item) === currentKey ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
                   title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item, simple)}` : dockItemTitle(item, simple)}>
-                  {item.waiting ? '● ' : ''}{index + 1}. {item.ownerLabel ? `${item.ownerLabel}: ` : ''}{item.kind === 'approval' && !simple ? approvalToolLabel(item.record.tool) : dockItemTitle(item, simple)}
+                  {item.waiting ? '● ' : ''}{index + 1}. {item.ownerLabel ? `${item.ownerLabel}: ` : ''}{item.kind === 'approval' ? simple ? approvalFileLabel(item.record) || dockItemTitle(item, simple) : approvalTabLabel(item.record) : dockItemTitle(item, simple)}
                 </button>
               ))}
             </div>
@@ -696,7 +697,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
                 if (current.decide && !await current.decide(body)) approvalDock.failed()
                 setEditingKey(key => key === currentKey ? null : key)
               }}
-              batch={approvals > 1 ? { index: approvalItems.indexOf(current) + 1, total: approvals } : undefined} simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
+              remaining={approvals - 1} simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
           ) : (
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}

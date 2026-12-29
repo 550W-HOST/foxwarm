@@ -670,7 +670,7 @@ test('the Session panel shows a few items per list and pages finished child sess
         dockFits: dockBody.scrollHeight <= dockBody.clientHeight + 1,
         submitVisible: !!hit && submit.contains(hit),
         cardInBody: dockRect.bottom <= bodyRect.top + body.scrollHeight - body.scrollTop + 1,
-        padding: getComputedStyle(dockBody).paddingBottom,
+        padding: getComputedStyle(dockBody, '::after').height,
       }
     }, dock)
     assert.deepEqual(card, { scrollers: [], dockOverflow: 'visible', dockFits: true, submitVisible: true, cardInBody: true, padding: '12px' })

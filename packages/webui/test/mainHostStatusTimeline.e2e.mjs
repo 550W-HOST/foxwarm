@@ -140,7 +140,7 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     await page.waitForSelector(decision('approve'))
     await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item="approval"]').length === 2)
     assert.equal(await page.$eval(decision('reject'), button => button.textContent), 'Reject this call')
-    assert.equal(await page.$eval(decision('approve'), button => button.textContent), 'Approve this call (1/2)')
+    assert.equal(await page.$eval(decision('approve'), button => button.textContent), 'Approve this call (1 more left)')
     const counts = () => page.$eval('[data-workbench-status-bar]', bar => ({
       running: bar.querySelector('[data-status-running]')?.textContent,
       waiting: [...bar.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.startsWith('Waiting in loaded sessions'))?.textContent,
@@ -148,7 +148,7 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     // The running count comes from a summary that can arrive after the Session's own row.
     await until(async () => { const { running, waiting } = await counts(); return running === 'Running0' && waiting === 'Waiting1' }, 'one Session waits for approval and none runs')
     await page.click('[data-question-dock] [data-dock-item="approval"]:nth-of-type(2)')
-    await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Approve this call (2/2)', {}, decision('approve'))
+    await page.waitForSelector('[data-question-dock] [data-dock-item="approval"]:nth-of-type(2)[aria-selected="true"]')
     await shot(page, 'approval-batch-second')
     await page.waitForSelector(decision('reject') + ':enabled')
     await page.click(decision('reject'))

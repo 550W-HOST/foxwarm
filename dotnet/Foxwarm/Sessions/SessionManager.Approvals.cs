@@ -459,6 +459,9 @@ internal sealed partial class SessionManager
                 saved = false;
             }
         }
+        // The call's stored outcome names the rule, so the conversation can link to it.
+        if (saved == true)
+            final["ruleId"] = rule!["id"]!.DeepClone();
         owner.ApprovalWaiters.Complete(approvalId, final);
         if (saved is null) return final;
         var response = final.DeepClone().AsObject();
@@ -529,7 +532,7 @@ internal sealed partial class SessionManager
             ["id"] = record["id"]?.DeepClone(),
             ["status"] = record["status"]?.DeepClone(),
         };
-        foreach (var key in new[] { "decidedBy", "decidedAt", "note", "approvedBy", "approvedAt" })
+        foreach (var key in new[] { "decidedBy", "decidedAt", "note", "approvedBy", "approvedAt", "ruleId" })
             if (record[key] is { } value)
                 meta[key] = value.DeepClone();
         // With the decision time, the time the call was held: the Timeline draws it apart.

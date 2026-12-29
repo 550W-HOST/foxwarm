@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ShieldCheck } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { formatEventTime } from '../i18n/format'
@@ -7,6 +7,7 @@ import type { RuleMatch, RuleSelection } from '../sessionApprovals'
 import { RuleCondition } from './ApprovalRuleForm'
 import { useConfirm } from './ConfirmDialog'
 import EmptyState from './EmptyState'
+import { SessionHashLink } from './chatShared'
 import { StatusBadge } from './StatusBadge'
 
 const inactiveLabels = {
@@ -24,6 +25,8 @@ interface SavedRule {
   scope: RuleSelection['scope']
   agent: string
   session: string
+  sessionExists: boolean
+  sessionName?: string
   accountId?: string
   displayName?: string
   createdAt: number
@@ -33,8 +36,9 @@ interface SavedRule {
 
 const path = `${API_BASE_PATH}/setup/authorization/approval-rules`
 
-export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: number }) {
-  const { t } = useI18n()
+/** `target` is the rule a conversation linked to: shown with its source, or reported as gone. */
+export default function ApprovalRulesList({ refreshRequest, target }: { refreshRequest: number; target: { id: string } | null }) {
+  const { t, rich } = useI18n()
   const { confirm, dialog } = useConfirm()
   const [rules, setRules] = useState<SavedRule[] | null>(null)
   const [error, setError] = useState(false)
@@ -50,7 +54,21 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
       .then(data => { if (!controller.signal.aborted) setRules(data.rules.reverse()) })
       .catch(() => { if (!controller.signal.aborted) setError(true) })
     return () => controller.abort()
-  }, [refreshRequest, retry])
+  }, [refreshRequest, retry, target])
+  const [missing, setMissing] = useState(false)
+  const targetRow = useRef<HTMLTableRowElement>(null)
+  const shownTarget = useRef<typeof target>(null)
+  useEffect(() => {
+    if (!target) setMissing(false)
+    if (!rules || !target || shownTarget.current === target) return
+    shownTarget.current = target
+    const index = rules.findIndex(rule => rule.id === target.id)
+    setMissing(index < 0)
+    if (index < 0) return
+    setLimit(value => Math.max(value, index + 1))
+    setExpanded(target.id)
+  }, [rules, target])
+  useEffect(() => { if (target && expanded === target.id) targetRow.current?.scrollIntoView({ block: 'center' }) }, [expanded, target])
   if (error) return <div role="alert" className="flex flex-wrap items-center gap-2 text-fw-control text-fw-danger">
     {t('approvals.rules.loadFailed')}<button className="fw-button" onClick={() => setRetry(value => value + 1)}>{t('common.retry')}</button>
   </div>
@@ -66,6 +84,7 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
     },
   })
   return <div className="w-full max-w-5xl shrink-0 [container-type:inline-size]" data-approval-rules>
+    {missing && <p role="status" data-rule-missing className="mb-3 text-fw-control text-fw-text-muted">{t('approvals.rules.missing')}</p>}
     {!rules.length ? <EmptyState icon={<ShieldCheck />} title={t('approvals.rules.empty')} description={t('approvals.rules.emptyHint')} /> : (
       <div className="overflow-hidden rounded-fw-md border border-fw-border bg-fw-surface">
         <table className="w-full table-fixed text-left text-fw-control text-fw-text" aria-label={t('approvals.rules.list')}>
@@ -82,12 +101,13 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
             {rules.slice(0, limit).map(rule => {
               const { match, anchor, scope, agent, session, inactiveReason } = rule
               const open = expanded === rule.id
-              const applies = scope === 'all' ? t('approvals.rules.all') : scope === 'session' ? t('approvals.rules.sessionScope', { session }) : t('approvals.rules.agentScope', { agent })
+              const sessionScope = rich('approvals.rules.sessionScope', { session: rule.sessionExists ? <SessionHashLink sessionId={session} displayName={rule.sessionName} /> : session })
+              const applies = scope === 'all' ? t('approvals.rules.all') : scope === 'session' ? sessionScope : t('approvals.rules.agentScope', { agent })
               const layer = anchor.layer === 'global' ? t('approvals.rules.global') : anchor.layer === 'connection' ? t(match.connection?.provider === 'github' ? 'approvals.rules.github' : 'approvals.rules.connection') : t('approvals.rule.agentLayer', { agent: anchor.layer.slice(6) })
               const trigger = anchor.id === 'defaultAction' ? t('approvals.rule.default') : anchor.id || t('approvals.rules.unnamed')
               const expired = inactiveReason === 'expired'
               return <Fragment key={rule.id}>
-                <tr data-rule-row className="hover:bg-fw-hover [&>td]:px-3 [&>td]:py-2">
+                <tr data-rule-row={rule.id} ref={rule.id === target?.id ? targetRow : undefined} className="hover:bg-fw-hover [&>td]:px-3 [&>td]:py-2">
                   <td className="text-fw-ui text-fw-text-strong"><RuleCondition match={match} compact={!open} /></td>
                   <td className="[overflow-wrap:anywhere]">{applies}</td>
                   <td className="tabular-nums">{rule.expiresAt ? formatEventTime(rule.expiresAt) : t('approvals.rules.always')}</td>
@@ -109,7 +129,7 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
                   <td colSpan={5} className="space-y-1 px-3 py-2">
                     {inactiveReason && !expired && <p className="text-fw-warning">{t(inactiveLabels[inactiveReason])}</p>}
                     <p>{layer} · {match.connection?.provider === 'github' ? match.node : match.connection ? `${match.node} · ${t('approvals.cloudflareAccountId', { id: match.connection.accountId })}` : trigger}{anchor.reason && ` — ${anchor.reason}`}</p>
-                    <p>{t('approvals.rules.added', { name: rule.displayName || rule.accountId || t('approvals.rules.admin'), time: formatEventTime(rule.createdAt) })} · {t('approvals.rules.sessionScope', { session })}</p>
+                    <p>{t('approvals.rules.added', { name: rule.displayName || rule.accountId || t('approvals.rules.admin'), time: formatEventTime(rule.createdAt) })} · {sessionScope}</p>
                   </td>
                 </tr>}
               </Fragment>

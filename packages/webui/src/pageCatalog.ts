@@ -13,6 +13,7 @@ export type ManagementFocusTarget =
   | 'instanceName' | 'tabIcon' | 'timeZone' | 'theme' | 'language' | 'interfaceMode'
   | 'defaultModel' | 'childModel' | 'effort' | 'advisor' | 'aliases'
   | { authorizationNode: string | undefined }
+  | { approvalRule: string }
 
 export interface ManagementAnchor {
   label: PlainMessageKey

@@ -4,6 +4,8 @@ import { MANAGEMENT_TAB_ID, RETAINED_SECTIONS, SYSTEM_SECTION_IDS, SETUP_SECTION
 import type { WorkbenchTab } from '../workbench/types'
 import { OverlayOwnerVisible } from '../components/menuPositioning'
 import { HeaderActions } from './sectionActions'
+import { ApprovalRuleLinkContext } from '../components/ToolApprovalNotice'
+import { isMember } from '../memberAccess'
 import type { SystemViewProps } from '../components/SystemView'
 import type { SetupViewProps } from '../components/SetupView'
 import type { TaskFocusRequest } from '../components/TasksView'
@@ -185,9 +187,17 @@ export function ManagementRuntimeProvider({ children, tabsById, retainedOwners, 
     </WorkbenchTabErrorBoundary>
   }
   const tasks = containers.has('tasks') ? target('tasks') : null
+  const setFocus = focus[1]
+  // Stable while `navigate` is remade: the timeline's cards read it.
+  const navigateRef = useRef(navigate)
+  navigateRef.current = navigate
+  const openApprovalRule = useCallback((approvalRule: string) => {
+    setFocus({ approvalRule })
+    navigateRef.current('authorization')
+  }, [setFocus])
   return <Registration.Provider value={register}><ManagementWebhooks.Provider value={webhooks}><ManagementOffers.Provider value={offers}>
     <ManagementFocus.Provider value={focus}>
-      {children}
+      <ApprovalRuleLinkContext.Provider value={isMember() ? null : openApprovalRule}>{children}</ApprovalRuleLinkContext.Provider>
       {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => {
         // The editor may already be visible beside the Agent inspector.
         focus[1]({ authorizationNode: undefined })
