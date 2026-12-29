@@ -175,7 +175,7 @@ test('global search opens Sessions, references and message hits from one box', a
       window.__historyResults = [
         { key: 'hit-30', sessionId: long, kind: 'messages', anchorSeq: 30, anchorTime: Date.now() - 3_600_000, displayName: 'Long conversation', agent: 'main', archived: false,
           snippet: { text: 'ORIGINAL-030: Original persisted conversation. Original persisted conversation.', speaker: 'user' } },
-        // An early message, which Detailed view hasn't loaded.
+        // An early message of the active history, before the tail that Detailed view loads first.
         { key: 'hit-fork', sessionId: fork, kind: 'messages', anchorSeq: 10, anchorTime: Date.now() - 7_200_000, displayName: null, agent: 'main', archived: false,
           snippet: { text: 'Original persisted conversation, before the fork.', speaker: 'assistant' } },
         { key: 'block-3', sessionId: long, kind: 'block', blockId: 3, anchorSeq: 61, anchorTime: Date.now() - 86_400_000, displayName: 'Long conversation', agent: 'main', archived: false,
@@ -235,8 +235,8 @@ test('global search opens Sessions, references and message hits from one box', a
     assert.equal(await historySearchCount(page), searches)
     await delay(page, {})
 
-    // Detailed view shows a message of the loaded active history; one it doesn't hold opens the
-    // Search tab at the reference.
+    // Detailed view shows any message of the active history, also one before the tail it loads
+    // first: the jump waits for the rest.
     await page.evaluate(() => { localStorage.setItem('foxwarm_timeline_view_v1', 'detailed') })
     await page.reload({ waitUntil: 'networkidle0' })
     await page.waitForSelector('[data-global-search-field]')
@@ -256,7 +256,8 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await page.click(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await closed(page)
-    await searchShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
+    await revealed(page, fork, 'ORIGINAL-010:')
+    assert.equal(await page.$$eval('[data-history-search-view]', views => views.some(view => view.checkVisibility({ visibilityProperty: true }))), false)
 
     // The collapsed rail's Search button opens the palette too.
     await page.click('[data-sidebar-toggle]')
@@ -338,6 +339,20 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.click(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await closed(page)
     await searchShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
+
+    // Detailed view doesn't hold the cleared history either; the palette keeps the view.
+    await page.evaluate(() => { localStorage.setItem('foxwarm_timeline_view_v1', 'detailed') })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector('[data-global-search-field]')
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), fix)
+    await chatOpen(page, fix)
+    await openPalette(page)
+    await typeQuery(page, `sessionId=${long} msg#32`)
+    await page.waitForSelector('[data-global-search-row="reference"]')
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await searchShows(page, `sessionId=${long} msg#32`, 'ORIGINAL-032:')
+    assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_timeline_view_v1')), 'detailed')
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()
