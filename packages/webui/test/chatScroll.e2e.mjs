@@ -409,6 +409,45 @@ test('on a phone the scroll-to-top button shows only while the reader heads up',
 
 const firstMounted = page => page.evaluate(() => { const first = document.querySelector('[data-chat-message-anchor-key^="seq-"]'); return first ? Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)) : 0 })
 
+test('a grouped fling past the known beginning keeps the first block in view without scroll writes', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(`${fixtureUrl}/?dense&images=none&view=grouped`)
+  await page.evaluate(() => window.ready())
+  const scroller = '.foxwarm-chat-messages'
+  const first = '[data-chat-message-anchor-key^="ctx-block-"]'
+  await page.$eval(scroller, s => {
+    window.touch = (type, y) => s.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: y ? [{ clientY: y }] : [] }))
+    window.touch('touchstart', 100)
+    window.touch('touchmove', 300)
+    s.scrollTop = parseFloat(s.querySelector('.foxwarm-chat-messages-content').style.paddingTop) - 12000
+  })
+  await page.waitForSelector(first, { timeout: 5000 })
+  const result = await page.$eval(scroller, async (s, first) => {
+    const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
+    const writes = []
+    Object.defineProperty(s, 'scrollTop', { get: native.get, set(value) { writes.push(value); native.set.call(s, value) } })
+    const block = s.querySelector(first)
+    const offset = () => block.getBoundingClientRect().top - s.getBoundingClientRect().top
+    window.touch('touchend')
+    const start = s.scrollTop
+    let gap = 0
+    for (let i = 1; i <= 30; i++) {
+      native.set.call(s, start - i * 100)
+      await new Promise(requestAnimationFrame)
+      gap = Math.max(gap, offset())
+    }
+    const before = offset()
+    native.set.call(s, s.scrollTop + 80)
+    await new Promise(requestAnimationFrame)
+    return { gap, reversed: before - offset(), writes }
+  }, first)
+  assert.deepEqual(result.writes, [])
+  assert.ok(result.gap < 240, JSON.stringify(result))
+  assert.ok(Math.abs(result.reversed - 80) <= 1, JSON.stringify(result))
+  await page.close()
+})
+
 test('a tool-dense grouped opening follows the next question and reply without a scroll gesture', async () => {
   const page = await browser.newPage()
   await page.setViewport({ width: 1300, height: 800 })

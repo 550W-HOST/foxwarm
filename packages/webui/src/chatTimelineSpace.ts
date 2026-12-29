@@ -77,8 +77,23 @@ export class ChatTimelineSpace {
     return Math.max(0, this.content!.getBoundingClientRect().bottom - this.footer.getBoundingClientRect().bottom)
   }
 
+  private moveOrigin(next: number) {
+    if (this.floor) {
+      this.floor += next - this.top
+      this.content!.style.minHeight = `${this.floor}px`
+    }
+    this.setTop(next)
+  }
+
   check(scroller: HTMLElement, moving: () => boolean, rebase: () => void) {
     if (!this.content || !scroller.clientHeight) return
+    // Once the first row is known, consume only the unused prefix crossed by
+    // momentum. The row stays at the edge and reversing moves it immediately.
+    const crossed = Math.floor(this.top - Math.max(0, scroller.scrollTop))
+    if (!this.earlier && crossed > 0) {
+      this.moveOrigin(this.top - crossed)
+      rebase()
+    }
     const distance = scroller.scrollTop - this.top
     // Bring the existing loading/retry actions into view even when a fast
     // gesture has overtaken the response. They stay in reading order.
@@ -111,13 +126,7 @@ export class ChatTimelineSpace {
       const upper = offset < -scroller.clientHeight ? 0 : offset
       const lower = scroller.scrollHeight - this.top - this.after() - scroller.clientHeight
       const target = Math.max(0, next + Math.min(upper, Math.max(0, lower)))
-      if (next !== this.top) {
-        if (this.floor) {
-          this.floor += next - this.top
-          this.content!.style.minHeight = `${this.floor}px`
-        }
-        this.setTop(next)
-      }
+      if (next !== this.top) this.moveOrigin(next)
       // Boundary calibration is the only passive scroll write, after motion.
       if (Math.abs(scroller.scrollTop - target) >= 1) scroller.scrollTop = target
       rebase()
