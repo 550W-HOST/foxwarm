@@ -14,7 +14,7 @@ const bundle = await build({
 })
 const module = { exports: {} }
 new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(module, module.exports, (await import('node:module')).createRequire(import.meta.url))
-const { insertPolicyExample, policyExamples, policyStarter, approvalFileChange, approvalFileEffects, approvalTabLabel, describeApprovalOutcome } = module.exports
+const { insertPolicyExample, policyExamples, policyStarter, approvalFileChange, approvalFileEffects, approvalSecretNames, approvalTabLabel, approvalTargets, describeApprovalOutcome } = module.exports
 const [readOnly, exec, write] = policyExamples()
 const ids = (text, shape = 'policy') => (shape === 'policy' ? YAML.parse(text).rules : YAML.parse(text)).map(rule => rule.id)
 const lineOf = result => result.text.split('\n')[result.line - 1]
@@ -117,6 +117,13 @@ test('what a file change does is listed for every file, whatever its text', () =
   assert.deepEqual(notes('write', { filePath: 'a', content: 'x', agentName: 'other' }), ['In the memory of Agent other'])
   assert.equal(effects('delete_memory', { filePath: 'a' }).files[0].action, 'delete')
   assert.deepEqual(effects('write', { filePath: 'a', content: 'x', mode: '777' }).other, { mode: '777' })
+})
+
+test('the secrets a request would use are named the same in both presentations', () => {
+  const record = { tool: { source: 'node', name: 'exec' }, args: { command: 'x', secretEnv: { A: 'one' } }, facts: { secrets: ['one', 'two'] } }
+  assert.deepEqual(approvalSecretNames(record), ['one', 'two'])
+  assert.deepEqual(approvalTargets(record), ['Secret one', 'Secret two'])
+  assert.deepEqual(approvalSecretNames({ tool: record.tool }), [])
 })
 
 test('tabs name the file or the command, and an approval that added a rule says so', () => {

@@ -260,6 +260,11 @@ export function approvalCommandAndArgs(record: Pick<ToolApprovalRecord, 'args' |
   return { command, args: Object.keys(rest).length ? JSON.stringify(rest, null, 2) : '' }
 }
 
+/** The names of the stored secrets a request would use, as the server derived them; never their values. */
+export function approvalSecretNames(record: Pick<ToolApprovalRecord, 'facts'>): string[] {
+  return record.facts?.secrets || []
+}
+
 /**
  * Resolved targets the asking rules matched on: paths with their Node, other Nodes, Sessions and
  * stored secrets the call would send to a new destination. The execution Node is already shown
@@ -275,7 +280,7 @@ export function approvalTargets(record: Pick<ToolApprovalRecord, 'facts' | 'tool
   }
   for (const node of facts.nodeTargets || []) if (node !== record.tool?.executionNode) targets.push(t('approvals.target.node', { node }))
   if (facts.sessionTarget?.id) targets.push(t('approvals.target.session', { session: facts.sessionTarget.id }))
-  for (const name of facts.secrets || []) targets.push(t('approvals.target.secret', { name }))
+  for (const name of approvalSecretNames(record)) targets.push(t('approvals.target.secret', { name }))
   return targets
 }
 

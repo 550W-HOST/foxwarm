@@ -23,6 +23,8 @@ const zh: Translation<typeof en> = {
   'approvals.target.node': '节点 {node}',
   'approvals.target.session': '会话 {session}',
   'approvals.target.secret': '密钥 {name}',
+  'approvals.secrets': '会用到密钥：{names}',
+  'approvals.listSeparator': '、',
   'approvals.toolOnNode': '{node} 上的 {tool}',
   'approvals.grantDetails': '授权 {grant} · {requester} 以 {runner} 身份运行',
   'approvals.origin.grant': '来自技能运行授权',

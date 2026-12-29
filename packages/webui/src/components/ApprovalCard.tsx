@@ -11,6 +11,7 @@ import {
   approvalFileChange,
   approvalCheckLines,
   approvalPlainSummary,
+  approvalSecretNames,
   approvalOriginLabel,
   approvalTargets,
   approvalTimeLeft,
@@ -102,6 +103,8 @@ function ApprovalArguments({ loaded, part = 'all' }: { loaded: ReturnType<typeof
   const [rawOpen, setRawOpen] = useState(false)
   const shown = approvalCommandAndArgs(complete)
   const command = part !== 'rest' ? shown.command : null
+  // The full presentation lists them with the other targets.
+  const secrets = part === 'request' && command ? approvalSecretNames(complete) : []
   const text = (part === 'request' && shown.command) || (part === 'rest' && !shown.command) ? '' : shown.args
   // The simple presentation says this once, beside the request.
   if (waiting) return part === 'rest' ? null : <p role="status" className="mt-2 text-fw-small text-fw-text-muted">{t('common.loading')}</p>
@@ -118,6 +121,7 @@ function ApprovalArguments({ loaded, part = 'all' }: { loaded: ReturnType<typeof
   return (
     <div className="mt-2 min-w-0">
       {command && <pre data-approval-command aria-label={t('approvals.command')} className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-fw-sm border border-fw-border bg-fw-surface-sunken px-2.5 py-2 font-mono text-fw-small text-fw-text-strong">{command}</pre>}
+      {!!secrets.length && <p data-approval-secrets className="mt-1.5 break-words text-fw-small text-fw-text">{t('approvals.secrets', { count: secrets.length, names: secrets.join(t('approvals.listSeparator')) })}</p>}
       {error && <div role="alert" data-approval-args-failed className="mb-1.5 flex flex-wrap items-center gap-2 text-fw-small text-fw-danger">
         <span>{error}</span>
         <button type="button" data-approval-args-retry onClick={() => void load()} className="fw-button foxwarm-touch-target">{t('common.retry')}</button>

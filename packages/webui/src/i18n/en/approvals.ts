@@ -21,6 +21,8 @@ export default {
   'approvals.target.node': 'Node {node}',
   'approvals.target.session': 'Session {session}',
   'approvals.target.secret': 'Secret {name}',
+  'approvals.secrets': { one: 'Will use secret: {names}', other: 'Will use secrets: {names}' },
+  'approvals.listSeparator': ', ',
   'approvals.toolOnNode': '{tool} on {node}',
   'approvals.grantDetails': 'Grant {grant} · {requester} as {runner}',
   'approvals.origin.grant': 'From a skill run grant',

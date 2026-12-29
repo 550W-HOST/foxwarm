@@ -71,7 +71,7 @@ function mockProvider() {
         return complete(final('waiting'))
       }
       if (key === 'approve') {
-        if (!outputs.has('approve-exec')) return complete([functionCall('approve-exec', 'exec', { summary: 'Remove old drafts', command: 'echo cleaned' })])
+        if (!outputs.has('approve-exec')) return complete([functionCall('approve-exec', 'exec', { summary: 'Remove old drafts', command: 'echo cleaned', secretEnv: { DRAFTS_TOKEN: 'drafts-token', STORAGE_KEY: 'storage-key' } })])
         return complete(final('DONE-approve'))
       }
       const task = /TASK=(task_[a-z0-9]+)/.exec(users)?.[1]
@@ -267,6 +267,7 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     await writeFile(fixture.modelPath, modelsYaml(baseUrl))
     await writeFile(join(fixture.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-exec\n    action: ask\n    reason: Commands need a decision.\n    tool: {source: node, name: exec}\n')
     await fixture.start()
+    for (const name of ['drafts-token', 'storage-key']) assert.equal((await fixture.api('PUT', '/api/setup/secrets/' + name, { value: 'synthetic-value-' + name })).status, 200)
     // An existing installation: Sessions and no recorded mode, so full mode and no first-run choice.
     const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'trip' })
     const topic = created.body.sessionId
@@ -330,6 +331,7 @@ test('topics, progress cards and one dock for the whole topic', async () => {
       presentation: form.dataset.approvalPresentation,
       lead: form.querySelector('[data-approval-lead]')?.textContent,
       summary: form.querySelector('[data-approval-plain-summary]')?.textContent,
+      secrets: form.querySelector('[data-approval-secrets]')?.textContent,
       expanded: form.querySelector('[data-approval-details]')?.getAttribute('aria-expanded'),
       details: form.querySelector('[data-approval-details-body]')?.textContent ?? null,
       note: form.querySelector('label')?.childNodes[0]?.textContent,
@@ -338,7 +340,7 @@ test('topics, progress cards and one dock for the whole topic', async () => {
       tab: document.querySelector('[data-question-dock] [data-dock-item="approval"]')?.textContent,
     }))
     assert.deepEqual(await plainApproval(), {
-      presentation: 'simple', lead: '“Clean up old drafts” needs your approval', summary: 'Remove old drafts', expanded: 'false', details: null,
+      presentation: 'simple', lead: '“Clean up old drafts” needs your approval', summary: 'Remove old drafts', secrets: 'Will use secrets: drafts-token, storage-key', expanded: 'false', details: null,
       note: 'Note (optional)', decisions: ['Reject', 'Approve once'], owner: false, tab: '● 1. Clean up old drafts: Remove old drafts',
     })
     await shot(page, 'en-simple-approval-collapsed')
@@ -354,9 +356,14 @@ test('topics, progress cards and one dock for the whole topic', async () => {
       await setLocale(page, 'zh-CN')
       await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item]').length === 2, { timeout: 15_000 })
       assert.equal((await plainApproval()).lead, '“Clean up old drafts”需要你的审批')
+      assert.equal((await plainApproval()).secrets, '会用到密钥：drafts-token、storage-key')
       await shot(page, 'zh-CN-simple-approval-collapsed')
       await page.click('[data-question-dock] [data-approval-details]')
       await shot(page, 'zh-CN-simple-approval-expanded')
+      await switchViewport(page, MOBILE)
+      await page.waitForSelector('[data-question-dock] [data-approval-secrets]', { visible: true })
+      await shot(page, 'zh-CN-simple-approval-phone')
+      await switchViewport(page, { width: 1280, height: 800 })
       await setLocale(page, null)
       await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item]').length === 2, { timeout: 15_000 })
     }
