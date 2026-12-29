@@ -10,7 +10,7 @@ const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:n
  * already did) and closing gives it back to where it was, unless the owner moved it elsewhere.
  * Owners keep their own Escape handling.
  */
-export default function BottomSheet({ onClose, panelRef, backdropRef, heading, focusPanel = false, children, className = '', 'aria-label': label, ...panel }: {
+export default function BottomSheet({ onClose, panelRef, backdropRef, heading, focusPanel = false, container, children, className = '', 'aria-label': label, ...panel }: {
   onClose: () => void
   panelRef?: Ref<HTMLDivElement>
   backdropRef?: Ref<HTMLDivElement>
@@ -18,6 +18,8 @@ export default function BottomSheet({ onClose, panelRef, backdropRef, heading, f
   heading?: ReactNode
   /** Focuses the panel instead of its first control, such as a text field that would raise the keyboard. */
   focusPanel?: boolean
+  /** Where it is mounted, for a sheet over a native modal dialog. */
+  container?: Element
   children: ReactNode
 } & HTMLAttributes<HTMLDivElement>) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -49,6 +51,6 @@ export default function BottomSheet({ onClose, panelRef, backdropRef, heading, f
         <div className="min-h-0 overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>,
-    document.body,
+    container ?? document.body,
   )
 }

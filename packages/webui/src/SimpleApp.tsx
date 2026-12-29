@@ -1,3 +1,4 @@
+import { DocNotesContext } from './docNotesContext'
 import { isMember, canWork, workAgents } from './memberAccess'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, LayoutPanelLeft, Menu, NotebookText, SquarePen, X } from 'lucide-react'
@@ -472,6 +473,8 @@ export default function SimpleApp() {
     <SimpleAccountCard variant={variant} instanceName={branding.instanceName} onOpenSettings={section => { if (isMobile) closeDrawer(); openSettings(section) }} onSwitchToFull={switchToFull} />
   )
 
+  const briefNotes = topicId && canWork(subtree?.root?.agent) && !paused ? { target: { id: topicId, title } } : null
+
   return (
     <PlainPresentationContext.Provider value={true}>
     <LiveCallPanel focused={topicId} open={id => { closeDrawer(); openTopic(id); setTopicName(null) }}
@@ -519,8 +522,10 @@ export default function SimpleApp() {
           <SimpleSidebar variant="drawer" {...sidebarProps} onToggle={closeDrawer} account={accountCard('panel')} />
         </SimpleDrawer>
       )}
+      <DocNotesContext.Provider value={briefNotes}>
       {topicId && detail === 'brief' && <BriefReader key={topicId} id={topicId} stamp={brief} title={title} side={!isMobile} onClose={closeDetail}
         currentNode={subtree?.root?.currentNode} cwd={subtree?.root?.cwd} onOpenCodeFile={fileLinksReady ? openBriefFile : undefined} />}
+      </DocNotesContext.Provider>
       {child && (
         <ChildConversationPanel session={child} name={progressCardName(child, t('simple.background.untitled'))} state={progressState(child)} stateLabel={t(STATE_KEYS[progressState(child)])}
           isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeDetail} />

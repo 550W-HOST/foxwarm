@@ -6,6 +6,8 @@ import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-
 import { requestImageDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import { ImageGalleryContext, type ImageGalleryEntry } from './imageGallery'
 import { useI18n } from '../i18n/react'
+import type { DocumentQuote } from '../messageQuote'
+import { NoteButton, NoteEditor, NotePickHint, NotesBar, useDocNotes, type DocNotesController } from './DocNotes'
 
 const raster = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 export const isSafeImagePreviewMime = (mimeType: unknown) => typeof mimeType === 'string' && raster.has(mimeType.toLowerCase())
@@ -40,6 +42,10 @@ interface Props {
    * opener's own image keeps the props above, including its download state.
    */
   galleryItem?: unknown
+  /** What notes on the opener's image quote; without it the image takes no notes. */
+  noteSource?: DocumentQuote
+  /** A marked place to show. */
+  reveal?: DocumentQuote
 }
 
 type OwnDownload = Pick<Props, 'onDownload' | 'downloadPending' | 'downloadError'>
@@ -61,7 +67,61 @@ const NO_ENTRIES: readonly ImageGalleryEntry[] = []
 const noEntries = () => NO_ENTRIES
 const OWN_KEY = '\u0000own'
 
-function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
+type Area = { x: number; y: number; width: number; height: number }
+const parseRegion = (region: string | undefined): Area | null => {
+  const [x, y, width = 0, height = 0] = region?.split(',').map(Number) ?? []
+  return x === undefined || y === undefined ? null : { x, y, width, height }
+}
+
+/** Marked places on the image, in its own pixels, and the choice of a new one. */
+function ImageNotes({ notes, natural, reveal }: { notes: DocNotesController; natural: { width: number; height: number }; reveal?: DocumentQuote }) {
+  const { t } = useI18n()
+  const layer = useRef<HTMLDivElement>(null)
+  const start = useRef<{ x: number; y: number } | null>(null)
+  const [drawn, setDrawn] = useState<Area | null>(null)
+  const at = (event: ReactPointerEvent) => {
+    const box = layer.current!.getBoundingClientRect()
+    return {
+      x: Math.round(Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * natural.width),
+      y: Math.round(Math.max(0, Math.min(1, (event.clientY - box.top) / box.height)) * natural.height),
+    }
+  }
+  const area = (from: { x: number; y: number }, to: { x: number; y: number }): Area => ({ x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) })
+  const style = ({ x, y, width, height }: Area) => ({ left: `${x / natural.width * 100}%`, top: `${y / natural.height * 100}%`, width: `${width / natural.width * 100}%`, height: `${height / natural.height * 100}%` })
+  const writing = notes.editing && !notes.editing.note ? parseRegion(notes.editing.place.region) : null
+  const box = 'pointer-events-none absolute rounded-fw-sm border-2 border-fw-accent bg-fw-accent/15'
+  return <div ref={layer} data-image-notes className={`absolute inset-0 ${notes.picking ? 'pointer-events-auto cursor-crosshair touch-none' : 'pointer-events-none'}`}
+    onClick={event => event.stopPropagation()}
+    onPointerDown={event => { if (!notes.picking || event.button !== 0) return; event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); start.current = at(event) }}
+    onPointerMove={event => { if (start.current) { event.stopPropagation(); setDrawn(area(start.current, at(event))) } }}
+    onPointerCancel={() => { start.current = null; setDrawn(null) }}
+    onPointerUp={event => {
+      const from = start.current
+      if (!from) return
+      event.stopPropagation()
+      start.current = null
+      setDrawn(null)
+      const scale = event.currentTarget.getBoundingClientRect().width / natural.width
+      const own = area(from, at(event))
+      // A press that hardly moved is a spot.
+      const spot = Math.max(own.width, own.height) * scale < 6
+      notes.begin({ quote: '', region: spot ? `${from.x},${from.y}` : [own.x, own.y, own.width, own.height].join(',') }, { left: event.clientX, top: event.clientY, bottom: event.clientY + 6 })
+    }}>
+    {[...(drawn ? [drawn] : []), ...(writing ? [writing] : []), ...(parseRegion(reveal?.region) ? [parseRegion(reveal?.region)!] : [])].map((own, index) => <span key={`area-${index}`} className={`${box} ${own.width || own.height ? '' : '-ml-2 -mt-2 !h-4 !w-4 rounded-full'}`} style={style(own)} />)}
+    {notes.notes.map((note, index) => {
+      const own = parseRegion(note.region)
+      return own && <span key={note.id} className={own.width || own.height ? box : 'pointer-events-none absolute'} style={style(own)}>
+        <button type="button" data-note-marker={index + 1} aria-label={t('notes.marker', { number: index + 1 })}
+          onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); notes.edit(note, { left: rect.left, top: rect.top, bottom: rect.bottom }) }}
+          className="pointer-events-auto absolute -right-2.5 -top-2.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-fw-accent px-1 text-fw-caption font-semibold tabular-nums text-fw-accent-text">{index + 1}</button>
+      </span>
+    })}
+  </div>
+}
+
+function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes, reveal }: {
+  notes: DocNotesController
+  reveal?: DocumentQuote
   image: ImageGalleryEntry
   own?: OwnDownload
   index: number
@@ -287,10 +347,12 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
     <header className="image-preview-header" data-frame-row="column" data-frame-drag>
       <h2 id={titleId} title={title}>{title}</h2>
       {multiple && <span className="image-preview-position" data-image-preview-position>{index + 1} / {count}</span>}
+      {notes.enabled && loaded && <NoteButton compact active={notes.picking} onClick={() => notes.setPicking(!notes.picking)} />}
       <button type="button" className="image-preview-action" data-preview-control="size" disabled={failed || !loaded} aria-label={actualSize ? t('timeline.image.fit') : t('timeline.image.actualSize')} aria-pressed={actualSize} data-tooltip onClick={toggleSize}>{actualSize ? <ZoomOut size={20} /> : <ZoomIn size={20} />}</button>
       <button type="button" className="image-preview-action" data-preview-control="download" disabled={own?.onDownload ? own.downloadPending : pending} aria-label={t('timeline.files.download', { name: title })} data-tooltip={t('timeline.image.download')} onClick={() => { void download() }}><Download size={20} /></button>
       <button type="button" className="image-preview-action" data-preview-control="close" aria-label={t('timeline.image.close')} data-tooltip={t('common.close')} onClick={onClose}><X size={22} /></button>
     </header>
+    {notes.picking && <NotePickHint image />}
     <div ref={bodyRef} className="image-preview-body">
       <div ref={stageRef} className="image-preview-stage" data-actual-size={actualSize || undefined} data-dragging={dragging || undefined} tabIndex={0} aria-label={t('timeline.image.preview')}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}
@@ -306,6 +368,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
           {!loaded && <span role="status" className="image-preview-loading">{t('timeline.image.loading')}</span>}
           <div ref={surfaceRef} className="image-preview-surface" style={{ width: Math.max(bounds.width, imageWidth), height: Math.max(bounds.height, imageHeight) }}>
             <img ref={imageRef} src={src} alt={title} draggable={false} style={{ width: imageWidth, height: imageHeight }} onLoad={event => { setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); setLoaded(true) }} onError={() => { setFailed(true); setLoaded(false) }} onClick={() => { toggleSize(); stageRef.current?.focus({ preventScroll: true }) }} />
+            {loaded && (notes.enabled || reveal) && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: imageWidth, height: imageHeight }}><ImageNotes notes={notes} natural={natural} reveal={reveal} /></div>}
           </div>
         </>}
       </div>
@@ -320,7 +383,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
 
 const isEditable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
-export default function ImagePreviewDialog({ src, mimeType, title, onClose, onDownload, downloadPending, downloadError, galleryItem }: Props) {
+export default function ImagePreviewDialog({ src, mimeType, title, onClose, onDownload, downloadPending, downloadError, galleryItem, noteSource, reveal }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const gallery = useContext(ImageGalleryContext)
@@ -338,6 +401,9 @@ export default function ImagePreviewDialog({ src, mimeType, title, onClose, onDo
   const index = found >= 0 ? found : 0
   const count = found >= 0 ? sequence.length : 1
   lastShown.current = current
+  const notes = useDocNotes(current === ownImage ? noteSource ?? null : null)
+  const notesRef = useRef(notes)
+  notesRef.current = notes
   const refocus = useRef<string | null>(null)
   const navigate = useCallback((step: Step) => {
     const next = sequence[index + step]
@@ -389,8 +455,10 @@ export default function ImagePreviewDialog({ src, mimeType, title, onClose, onDo
     }
   }, [])
   return createPortal(<dialog ref={dialogRef} data-image-preview data-frame-layer className="image-preview-dialog" aria-labelledby={titleId}
-    onCancel={onDialogCancel(onClose)} onClick={event => event.stopPropagation()}>
+    onCancel={onDialogCancel(() => { if (!notesRef.current.escape()) onClose() })} onClick={event => event.stopPropagation()}>
     <Preview key={`${current.key}\n${current.mimeType}\n${current.src}`} image={current} own={current === ownImage ? { onDownload, downloadPending, downloadError } : undefined}
-      index={index} count={count} titleId={titleId} onNavigate={navigate} onClose={onClose} />
+      index={index} count={count} titleId={titleId} onNavigate={navigate} onClose={onClose} notes={notes} reveal={current === ownImage ? reveal : undefined} />
+    <NotesBar notes={notes} onSent={onClose} />
+    <NoteEditor notes={notes} container={dialogRef.current} />
   </dialog>, document.body)
 }

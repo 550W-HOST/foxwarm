@@ -650,7 +650,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                   else tile?.scrollIntoView({block: 'nearest', inline: 'nearest'})
                 }}>{t('composer.attachment.chip', { number: segment.number })}</button>
             : segment.kind === 'quote'
-            ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} text={segment.text} reveal={searchReveal} />
+            ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} document={segment.document} text={segment.text} reveal={searchReveal} />
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (

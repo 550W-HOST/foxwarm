@@ -3981,3 +3981,20 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   .foxwarm-output-log a { display: inline-flex; min-height: 44px; align-items: center; }
   .foxwarm-output-collapse button { height: 44px; padding: 0 16px; }
 }
+
+/* The text notes were written about (DocNotes.tsx); numbers are drawn beside it. */
+::highlight(fw-doc-notes) {
+  background-color: color-mix(in srgb, var(--foxwarm-color-accent) 20%, transparent);
+  text-decoration: underline 2px var(--foxwarm-color-accent);
+}
+
+.foxwarm-note-picking [data-source-lines]:not(:has([data-source-lines]:hover)):hover {
+  cursor: pointer;
+  outline: 2px solid var(--foxwarm-color-accent);
+  outline-offset: 3px;
+}
+
+.foxwarm-code-editor .cm-fw-note {
+  background-color: color-mix(in srgb, var(--foxwarm-color-accent) 14%, transparent);
+  box-shadow: inset 2px 0 var(--foxwarm-color-accent);
+}

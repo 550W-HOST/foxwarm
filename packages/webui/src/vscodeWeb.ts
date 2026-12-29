@@ -25,6 +25,8 @@ export interface CodeCommitTarget extends CodeTarget {
 
 export type CodeOpenRequest =
   | { kind: 'openManagedRoot'; nodeId: 'master'; path: string; root: 'app' | 'data' }
+  /** From Code's own menu: shows the file in the WebUI's viewer. */
+  | { kind: 'openInViewer'; nodeId: string; path: string }
   | ({ kind: 'addFolder' } & CodeFolderTarget)
   | ({ kind: 'openFile'; cwd?: string; startLine?: number; endLine?: number } & CodeFolderTarget)
   | ({ kind: 'openCommit' } & CodeCommitTarget)

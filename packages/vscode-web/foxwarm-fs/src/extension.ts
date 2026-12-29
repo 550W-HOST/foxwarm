@@ -1,5 +1,5 @@
 import { bindWorkSession, isWorkSession } from '../../workSession';
-import { AGENT_FILES_DOCUMENT, codeFileUri, codeWorkspaceKey, type CodeFileOwner } from '../../../shared/src/codeFileTarget';
+import { AGENT_FILES_DOCUMENT, AGENT_FILES_WORKSPACE, codeFileUri, codeWorkspaceKey, type CodeFileOwner } from '../../../shared/src/codeFileTarget';
 import { codeWorkspaceDocumentName, codeWorkspaceNode } from '../../../shared/src/codeWorkspace';
 import * as vscode from 'vscode';
 import { FoxwarmFileSystemProvider } from './provider';
@@ -171,6 +171,15 @@ async function addExplorerFolderToWorkspace(uri: vscode.Uri): Promise<void> {
   await addFoxwarmFolder({ kind: 'addFolder', ...target, path: target.realPath });
 }
 
+// The WebUI around Code shows the file in its viewer, where comments can be written.
+async function openInViewer(uri: vscode.Uri | undefined): Promise<void> {
+  const file = uri ?? vscode.window.activeTextEditor?.document.uri;
+  if (!file) return;
+  const target = fileTarget(file);
+  const shown = await vscode.commands.executeCommand('foxwarm.routeCodeRequest', { kind: 'openInViewer', nodeId: 'agentFiles' in target && target.agentFiles ? AGENT_FILES_WORKSPACE : target.nodeId, path: target.realPath });
+  if (!shown) void vscode.window.showInformationMessage('Open Code inside Foxwarm to use the viewer.');
+}
+
 // A file request that names a directory shows it in Explorer. An uncovered directory joins the
 // workspace through its containing cwd, or as its own root.
 async function revealFoxwarmDirectory(
@@ -263,12 +272,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('foxwarm-fs.openAppFolder', () => openManagedWorkspaceRoot('app', provider)),
     vscode.commands.registerCommand('foxwarm-fs.openDataFolder', () => openManagedWorkspaceRoot('data', provider)),
     vscode.commands.registerCommand('foxwarm-fs.addFolderToWorkspace', addExplorerFolderToWorkspace),
+    vscode.commands.registerCommand('foxwarm-fs.openInViewer', openInViewer),
     vscode.commands.registerCommand('foxwarm-fs.handleOpenRequest', (request: FoxwarmOpenRequest) => handleOpenRequest(request, provider)),
   );
   if (work) {
     await vscode.commands.executeCommand('setContext', 'foxwarm-fs.noManagedRoots', true);
     return;
   }
+  await vscode.commands.executeCommand('setContext', 'foxwarm-fs.viewer', true);
   // Without a master Node the App and Data commands have no folder; hide them.
   void provider.getWorkspaceRoots()
     .then((roots) => { if (!roots) void vscode.commands.executeCommand('setContext', 'foxwarm-fs.noManagedRoots', true); })

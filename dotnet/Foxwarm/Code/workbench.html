@@ -284,6 +284,11 @@
     create(document.body, {
       ...config,
       commands: [{ id: 'foxwarm.workSession', handler: () => workSession }, { id: 'foxwarm.routeCodeRequest', handler: (request) => {
+        if (request?.kind === 'openInViewer') {
+          if (window.parent === window) return false;
+          window.parent.postMessage({ channel: bridgeChannel, version: bridgeVersion, type: 'open', request }, window.location.origin);
+          return true;
+        }
         if (request?.kind !== 'openManagedRoot' || request.nodeId !== 'master' || !['app', 'data'].includes(request.root)) throw new Error('Unsupported Code target.');
         if (window.parent !== window) {
           window.parent.postMessage({ channel: bridgeChannel, version: bridgeVersion, type: 'open', request }, window.location.origin);

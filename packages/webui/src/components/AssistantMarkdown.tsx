@@ -31,7 +31,7 @@ export function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElemen
  * A page address on `linkBase`'s Node opens that Node's preview where it has previews.
  * With `references`, message and Task references link where the Chat can open them.
  */
-export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink, rendered, references }: { text: string; rendered?: readonly MarkdownRenderSegment[]; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate; references?: boolean }) {
+export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink, rendered, references, sourceLines }: { text: string; /** Marks blocks with their lines in `text`, for notes on it. */ sourceLines?: boolean; rendered?: readonly MarkdownRenderSegment[]; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate; references?: boolean }) {
   // File links need the app's Code handler; without one, links keep their ordinary rendering.
   const fileLinks = !!onCodeLink
   const masterOffered = useMasterNodeOffered()
@@ -46,7 +46,7 @@ export const MarkdownContent = memo(function MarkdownContent({ text, artifactSes
       key: JSON.stringify([fileLinks, linkBase ?? null, masterOffered, previewNode?.id, previewNode?.displayName]),
       render: pageLinkRenderer(previewNode, fileLinks ? codeFileLinkRenderer(linkBase, masterOffered) : undefined),
     } : undefined,
-    links ? { key: links.key, decorate: (renderer, inLink) => decorateReferences(renderer, inLink, links.accepts, false) } : undefined), [rendered, text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered, previewNode, links?.key])
+    links ? { key: links.key, decorate: (renderer, inLink) => decorateReferences(renderer, inLink, links.accepts, false) } : undefined, sourceLines ? 1 : undefined), [rendered, sourceLines, text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered, previewNode, links?.key])
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (handleCodeCopyClick(event)) return
     const written = links && (event.target as Element).closest(`a[${REFERENCE_ATTRIBUTE}]`)?.getAttribute(REFERENCE_ATTRIBUTE)

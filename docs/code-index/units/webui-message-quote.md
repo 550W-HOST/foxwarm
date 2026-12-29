@@ -15,7 +15,7 @@ The [pending list](./webui-chat.md#d-webui-send-failure) retains quote segments 
 - `clipQuoteText`, `QUOTE_SELECTION_LIMIT`, `QUOTE_MESSAGE_LIMIT` — excerpt tidying and caps.
 - `withoutQuotes` — one-line previews show the sender's own words; a message of only quotes shows their text. `WebUiTurnIndex.Preview` applies the same rule on the server.
 - `readTimelineRange` / `readTimelineElement` / `combineQuoteSources` / `placeSelectionBar` — selection to text and sources, sources to one reference, and bar placement.
-- `TimelineSelectionBar` (default) and `SelectionActionBar` — the watcher of one Chat's timeline and the shared bar, which takes a list of actions.
+- `TimelineSelectionBar` (default), `RangeSelectionBar` and `SelectionActionBar` — the watcher of one Chat's timeline, the general watcher of a selection in a container, and the shared bar, which takes a list of actions.
 - `quoteSource`, `QuoteMessageButton`, `MessageQuoteBlock`, `MessageQuoteContext` — a row's source value, the message action, the sent quote, and the Chat-owned quote/open pair.
 
 ## Wire form
@@ -26,9 +26,13 @@ A quote is part of the user message's own text, at its place:
 <quote msg="97372">excerpt</quote>
 <quote msg="97370-97372">excerpt</quote>
 <quote block="B#2324">excerpt</quote>
+<quote file="/work/a.md" node="box" lines="22-24">excerpt</quote>
+<quote file="/work/a.png" node="box" region="620,40,240,110"></quote>
+<quote brief="team/release" lines="9">excerpt</quote>
+<quote file="/work/a.md" node="box" state="changed">excerpt</quote>
 ```
 
-- Exactly one attribute, `msg` with a positive sequence or an ascending range, or `block` with a CTX-BLOCK name. Anything else, an unclosed tag, or a quote tag inside the excerpt is ordinary text.
+- Exactly one attribute, `msg` with a positive sequence or an ascending range, or `block` with a CTX-BLOCK name; or a document quote, written by [document notes](./webui-document-notes.md): `file` with an optional `node`, or `brief` with a Session ID, then `lines`, `region` (`x,y` or `x,y,width,height` in image pixels) or `state="changed"`, with `&`, `"`, `<` and `>` escaped in values. Anything else, an unclosed tag, or a quote tag inside the excerpt is ordinary text.
 - Only quote tags are escaped in the excerpt: `<quote` and `</quote` become `&lt;quote` and `&lt;/quote`, and text that already reads that way gains one `amp;`. All other characters stay as read, so the model sees the source's text. Every excerpt round-trips; there is no fallback to plain text.
 - The first opening tag owns what it encloses: a quote inside a pasted block, or pasted-text, attachment and metadata tags inside a quote, are plain content. They never correlate attachments, promote the row to a system card or get hidden with metadata.
 - A valid quote typed or pasted by hand renders as a quote after sending, like [pasted text](./webui-pasted-text.md); the composer doesn't convert it.

@@ -8,6 +8,8 @@ import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { QuoteReference } from '../messageQuote'
+import { removeNotes, serializeNotes, useNotes } from '../docNotes'
+import ComposerNotes from './ComposerNotes'
 import { ArrowUp, BellOff, ChevronUp, Hourglass, Paperclip, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
@@ -47,6 +49,7 @@ import { useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
   getPlainComposerDraftText,
   loadComposerDraft,
+  makeComposerDraft,
   makePlainComposerDraft,
   persistComposerDraft,
   prependSubmittedDraft,
@@ -203,6 +206,8 @@ const ChatComposer = memo(function ChatComposer({
   useFrozenRecheck(agentFrozen && !simple)
   const queue = pendingQueue(sessionId)
   const pending = useSyncExternalStore(queue.subscribe, queue.snapshot)
+  // Comments written on documents go with the next message (webui-document-notes).
+  const notes = useNotes(sessionId)
   const unavailable = sessionMissing || agentFrozen || pending.denied
   const sendState = useSessionSendState(sessionId)
   const loading = sendState.sending
@@ -523,7 +528,7 @@ const ChatComposer = memo(function ChatComposer({
   )
   const mobileUi = useMobileChatViewport()
   const [pendingCompositionText, setPendingCompositionText] = useState(false)
-  const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0
+  const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0 && !notes.length
   // With a draft the send position holds Send; Stop stays reachable as a small button beside it.
   const showSideStop = !showStop && !!onStop && (sessionRunning || stopPending)
 
@@ -584,7 +589,7 @@ const ChatComposer = memo(function ChatComposer({
     if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current || getSessionSendState(sessionId).sending) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
-    if (!submittedInput.trim() && attachmentSegments.length === 0) return
+    if (!submittedInput.trim() && attachmentSegments.length === 0 && !notes.length) return
     if (hasMissingAttachments) {
       setDraftPersistenceError(t('composer.draft.reattach'))
       return
@@ -597,12 +602,14 @@ const ChatComposer = memo(function ChatComposer({
       setDismissedSlashQuery(submittedInput)
       return
     }
-    const content = { draft: submittedDraft, files: attachments }
+    const noted = command ? [] : notes
+    const content = { draft: noted.length ? makeComposerDraft([{ type: 'text', text: serializeNotes(noted) + (submittedInput.trim() || attachments.length ? '\n\n' : '') }, ...submittedDraft.segments]) : submittedDraft, files: attachments }
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
     const focusRequest = origin && rootRef.current?.contains(origin) ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
     const submission = command ? beginSubmission(targetSessionId, content) : null
     if (!command && !queue.append(content, delivery)) return
+    if (noted.length) removeNotes(targetSessionId, new Set(noted.map(note => note.id)))
     const focused = sendFocusRef.current === focusRequest && !!focusRequest
     for (const { ref } of attachments) removeMessageAttachmentDraft(targetSessionId, ref)
     const empty = makePlainComposerDraft()
@@ -625,7 +632,7 @@ const ChatComposer = memo(function ChatComposer({
       finishSubmission(targetSessionId, submission, result)
     }
     if (result.accepted && focusRequest) focusRequest.accepted = true
-  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, onSend, queue, sessionId, unavailable])
+  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, notes, onSend, queue, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
@@ -1154,6 +1161,7 @@ const ChatComposer = memo(function ChatComposer({
           onOpen={ref => editorRef.current?.openAttachment(ref)}
           onRemove={ref => editorRef.current?.removeAttachment(ref)}
         />
+        <ComposerNotes session={sessionId} notes={notes} />
         <InlineComposerEditor
           ref={editorRef}
           draftId={sessionId}
@@ -1270,7 +1278,7 @@ const ChatComposer = memo(function ChatComposer({
           </button>}
           {sendDeliveryChoices && !showStop && <button
             type="button"
-            disabled={unavailable || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            disabled={unavailable || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !notes.length && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
             className="foxwarm-composer-send-options foxwarm-touch-target foxwarm-touch-target-28 -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
@@ -1292,10 +1300,10 @@ const ChatComposer = memo(function ChatComposer({
             onClick={showStop ? () => {
               // A just-committed IME/paste transaction must never turn a send into cancellation.
               const current = editorRef.current?.flushForSubmit() || draftRef.current
-              if (serializeComposerDraft(current).trim() || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
+              if (serializeComposerDraft(current).trim() || notes.length || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
-            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (unavailable || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
+            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (unavailable || loading || (!input.trim() && attachmentSegments.length === 0 && !notes.length && !pendingCompositionText)))}
             className="foxwarm-composer-send-button foxwarm-touch-target foxwarm-touch-target-40 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()

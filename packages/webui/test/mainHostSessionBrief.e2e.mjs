@@ -226,7 +226,7 @@ test('a bound brief follows writes, has personal read marks and opens in the all
       assert.equal(await phone.$('[data-session-menu-brief-dot]'), null)
       await shot(phone, `phone-${locale}-${mode}-sheet`)
       assert.equal((await phone.$$('[data-bottom-sheet]')).length, 1)
-      await phone.tap('[data-brief-sheet] button')
+      await phone.tap('[data-brief-sheet] button:not([data-note-write])')
       await phone.waitForSelector('[data-bottom-sheet]', { hidden: true })
       await phone.browserContext().close()
     }

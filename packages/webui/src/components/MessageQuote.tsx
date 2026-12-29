@@ -1,16 +1,19 @@
 import { createContext, memo, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUpRight, TextQuote } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { clipQuoteText, formatQuoteReference, QUOTE_MESSAGE_LIMIT, type QuoteReference } from '../messageQuote'
+import { clipQuoteText, documentQuoteName, formatQuoteReference, QUOTE_MESSAGE_LIMIT, type DocumentQuote, type QuoteReference } from '../messageQuote'
 import { clampContentStyle, IconToggleButton, type Message } from './chatShared'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import { readTimelineElement } from './timelineSelection'
+import { NotePlaceText } from './DocNotes'
 
 export interface MessageQuoteController {
   /** Puts a quote in this Chat's composer; null where there is nothing to write in. */
   quote: ((reference: QuoteReference, text: string) => void) | null
   /** Shows the quoted message or summary. */
   open: (reference: QuoteReference) => void
+  /** Shows a quoted file or brief; null for one this reader can't open. */
+  openDocument?: (document: DocumentQuote) => ((quote: string, from: HTMLElement) => void) | null
 }
 
 export const MessageQuoteContext = createContext<MessageQuoteController | null>(null)
@@ -45,7 +48,7 @@ export function QuoteMessageButton({ seq, surface }: { seq: number; surface: str
 const QUOTE_LINES = 4
 
 /** A quote inside a sent message, at its place in the text. */
-export const MessageQuoteBlock = memo(function MessageQuoteBlock({ reference, text, reveal = false }: { reference: QuoteReference; text: string; reveal?: boolean }) {
+export const MessageQuoteBlock = memo(function MessageQuoteBlock({ reference, document, text, reveal = false }: { reference: QuoteReference; document?: DocumentQuote; text: string; reveal?: boolean }) {
   const { t } = useI18n()
   const controller = useContext(MessageQuoteContext)
   const [expanded, setExpanded] = useState(false)
@@ -61,17 +64,20 @@ export const MessageQuoteBlock = memo(function MessageQuoteBlock({ reference, te
     observer.observe(element)
     return () => observer.disconnect()
   }, [open, text])
-  const label = reference.startsWith('B#') ? t('timeline.quote.openBlock') : t('timeline.quote.open')
+  const openDocument = document && controller?.openDocument?.(document)
+  const canOpen = document ? !!openDocument : !!controller
+  const label = document ? t('notes.open') : reference.startsWith('B#') ? t('timeline.quote.openBlock') : t('timeline.quote.open')
   return (
-    <blockquote data-message-quote-block={reference} className="foxwarm-message-quote flex min-w-0 max-w-full items-start gap-2 border-l-2 border-current pl-2 text-fw-control" style={{ lineHeight: '1.3em' }}>
+    <blockquote data-message-quote-block={document ? 'document' : reference} className="foxwarm-message-quote flex min-w-0 max-w-full items-start gap-2 border-l-2 border-current pl-2 text-fw-control" style={{ lineHeight: '1.3em' }}>
       <span className="min-w-0 flex-1">
-        <span ref={textRef} data-message-quote-text className="block whitespace-pre-wrap [overflow-wrap:anywhere] opacity-85" style={open ? undefined : clampContentStyle(QUOTE_LINES)}>{text || formatQuoteReference(reference)}</span>
+        <span ref={textRef} data-message-quote-text className="block whitespace-pre-wrap [overflow-wrap:anywhere] opacity-85" style={open ? undefined : clampContentStyle(QUOTE_LINES)}>{text || (document ? documentQuoteName(document) : formatQuoteReference(reference))}</span>
+        {document && <span data-message-quote-place className="block text-fw-small opacity-75"><NotePlaceText note={{ ...document, quote: text }} document={!!text || !!document.brief} /></span>}
         {(clipped || expanded) && !reveal && <button type="button" data-search-exclude data-message-quote-expand aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
           className="foxwarm-touch-link block text-fw-small underline-offset-2 opacity-75 hover:underline hover:opacity-100">
           {expanded ? t('timeline.quote.less') : t('timeline.quote.more')}
         </button>}
       </span>
-      {controller && <button type="button" data-search-exclude data-message-quote-open aria-label={label} data-tooltip onClick={() => controller.open(reference)}
+      {canOpen && <button type="button" data-search-exclude data-message-quote-open aria-label={label} data-tooltip onClick={event => openDocument ? openDocument(text, event.currentTarget) : controller!.open(reference)}
         className="foxwarm-touch-target foxwarm-touch-target-28 -my-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-fw-sm opacity-75 hover:bg-fw-hover hover:text-fw-text-strong hover:opacity-100 focus-visible:opacity-100">
         <ArrowUpRight size={14} aria-hidden="true" />
       </button>}

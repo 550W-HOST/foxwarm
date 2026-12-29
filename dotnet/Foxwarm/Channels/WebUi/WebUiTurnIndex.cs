@@ -171,6 +171,8 @@ internal static partial class WebUiTurnIndex
     {
         if (match.Groups["block"] is { Success: true } block)
             return block.Value;
+        if (match.Groups["document"] is { Success: true } document)
+            return document.Value.Split('/', '\\')[^1];
         if (match.Groups["start"] is not { Success: true } start)
             return null;
         if (match.Groups["end"] is not { Success: true } end)
@@ -188,7 +190,7 @@ internal static partial class WebUiTurnIndex
     [GeneratedRegex(
         """
             <pasted-text>(?:(?!<pasted-text>).)*?</pasted-text>
-            |<quote[ ](?:msg="(?<start>[1-9][0-9]{0,15})(?:-(?<end>[1-9][0-9]{0,15}))?"|block="(?<block>B\#[1-9][0-9]{0,15})")>(?<text>(?:(?!</?quote\b).)*)</quote>
+            |<quote[ ](?:msg="(?<start>[1-9][0-9]{0,15})(?:-(?<end>[1-9][0-9]{0,15}))?"|block="(?<block>B\#[1-9][0-9]{0,15})"|(?:file|brief)="(?<document>[^"<>]{1,8192})"(?:[ ](?:node|lines|region|state)="[^"<>]{1,400}")*)>(?<text>(?:(?!</?quote\b).)*)</quote>
             """,
         RegexOptions.Singleline
             | RegexOptions.IgnorePatternWhitespace

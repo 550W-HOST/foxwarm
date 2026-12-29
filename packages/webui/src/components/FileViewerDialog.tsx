@@ -1,12 +1,19 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, Music, RefreshCw, WrapText, X } from 'lucide-react'
+import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, MessageSquarePlus, MoreHorizontal, Music, RefreshCw, WrapText, X } from 'lucide-react'
 import { copyTextToClipboard } from './chatShared'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { CodeLinkActivate } from './CodeFileLink'
 import type { CodeLinkBase } from '../codeFileLinks'
 import SimpleCodeEditor from './SimpleCodeEditor'
+import ContextMenu from './ContextMenu'
+import { NoteButton, NotedText, NoteEditor, NotePickHint, NotesBar, revealNote, useDocNotes, type NotePlace } from './DocNotes'
+import { RangeSelectionBar } from './SelectionActionBar'
+import { useMobileChatViewport } from '../chatPreferences'
+import type { CodeEditorHandle } from '../codeEditor/runtime'
+import { formatLines, parseLines, type DocNote } from '../docNotes'
+import { clipQuoteText, QUOTE_SELECTION_LIMIT, type DocumentQuote } from '../messageQuote'
 import { useBackdropDismiss } from './backdropDismiss'
 import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
@@ -181,6 +188,10 @@ interface Props {
   overlays?: ReactNode
   /** Opens the file in Code, for editing; the caller closes the viewer. */
   onOpenInCode?: () => void
+  /** What notes on the shown file quote; without it the file takes no notes. */
+  noteSource?: DocumentQuote
+  /** The quoted part to show on opening. */
+  reveal?: DocumentQuote & { quote: string }
   /** A line to show and place the cursor on (a file link's line); Markdown opens as Source then. */
   revealLine?: number
 }
@@ -195,14 +206,14 @@ export default function FileViewerDialog(props: Props) {
   const image = content.kind === 'file' ? fileImageMime(title, content.mimeType) : null
   if (content.kind === 'file' && image && !content.overReadLimit) {
     return <ImagePreviewDialog src={content.previewUrl ?? content.url} mimeType={image} title={title} onClose={props.onClose}
-      onDownload={props.onDownload} downloadPending={props.downloadPending} downloadError={props.downloadError} />
+      onDownload={props.onDownload} downloadPending={props.downloadPending} downloadError={props.downloadError} noteSource={props.noteSource} reveal={props.reveal} />
   }
   return <TextViewer {...props} />
 }
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode, revealLine }: Props) {
+function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode, revealLine, noteSource, reveal }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -253,6 +264,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         return
       }
       if (event.key !== 'Escape' || event.isComposing) return
+      if (notesRef.current.escape()) { event.preventDefault(); event.stopPropagation(); return }
       event.preventDefault()
       event.stopPropagation()
       onCloseRef.current()
@@ -260,6 +272,38 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     document.addEventListener('keydown', keydown, true)
     return () => document.removeEventListener('keydown', keydown, true)
   }, [])
+
+  // Notes (webui-document-notes): on rendered Markdown by block, on source by line, else on the file.
+  const notes = useDocNotes(noteSource ?? null, { text: loaded.state === 'text' ? loaded.text : undefined })
+  const notesRef = useRef(notes)
+  notesRef.current = notes
+  const mobile = useMobileChatViewport()
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
+  const [editor, setEditor] = useState<CodeEditorHandle | null>(null)
+  const sourceRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [newer, setNewer] = useState<Loaded | null>(null)
+  useEffect(() => { setNewer(null) }, [fileUrl, snapshotVersion])
+  /** Reads the file again; true when it still reads as shown. */
+  const recheck = useCallback(async () => {
+    if (!fileUrl || loaded.state !== 'text') return true
+    const next = await readTextPrefix(fileUrl, undefined, new AbortController().signal).catch(() => null)
+    if (!mountedRef.current || next?.state !== 'text' || next.text === loaded.text) return true
+    setNewer(next)
+    return false
+  }, [fileUrl, loaded])
+  useEffect(() => {
+    if (!notes.enabled || loaded.state !== 'text') return
+    const check = () => { if (!document.hidden) void recheck() }
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', check)
+    return () => { window.removeEventListener('focus', check); document.removeEventListener('visibilitychange', check) }
+  }, [notes.enabled, loaded.state, recheck])
+  useEffect(() => {
+    if (!reveal || loaded.state !== 'text') return
+    const frame = requestAnimationFrame(() => revealNote(scrollRef.current, reveal))
+    return () => cancelAnimationFrame(frame)
+  }, [reveal, loaded.state])
 
   const onReadTooLargeRef = useRef(onReadTooLarge)
   onReadTooLargeRef.current = onReadTooLarge
@@ -317,6 +361,28 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   }, [loaded.state])
   const showEditor = loaded.state === 'text' && !(kind === 'markdown' && markdownMode === 'rendered')
 
+  // Lines are the file's own only while the shown text is.
+  const ownLines = shownText === text
+  useEffect(() => { editor?.setNotedLines(ownLines ? notes.notes.flatMap(note => note.changed ? [] : parseLines(note.lines) ?? []) : []) }, [editor, notes.notes, ownLines])
+  const sourcePlace = (): { place: NotePlace; anchor: { left: number; top: number; bottom: number } } | null => {
+    const selection = editor?.selection()
+    const quote = selection && clipQuoteText(selection.text, QUOTE_SELECTION_LIMIT)
+    if (!selection || !quote) return null
+    const box = selection.box ?? { left: window.innerWidth / 2, top: window.innerHeight / 2, bottom: window.innerHeight / 2 }
+    return { place: { quote, ...(ownLines ? { lines: formatLines(selection.start, selection.end) } : {}) }, anchor: box }
+  }
+  const writeNote = (from: HTMLElement) => {
+    if (loaded.state === 'text' && !showEditor) { notes.setPicking(!notes.picking); return }
+    const box = from.getBoundingClientRect()
+    const at = showEditor ? sourcePlace() : null
+    notes.begin(at?.place ?? { quote: '' }, at?.anchor ?? { left: box.left, top: box.top, bottom: box.bottom })
+  }
+  const revealInViewer = (note: DocNote) => {
+    const line = parseLines(note.lines)?.start
+    if (showEditor && line) editor?.revealPosition(line, 1)
+    else revealNote(scrollRef.current, note)
+  }
+
   const handleCopy = async () => {
     try {
       await copyTextToClipboard(shownText)
@@ -348,6 +414,9 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
       <ExternalLink size={14} />{primary ? t('fileViewer.link.newTab') : null}
     </a>
   ) : null
+
+  // Beside Comment a phone has room for one more button.
+  const collapsed = mobile && notes.enabled && (loaded.state === 'text' || loaded.state === 'media')
 
   return createPortal(<>
     <div
@@ -392,6 +461,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
             {subtitle ? <div className="truncate font-mono text-[11px] text-fw-text-muted" title={subtitle} data-file-viewer-subtitle>{subtitle}</div> : null}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {notes.enabled && !loading && loaded.state !== 'error' ? <NoteButton compact active={notes.picking} onClick={event => writeNote(event.currentTarget)} /> : null}
+            {collapsed ? <button type="button" aria-label={t('fileViewer.more')} aria-haspopup="menu" aria-expanded={!!moreAnchor} data-file-viewer-more onClick={event => setMoreAnchor(event.currentTarget)} className={toolButton}><MoreHorizontal size={16} /></button> : <>
             {kind === 'markdown' && loaded.state === 'text' ? (
               <div role="group" aria-label={t('fileViewer.markdownView')} className="inline-flex h-8 overflow-hidden rounded-md border border-fw-border text-xs" data-file-viewer-markdown-mode={markdownMode}>
                 {(['rendered', 'source'] as const).map(mode => (
@@ -417,10 +488,14 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
             ) : null}
             {loaded.state === 'text' || loaded.state === 'media' ? newTabLink(false) : null}
             {loaded.state === 'text' || loaded.state === 'media' ? downloadButton(false) : null}
+            </>}
             <button ref={closeRef} type="button" onClick={onClose} aria-label={t('common.close')} data-tooltip className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
           </div>
         </div>
         {status}
+        {newer ? <div role="status" data-file-viewer-newer className="flex shrink-0 items-center gap-2 bg-fw-accent-surface px-4 py-1.5 text-fw-small text-fw-text"><span>{t('notes.newVersion')}</span>
+          <button type="button" onClick={() => { setLoaded(newer); setNewer(null) }} className="font-medium text-fw-accent hover:underline">{t('notes.showNew')}</button></div> : null}
+        {notes.picking ? <NotePickHint /> : null}
         {loaded.state === 'text' && loaded.truncated ? (
           <div role="status" data-file-viewer-partial className="flex shrink-0 flex-wrap items-center gap-2 border-b border-fw-border-muted bg-fw-neutral-surface px-4 py-1.5 text-xs text-fw-text-muted">
             <span>{loaded.size !== undefined ? t('fileViewer.partial', { shown: formatFileSize(loaded.shownBytes), total: formatFileSize(loaded.size) }) : t('fileViewer.partialUnknown', { shown: formatFileSize(loaded.shownBytes) })}</span>
@@ -431,13 +506,18 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         {loading ? <div role="status" className="shrink-0 px-4 py-2 text-xs text-fw-text-muted">{t('common.loading')}</div> : null}
         <div data-file-viewer-content className="flex min-h-0 flex-1 flex-col">
           {loaded.state === 'text' && kind === 'markdown' && markdownMode === 'rendered' ? (
-            <div data-file-viewer-rendered className="min-h-0 flex-1 overflow-auto px-4 py-3 sm:px-6">
-              <div className="mx-auto max-w-3xl"><MessageMarkdownSurface><MarkdownContent text={frontMatterAsCode(shownText)} citations={false} linkBase={markdownLinks?.base} onCodeLink={markdownLinks?.activate} /></MessageMarkdownSurface></div>
+            <div ref={scrollRef} data-file-viewer-rendered className="min-h-0 flex-1 overflow-auto px-4 py-3 sm:px-6">
+              <div className="mx-auto max-w-3xl"><NotedText notes={notes} revision={shownText} scroller={scrollRef}><MessageMarkdownSurface><MarkdownContent sourceLines={notes.enabled || !!reveal} text={frontMatterAsCode(shownText)} citations={false} linkBase={markdownLinks?.base} onCodeLink={markdownLinks?.activate} /></MessageMarkdownSurface></NotedText></div>
             </div>
           ) : showEditor && (shownText || content.kind === 'file') ? (
-            <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}
+            <div ref={sourceRef} className="min-h-0 flex-1">
+            <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} onReady={setEditor} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}
               language={kind === 'json' || kind === 'markdown' ? kind : undefined} fileName={title}
               initialFoldLevel={kind === 'json' && content.kind === 'text' ? 2 : undefined} focusRequest={1} revealRequest={revealRequest} ariaLabel={title} />
+            {notes.enabled && editor && <RangeSelectionBar containerRef={sourceRef} resetKey={notes.editing ? 'editing' : ''} className="z-[60]" label={t('notes.write')}
+              read={(_, range) => { const at = editor.selection().empty ? null : sourcePlace(); return at && { value: at, first: range, last: range } }}
+              actions={at => [{ id: 'note', label: t('notes.write'), icon: <MessageSquarePlus size={14} aria-hidden="true" />, run: () => notes.begin(at.place, at.anchor) }]} />}
+            </div>
           ) : loaded.state === 'media' && mediaUrl && loaded.media === 'video' ? (
             <div className="relative min-h-0 flex-1 bg-black">
               {/* Focusable (tabIndex) so the dialog's Tab order reaches the player and its keys. */}
@@ -463,8 +543,19 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
             </div>
           ) : null}
         </div>
+        <NotesBar notes={notes} onReveal={loaded.state === 'text' ? revealInViewer : undefined} beforeSend={recheck} onSent={onClose} />
+        <NoteEditor notes={notes} />
       </div>
     </div>
+    {moreAnchor ? <ContextMenu open anchor={moreAnchor} trigger={moreAnchor} preferredPlacement="bottom-end" title={title} onClose={() => setMoreAnchor(null)} entries={[
+      ...(kind === 'markdown' && loaded.state === 'text' ? (['rendered', 'source'] as const).map(mode => ({ key: mode, selection: 'radio' as const, checked: markdownMode === mode, label: t(mode === 'rendered' ? 'fileViewer.rendered' : 'fileViewer.source'), onSelect: () => setMarkdownMode(mode) })) : []),
+      ...(showEditor ? [{ key: 'wrap', checked: wrap, label: t('fileViewer.wrap'), onSelect: () => setWrap(value => !value) }] : []),
+      ...(onRefresh ? [{ key: 'refresh', label: t('common.refresh'), onSelect: onRefresh }] : []),
+      ...(onOpenInCode ? [{ key: 'code', label: t('fileViewer.link.openInCode'), onSelect: onOpenInCode }] : []),
+      ...(loaded.state === 'text' ? [{ key: 'copy', label: t('common.copy'), onSelect: () => void handleCopy() }] : []),
+      ...(openHref ? [{ key: 'tab', label: t('fileViewer.link.newTab'), onSelect: () => { window.open(openHref, '_blank', 'noopener,noreferrer') } }] : []),
+      ...(onDownload && !downloadUnavailable ? [{ key: 'download', label: t('fileViewer.link.download'), onSelect: download }] : []),
+    ]} /> : null}
     {overlays ? (
       // Keys in the layers above (the link menu, a further viewer) don't reach Chat either; Escape
       // goes on to the document, where the menu dismisses itself.

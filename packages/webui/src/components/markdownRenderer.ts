@@ -365,9 +365,65 @@ const replaceMathPlaceholders = (html: string, placeholders: MathPlaceholder[]):
   return placeholders.reduce((current, placeholder) => current.split(placeholder.marker).join(placeholder.html), html)
 }
 
+/** The source lines (`22` or `22-24`) of a rendered block, for notes on the document. */
+export const SOURCE_LINES_ATTRIBUTE = 'data-source-lines'
+
+const newlines = (value: string) => value.split('\n').length - 1
+
+/** Which source lines each block of a top-level token came from. `line` is the token's own first line. */
+function mapSourceLines(token: Token, line: number, map: Map<unknown, string>) {
+  const set = (key: unknown, raw: string, from: number) => {
+    const start = from + (/^\s*\n/.exec(raw)?.[0].split('\n').length ?? 1) - 1
+    const end = Math.max(start, from + newlines(raw.trimEnd()))
+    map.set(key, start === end ? String(start) : `${start}-${end}`)
+  }
+  set(token, token.raw, line)
+  if (token.type === 'list') {
+    let at = line
+    for (const item of token.items as Tokens.ListItem[]) {
+      // An item's own text, not the list nested in it.
+      const nested = item.tokens.find(child => child.type === 'list')
+      const own = nested ? item.raw.slice(0, Math.max(1, item.raw.indexOf(nested.raw.split('\n')[0]))) : item.raw
+      set(item, own, at)
+      let inside = at
+      for (const child of item.tokens) {
+        // Item content is stored without its indentation; its line count is the same.
+        if (child.type === 'list') mapSourceLines(child, inside, map)
+        inside += newlines(child.raw)
+      }
+      at += newlines(item.raw)
+    }
+  } else if (token.type === 'table') {
+    map.set(token.header, String(line))
+    ;(token.rows as Tokens.TableCell[][]).forEach((row, index) => map.set(row, String(line + 2 + index)))
+  }
+}
+
+function markSourceLines(renderer: InstanceType<typeof markdown.Renderer>, map: ReadonlyMap<unknown, string>) {
+  const mark = (html: string, key: unknown) => {
+    const lines = map.get(key)
+    return lines ? html.replace(/^(\s*<\w+)/, `$1 ${SOURCE_LINES_ATTRIBUTE}="${lines}"`) : html
+  }
+  const { paragraph, heading, code, blockquote, listitem, table } = renderer
+  renderer.paragraph = function (token) { return mark(paragraph.call(this, token), token) }
+  renderer.heading = function (token) { return mark(heading.call(this, token), token) }
+  renderer.code = function (token) { return mark(code.call(this, token), token) }
+  renderer.blockquote = function (token) { return mark(blockquote.call(this, token), token) }
+  renderer.listitem = function (item) { return mark(listitem.call(this, item), item) }
+  // Rows are rendered from their cells' HTML, in order: the header, then the body.
+  renderer.table = function (token) {
+    const rows = [token.header, ...token.rows]
+    let index = 0
+    return table.call(this, token).replace(/<tr\b/g, tag => {
+      const lines = map.get(rows[index++])
+      return lines ? `${tag} ${SOURCE_LINES_ATTRIBUTE}="${lines}"` : tag
+    })
+  }
+}
+
 export type MarkdownDecorator = (renderer: InstanceType<typeof markdown.Renderer>, inLink: () => boolean) => void
 
-const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTables = false, fileLink?: FileLinkRenderer, decorate?: MarkdownDecorator): string => {
+const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTables = false, fileLink?: FileLinkRenderer, decorate?: MarkdownDecorator, lines?: ReadonlyMap<unknown, string>): string => {
   const previousContext = activeMathRenderContext
   const context: MathRenderContext = {
     markerPrefix: createMathMarkerPrefix(),
@@ -378,6 +434,7 @@ const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTab
   renderer.checkbox = renderCheckbox
   renderer.image = renderImage
 
+  if (lines) markSourceLines(renderer, lines)
   if (wrapTables) {
     const renderTable = renderer.table
     renderer.table = function (token) {
@@ -499,10 +556,18 @@ export const renderAssistantMarkdownSegmentsWithSanitizer = (
   citations: CitationRenderOptions | false = {},
   fileLink?: FileLinkRenderer,
   decorate?: MarkdownDecorator,
+  /** Marks blocks with their source lines, counting from this one. */
+  sourceLine?: number,
 ): MarkdownRenderSegment[] => {
   const segments: MarkdownRenderSegment[] = []
+  let line = sourceLine
 
   for (const [tokenIndex, token] of assistantTopLevelTokens(citations === false ? markdown.lexer(text) : lexAssistantMarkdown(text, { streaming: artifacts?.streaming, ...citations })).entries()) {
+    const lines = line === undefined ? undefined : new Map<unknown, string>()
+    if (lines) {
+      mapSourceLines(token, line!, lines)
+      line! += newlines(token.raw)
+    }
     if (artifacts?.enabled && token.type === 'artifactReference') {
       if (token.reference) { segments.push({ kind: 'artifact', tokenIndex, reference: token.reference }); continue }
       if (artifacts.streaming && token.pending) continue
@@ -524,7 +589,7 @@ export const renderAssistantMarkdownSegmentsWithSanitizer = (
     }
     const wrapTables = tokenContainsTable(token)
     const clean = sanitizer ?? (decorate ? (value: string) => sanitizeHtml(value, true, true) : sanitizeAssistantHtml)
-    const html = renderMarkdownTokens([token], clean, wrapTables, fileLink, decorate)
+    const html = renderMarkdownTokens([token], clean, wrapTables, fileLink, decorate, lines)
     if (html) segments.push({ kind: 'html', tokenIndex, html })
   }
   return segments
@@ -563,13 +628,14 @@ export const renderCachedAssistantMarkdownSegments = (
   citations: CitationRenderOptions | false | undefined,
   fileLinks?: AssistantMarkdownFileLinks,
   references?: AssistantMarkdownReferences,
+  sourceLine?: number,
 ): readonly MarkdownRenderSegment[] => {
   const sanitize = references ? (html: string) => sanitizeHtml(html, true, 'references') : undefined
-  const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, sanitize, artifacts, citations, fileLinks?.render, references?.decorate)
+  const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, sanitize, artifacts, citations, fileLinks?.render, references?.decorate, sourceLine)
   if (artifacts.streaming || (citations && citations.streaming)) return render()
   const citationKey = citations === false ? false : citations ? [citations.annotations ?? null, citations.sourceText ?? null, citations.sourceOffset ?? null] : null
   // The locale names external images ("Image: …").
-  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, getLocale(), artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, references ? references.key : null, text])
+  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, getLocale(), artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, references ? references.key : null, sourceLine ?? null, text])
   const cached = assistantMarkdownCache.get(key)
   if (cached) {
     assistantMarkdownCacheStats.hits++

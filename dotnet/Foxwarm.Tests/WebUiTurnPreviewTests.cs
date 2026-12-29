@@ -28,6 +28,11 @@ public sealed class WebUiTurnPreviewTests
     [InlineData("<quote msg=\"4-9\"></quote>", "msg#4-9")]
     [InlineData("<quote block=\"B#3\"></quote>", "B#3")]
     [InlineData(
+        "<quote file=\"/w/a.md\" node=\"box\" lines=\"3-4\">stop</quote>\nsay how\n\n<quote brief=\"main/a\" state=\"changed\">x</quote>\nwhy",
+        "say how why"
+    )]
+    [InlineData("<quote file=\"/w/a.png\" region=\"1,2\"></quote>", "a.png")]
+    [InlineData(
         "<quote msg=\"2\">ends &lt;/quote> &amp;lt;quote</quote>",
         "ends </quote> &lt;quote"
     )]

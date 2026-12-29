@@ -25,6 +25,9 @@ import WorkbenchLayout from './components/WorkbenchLayout'
 import WorkbenchStatusBar, { useTaskCounts } from './components/WorkbenchStatusBar'
 import WorkbenchPane, { measurePaneRects, type WorkbenchPaneProps } from './components/WorkbenchPane'
 import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
+import { NodeFileViewer } from './components/CodeLinkMenu'
+import { DocNotesContext, type DocNotesHost } from './docNotesContext'
+import type { NodeFileRef } from './nodeFiles'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
@@ -425,8 +428,14 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const [webUiSettings, setWebUiSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   // Setup edits the browser name and icon only once the saved values are known, never the empty defaults.
   const [webUiSettingsLoaded, setWebUiSettingsLoaded] = useState(false)
+  const [codeViewerFile, setCodeViewerFile] = useState<NodeFileRef | null>(null)
   const codeFrames = useCodeFrames(request => {
     if (isMember()) return
+    if (request.kind === 'openInViewer') {
+      const { nodeId, path } = request
+      setCodeViewerFile({ nodeId, path })
+      return
+    }
     void requestEmbeddedCode(request, request).catch(error => {
       if (error instanceof Error && error.name === 'AbortError') return
       window.alert(`${t('workbench.code.couldNotOpen')}\n\n${error instanceof Error ? error.message : String(error)}`)
@@ -1953,6 +1962,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (request) openCodeFile(request, resolveSessionCodeTarget(request.nodeId, request.path.substring(0, request.path.lastIndexOf('/')) || '/'))
   }
 
+  const openChatTabRef = useRef(openChatTab)
+  openChatTabRef.current = openChatTab
+  const docNotesHost = useMemo<DocNotesHost>(() => ({ target: null, openSession: id => { void openChatTabRef.current(id) } }), [])
+
   const openAppearance = () => openManagementSection('appearance')
   const openModelSettings = () => {
     setFocusModelsRequest(current => current + 1)
@@ -2024,7 +2037,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (tab.type === 'brief') {
       const record = sessions.find(row => row.id === tab.sessionId || row.aliases?.includes(tab.sessionId))
       const id = record?.id || tab.sessionId
-      return visible && <BriefReader key={id} id={id} title={sessionTitle(id)} stamp={record?.brief} currentNode={record?.currentNode} cwd={record?.cwd} {...briefActions} />
+      return visible && <BriefReader key={id} id={id} title={sessionTitle(id)} stamp={record?.brief} currentNode={record?.currentNode} cwd={record?.cwd} onSent={() => { void openChatTab(id) }} {...briefActions} />
     }
 
     if (tab.type === 'chat') {
@@ -2461,6 +2474,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
+      <DocNotesContext.Provider value={docNotesHost}>
       <WorkbenchContentProvider layout={workbenchContentLayout}>
         <SessionMessageNamesContext.Provider value={communicationNames}>
           <TaskLinkContext.Provider value={openTask}>
@@ -2542,6 +2556,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           ) : null}
         </DragOverlay>
       </WorkbenchContentProvider>
+      {codeViewerFile && <NodeFileViewer key={JSON.stringify(codeViewerFile)} file={codeViewerFile} onOpenCodeFile={openPanelFile} onClose={() => setCodeViewerFile(null)} />}
+      </DocNotesContext.Provider>
     </DndContext>
   )
 

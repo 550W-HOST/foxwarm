@@ -515,7 +515,7 @@ test('video and audio play in the viewer: metadata, seeking, the Main server pat
   await page.keyboard.press('Tab')
   assert.ok(await focused('[data-file-viewer-player]'), 'Tab from Close reaches the player')
   await page.keyboard.press('Tab')
-  assert.ok(await focused('[data-file-viewer] [data-file-viewer-new-tab]'), 'Tab from the player wraps to the first control')
+  assert.ok(await focused('[data-file-viewer] [data-note-write]'), 'Tab from the player wraps to the first control')
   await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
   assert.ok(await focused('[data-file-viewer-player]'), 'Shift+Tab from the first control reaches the player')
   await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')

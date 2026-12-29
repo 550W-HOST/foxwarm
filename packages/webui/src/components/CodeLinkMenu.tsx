@@ -8,6 +8,8 @@ import { CODE_READ_LIMIT_BYTES, downloadNodeFile, fileBaseName, mainServerPrevie
 import { formatCount } from '../i18n/format'
 import { normalizeCodePath } from '../vscodeWeb'
 import { useI18n } from '../i18n/react'
+import type { DocumentQuote } from '../messageQuote'
+import { AGENT_FILES_WORKSPACE } from '../../../shared/src/codeFileTarget'
 
 const stopPropagation = (event: { stopPropagation: () => void }) => event.stopPropagation()
 
@@ -139,7 +141,7 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
  * rendered Markdown resolve against the file's directory and open the same menu, whose View opens
  * a further viewer above this one; Open in Code closes the viewers so Code is in view.
  */
-export function NodeFileViewer({ file, size, line, returnFocus, onOpenCodeFile, onOpenInCode, onClose }: { file: NodeFileRef; size?: number; line?: number; returnFocus?: HTMLElement | null; onOpenCodeFile?: OpenCodeFileHandler; onOpenInCode?: () => void; onClose: () => void }) {
+export function NodeFileViewer({ file, size, line, returnFocus, onOpenCodeFile, onOpenInCode, reveal, onClose }: { /** The quoted part to show on opening. */ reveal?: DocumentQuote & { quote: string }; file: NodeFileRef; size?: number; line?: number; returnFocus?: HTMLElement | null; onOpenCodeFile?: OpenCodeFileHandler; onOpenInCode?: () => void; onClose: () => void }) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const openInCode = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((label, lines, target) => {
@@ -149,6 +151,7 @@ export function NodeFileViewer({ file, size, line, returnFocus, onOpenCodeFile, 
   const links = useCodeLinkMenu(openInCode)
   const base = useMemo(() => ({ nodeId: file.nodeId, cwd: file.path.replace(/\/[^/]*$/, '') || '/' }), [file.nodeId, file.path])
   const [download, setDownload] = useState<{ pending: boolean; error: string }>({ pending: false, error: '' })
+  const noteSource = useMemo(() => ({ file: nativeFilePath(file.path), ...(file.nodeId === AGENT_FILES_WORKSPACE ? {} : { node: file.nodeId }) }), [file.nodeId, file.path])
   const { t } = useI18n()
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
@@ -178,5 +181,5 @@ export function NodeFileViewer({ file, size, line, returnFocus, onOpenCodeFile, 
     openHref={rawFileViewAvailable() && !tooLarge && !readTooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
     onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
     downloadUnavailable={downloadBlocked ? overLimitReason(t) : undefined} onReadTooLarge={() => setReadTooLarge(true)}
-    markdownLinks={{ base, activate: links.activate }} overlays={links.element} onOpenInCode={onOpenInCode} revealLine={line} onClose={onClose} />
+    markdownLinks={{ base, activate: links.activate }} overlays={links.element} onOpenInCode={onOpenInCode} revealLine={line} reveal={reveal} noteSource={noteSource} onClose={onClose} />
 }

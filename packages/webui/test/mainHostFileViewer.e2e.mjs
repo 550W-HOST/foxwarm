@@ -165,7 +165,7 @@ async function pass(page, mode) {
   await page.keyboard.press('Tab')
   assert(await focused('[data-file-viewer] .cm-content'), 'Tab from Close reaches the text')
   await page.keyboard.press('Tab')
-  assert(await focused('[data-file-viewer] [data-file-viewer-wrap]'), 'Tab from the text wraps to the first control')
+  assert(await focused('[data-file-viewer] [data-note-write]'), 'Tab from the text wraps to the first control')
   await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
   assert(await focused('[data-file-viewer] .cm-content'), 'Shift+Tab from the first control reaches the text')
   await shot(page, `viewer-text-${mode}`)

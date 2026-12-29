@@ -18,9 +18,14 @@ import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, Pan
 import { API_BASE_PATH } from '../config'
 import ChatComposer, { type InsertQuote } from './ChatComposer'
 import { MessageQuoteContext, type MessageQuoteController } from './MessageQuote'
+import { NodeFileViewer } from './CodeLinkMenu'
+import { DocNotesContext, type DocNotesHost } from '../docNotesContext'
+import { AGENT_FILES_WORKSPACE } from '../../../shared/src/codeFileTarget'
+import type { NodeFileRef } from '../nodeFiles'
+import { normalizeCodePath } from '../vscodeWeb'
 import { ReferenceLinksContext, type ReferenceLinks } from './referenceLinks'
 import TimelineSelectionBar from './SelectionActionBar'
-import { formatQuoteReference, messageQuoteReference, parseQuoteReference, type QuoteReference } from '../messageQuote'
+import { formatQuoteReference, messageQuoteReference, parseQuoteReference, type QuoteReference, type DocumentQuote } from '../messageQuote'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
 import { ChatTimelineSpace } from '../chatTimelineSpace'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
@@ -2441,7 +2446,22 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }
   const openQuote = useCallback((reference: QuoteReference) => openQuoteRef.current(reference), [])
-  const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote }), [canQuote, insertQuote, openQuote])
+  // A quoted file opens in the viewer for administrators; a brief where this Chat shows its own.
+  const [quotedFile, setQuotedFile] = useState<{ file: NodeFileRef; reveal: DocumentQuote & { quote: string }; from: HTMLElement } | null>(null)
+  const showBriefRef = useRef(showBrief)
+  showBriefRef.current = showBrief
+  const opensFiles = !readOnly && !webUiIdentityMode && !isMember()
+  const opensBrief = !!showBrief
+  const openDocument = useCallback((document: DocumentQuote) => {
+    if (document.brief) return document.brief === briefId && opensBrief ? () => showBriefRef.current?.() : null
+    const path = document.file && normalizeCodePath(document.file)
+    return opensFiles && path ? (quote: string, from: HTMLElement) => setQuotedFile({ file: { nodeId: document.node ?? AGENT_FILES_WORKSPACE, path }, reveal: { ...document, quote }, from }) : null
+  }, [briefId, opensBrief, opensFiles])
+  const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote, openDocument }), [canQuote, insertQuote, openQuote, openDocument])
+  // Notes on documents opened from here go to this Session unless the writer picks another.
+  const notesHost = useContext(DocNotesContext)
+  const notesTitle = sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })
+  const docNotes = useMemo<DocNotesHost | null>(() => canQuote ? { target: { id: viewportSessionId, title: notesTitle }, openSession: notesHost?.openSession } : null, [canQuote, viewportSessionId, notesTitle, notesHost])
 
   // References in replies: this Session's open like a quote does; other Sessions and Tasks need
   // the App's openers. Simple mode, members and guests keep them as text.
@@ -2845,6 +2865,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     <SessionQuestionsContext.Provider value={readOnlyQuestions ?? sessionQuestions}>
     <QuestionCardRevealContext.Provider value={questionCards}>
     <ReviewBlockContext.Provider value={reviewBlock}>
+    <DocNotesContext.Provider value={docNotes}>
     <MessageQuoteContext.Provider value={quoteController}>
     <ReferenceLinksContext.Provider value={referenceLinks}>
     <div ref={chatRootRef} data-chat-session-id={sessionId} data-chat-surface={workbench ? undefined : surface} style={readOnly ? { ['--chat-composer-offset' as string]: '3rem' } : undefined} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
@@ -3268,7 +3289,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       {canQuote && <TimelineSelectionBar containerRef={messagesContainerRef} composerRootRef={chatRootRef} resetKey={sessionId} onQuote={insertQuote} />}
     </div>
     </ReferenceLinksContext.Provider>
+    {quotedFile && <NodeFileViewer file={quotedFile.file} reveal={quotedFile.reveal} returnFocus={quotedFile.from} onOpenCodeFile={onOpenCodeFile} onClose={() => setQuotedFile(null)} />}
     </MessageQuoteContext.Provider>
+    </DocNotesContext.Provider>
     </ReviewBlockContext.Provider>
     </QuestionCardRevealContext.Provider>
     </SessionQuestionsContext.Provider>

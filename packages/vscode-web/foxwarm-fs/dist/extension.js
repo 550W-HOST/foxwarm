@@ -2238,6 +2238,13 @@ async function addExplorerFolderToWorkspace(uri) {
   if ((stat.type & vscode3.FileType.Directory) === 0) throw new Error(`${target.realPath} is not a directory.`);
   await addFoxwarmFolder({ kind: "addFolder", ...target, path: target.realPath });
 }
+async function openInViewer(uri) {
+  const file = uri ?? vscode3.window.activeTextEditor?.document.uri;
+  if (!file) return;
+  const target = fileTarget(file);
+  const shown = await vscode3.commands.executeCommand("foxwarm.routeCodeRequest", { kind: "openInViewer", nodeId: "agentFiles" in target && target.agentFiles ? AGENT_FILES_WORKSPACE : target.nodeId, path: target.realPath });
+  if (!shown) void vscode3.window.showInformationMessage("Open Code inside Foxwarm to use the viewer.");
+}
 async function revealFoxwarmDirectory(request) {
   const uri = vscode3.Uri.parse(codeFileUri(request));
   const covered = (await loadedWorkspaceFolders()).some((folder) => {
@@ -2320,12 +2327,14 @@ async function activate(context) {
     vscode3.commands.registerCommand("foxwarm-fs.openAppFolder", () => openManagedWorkspaceRoot("app", provider)),
     vscode3.commands.registerCommand("foxwarm-fs.openDataFolder", () => openManagedWorkspaceRoot("data", provider)),
     vscode3.commands.registerCommand("foxwarm-fs.addFolderToWorkspace", addExplorerFolderToWorkspace),
+    vscode3.commands.registerCommand("foxwarm-fs.openInViewer", openInViewer),
     vscode3.commands.registerCommand("foxwarm-fs.handleOpenRequest", (request) => handleOpenRequest(request, provider))
   );
   if (work2) {
     await vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
     return;
   }
+  await vscode3.commands.executeCommand("setContext", "foxwarm-fs.viewer", true);
   void provider.getWorkspaceRoots().then((roots) => {
     if (!roots) void vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
   }).catch(() => void 0);

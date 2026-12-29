@@ -45,8 +45,8 @@ test('block changes ignore moves, compare child bullets and table rows independe
   assert.equal(result.changes, 2)
   const html = result.parts.flatMap(part => part.rendered.map(segment => segment.html)).join('')
   assert.equal((html.match(/data-brief-changed/g) ?? []).length, 2)
-  assert.match(html, /<li data-brief-changed="">Monday/)
-  assert.match(html, /<tr data-brief-changed="">/)
+  assert.match(html, /<li data-brief-changed=""[^>]*>Monday/)
+  assert.match(html, /<tr[^>]* data-brief-changed=""/)
   assert.equal(diff('One', 'One\n\nTwo').changes, 1)
   assert.equal(diff('One\n\nOne', 'One').changes, 1)
   assert.equal(diff(next, undefined).changes, 0)
@@ -58,9 +58,16 @@ test('a changed parent highlights only its own text above an unchanged nested li
     const result = renderBrief(before.replace('Parent', 'Revised'), before, true, undefined, html => html)
     assert.equal(result.changes, 1)
     const html = result.parts[0].rendered[0].html
-    assert.match(html, /<li><div data-brief-changed=""><strong>Revised<\/strong><\/div><[uo]l>/)
+    assert.match(html, /<li[^>]*><div data-brief-changed=""><strong>Revised<\/strong><\/div><[uo]l>/)
     assert.equal((html.match(/data-brief-changed/g) ?? []).length, 1)
   }
+})
+
+test('blocks name their lines in the brief, across commit markers', () => {
+  const marker = '<foxwarm-commit node="box" path="/work" id="1234567" />'
+  const { parts } = renderBrief(`# Plan\n${marker}\n\n${marker}\n\n- One\n- Two\n<foxwarm-commit />\nEnd`, undefined, true, undefined, html => html)
+  const html = parts.flatMap(part => part.rendered ?? []).map(segment => segment.html).join('')
+  assert.deepEqual([...html.matchAll(/<(\w+) data-source-lines="([^"]+)"/g)].map(match => match.slice(1).join(' ')), ['h1 1', 'li 6', 'li 7', 'pre 7-9', 'p 9'])
 })
 
 test('only standalone commit markers outside code are projected; simple readers omit work links', () => {

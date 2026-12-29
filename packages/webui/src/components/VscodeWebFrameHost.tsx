@@ -70,6 +70,9 @@ export function createCodeFrame(src: string) {
         && message.request.nodeId === 'master' && (message.request.root === 'app' || message.request.root === 'data')
         && typeof message.request.path === 'string' && message.request.path.startsWith('/')) {
         open(message.request)
+      } else if (message.type === 'open' && message.request?.kind === 'openInViewer'
+        && typeof message.request.nodeId === 'string' && typeof message.request.path === 'string' && message.request.path.startsWith('/')) {
+        open(message.request)
       } else if (message.type === 'ready') {
         window.clearTimeout(startupTimer)
         phase = 'ready'

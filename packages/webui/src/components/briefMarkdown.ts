@@ -50,10 +50,17 @@ export function renderBrief(text: string, baseline: string | undefined, referenc
         return changed(key) ? html.replace(/^(<li\b[^>]*>)([\s\S]*?)(?=<(?:ul|ol)\b)/, '$1<div data-brief-changed="">$2</div>') : html
       }
     }
+    // A single empty line between markers has no part of its own.
+    const lines = source.split('\n')
+    let next = 0
     return splitCommitMarkers(source).map((part): Part => {
+      const own = (part.kind === 'markdown' ? part.text : part.raw).split('\n')
+      while (next < lines.length && lines[next].replace(/\r$/, '') !== own[0].replace(/\r$/, '')) next++
+      const first = next + 1
+      next += own.length
       if (part.kind === 'commit') return { ...part, changed: changed(part.raw) }
       const markdown = part.kind === 'invalid' ? `\`\`\`\n${part.raw}\n\`\`\`` : part.text
-      const rendered = renderAssistantMarkdownSegmentsWithSanitizer(markdown, previous ? () => '' : sanitize, undefined, false, fileLink, decorate)
+      const rendered = renderAssistantMarkdownSegmentsWithSanitizer(markdown, previous ? () => '' : sanitize, undefined, false, fileLink, decorate, previous ? undefined : part.kind === 'invalid' ? first - 1 : first)
       return { kind: 'markdown', text: markdown, rendered }
     })
   }
