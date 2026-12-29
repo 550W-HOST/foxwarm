@@ -83,7 +83,7 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
               const { match, anchor, scope, agent, session, inactiveReason } = rule
               const open = expanded === rule.id
               const applies = scope === 'all' ? t('approvals.rules.all') : scope === 'session' ? t('approvals.rules.sessionScope', { session }) : t('approvals.rules.agentScope', { agent })
-              const layer = anchor.layer === 'global' ? t('approvals.rules.global') : anchor.layer === 'connection' ? t('approvals.rules.connection') : t('approvals.rule.agentLayer', { agent: anchor.layer.slice(6) })
+              const layer = anchor.layer === 'global' ? t('approvals.rules.global') : anchor.layer === 'connection' ? t(match.connection?.provider === 'github' ? 'approvals.rules.github' : 'approvals.rules.connection') : t('approvals.rule.agentLayer', { agent: anchor.layer.slice(6) })
               const trigger = anchor.id === 'defaultAction' ? t('approvals.rule.default') : anchor.id || t('approvals.rules.unnamed')
               const expired = inactiveReason === 'expired'
               return <Fragment key={rule.id}>
@@ -108,7 +108,7 @@ export default function ApprovalRulesList({ refreshRequest }: { refreshRequest: 
                 {open && <tr className="bg-fw-surface-sunken text-fw-small text-fw-text-muted [overflow-wrap:anywhere]">
                   <td colSpan={5} className="space-y-1 px-3 py-2">
                     {inactiveReason && !expired && <p className="text-fw-warning">{t(inactiveLabels[inactiveReason])}</p>}
-                    <p>{layer} · {match.connection ? `${match.node} · ${t('approvals.cloudflareAccountId', { id: match.connection.accountId })}` : trigger}{anchor.reason && ` — ${anchor.reason}`}</p>
+                    <p>{layer} · {match.connection?.provider === 'github' ? match.node : match.connection ? `${match.node} · ${t('approvals.cloudflareAccountId', { id: match.connection.accountId })}` : trigger}{anchor.reason && ` — ${anchor.reason}`}</p>
                     <p>{t('approvals.rules.added', { name: rule.displayName || rule.accountId || t('approvals.rules.admin'), time: formatEventTime(rule.createdAt) })} · {t('approvals.rules.sessionScope', { session })}</p>
                   </td>
                 </tr>}

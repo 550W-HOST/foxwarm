@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  announceConnections, connectionAgentNames, connectionErrorKey, connectionMoved, connectionsRequest, connectObstacle, ConnectionError, useConnectCloudflare,
+  announceConnections, connectionAgentNames, connectionErrorKey, connectionMoved, connectionsRequest, connectObstacle, ConnectionError, useConnectService,
   type CloudConnections, type ConnectionCandidate,
 } from '../cloudConnections'
 import type { ConnectionArrival } from '../connectionReturn'
 import { useI18n } from '../i18n/react'
 import { formatEventTime } from '../i18n/format'
 import type { PlainMessageKey } from '../i18n/core'
+import GitHubSelection, { type RepositorySelection } from './GitHubSelection'
 import FormDialog from './FormDialog'
 import ConnectionAgents from './ConnectionAgents'
 
@@ -22,14 +23,17 @@ const useBootReady = () => useSyncExternalStore(notify => {
 let claim: Promise<ConnectionCandidate> | undefined
 
 /**
- * Finishes an authorization after the return from Cloudflare: choose the account and the Agents,
+ * Finishes an authorization after the return from the service: choose the account and the Agents,
  * then save. Rendered once at the app root, so it opens over the place the user started from.
  */
 export default function ConnectionReturnDialog({ arrival }: { arrival: ConnectionArrival }) {
   const { t } = useI18n()
   const ready = useBootReady()
+  const { provider } = arrival
+  const github = provider === 'github'
+  const [selection, setSelection] = useState<RepositorySelection>({ installationId: '', repositoryIds: [] })
   const accountsId = useId()
-  const { connect, connecting } = useConnectCloudflare()
+  const { connect, connecting } = useConnectService()
   const [open, setOpen] = useState(true)
   const [grant, setGrant] = useState<ConnectionCandidate | null>(null)
   /** The authorization can't be used any more; only a new one helps. */
@@ -49,21 +53,21 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
   useEffect(() => { if (!starting && !connecting) attempt.current = null }, [starting, connecting])
 
   const load = useCallback(async () => {
-    const next = await connectionsRequest().catch(failure => {
+    const next = await connectionsRequest('', undefined, provider).catch(failure => {
       if (failure instanceof ConnectionError && failure.status === 404) setData(null)
       throw failure
     })
     setData(next)
     setAgents(chosen => chosen.filter(id => next.agents.includes(id)))
     return next
-  }, [])
+  }, [provider])
   useEffect(() => {
-    claim ??= connectionsRequest<ConnectionCandidate>('complete', { ticket: arrival.ticket })
+    claim ??= connectionsRequest<ConnectionCandidate>('complete', { ticket: arrival.ticket }, provider)
     claim.then(result => {
       setGrant(result)
-      if (result.accounts.length === 1) setAccount(result.accounts[0].id)
+      if ('accounts' in result && result.accounts.length === 1) setAccount(result.accounts[0].id)
     }, failure => {
-      setEnded(connectionErrorKey(failure))
+      setEnded(github && failure instanceof ConnectionError && failure.code === 'authorization_denied' ? 'connections.github.denied' : connectionErrorKey(failure))
       if (connectionMoved(failure)) announceConnections(false)
     })
     load().catch(() => { setLoadFailed(true); setError('connections.loadFailed') })
@@ -82,7 +86,7 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
       // The connection may have changed or gone while the user was away.
       const next = await load()
       if (signal.aborted || connectObstacle(next)) return
-      await connect({ agent: arrival.agent, replace: next.connections.find(row => row.id === replaces), signal })
+      await connect({ provider, agent: arrival.agent, replace: next.connections.find(row => row.id === replaces), signal })
     } catch (failure) {
       setError(connectionErrorKey(failure))
       if (connectionMoved(failure)) announceConnections(false)
@@ -92,8 +96,8 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
     setSaving(true)
     setError(null)
     try {
-      await connectionsRequest('confirm', { candidate: grant!.candidate, accountId: account, agents })
-      announceConnections(true)
+      await connectionsRequest('confirm', { candidate: grant!.candidate, ...(github ? selection : { accountId: account }), agents }, provider)
+      announceConnections(provider)
       setOpen(false)
     } catch (failure) {
       if (connectionMoved(failure)) announceConnections(false)
@@ -102,7 +106,7 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
         // Either the ten minutes are over or the connection being replaced was disconnected.
         const current = await load().catch(() => null)
         setEnded(current && replaces && !current.connections.some(row => row.id === replaces) ? 'connections.error.gone' : 'connections.error.expired')
-      } else if (code === 'connection_changed' || code === 'invalid_candidate' || code === 'reconnect_required') setEnded(connectionErrorKey(failure))
+      } else if (code === 'connection_changed' || code === 'invalid_candidate' || code === 'reconnect_required' || code === 'github_sso_required') setEnded(connectionErrorKey(failure))
       else {
         if (code === 'invalid_agent') await load().catch(() => {})
         setError(connectionErrorKey(failure))
@@ -112,24 +116,25 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
   const close = () => {
     attempt.current?.abort()
     // Also when the answer is still on its way.
-    void claim?.then(({ candidate }) => connectionsRequest('cancel', { candidate })).catch(() => {})
+    void claim?.then(({ candidate }) => connectionsRequest('cancel', { candidate }, provider)).catch(() => {})
     setOpen(false)
   }
 
   if (!open || !ready) return null
   const obstacle = data === undefined ? null : connectObstacle(data)
-  if (ended && obstacle) return <FormDialog data-connection-return="ended" title={t('connections.return.endedTitle')} submitLabel={t('common.close')} hideCancel onSubmit={close} onClose={close}>
-    <p role="alert" className="text-fw-ui text-fw-text">{t(obstacle)}</p>
+  if (ended && obstacle) return <FormDialog data-connection-return="ended" title={t(github ? 'connections.github.ended' : 'connections.return.endedTitle')} submitLabel={t('common.close')} hideCancel onSubmit={close} onClose={close}>
+    <p role="alert" className="text-fw-ui text-fw-text">{t(github && obstacle === 'connections.inBrowser' ? 'connections.servicesBrowser' : github && obstacle === 'connections.needsAccount' ? 'connections.servicesAccount' : obstacle)}</p>
   </FormDialog>
-  if (ended && (data || loadFailed)) return <FormDialog data-connection-return="ended" title={t('connections.return.endedTitle')} submitLabel={t('connections.connectAgain')}
+  if (ended && (data || loadFailed)) return <FormDialog data-connection-return="ended" title={t(github ? 'connections.github.ended' : 'connections.return.endedTitle')} submitLabel={t('connections.connectAgain')}
     canSubmit={!starting && !connecting} error={error && t(error)} onSubmit={() => void again()} onClose={close}>
     <p role="alert" className="text-fw-ui text-fw-text">{t(ended)}</p>
   </FormDialog>
-  const several = !!grant && grant.accounts.length > 1
-  return <FormDialog data-connection-return={grant ? 'choose' : 'checking'} title={t(replaces ? 'connections.return.reconnectTitle' : 'connections.return.title')}
-    submitLabel={t('common.save')} busy={saving} canSubmit={!!account && !!data} error={error && t(error)} onSubmit={() => void save()} onClose={close}>
-    {!grant ? <p role="status" className="text-fw-control text-fw-text-muted">{t('connections.return.checking')}</p> : <>
-      <fieldset disabled={saving} aria-describedby={several ? accountsId : undefined}>
+  const several = !!grant && 'accounts' in grant && grant.accounts.length > 1
+  return <FormDialog data-connection-return={grant ? 'choose' : 'checking'} title={t(github ? 'connections.github.title' : replaces ? 'connections.return.reconnectTitle' : 'connections.return.title')}
+    submitLabel={t('common.save')} busy={saving} canSubmit={!!data && !starting && !connecting && (github ? !!selection.repositoryIds.length && !!agents.length : !!account)} error={error && t(error)} onSubmit={() => void save()} onClose={close}>
+    {!grant ? <p role="status" className="text-fw-control text-fw-text-muted">{t(github ? 'connections.github.checking' : 'connections.return.checking')}</p> : <>
+      {'installations' in grant ? <GitHubSelection grant={grant} value={selection} onChange={next => { setSelection(next); setError(null) }}
+        onEnd={setEnded} onSwitch={() => void again()} disabled={saving || starting || connecting} /> : <fieldset disabled={saving} aria-describedby={several ? accountsId : undefined}>
         <legend className="text-fw-control font-medium text-fw-text-strong">{t(several ? 'connections.chooseAccount' : 'connections.account')}</legend>
         {several ? <>
           <p id={accountsId} className="mt-1 text-fw-small text-fw-text-muted">{t('connections.reachesAll', { count: grant.accounts.length })}</p>
@@ -145,11 +150,11 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
             </label>)}
           </div>
         </> : <p data-connection-account={grant.accounts[0].id} className="mt-1 break-words text-fw-ui text-fw-text">{grant.accounts[0].name}</p>}
-      </fieldset>
-      <ConnectionAgents available={data?.agents ?? []} names={names} value={agents} onChange={setAgents} disabled={saving || !data} previous={previous?.agents} />
+      </fieldset>}
+      {(!github || selection.repositoryIds.length > 0) && <ConnectionAgents available={data?.agents ?? []} names={names} value={agents} onChange={setAgents} disabled={saving || !data} previous={previous?.agents} />}
       {error === 'connections.loadFailed' && <button type="button" className="fw-button fw-button-compact" onClick={() => { setError(null); load().catch(() => setError('connections.loadFailed')) }}>{t('common.retry')}</button>}
-      {!grant.refreshable && <p data-connection-expiry className="text-fw-small text-fw-text-muted">{t('connections.endsAt', { time: formatEventTime(new Date(grant.expiresAt)) })}</p>}
-      <p className="text-fw-small text-fw-text-muted">{t('connections.shared')}</p>
+      {'accounts' in grant && !grant.refreshable && <p data-connection-expiry className="text-fw-small text-fw-text-muted">{t('connections.endsAt', { time: formatEventTime(new Date(grant.expiresAt)) })}</p>}
+      {(!github || selection.repositoryIds.length > 0) && <p className="text-fw-small text-fw-text-muted">{t(github ? 'connections.github.scope' : 'connections.shared')}</p>}
     </>}
   </FormDialog>
 }

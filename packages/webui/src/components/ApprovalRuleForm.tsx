@@ -4,7 +4,7 @@ import { API_BASE_PATH } from '../config'
 import { tooltip } from '../tooltip'
 import { useI18n } from '../i18n/react'
 import { formatEventTime } from '../i18n/format'
-import type { RuleMatch, RuleOffer, RuleSelection } from '../sessionApprovals'
+import { gitHubAccessLabel, type RuleMatch, type RuleOffer, type RuleSelection } from '../sessionApprovals'
 import SegmentedControl from './SegmentedControl'
 import { TimelineUsagePopover } from './TimelineUsagePopover'
 
@@ -59,7 +59,9 @@ export function RuleCondition({ match, compact = false }: { match: RuleMatch; co
   const { node, tool, kind, connection } = match
   const detail = match.file ?? match.directory ?? match.command
   return <span className="block min-w-0 break-words [overflow-wrap:anywhere]">
-    {kind === 'command' ? connection ? t('approvals.rules.connectedCommand') : t('approvals.rules.command', { node })
+    {connection?.provider === 'github' ? t(kind === 'command' ? 'approvals.rules.githubCommand' : 'approvals.rules.repository',
+      { repository: connection.fullName, access: t(gitHubAccessLabel[connection.access]) })
+      : kind === 'command' ? connection ? t('approvals.rules.connectedCommand') : t('approvals.rules.command', { node })
       : kind === 'project' ? t('approvals.rules.project', { project: connection!.project! })
       : kind === 'any' ? t('approvals.rules.any', { node })
       : kind === 'anyFile' ? t('approvals.rules.anyFile', { node })

@@ -1976,7 +1976,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const inputQueued = queuedMessages.some(message => getTurnKind(message) === 'user')
   const connectionCard = useMemo<ConnectionCardHost>(() => ({
     agent: connectionAgent, admin: manageConnections, atLatest: connectionAtLatest, queued: inputQueued, onOpenConnections,
-    onContinue: noControls ? undefined : () => handleSend({ text: t('connections.card.continueMessage'), attachments: [] }),
+    onContinue: noControls ? undefined : provider => handleSend({ text: t(provider === 'github' ? 'connections.github.continueMessage' : 'connections.card.continueMessage'), attachments: [] }),
   }), [connectionAgent, manageConnections, connectionAtLatest, inputQueued, onOpenConnections, noControls, handleSend, t])
   const hiddenMessageCount = messages.length - visibleMessages.length
   // Mounting a piece above the reader is a prepend like loading an earlier page.

@@ -224,6 +224,7 @@ function render() {
   const lines: Array<Array<string | Node>> = []
   if (pageError) lines.push([text(pageError)])
   if (entryError === 'not_a_member' && view !== 'loading') lines.push([text('accounts.notMember')])
+  if (entryError === 'github_connection_signin_required' && view === 'signedOut') lines.push([text('accounts.githubConnectionSignIn')])
   if (entryError === 'connection_signin_required' && view === 'signedOut') lines.push([text('accounts.connectionSignIn')])
   if (entryError === 'connection_failed' && view !== 'loading') lines.push([text('accounts.connectionFailed')])
   if (rejected) lines.push(withUrl(text('accounts.rejected', { url: '{url}' }), spaceUrl(rejected.slug) ?? rejected.slug))

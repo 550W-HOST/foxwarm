@@ -27,7 +27,7 @@ internal sealed record GitHubRegistration(Uri Origin, string ClientId, string? S
     internal override string Authorize(string state, string challenge) => QueryHelpers.AddQueryString(
         "https://github.com/login/oauth/authorize", new Dictionary<string, string?>
         {
-            ["client_id"] = ClientId, ["redirect_uri"] = Callback, ["state"] = state,
+            ["client_id"] = ClientId, ["redirect_uri"] = Callback, ["state"] = state, ["prompt"] = "select_account",
             ["code_challenge"] = challenge, ["code_challenge_method"] = "S256",
         });
 }

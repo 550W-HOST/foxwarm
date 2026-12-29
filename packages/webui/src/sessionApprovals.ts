@@ -1,14 +1,26 @@
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 
+export const gitHubAccessLabel = {
+  read: 'approvals.github.read', push: 'approvals.github.push', pr: 'approvals.github.pr', push_pr: 'approvals.github.push_pr',
+} as const
+
+export interface GitHubApproval {
+  provider: 'github'
+  accountId: string
+  repositoryId: string
+  fullName: string
+  access: keyof typeof gitHubAccessLabel
+}
+
 export interface RuleMatch {
-  kind: 'command' | 'any' | 'project' | 'file' | 'directory' | 'anyFile'
+  kind: 'command' | 'any' | 'project' | 'repository' | 'file' | 'directory' | 'anyFile'
   node: string
   tool: string
   command?: string
   file?: string
   directory?: string
-  connection?: { accountId: string; project?: string }
+  connection?: { provider: 'cloudflare'; accountId: string; project?: string } | GitHubApproval
 }
 
 export interface RuleSelection {
@@ -49,7 +61,7 @@ export interface ToolApprovalRecord {
   argsPreview?: string
   argsTruncated?: true
   facts?: {
-    connection?: { provider: 'cloudflare'; agent: string; project: string; accountName: string; accountId: string }
+    connection?: (GitHubApproval & { agent: string }) | { provider: 'cloudflare'; agent: string; project: string; accountName: string; accountId: string }
     paths?: Array<{ arg?: string; raw?: string; resolved?: string; node?: string }>
     nodeTargets?: string[]
     sessionTarget?: { id?: string; agent?: string; parent?: string }

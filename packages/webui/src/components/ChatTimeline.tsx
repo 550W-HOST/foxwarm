@@ -1839,7 +1839,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,
         ...renderReplyFiles(index),
         ...renderArtifacts(index),
-        ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard answered={connectionNeed.answered || connectionHost!.queued} /></Suspense>] : []),
+        ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard provider={connectionNeed.provider} repositoryId={connectionNeed.repositoryId} answered={connectionNeed.answered || connectionHost!.queued} /></Suspense>] : []),
       ])}
       {queueStart < 0 && beforeQueue}
       {windowEnd === groupedRows.length - 1 && renderMessageFooter?.(footerAlignment)}

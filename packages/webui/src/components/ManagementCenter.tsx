@@ -247,7 +247,7 @@ export default function ManagementCenter({
     writeStored(COLLAPSED_GROUPS_KEY, JSON.stringify([...next]))
     return next
   })
-  const { platform, platformFailed } = useContext(ManagementOffers)
+  const { platform, platformFailed, github } = useContext(ManagementOffers)
   const rows = useNavSearch(query, sections, availability, !!platform, simple)
   // No own catalog is needed where the platform supplies a usable model budget.
   const modelsAttention = availability?.ownModels ? availability.placeholderKeys
@@ -375,7 +375,7 @@ export default function ManagementCenter({
           <h1 className="min-w-0 truncate text-[15px] font-semibold text-fw-text-strong">{label}</h1>
         </> : navVisible ? <>
           <h1 className="shrink-0 text-[15px] font-semibold text-fw-text-strong">{label}</h1>
-          {section && <span className="hidden min-w-0 truncate text-[13px] text-fw-text-muted lg:block">{t(sectionText(section, simple).description)}</span>}
+          {section && <span className="hidden min-w-0 truncate text-fw-control text-fw-text-muted lg:block">{t(section === 'connections' && github ? 'connections.servicesHint' : sectionText(section, simple).description)}</span>}
         </> : <>
           {workbench && !belowTabStrip && headerIcon(LayoutDashboard)}
           {switcher}

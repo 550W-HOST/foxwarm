@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Mut
 import ApprovalRuleForm from './ApprovalRuleForm'
 import { ChevronRight, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react'
 import {
+  gitHubAccessLabel,
   ApprovalDecisionError,
   approvalCommandAndArgs,
   approvalCheckLines,
@@ -224,6 +225,11 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
           {detailsOpen && <div data-approval-details-body className="mt-1.5 min-w-0 rounded-md border border-fw-border-muted px-2.5 py-2">{details}</div>}
         </>
       ) : details}
+      {connection?.provider === 'github' && <div data-approval-github className="mt-2 min-w-0 space-y-1 break-words text-fw-control text-fw-text-strong">
+        <p>{t('approvals.github', { agent: connection.agent, node: record.tool.executionNode ?? '', repository: connection.fullName })}</p>
+        <p className="font-medium">{t(gitHubAccessLabel[connection.access])}</p>
+        {connection.access !== 'read' && <p className="text-fw-warning">{t(connection.access === 'pr' ? 'approvals.github.prScope' : 'approvals.github.writeScope')}</p>}
+      </div>}
       {connection?.provider === 'cloudflare' && (
         <div className="mt-2 min-w-0 space-y-1 break-words text-fw-control text-fw-text-strong">
           <p>{t('approvals.cloudflare', { agent: connection.agent, node: record.tool.executionNode ?? '', project: connection.project, account: connection.accountName })}</p>

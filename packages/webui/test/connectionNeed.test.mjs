@@ -12,13 +12,13 @@ const list = (id, response) => ({ role: 'tool', parts: [{ functionResponse: { na
 const none = id => list(id, { connections: [], reason: 'none' })
 
 test('the card follows the turn of the latest result and knows whether anything is left to continue', () => {
-  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), event], true), { key: 'connection:a', endIndex: 3, answered: false })
-  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later'), said('ok')], true), { key: 'connection:a', endIndex: 2, answered: true })
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), event], true), { provider: 'cloudflare', key: 'connection:a', endIndex: 3, answered: false })
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later'), said('ok')], true), { provider: 'cloudflare', key: 'connection:a', endIndex: 2, answered: true })
   assert.equal(findConnectionNeed([user('publish'), none('a'), user('again'), none('b')], true).key, 'connection:b')
   assert.equal(findConnectionNeed([none('a'), list('b', { connections: [{ id: 'c' }] })], true).answered, true)
 })
 
 test('a window that stops before the latest message offers nothing to continue and never ends the turn early', () => {
   assert.equal(findConnectionNeed([user('publish'), none('a'), said('stopped')], false), null)
-  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later')], false), { key: 'connection:a', endIndex: 2, answered: true })
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later')], false), { provider: 'cloudflare', key: 'connection:a', endIndex: 2, answered: true })
 })

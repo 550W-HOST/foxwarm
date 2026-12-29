@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { screenshotDir } from './screenshots.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { readdir, readFile } from 'node:fs/promises'
 import { build } from './browserFixtureBundle.mjs'
@@ -106,6 +107,15 @@ before(async () => {
     if (location.search === '?picker') root.render(<Picker />)
     else if (location.search === '?directory') { window.directoryFails = true; root.render(<Directory />) }
     else if (location.search === '?rows') root.render(<PlacementRows />)
+    else if (location.search.startsWith('?github=')) {
+      const access = new URLSearchParams(location.search).get('github')
+      const connection = { provider:'github', agent:'docs', accountId:'9', repositoryId:'31', fullName:'tidepool-labs/field-notes', access }
+      const command = (access === 'pr' ? '' : 'git push origin HEAD:docs && ') + 'gh api --method POST repos/tidepool-labs/field-notes/pulls -f head=docs -f base=main -f title=Docs'
+      const choices = ['command', 'repository'].map(kind => ({ node:'sandbox', tool:'exec', connection, kind, command:kind === 'command' ? command : undefined }))
+      root.render(<div className="max-w-xl p-4"><ApprovalDecisionForm sessionId="docs/review" adding lastView={{current:null}} onDecide={async () => {}}
+        record={{ id:'github', status:'pending', canDecide:true, tool:{source:'node',name:'exec',executionNode:'sandbox'}, workingDirectory:'checkout',
+          args:{command}, facts:{connection}, approvers:[], rules:[], ruleOffer:{choices, agent:'docs',session:'docs/review'} }} /></div>)
+    }
     else if (location.search === '?ceiling') {
       const rule = { layer: 'ceiling', id: 'operator-exec', reason: 'Operator review of commands', effect: 'ask' }
       root.render(<><span id="activity-rule">{activityRuleLabel(rule)}</span><ApprovalDecisionForm sessionId="s" lastView={{current:null}} onDecide={async () => {}} record={{ id:'a', status:'pending', canDecide:true, tool:{source:'builtin',name:'exec'}, approvers:[], rules:[rule] }} /></>)
@@ -127,6 +137,22 @@ before(async () => {
   page = await browser.newPage()
 })
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
+
+test('GitHub approval and remembered rule both name the repository and effective permissions', async () => {
+  const shots = screenshotDir(import.meta.url)
+  const copy = await catalog('approvals')
+  for (const access of ['pr', 'push_pr']) {
+    await page.goto(fixtureUrl + '/?github=' + access)
+    await page.waitForSelector('[data-approval-github]')
+    for (const selector of ['[data-approval-github]', '[data-approval-rule-form]']) {
+      const text = await page.$eval(selector, element => element.textContent)
+      assert.ok(text.includes('tidepool-labs/field-notes'))
+      assert.ok(text.includes(copy.text(`approvals.github.${access}`)))
+      assert.ok(!text.includes('Cloudflare'))
+    }
+    if (shots) await page.screenshot({ captureBeyondViewport: false, path: `${shots}/github-${access}.png` })
+  }
+})
 
 test('a Session without a Node shows no selection and can be placed on a listed Node', async () => {
   await page.goto(fixtureUrl + '/?picker')

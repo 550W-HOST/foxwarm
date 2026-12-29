@@ -1,8 +1,9 @@
-// When a conversation shows the Cloudflare card (hosted-connections.md): the latest tool result that
+// When a conversation shows a connection card (hosted-connections.md): the latest tool result that
 // found no usable connection. Kept apart from the card, which loads only where there is one.
 import { createContext } from 'react'
 import type { FunctionResponse, Message } from './components/chatShared'
 import { getTurnKind } from './conversationTurns'
+import type { ConnectionProvider } from './connectionReturn'
 import type { SendResult } from './sendFailure'
 
 /** What the conversation lends the card. Absent where none is shown, as in nested timelines. */
@@ -17,7 +18,7 @@ export interface ConnectionCardHost {
   /** The user's next message is already waiting. */
   queued: boolean
   /** Sends the ordinary message that lets the Agent go on. Absent in a read-only view. */
-  onContinue?: () => Promise<SendResult>
+  onContinue?: (provider: ConnectionProvider) => Promise<SendResult>
 }
 export const ConnectionCardContext = createContext<ConnectionCardHost | null>(null)
 
@@ -26,13 +27,15 @@ const REASONS: readonly unknown[] = ['none', 'reconnect', 'not_allowed', 'paused
 /** Reads the result object only, never text; other failures keep the ordinary tool presentation. */
 function readResult(result: FunctionResponse | undefined): 'missing' | 'usable' | null {
   const value = result?.response as Record<string, unknown> | undefined
-  if (value?.provider !== 'cloudflare') return null
+  if (value?.provider !== 'cloudflare' && value?.provider !== 'github') return null
   const name = result!.name.replace(/^functions\./, '')
   if (name === 'ctl' && Array.isArray(value.connections)) return value.connections.length ? 'usable' : REASONS.includes(value.reason) ? 'missing' : null
   return name === 'exec' && value.code === 'connection_unavailable' && REASONS.includes(value.reason) ? 'missing' : null
 }
 
 export interface ConnectionNeed {
+  provider: ConnectionProvider
+  repositoryId?: string
   key: string
   /** The last message of the turn that needed it: the card follows that turn, below the Agent's reply. */
   endIndex: number
@@ -45,12 +48,18 @@ export function findConnectionNeed(messages: readonly Message[], atLatest: boole
   let endIndex = messages.length - 1
   let ended = atLatest
   let answered = !atLatest
+  const usable = new Set<ConnectionProvider>()
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     for (const part of message.parts) {
       const result = readResult(part.functionResponse)
-      if (result === 'missing') return !ended ? null : { key: `connection:${part.functionResponse!.tool_use_id ?? index}`, endIndex, answered }
-      if (result === 'usable') answered = true
+      if (!result) continue
+      const { provider, repositoryId } = part.functionResponse!.response as { provider: ConnectionProvider; repositoryId?: string }
+      if (result === 'missing') return !ended ? null : {
+        key: `connection:${part.functionResponse!.tool_use_id ?? index}`, endIndex, provider, answered: answered || usable.has(provider),
+        ...(provider === 'github' && typeof repositoryId === 'string' && { repositoryId }),
+      }
+      usable.add(provider)
     }
     if (getTurnKind(message) === 'user') { endIndex = index - 1; ended = answered = true }
   }
