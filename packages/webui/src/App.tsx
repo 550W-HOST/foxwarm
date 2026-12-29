@@ -5,6 +5,7 @@ import { useI18n } from './i18n/react'
 import { conversationQuery, prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
+import { AutomationLinkContext, type AutomationTrigger } from './automationLink'
 import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
 import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
@@ -1925,6 +1926,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     setAgentRequest(current => ({ agent, tab, nonce: (current?.nonce || 0) + 1 }))
     openManagementSection('agents')
   }
+  const [automationRequest, setAutomationRequest] = useState<(Pick<AutomationTrigger, 'kind' | 'id'> & { nonce: number }) | null>(null)
+  const openAutomationRef = useRef<(source: Pick<AutomationTrigger, 'kind' | 'id'>) => void>(() => {})
+  openAutomationRef.current = ({ kind, id }) => {
+    setAutomationRequest(current => ({ kind, id, nonce: (current?.nonce || 0) + 1 }))
+    openManagementSection(kind === 'webhook' ? 'webhooks' : 'timers')
+  }
+  const openAutomation = useCallback((source: Pick<AutomationTrigger, 'kind' | 'id'>) => openAutomationRef.current(source), [])
   const openAgentSettings = (agent: string) => openAgent(agent, 'settings')
 
   const openBrief = (sessionId: string, paneId?: string) => {
@@ -2454,13 +2462,14 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       <WorkbenchContentProvider layout={workbenchContentLayout}>
         <SessionMessageNamesContext.Provider value={communicationNames}>
           <TaskLinkContext.Provider value={openTask}>
+          <AutomationLinkContext.Provider value={isMember() ? null : openAutomation}>
             {moveDialog}
             <ManagementRuntimeProvider retainedOwners={retainedOwners} tabsById={tabsById} navigate={openManagementSection} taskFocus={taskFocus} proposalFocus={proposalFocus}
               system={{
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,
                 onAgentsChanged: () => { void Promise.all([fetchAgents(), fetchSessions()]) },
-                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest, onOpenUsage: openSystemUsage, timelineScope, setTimelineScope, activityRequest, setActivityRequest,
+                agentRequest, automationRequest, sessionsRequest: sessionsFilterRequest, usageRequest, onOpenUsage: openSystemUsage, timelineScope, setTimelineScope, activityRequest, setActivityRequest,
                 nodeLaunch, nodePendingApprovals: isMobile ? undefined : nodePendingApprovals,
                 onOpenAgentMemory: (workspace, filePath) => {
                   if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)
@@ -2491,6 +2500,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 />}
               </WorkbenchPageCatalog>
             </ManagementRuntimeProvider>
+          </AutomationLinkContext.Provider>
           </TaskLinkContext.Provider>
         </SessionMessageNamesContext.Provider>
         <LiveCallPanel focused={isMobile && showSessionList ? null : focusedChatSessionId} open={openChatTab} title={sessionTitle} />

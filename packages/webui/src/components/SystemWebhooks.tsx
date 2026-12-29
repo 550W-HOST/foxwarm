@@ -185,15 +185,22 @@ export default function SystemWebhooks({ phone, request, onRequestShown, onInspe
   const split = useSystemSplit(phone)
   const now = useSystemRelativeTime()
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The requested webhook is no longer configured.
+  const [gone, setGone] = useState(false)
   const ordered = useMemo(() => orderWebhooks(webhooks), [webhooks])
-  useEffect(() => {
-    if (request) { setSelectedId(request.id); split.open(); onRequestShown?.() }
-  }, [request])
   useEffect(() => {
     if (!loaded) return
     if (selectedId && ordered.some(webhook => webhook.id === selectedId)) return
     setSelectedId(ordered[0]?.id || null)
   }, [ordered, selectedId, loaded])
+  // After the default selection, which would otherwise replace it once the list loads.
+  useEffect(() => {
+    if (!request || !loaded) return
+    const found = webhooks.some(webhook => webhook.id === request.id)
+    setGone(!found && !error)
+    if (found) { setSelectedId(request.id); split.open() }
+    onRequestShown?.()
+  }, [request, loaded])
   const selected = webhooks.find(webhook => webhook.id === selectedId) || null
   const attention = webhooks.filter(webhookNeedsAttention).length
   return (
@@ -210,9 +217,10 @@ export default function SystemWebhooks({ phone, request, onRequestShown, onInspe
             </div>
           </div>
           {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
+          {gone ? <p role="status" data-system-gone className="rounded-fw-md border border-fw-border bg-fw-surface-subtle px-3 py-2 text-fw-control text-fw-text-muted">{t('systemWebhooks.gone')}</p> : null}
         </div>}
         list={<div className="space-y-2" data-system-webhook-list>
-          {ordered.map(webhook => <WebhookRowCard key={webhook.id} webhook={webhook} selected={!split.narrow && webhook.id === selectedId} now={now} onSelect={() => { setSelectedId(webhook.id); split.open() }} />)}
+          {ordered.map(webhook => <WebhookRowCard key={webhook.id} webhook={webhook} selected={!split.narrow && webhook.id === selectedId} now={now} onSelect={() => { setGone(false); setSelectedId(webhook.id); split.open() }} />)}
           {loaded && !error && ordered.length === 0 ? (
             <div className="rounded-xl border border-dashed border-fw-border-strong px-6 py-10 text-center text-sm text-fw-text-muted">
               {rich('systemWebhooks.empty', { surface: <code className="font-mono">webhook</code> })}

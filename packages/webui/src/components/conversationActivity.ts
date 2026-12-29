@@ -1,5 +1,6 @@
 import { t } from '../i18n/core'
 import { formatPhraseDuration } from '../i18n/format'
+import type { AutomationTrigger } from '../automationLink'
 import type { FunctionResponse, Message } from './chatShared'
 import type { SessionCommunication } from './sessionCommunications'
 import type { TimelineUsageBadgeView } from './timelineRows'
@@ -29,7 +30,7 @@ export interface ConversationActivity {
   pendingRequests?: number
   switchedNode?: string
   approvals?: { approved: number; rejected: number }
-  timer?: string
+  trigger?: AutomationTrigger
 }
 
 export interface ConversationRow {

@@ -28,7 +28,7 @@ import { formatCompactCount, formatCount, formatDateTime } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { Component, Suspense, lazy, memo, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
-import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server, ShieldCheck, ShieldX, Timer as TimerIcon } from 'lucide-react'
+import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server, ShieldCheck, ShieldX, Timer as TimerIcon, Webhook } from 'lucide-react'
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
   IconToggleButton,
@@ -57,6 +57,7 @@ import ReasoningCard from './ReasoningCard'
 import { getReasoningRuns, type ReasoningRunPart, type ReasoningBadgeInfo, type ReasoningPresentation } from './reasoningParts'
 import ReasoningTokenBadge from './ReasoningTokenBadge'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
+import { AutomationLinkContext } from '../automationLink'
 import WebSearchCard from './WebSearchCard'
 import { uniqueWebSearchCitations } from './webSearchCitations'
 import { getPartWebSearchAction, type WebSearchAction } from '../webSearchAction'
@@ -1395,6 +1396,8 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const plain = usePlainPresentation()
   const childView = useChildView()
   const activity = row.activity!
+  const trigger = activity.trigger
+  const openAutomation = useContext(AutomationLinkContext)
   const position = row.msg.conversation
   const expandable = plain ? (activity.stepCount ?? activity.called) > 0 : !!activity.draft || activity.detailCount > 0
   const exec = useContext(ExecLinkContext)?.reveal
@@ -1452,11 +1455,15 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
       data-chat-history-start-key={rowProps.nestedDepth === 0 ? getMessageViewportAnchorKey(row.msg) || undefined : undefined}
       data-activity-target={position?.targetSeq} data-activity-key={position?.key} data-live-activity={position?.kind === 'live' || undefined}
       className={`min-w-0 ${row.widthClass} ${row.marginClass}`}>
-      {activity.timer ? <button type="button" data-activity-timer aria-expanded={expandable ? expanded : undefined} aria-controls={expandable ? detailsId : undefined} disabled={!expandable}
-        title={activity.timer} onClick={() => { prepare(); onToggle(identityKey, !expanded) }}
-        className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-left text-xs text-fw-text-muted enabled:hover:bg-fw-hover enabled:hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring">
-        <TimerIcon size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 truncate">{t('timeline.activity.timer', { message: activity.timer })}</span>
-      </button> : null}
+      {trigger ? <div className="flex min-w-0 items-center gap-1 text-xs text-fw-text-muted max-md:pt-3" data-activity-trigger={trigger.kind}>
+        <button type="button" data-activity-trigger-toggle aria-expanded={expandable ? expanded : undefined} aria-controls={expandable ? detailsId : undefined} disabled={!expandable}
+          title={trigger.text || undefined} onClick={() => { prepare(); onToggle(identityKey, !expanded) }}
+          className="flex min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-left enabled:hover:bg-fw-hover enabled:hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring">
+          {trigger.kind === 'webhook' ? <Webhook size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /> : <TimerIcon size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
+          <span className="min-w-0 truncate"><span className="font-medium text-fw-text">{t(trigger.kind === 'webhook' ? 'timeline.trigger.webhook' : trigger.once ? 'timeline.trigger.once' : 'timeline.trigger.timer')}</span>{[trigger.kind === 'webhook' ? trigger.id : '', trigger.text].filter(Boolean).map(text => ` · ${text}`).join('')}</span>
+        </button>
+        {openAutomation && !trigger.once ? <button type="button" data-activity-trigger-open onClick={() => openAutomation(trigger)} className="foxwarm-touch-target shrink-0 font-medium text-fw-accent hover:underline">{t(trigger.kind === 'webhook' ? 'timeline.trigger.openWebhook' : 'timeline.trigger.openTimer')}</button> : null}
+      </div> : null}
       <ConversationUsage badge={plain ? null : activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
         {!expandable ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-xs text-fw-text-muted"><span>{clock}{activity.summary}</span>{approvalMarks}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
           className="flex min-w-0 flex-1 items-start gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"

@@ -502,23 +502,38 @@ internal sealed partial class ConversationActivity
         return !string.IsNullOrEmpty(to) && to != from ? to : null;
     }
 
-    private static string? TimerDeliveryText(JsonObject message)
+    /// <summary>The timer or webhook a message comes from, directly or through its script.</summary>
+    private static JsonObject? AutomationTrigger(JsonObject message)
     {
+        var automation = message["__meta"]?["automation"] as JsonObject;
         foreach (var part in Parts(message))
         {
             JsonNode? raw = part.TryGetPropertyValue("system", out var system) && system is not null
                 ? system
                 : part["text"];
-            if (Text(raw) is not string text)
+            if (Text(raw) is not string text || ParseFoxwarmMetadataLine(text) is not { Closing: false } tag)
                 continue;
-            var tag = ParseFoxwarmMetadataLine(text);
-            if (tag is null || tag.TagName != FoxwarmMessageTag || tag.Closing
-                || Attr(tag.Attributes, "type") != "timer")
+            string kind, id;
+            string? shown = null;
+            if (automation is not null)
+                (kind, id) = (Text(automation["kind"]) ?? "", Text(automation["id"]) ?? "");
+            else if (tag.TagName == FoxwarmMessageTag && Attr(tag.Attributes, "type") == "timer")
+                (kind, id) = ("timer", Attr(tag.Attributes, "timerId") ?? "");
+            else if (tag.TagName != FoxwarmMessageTag && Attr(tag.Attributes, "webhook") is { } webhook)
+            {
+                (kind, id) = ("webhook", webhook);
+                // Its body is the service's payload; the event says what happened.
+                shown = string.Join(" · ", new[] { Attr(tag.Attributes, "event"), Attr(tag.Attributes, "action") }
+                    .Where(value => !string.IsNullOrEmpty(value)));
+            }
+            else
                 continue;
-            var body = string.Join("\n", text.Split('\n').Skip(1));
-            body = TimerClose().Replace(body, "");
-            body = Whitespace().Replace(body, " ").Trim();
-            return body.Length > 0 ? body : null;
+            shown ??= Whitespace().Replace(TimerClose().Replace(string.Join("\n", text.Split('\n').Skip(1)), ""), " ").Trim();
+            var trigger = new JsonObject { ["kind"] = kind, ["id"] = id, ["text"] = shown };
+            // A one-time timer is gone once it has fired.
+            if (Attr(tag.Attributes, "mode") == "once")
+                trigger["once"] = true;
+            return trigger;
         }
         return null;
     }
@@ -531,9 +546,9 @@ internal sealed partial class ConversationActivity
         return action is "end_turn" or "wait";
     }
 
-    private static string? ActivityTimerTrigger(IReadOnlyList<JsonObject> messages)
+    private static JsonObject? ActivityTrigger(IReadOnlyList<JsonObject> messages)
     {
-        string? starter = null;
+        JsonObject? starter = null;
         var open = false;
         var ending = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in messages)
@@ -542,7 +557,7 @@ internal sealed partial class ConversationActivity
             if (role == "user")
             {
                 if (!open)
-                    starter = TimerDeliveryText(message);
+                    starter = AutomationTrigger(message);
                 open = true;
             }
             else if (role == "model")
@@ -664,8 +679,8 @@ internal sealed partial class ConversationActivity
         };
         if (ActivityNodeSwitch(messages) is { } node)
             result["switchedNode"] = node;
-        if (ActivityTimerTrigger(messages) is { } timer)
-            result["timer"] = timer;
+        if (ActivityTrigger(messages) is { } trigger)
+            result["trigger"] = trigger;
         if (ActivityApprovalOutcomes(messages) is { } approvals)
             result["approvals"] = approvals;
         return result;

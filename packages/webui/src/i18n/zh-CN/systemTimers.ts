@@ -31,6 +31,7 @@ const zh: Translation<typeof en> = {
   'systemTimers.examples.release.detail': '有新版本时说明变了什么',
   'systemTimers.examples.release.prompt': '每天下午 5 点，看一个开源项目有没有发布新版本。先问我是哪个项目、我现在用的是哪个版本，再建定时器。有新版本时，在这个会话里用三五句话说明变了什么、升级要注意什么，并附上发布说明的链接。没有新版本就不要发消息，能用脚本判断的就不要调用模型。',
 
+  'systemTimers.gone': '这个定时器已经删除。',
   'systemTimers.noRuns': '尚未运行',
 
   'systemTimers.filter.search': '搜索定时器',

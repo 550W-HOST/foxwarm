@@ -374,17 +374,14 @@ export default function SystemTimers({ phone, request, onRequestShown, sessionFi
   const [agent, setAgent] = useState<string | null>(null)
   const [action, setAction] = useState<TimerAction | null>(null)
   const [state, setState] = useState<TimerStateFilter>('all')
+  // The requested timer no longer exists.
+  const [gone, setGone] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Choosing a Session's timers starts from its complete list.
   useEffect(() => {
     if (!sessionId) return
     setQuery(''); setAgent(null); setAction(null); setState('all')
   }, [sessionId])
-
-  useEffect(() => {
-    if (!request) return
-    clearFilters(); setSelectedId(request.id); split.open(); onRequestShown?.()
-  }, [request])
 
   const agents = useMemo(() => [...new Set(timers.map(timer => timerOwnerAgent(timer, owners[timer.sessionId])))].sort(), [timers, owners])
   const visible = useMemo(() => orderTimers(filterTimers(timers, owners, { query, agent, action, state, sessionId })), [timers, owners, query, agent, action, state, sessionId])
@@ -393,6 +390,14 @@ export default function SystemTimers({ phone, request, onRequestShown, sessionFi
     if (selectedId && visible.some(timer => timer.id === selectedId)) return
     setSelectedId(visible[0]?.id || null)
   }, [visible, selectedId, loaded])
+  // After the default selection, which would otherwise replace it once the list loads.
+  useEffect(() => {
+    if (!request || !loaded) return
+    const found = timers.some(timer => timer.id === request.id)
+    clearFilters(); setGone(!found && !error)
+    if (found) { setSelectedId(request.id); split.open() }
+    onRequestShown?.()
+  }, [request, loaded])
   const selected = timers.find(timer => timer.id === selectedId) || null
   const pausedCount = timers.filter(timer => timer.paused).length
   const failingCount = timers.filter(timer => lastTimerRun(timer)?.outcome === 'failed').length
@@ -436,9 +441,10 @@ export default function SystemTimers({ phone, request, onRequestShown, sessionFi
         </div>
       </div>
       {error ? <div role="alert" className="flex items-center justify-between gap-3 rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-control text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
+      {gone ? <p role="status" data-system-gone className="rounded-fw-md border border-fw-border bg-fw-surface-subtle px-3 py-2 text-fw-control text-fw-text-muted">{t('systemTimers.gone')}</p> : null}
         </div>}
         list={<div className="space-y-2" data-system-timer-list>
-          {visible.map(timer => <TimerRowCard key={timer.id} timer={timer} owner={owners[timer.sessionId]} selected={!split.narrow && timer.id === selectedId} now={now} onSelect={() => { setSelectedId(timer.id); split.open() }} />)}
+          {visible.map(timer => <TimerRowCard key={timer.id} timer={timer} owner={owners[timer.sessionId]} selected={!split.narrow && timer.id === selectedId} now={now} onSelect={() => { setGone(false); setSelectedId(timer.id); split.open() }} />)}
           {empty ? (
             <TimerExamples onCreate={create} />
           ) : loaded && visible.length === 0 && !error ? (

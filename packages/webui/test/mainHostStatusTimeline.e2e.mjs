@@ -124,10 +124,10 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     // A timer-started turn: its timer line leads the reply and opens the Activity.
     await send('WP:timer Remind me to check the nightly build.')
     await said('The nightly build passed.')
-    const timer = `${CHAT} [data-activity-timer]`
+    const timer = `${CHAT} [data-activity-trigger-toggle]`
     await page.waitForSelector(timer)
-    assert.equal(await page.$eval(timer, element => element.textContent), 'Timer · Check the nightly build')
-    const activity = `${CHAT} [data-timeline-activity]:has([data-activity-timer])`
+    assert.equal(await page.$eval(timer, element => element.textContent), 'One-time timer · Check the nightly build')
+    const activity = `${CHAT} [data-timeline-activity]:has([data-activity-trigger])`
     assert.equal(await page.$eval(activity, element => element.dataset.activityExpanded), 'false')
     await page.click(timer)
     await page.waitForFunction(selector => document.querySelector(selector)?.dataset.activityExpanded === 'true', {}, activity)
@@ -173,7 +173,7 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     await waitForWebUiReady(page)
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), SESSION)
     await page.waitForSelector(timer)
-    assert.equal(await page.$eval(timer, element => element.textContent), '定时器 · Check the nightly build')
+    assert.equal(await page.$eval(timer, element => element.textContent), '一次性定时器 · Check the nightly build')
     assert.deepEqual(await page.$$eval(marks, items => items.map(item => item.textContent)), ['已批准 1 项', '已驳回 1 项'])
     await shot(page, 'conversation-desktop-zh-dark')
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })

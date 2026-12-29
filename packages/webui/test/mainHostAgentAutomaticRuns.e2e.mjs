@@ -96,6 +96,22 @@ test('Agent automatic runs lead back to the message, timer or channel behind the
       await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form')].some(form => form.getClientRects().length))
       await openAgent()
     }
+    // The conversation names what started each turn and leads back to it.
+    await page.click('[data-agent-run-webhook="ci"] [data-agent-run-open]')
+    const source = kind => `[data-activity-trigger="${kind}"]`
+    await page.waitForSelector(source('webhook'), { visible: true })
+    if (shots) await page.screenshot({ path: join(shots, 'chat-source.png') })
+    assert.equal(await text(source('webhook')), 'Webhook · ciView webhook')
+    assert.match(await text(source('timer')), /^Timer · Check the queue( again)?View timer$/)
+    await page.click(`${source('webhook')} [data-activity-trigger-open]`)
+    await page.waitForSelector('[data-system-webhook-list]', { visible: true })
+    await openAgent()
+    await page.click('[data-agent-run-webhook="ci"] [data-agent-run-open]')
+    await page.waitForSelector(source('timer'), { visible: true })
+    for (const id of ['minutely', 'twin']) assert.equal((await fixture.api('DELETE', `/api/timers/${id}`, { sessionId: 'ops' })).status, 200)
+    await page.click(`${source('timer')} [data-activity-trigger-open]`)
+    await page.waitForFunction(() => document.querySelector('[data-system-gone]')?.textContent === 'This timer was deleted.')
+    await openAgent()
     await page.click('[data-agent-runs-new]')
     await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].some(editor => editor.getClientRects().length && editor.textContent.startsWith('/timer')))
     // The section in a tab of its own, without the Management Center, reads the webhooks itself.

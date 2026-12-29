@@ -29,6 +29,7 @@ export default {
   'systemTimers.examples.release.detail': 'Explains what changed when there is one',
   'systemTimers.examples.release.prompt': 'Every day at 5 PM, check whether an open source project has released a new version. First ask me which project and which version I use now, then create the timer. When there is a new version, explain in this session in a few sentences what changed and what to watch for when upgrading, with a link to the release notes. Send nothing when there isn\'t one, and don\'t call a model for what a script can decide.',
 
+  'systemTimers.gone': 'This timer was deleted.',
   'systemTimers.noRuns': 'No runs yet',
 
   'systemTimers.filter.search': 'Search timers',

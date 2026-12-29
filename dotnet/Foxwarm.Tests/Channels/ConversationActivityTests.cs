@@ -443,7 +443,11 @@ public sealed class ConversationActivityTests
             Timer("Check the  nightly\nbuild"),
             Message("model", TextPart("The nightly build passed.")),
         });
-        Assert.Equal("Check the nightly build", TextValue(SingleActivity(started)["timer"]));
+        var trigger = SingleActivity(started)["trigger"]!;
+        Assert.Equal("timer", TextValue(trigger["kind"]));
+        Assert.Equal("t1", TextValue(trigger["id"]));
+        Assert.Equal("Check the nightly build", TextValue(trigger["text"]));
+        Assert.True(trigger["once"]!.GetValue<bool>());
         // The reply follows its Activity.
         Assert.Equal("text", TextValue(started[^1]["kind"]));
         Assert.Equal("The nightly build passed.", TextValue(started[^1]["message"]!["parts"]![0]!["text"]));
@@ -456,7 +460,30 @@ public sealed class ConversationActivityTests
             Message("tool", ResponsePart("c1", "exec", new JsonObject { ["output"] = "ok" })),
             Message("model", TextPart("Finished.")),
         });
-        Assert.Null(SingleActivity(later)["timer"]);
+        Assert.Null(SingleActivity(later)["trigger"]);
+
+        // A webhook names its event; a script's message names the timer that ran it.
+        var webhook = Wire(new JsonObject[]
+        {
+            Message("user", new JsonObject
+            {
+                ["system"] = "<foxwarm-system kind=\"external-input\" webhook=\"ci\" event=\"push\" deliveryId=\"d1\">\n{\"ref\":\"main\"}\n</foxwarm-system>",
+            }),
+            Message("model", TextPart("Only tests changed.")),
+        });
+        Assert.Equal(
+            "{\"kind\":\"webhook\",\"id\":\"ci\",\"text\":\"push\"}",
+            SingleActivity(webhook)["trigger"]!.ToJsonString()
+        );
+        var scripted = Message("user", new JsonObject
+        {
+            ["system"] = "<foxwarm-message type=\"toolscript\" runId=\"r1\">\nThe disk is almost full.\n</foxwarm-message>",
+        });
+        scripted["__meta"] = new JsonObject { ["automation"] = new JsonObject { ["kind"] = "timer", ["id"] = "disks" } };
+        Assert.Equal(
+            "{\"kind\":\"timer\",\"id\":\"disks\",\"text\":\"The disk is almost full.\"}",
+            SingleActivity(Wire(new JsonObject[] { scripted, Message("model", TextPart("Clean it.")) }))["trigger"]!.ToJsonString()
+        );
 
         // The turn ended in `wait`; the timer started the next one, which replies directly.
         var waited = Wire(new JsonObject[]
@@ -470,7 +497,7 @@ public sealed class ConversationActivityTests
             Message("model", TextPart("The report is ready.")),
         });
         var waitedActivity = Assert.Single(waited, row => row["activity"] is not null);
-        Assert.Equal("Check report", TextValue(waitedActivity["activity"]!["timer"]));
+        Assert.Equal("Check report", TextValue(waitedActivity["activity"]!["trigger"]!["text"]));
 
         // A later wake by something else started the replying turn: no timer line.
         var woken = Wire(new JsonObject[]
@@ -500,7 +527,7 @@ public sealed class ConversationActivityTests
         });
         var activities = woken.Where(row => row["activity"] is not null).ToArray();
         Assert.NotEmpty(activities);
-        Assert.Null(activities[^1]["activity"]!["timer"]);
+        Assert.Null(activities[^1]["activity"]!["trigger"]);
     }
 
     [Fact]

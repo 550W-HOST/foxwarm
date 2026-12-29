@@ -64,6 +64,8 @@ export interface SystemViewProps {
   onOpenSetupAuthorization?: () => void
   /** Opens the Agents section with this Agent's settings; a new nonce repeats the request. */
   agentRequest?: { agent: string; tab: AgentTab; nonce: number } | null
+  /** Opens this timer or webhook; a new nonce repeats the request. */
+  automationRequest?: { kind: 'timer' | 'webhook'; id: string; nonce: number } | null
   /** Opens the Sessions list filtered by this state; a new nonce repeats the request. */
   sessionsRequest?: { status: ArchitectureStatusFilter; nonce: number } | null
   /** Opens the Usage section for this period; a new nonce repeats the request. */
@@ -79,6 +81,7 @@ export interface SystemViewProps {
 const agentSelectionMemory: { agent: string | null; tab: AgentTab; request: number } = { agent: null, tab: 'overview', request: 0 }
 // The last Sessions filter request applied; like an Agent request, a remount doesn't replay it.
 let appliedSessionsRequest = 0
+let appliedAutomationRequest = 0
 
 /** Node order in System: master, then online Nodes, then by name. */
 function compareDisplayNodes(left: WebUiNodeTarget, right: WebUiNodeTarget) {
@@ -104,6 +107,7 @@ export default function SystemView({
   onOpenAgentMemory,
   onOpenSetupAuthorization,
   agentRequest,
+  automationRequest,
   sessionsRequest,
   usageRequest,
   onOpenUsage,
@@ -171,6 +175,12 @@ export default function SystemView({
   }, [sessionsRequest?.status, sessionsRequest?.nonce])
   const [timerRequest, setTimerRequest] = useState<{ id: string } | null>(null)
   const [webhookRequest, setWebhookRequest] = useState<{ id: string } | null>(null)
+  useEffect(() => {
+    if (!automationRequest || automationRequest.nonce <= appliedAutomationRequest) return
+    appliedAutomationRequest = automationRequest.nonce
+    const show = automationRequest.kind === 'webhook' ? setWebhookRequest : setTimerRequest
+    show({ id: automationRequest.id })
+  }, [automationRequest])
   const [timersSessionFilter, setTimersSessionFilter] = useState<string | null>(null)
   const showActivity = useCallback((filters: ActivityFilters, period?: 'recent') => {
     setActivityRequest({ filters, period })
