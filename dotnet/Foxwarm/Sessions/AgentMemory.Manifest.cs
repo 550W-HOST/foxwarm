@@ -193,7 +193,7 @@ internal sealed partial class SessionManager
                 count.Waiting
                     + (SessionCatalog.Flag(row["_runtimeState"]?["awaitingApproval"])
                         || !current.Busy && (current.Wait is not null || SessionCatalog.Number(current.Questions?["open"]) > 0) ? 1 : 0)
-                    - (previous is { Busy: false } && SessionCatalog.Number(previous.Questions?["open"]) > 0 ? 1 : 0)
+                    - (previous is { Busy: false } && (previous.Wait is not null || SessionCatalog.Number(previous.Questions?["open"]) > 0) ? 1 : 0)
             );
         }
     }

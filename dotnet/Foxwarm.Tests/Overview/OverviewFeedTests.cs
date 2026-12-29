@@ -10,10 +10,12 @@ public sealed class OverviewFeedTests
     [Theory]
     [InlineData("{\"questions\":{\"open\":1}}", "waiting", false)]
     [InlineData("{\"questions\":{\"open\":1,\"approvals\":1}}", "waiting", true)]
+    [InlineData("{\"wait\":{\"id\":\"w\"}}", "waiting", false)]
     [InlineData("{\"llmFailed\":true}", "llm-failed", false)]
     public void Attention_rows_need_only_catalog_metadata(string meta, string state, bool approval)
     {
         var row = new JsonObject { ["id"] = "overnight", ["meta"] = JsonNode.Parse(meta) };
+        row["meta"]!["lastMessageTime"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var projected = OverviewState.Project(row)!;
         Assert.True(projected["active"]!.GetValue<bool>());
         Assert.Equal(state, projected["state"]!.GetValue<string>());

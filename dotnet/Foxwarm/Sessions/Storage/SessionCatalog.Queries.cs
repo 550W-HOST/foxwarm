@@ -549,7 +549,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
                     var value = result[agent];
                     result[agent] = (value.Total, value.Active, reader.GetInt32(1), 0);
                 }
-            using (var command = Command(db!, "SELECT agent,COUNT(*) FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND busy=0 GROUP BY agent"))
+            using (var command = Command(db!, "SELECT agent,COUNT(*) FROM session_catalog WHERE (json_extract(metadata_json,'$.meta.questions.open')>0 OR json_type(metadata_json,'$.meta.wait.id')='text') AND busy=0 GROUP BY agent"))
             using (var reader = command.ExecuteReader())
                 while (reader.Read())
                 {

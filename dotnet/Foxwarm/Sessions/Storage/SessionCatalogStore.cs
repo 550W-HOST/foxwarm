@@ -42,7 +42,7 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject[] BriefRows();
     JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after);
     JsonObject[] QuestionRows(int limit);
-    JsonObject[] FailedRows(int limit);
+    JsonObject[] WaitAndFailureRows(long since, int limit);
     // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
     // busy, nothing queued), false for all others.
     JsonObject[] AgentSessions(string agent);

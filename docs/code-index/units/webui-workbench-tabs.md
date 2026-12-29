@@ -46,7 +46,7 @@ Manual wheel/range scrolling remains in place through Session metadata updates, 
 
 ## Closing and moving tabs
 
-- The pane and tab menus reopen the most recent close operation. The window keeps ten batches in memory, with the original tab positions, pane and active tab. When the pane is gone the batch joins the focused pane in order. Moves and automatic cleanup are not user closes. The browser retains its own reopen shortcut.
+- The pane and tab menus reopen the most recent close operation. The window keeps ten batches in memory, with the original tab positions, pane and active tab. When the pane is gone the batch joins the focused pane in order. If the tab is already open, reopening consumes the entry and focuses its current pane. Moves and automatic cleanup are not user closes. The browser retains its own reopen shortcut.
 - The pane menu lists the pane’s tabs when the strip overflows. Choosing one activates and reveals it.
 - Moving Management opens its current section. Owners of retained editors confirm potential draft loss through the in-app dialog. A Search move carries query and scope in the URL fragment and reruns a submitted search; a draft stays editable.
 

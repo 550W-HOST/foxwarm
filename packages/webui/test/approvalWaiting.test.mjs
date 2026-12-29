@@ -27,6 +27,23 @@ const held = (since, waits = [{ start: since }]) => ({ state: 'running-tool', bu
 const running = since => ({ state: 'running-tool', busy: true, queueLength: 0, since, tool: { id: 'c1', name: 'exec', startedAt: since } })
 const idle = { state: 'idle', busy: false, queueLength: 0 }
 
+test('a failed attempt spans only a nearby recovery and does not imply missing usage', () => {
+  const start = 1_000_000
+  const failed = { sessionId: 's', seq: 1, kind: 'llm', status: 'error', start, end: start }
+  const model = (gap, links = []) => buildWaterfallModel({
+    sessions: [{ id: 's', runtimeState: idle }], peers: [], links, cursors: {},
+    events: [failed, { sessionId: 's', seq: 3, kind: 'llm', partial: true, start: start + gap, end: start + gap + SECOND }],
+  }, start + gap + SECOND).sessions.get('s').calls.find(call => call.failed)
+  const retry = model(600 * SECOND)
+  assert.equal(retry.end, start + 600 * SECOND)
+  assert.equal(model(601 * SECOND).end, start)
+  assert.equal(model(30 * SECOND, [{ key: 'input', kind: 'user', from: { lane: 'user' }, to: { sessionId: 's', seq: 2, at: start + SECOND }, sentAt: start + SECOND }]).end, start)
+  const totals = waterfallTotals([retry])
+  assert.equal(totals.failed, 1)
+  assert.equal(totals.withoutCost, 0)
+  assert.equal(totals.withoutTokens, 0)
+})
+
 test('a held turn shows and counts as waiting but still occupies the Session', () => {
   const session = { id: 'main/a', busy: true, runtimeState: held(1) }
   assert.equal(state.getSessionRuntimeStateName(session), 'waiting')

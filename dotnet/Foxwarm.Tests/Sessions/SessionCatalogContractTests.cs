@@ -532,8 +532,9 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         var failed = Row("failed", 65);
         failed["meta"]!["llmFailed"] = true;
         catalog.Upsert([busy, queued, managed, waiting, asking, approving, old, failed]);
-        Assert.Equal(["failed"], Ids(catalog.FailedRows(10)));
-        Assert.Equal(2, catalog.AgentActivityCounts()["main"].Waiting);
+        Assert.Equal(["waiting", "old-wait", "failed"], Ids(catalog.WaitAndFailureRows(60, 10)));
+        Assert.Equal(["waiting", "old-wait"], Ids(catalog.WaitAndFailureRows(70, 10)));
+        Assert.Equal(4, catalog.AgentActivityCounts()["main"].Waiting);
         Assert.Equal(["busy", "managed", "queued"], catalog.RestartIds());
         Assert.Equal(["approving"], catalog.PendingApprovalIds());
         Assert.Equal(["approving", "asking"], Ids(catalog.QuestionRows(10)));

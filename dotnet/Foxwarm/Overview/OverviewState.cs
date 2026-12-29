@@ -27,6 +27,7 @@ internal sealed class OverviewState
     private bool countersChanged;
 
     internal bool Initialized { get; private set; }
+    internal static long FailureCutoff => DateTimeOffset.UtcNow.AddDays(-3).ToUnixTimeMilliseconds();
 
     // A flight was dropped at the in-flight cap. Clients still hold it, and its end would be
     // dropped as unknown, so everyone resynchronizes from a snapshot (see TakeEvicted).
@@ -361,6 +362,14 @@ internal sealed class OverviewState
         countersChanged = true;
     }
 
+    internal void ExpireFailures()
+    {
+        var cutoff = FailureCutoff;
+        foreach (var (id, row) in rows)
+            if (SessionWait.Text(row["state"]) == "llm-failed" && SessionWait.Number(row["since"]) < cutoff)
+                dirty.Add(id);
+    }
+
     /// <summary>Reads the rows of changed Sessions. A Session that is no longer active leaves.</summary>
     internal void RefreshRows(Func<string, JsonObject?> read)
     {
@@ -457,10 +466,15 @@ internal sealed class OverviewState
             return null;
         var runtime = row["_runtimeState"] as JsonObject;
         var questions = row["meta"]?["questions"];
-        var waiting = SessionCatalog.Number(questions?["open"]) > 0;
+        var catalogWait = row["meta"]?["wait"] as JsonObject;
+        var waiting = catalogWait is not null || SessionCatalog.Number(questions?["open"]) > 0;
         var failed = SessionCatalog.Flag(row["meta"]?["llmFailed"]);
         if ((runtime is null || SessionWait.Text(runtime["state"]) == "idle") && (waiting || failed))
             runtime = new JsonObject { ["state"] = waiting ? "waiting" : "llm-failed" };
+        var failure = SessionWait.Text(runtime?["state"]) == "llm-failed";
+        var lastMessage = SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0;
+        if (failure && (SessionCatalog.Flag(row["archived"]) || lastMessage < FailureCutoff))
+            return null;
         var projected = new JsonObject
         {
             ["id"] = id,
@@ -485,7 +499,9 @@ internal sealed class OverviewState
             || waiting && SessionCatalog.Number(questions?["approvals"]) > 0 && !SessionCatalog.Flag(row["busy"])
         )
             projected["awaitingApproval"] = true;
-        if (SessionWait.Number(runtime["since"]) is double since)
+        if (failure)
+            projected["since"] = lastMessage;
+        else if (SessionWait.Number(runtime["since"]) is double since)
             projected["since"] = since;
         if (SessionWait.Number(runtime["queueLength"]) is > 0 and var queued)
             projected["queue"] = queued;
@@ -515,7 +531,7 @@ internal sealed class OverviewState
         // An explicit wait's stated reason, already one bounded line. A wait on the user's answer
         // keeps its own label.
         if (
-            runtime["waiting"] is JsonObject wait
+            (runtime["waiting"] ?? catalogWait) is JsonObject wait
             && SessionWait.Text(wait["waitingFor"]) != "question"
             && SessionWait.Text(wait["reason"]) is { } reason
         )

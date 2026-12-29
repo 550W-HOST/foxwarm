@@ -610,6 +610,14 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()(persist((set, get
     const batch = state.closedTabBatches[0]
     if (!batch) return null
 
+    // A Session can have been opened again from the Sidebar in another pane.
+    if (batch.entries.every(({ tab }) => state.tabsById[tab.id])) {
+      const tabId = batch.entries.find(({ tab }) => tab.id === batch.activeTabId)?.tab.id ?? batch.entries[0].tab.id
+      const pane = findPaneContainingTab(state.root, tabId)!
+      set({ closedTabBatches: state.closedTabBatches.slice(1) })
+      get().activateTab(tabId, { expandPane: true })
+      return { paneId: pane.id, tabId, restoredTabIds: [] }
+    }
     const originalPane = findPaneNode(state.root, batch.paneId)
     const targetPane = originalPane
       || (state.focusedPaneId ? findPaneNode(state.root, state.focusedPaneId) : null)

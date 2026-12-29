@@ -192,7 +192,7 @@ export function sequenceCalls(data: SequenceData): SequenceEvent[] {
   type Point = { seq: number; at: number; answered?: boolean }
   const lanes = new Map(failures.map(event => [event.sessionId, [] as Point[]]))
   for (const event of data.events) {
-    lanes.get(event.sessionId)?.push({ seq: event.seq, at: event.start, answered: event.kind === 'llm' && !event.partial && event.status !== 'error' })
+    lanes.get(event.sessionId)?.push({ seq: event.seq, at: event.start, answered: event.kind === 'llm' && event.status !== 'error' })
   }
   for (const { to, consumedAt } of data.links) {
     const at = consumedAt ?? to.at
@@ -209,9 +209,11 @@ export function sequenceCalls(data: SequenceData): SequenceEvent[] {
   return data.events.map(event => {
     if (event.kind !== 'llm' || event.status !== 'error') return event
     const next = following.get(event.sessionId)?.get(event.seq)
-    const error = next?.answered ? t('sequence.retrySucceeded') : !next && failed.has(event.sessionId)
+    // A later manual continuation is indistinguishable from a retry in the archive.
+    const recovered = next?.answered && next.at - event.start <= 10 * 60_000
+    const error = recovered ? t('sequence.retrySucceeded') : !next && failed.has(event.sessionId)
       ? t('system.sessions.state.llmFailed') : t('sequence.requestHadFailure')
-    return { ...event, end: Math.max(event.start, next?.at ?? event.start), error }
+    return { ...event, end: recovered ? Math.max(event.start, next.at) : event.start, error }
   })
 }
 

@@ -377,11 +377,17 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 .ToArray();
     }
 
-    public JsonObject[] FailedRows(int limit)
+    public JsonObject[] WaitAndFailureRows(long since, int limit)
     {
         using (ReadGate())
             return Rows(
-                    $"SELECT {Columns} FROM session_catalog WHERE json_extract(metadata_json,'$.meta.llmFailed')=1 ORDER BY recent_rank,session_id LIMIT $p0",
+                    $"""
+                    SELECT {Columns} FROM session_catalog
+                    WHERE json_type(metadata_json,'$.meta.wait.id')='text'
+                       OR (archived=0 AND last_message_time>=$p0 AND json_extract(metadata_json,'$.meta.llmFailed')=1)
+                    ORDER BY json_type(metadata_json,'$.meta.wait.id') IS NULL, recent_rank,session_id LIMIT $p1
+                    """,
+                    since,
                     limit
                 )
                 .ToArray();

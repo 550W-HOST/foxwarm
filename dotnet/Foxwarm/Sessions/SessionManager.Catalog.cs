@@ -665,6 +665,8 @@ internal sealed partial class SessionManager
             foreach (var (owner, row) in changed)
                 if (IsCurrentOwner(owner))
                     owner.PublishStateChanged(row);
+            foreach (var id in change.ChangedIds)
+                Overview.SessionChanged(id);
         }
         catch (Exception error)
         {

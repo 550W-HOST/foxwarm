@@ -286,7 +286,7 @@ export function waterfallTotals(calls: Iterable<WaterfallCall>): WaterfallTotals
     if (call.live) totals.running++
     if (call.kind === 'tool') { totals.toolCalls++; continue }
     totals.modelCalls++
-    if (call.live) continue
+    if (call.live || call.failed) continue
     if (!call.tokensComplete) totals.withoutTokens++
     // A lone zero says nothing about the counts that are missing.
     if (call.tokensComplete || call.tokens) { totals.withTokens++; totals.tokens += call.tokens ?? 0; totals.cachedTokens += call.cachedTokens ?? 0 }

@@ -175,6 +175,15 @@ test('reopening closed tabs restores the batch in its pane and order, or in the 
   assert.equal(state.tabsById.a1.preview, true, 'restored tab records keep their flags')
   assert.equal(state.closedTabBatches.length, 0)
 
+  // A tab closed on the right is already open in the left pane when the close is undone.
+  state.recordClosedTabs('right', [{ tab: tabsById.a1, index: 0 }], 'a1')
+  state.focusPane('right')
+  assert.equal(state.reopenLastClosedTabs().tabId, 'a1')
+  state = useWorkbenchStore.getState()
+  assert.equal(state.focusedPaneId, 'left')
+  assert.equal(state.root.children[0].activeTabId, 'a1')
+  assert.equal(state.closedTabBatches.length, 0)
+
   // Closing a pane's last tabs removes the pane; reopening puts the batch in the current pane.
   useWorkbenchStore.setState({
     tabsById,

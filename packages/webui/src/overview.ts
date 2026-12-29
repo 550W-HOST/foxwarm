@@ -663,7 +663,7 @@ export function activityTone(activity: RowActivity): RowTone {
   }
 }
 
-const PRIORITY: Record<RowTone, number> = { ask: 0, err: 1, model: 2, tool: 2, input: 3, wait: 4, idle: 5 }
+const PRIORITY: Record<RowTone, number> = { ask: 0, wait: 1, model: 2, tool: 2, input: 3, err: 4, idle: 5 }
 
 export function rowActivity(store: OverviewStore, row: OverviewRow, now: number): { activity: RowActivity; since?: number } {
   const id = row.id
@@ -715,15 +715,17 @@ export function sessionGroups(store: OverviewStore, now: number, expanded: Reado
     byAgent.set(row.agent, list)
   }
   const agents: AgentView[] = []
-  let shown = 0
+  // Allocate the global budget before grouping for display: failures in an earlier Agent
+  // must not hide running or waiting Sessions in a later one.
+  const prioritized = [...byAgent.values()].flatMap(views =>
+    views.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone] || a.row.id.localeCompare(b.row.id)).slice(0, AGENT_ROW_LIMIT))
+  const selected = new Set(prioritized.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone]).slice(0, TOTAL_ROW_LIMIT))
   for (const agent of [...byAgent.keys()].sort((a, b) => a.localeCompare(b))) {
-    const views = byAgent.get(agent)!.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone] || a.row.id.localeCompare(b.row.id))
+    const views = byAgent.get(agent)!
     const active = views.filter(view => view.row.active && view.row.state !== 'llm-failed' && !isWaiting(view)).length
     const waiting = views.filter(isWaiting).length
     const open = expanded.has(agent)
-    const room = open ? views.length : Math.max(0, Math.min(AGENT_ROW_LIMIT, TOTAL_ROW_LIMIT - shown))
-    const rows = views.slice(0, room)
-    shown += rows.length
+    const rows = open ? views : views.filter(view => selected.has(view))
     agents.push({ agent, sessions: counts.get(agent) ?? views.length, active, waiting, rows, more: views.length - rows.length, folded: rows.length === 0, expanded: open })
   }
   const quiet = [...counts].filter(([agent]) => !byAgent.has(agent)).map(([agent, sessions]) => ({ agent, sessions }))
@@ -786,7 +788,8 @@ export function nodeViews(store: OverviewStore, now: number): { nodes: NodeView[
   const add = (map: Map<string, number>, node: string, count = 1) => map.set(node, (map.get(node) || 0) + count)
   for (const flight of store.tools.values()) if (flight.tool.source === 'node') add(running, flight.tool.node || 'master')
   for (const row of store.rows.values()) {
-    add(active, row.node || 'master')
+    if (row.active && row.state !== 'llm-failed' && row.state !== 'waiting' && !row.awaitingApproval && row.tool?.approval !== 'pending')
+      add(active, row.node || 'master')
     for (const [node, count] of Object.entries(row.execNodes || {})) add(running, node, count)
   }
   const live = store.liveTargets(now)

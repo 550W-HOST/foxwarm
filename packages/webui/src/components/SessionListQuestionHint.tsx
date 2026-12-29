@@ -36,10 +36,18 @@ export default function SessionListQuestionHint({ scroller, section, count, curr
   useLayoutEffect(() => {
     if (!scroller || !section) { setPlacement('none'); return }
     const hint = layer.current
-    const current = currentSession ? scroller.querySelector<HTMLElement>('[data-session-current]') : null
+    let current: HTMLElement | null = null
+    const observer = new ResizeObserver(() => update())
     const measure = () => {
       setPlacement(readPlacement(scroller, section))
-      if (!hint || !current) return
+      if (!hint) return
+      const selected = currentSession ? scroller.querySelector<HTMLElement>('[data-session-current]') : null
+      if (selected !== current) {
+        if (current) observer.unobserve(current)
+        current = selected
+        if (current) observer.observe(current)
+      }
+      if (!current) { hint.style.top = ''; return }
       const row = current.getBoundingClientRect()
       const top = scroller.getBoundingClientRect().top
       // The layer includes the phone header inset. Move it only until the current row clears it.
@@ -54,14 +62,17 @@ export default function SessionListQuestionHint({ scroller, section, count, curr
       frame = requestAnimationFrame(() => { frame = 0; measure() })
     }
     scroller.addEventListener('scroll', update, { passive: true })
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
-    observer?.observe(scroller)
-    observer?.observe(section)
-    if (current) observer?.observe(current)
-    if (hint) observer?.observe(hint)
+    observer.observe(scroller)
+    observer.observe(section)
+    const rows = new MutationObserver(update)
+    if (hint) {
+      observer.observe(hint)
+      rows.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-session-current'] })
+    }
     return () => {
       scroller.removeEventListener('scroll', update)
-      observer?.disconnect()
+      observer.disconnect()
+      rows.disconnect()
       if (frame) cancelAnimationFrame(frame)
     }
   }, [scroller, section, visible, currentSession])

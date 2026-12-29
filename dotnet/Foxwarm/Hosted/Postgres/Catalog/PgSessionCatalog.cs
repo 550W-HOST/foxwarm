@@ -335,11 +335,16 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
-    public JsonObject[] FailedRows(int limit)
+    public JsonObject[] WaitAndFailureRows(long since, int limit)
     {
         using (ReadGate())
             return Read(tx => Rows(tx,
-                $"SELECT {Columns} FROM session_catalog WHERE metadata_json::json->'meta'->>'llmFailed'='true' ORDER BY recent_rank,session_id LIMIT $1",
+                $"""
+                SELECT {Columns} FROM session_catalog
+                WHERE wait_present OR (archived=0 AND last_message_time>=$1 AND metadata_json::json->'meta'->>'llmFailed'='true')
+                ORDER BY wait_present DESC, recent_rank,session_id LIMIT $2
+                """,
+                (double)since,
                 (long)limit
             )).ToArray();
     }

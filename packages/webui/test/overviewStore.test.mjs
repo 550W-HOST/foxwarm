@@ -101,6 +101,21 @@ test('a gap keeps the view until the next snapshot replaces it', async () => {
   assert.equal(store.rows.size, 0)
 })
 
+test('a backlog of failures yields space to work and waits without inflating Node activity', async () => {
+  const { OverviewStore, sessionGroups, nodeViews } = await load()
+  const store = new OverviewStore()
+  const failures = Array.from({ length: 42 }, (_, i) => ({ id: `failure-${i}`, agent: `agent-${i % 7}`, active: true, state: 'llm-failed' }))
+  store.apply(snapshot({ sessions: [
+    ...failures,
+    { id: 'pending', agent: 'agent-0', active: true, state: 'waiting' },
+    { id: 'work', agent: 'z', active: true, state: 'running-tool' },
+  ], inFlight: { models: [], tools: [{ id: 1, sessionId: 'work', tool: { source: 'node', name: 'exec' }, startedAt: 900 }], asks: [] } }), 1_000)
+  const { agents } = sessionGroups(store, 1_000)
+  assert.equal(agents[0].rows[0].row.id, 'pending')
+  assert.equal(agents.at(-1).rows[0].row.id, 'work')
+  assert.equal(nodeViews(store, 1_000).nodes[0].active, 1)
+})
+
 test('rows are capped per Agent and overall; quiet Agents share one line', async () => {
   const { OverviewStore, sessionGroups, AGENT_ROW_LIMIT, TOTAL_ROW_LIMIT } = await load()
   const store = new OverviewStore()

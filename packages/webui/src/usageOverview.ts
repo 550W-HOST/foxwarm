@@ -248,9 +248,10 @@ export function usageSeries(report: UsageReport, metric: UsageMetric): UsageSeri
 
 /** One color per chart series: eight hues around the theme accent's hue, plus the muted Other series. */
 export const USAGE_SERIES_COLOR_COUNT = 9
-const USAGE_SERIES_LIGHTNESS = { light: '0.48', dark: '0.76' } as const
+const USAGE_SERIES_LIGHTNESS = { light: '0.57', dark: '0.76' } as const
 const USAGE_SERIES_CHROMA = '0.13'
-const USAGE_SERIES_HUE_STEP = 45
+// Step through all eight slots in jumps of three so neighbours differ by 135°.
+const USAGE_SERIES_HUE_STEP = 135
 
 export function usageSeriesColors(mode: 'light' | 'dark'): string[] {
   const series = Array.from({ length: USAGE_SERIES_COLOR_COUNT - 1 }, (_, index) =>
