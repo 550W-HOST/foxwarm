@@ -337,7 +337,7 @@ internal sealed partial class SessionToolExecutor(
         if (!Programmatic && !unattended && FastRun is null)
         {
             var details = ToolRuntime(pending.Resolved);
-            details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending" };
+            details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending", ["since"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
             lease = hosted.BeginTool(details, callActivity: false);
             hosted.Entry.Foreground.Progress(null);
         }

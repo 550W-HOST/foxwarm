@@ -15,6 +15,7 @@ import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
 import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { nodeTargetAllowed, requireNodeTarget, useMasterNodeOffered, useMasterNodeRoot } from './masterNode'
+import { noteRevealPlace } from './globalSearch'
 import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
@@ -89,6 +90,9 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
       'noopener,noreferrer',
     )
   }
+
+  const chatSessionId = target.kind === 'chat' ? target.sessionId : null
+  useEffect(() => { noteRevealPlace([chatSessionId]) }, [chatSessionId])
 
   let content
   if (target.kind === 'chat') {

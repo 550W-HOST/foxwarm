@@ -44,7 +44,7 @@ export interface SessionRuntimeState {
   busy: boolean
   /** The turn's foreground tool work is held for an approval decision: the Session is waiting, not running. */
   awaitingApproval?: true
-  /** When this turn was held for approvals; a pending one has no end. */
+  /** When every running call of this turn waited for an approval; a pending wait has no end. */
   approvalWaits?: Array<{ start: number; end?: number }>
   /** The latest reasoning heading and tool summary since the latest input; the owner omits it when unknown. */
   activity?: SessionRuntimeActivity
@@ -69,7 +69,9 @@ export interface SessionRuntimeState {
     executionNode?: string
     argsPreview?: string
     /** Set while the call waits for a tool approval decision. */
-    approval?: { id: string; status: 'pending' }
+    approval?: { id: string; status: 'pending'; since?: number }
+    /** How long the script was held for the approvals already decided. */
+    heldMs?: number
     startedAt: number
   }
   waiting?: {

@@ -311,6 +311,59 @@ public sealed class ConversationActivityTests
         Assert.True(Flag(requestingTurn["workedShown"]));
     }
 
+    // One rule while a turn runs and once it is recorded: it works while any foreground call works,
+    // and waits only while all of them wait for approvals.
+    [Theory]
+    // The command runs through the script's wait.
+    [InlineData(41, 0, 42, 0)]
+    // The command ends inside the wait; the script's earlier work ran beside it.
+    [InlineData(20, 20, 22, 20)]
+    // The script alone.
+    [InlineData(0, 18, 20, 22)]
+    public void A_scripts_approval_wait_counts_the_same_while_running_and_recorded(
+        double commandEnd, double heldFrom, double worked, double waited)
+    {
+        // The script runs a command from 10 to 18, waits until 40 and writes until 41.
+        JsonObject Step(double from, double to) =>
+            new() { ["name"] = "step", ["status"] = "completed", ["startedAt"] = At(from), ["durationMs"] = (to - from) * Second };
+        var parallel = commandEnd > 0;
+        var script = CallPart("c1", "run_script");
+        List<JsonObject> history =
+        [
+            Row("user", 1, At(0), TextPart("Go.")),
+            WithMeta(
+                parallel ? Row("model", 11, At(10), script, CallPart("c2", "exec")) : Row("model", 11, At(10), script),
+                new JsonObject { ["llmRequestId"] = "r1", ["llmRequestTiming"] = Timing(0, 10) }
+            ),
+        ];
+        var running = Running(At(10));
+        if (heldFrom > 0)
+            running["approvalWaits"] = new JsonArray(new JsonObject { ["start"] = At(heldFrom), ["end"] = At(40) });
+        var live = SingleActivity(Wire(history, timing: Context(running, 41)));
+
+        var receipt = ResponsePart("c1", "run_script", new JsonObject { ["output"] = "ok" }, new JsonObject
+        {
+            // As recorded: nine seconds of its own, up to its end.
+            ["executionTiming"] = Timing(32, 41),
+            ["__meta"] = new JsonObject { ["toolScriptSubCalls"] = new JsonArray(Step(10, 18), Step(40, 41)) },
+        });
+        history.Add(parallel
+            ? Row("tool", 12, At(41), receipt, ResponsePart("c2", "exec", new JsonObject { ["output"] = "ok" }, new JsonObject { ["executionTiming"] = Timing(10, commandEnd) }))
+            : Row("tool", 12, At(41), receipt));
+        history.Add(WithMeta(
+            Row("model", 13, At(42), TextPart("Done.")),
+            new JsonObject { ["llmRequestId"] = "r2", ["llmRequestTiming"] = Timing(41, 42) }
+        ));
+        var ended = SingleActivity(Wire(history, timing: Context(Idle(), 60)));
+
+        Assert.Equal(worked * Second, NumberValue(ended["workedMs"]));
+        Assert.Equal(waited * Second, NumberValue(ended["waitedMs"]));
+        // The last request took one more second.
+        Assert.Equal(NumberValue(ended["workedMs"]) - Second, NumberValue(live["workedMs"]));
+        Assert.Equal(NumberValue(ended["waitedMs"]), NumberValue(live["waitedMs"]));
+        Assert.Equal("worked", TextValue(live["runningField"]));
+    }
+
     [Fact]
     public void A_call_turned_down_or_timed_out_lists_its_approval_wait_too()
     {

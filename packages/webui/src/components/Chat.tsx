@@ -180,6 +180,8 @@ interface ChatJump {
   /** `context` keeps some lines above the target in view; a number puts that fraction of it at the very top. */
   place?: 'context' | number
   flash?: boolean
+  /** False once the user went elsewhere; the jump then ends where it is. */
+  current?: () => boolean
   settle?: (shown: boolean) => void
 }
 
@@ -1257,6 +1259,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // has to mount or load first. The ref keeps `jump` stable and its view of the history current.
   const startJumpRef = useRef<(target: ChatJump) => void>(() => {})
   startJumpRef.current = target => {
+    if (target.current?.() === false) return
     dropJump()
     const index = target.index ?? (target.seq === undefined ? -1 : messages.findIndex(message => message.__meta?.seq === target.seq || message.conversation?.targetSeq === target.seq))
     if (index < 0 && target.rows !== 'all' && !(historyMode === 'continuous' && target.seq !== undefined)) { target.settle?.(false); return }
@@ -2216,6 +2219,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useLayoutEffect(() => {
     const pending = jumpRef.current
     if (!pending || pending.revision !== jumpRevision) return
+    if (pending.current?.() === false) { dropJump(); return }
     const { seq } = pending
     // A folded source must be explicitly identified by the server (there can be gaps).
     const index = seq === undefined ? -1 : messages.findIndex(message => message.__meta?.seq === seq || message.conversation?.targetSeq === seq)
@@ -2231,6 +2235,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         turnLoadTimerRef.current = window.setTimeout(() => {
           turnLoadTimerRef.current = null
           if (jumpRef.current !== pending) return
+          if (pending.current?.() === false) { dropJump(); return }
           const loaded = () => {
             if (jumpRef.current !== pending) return
             pending.page = 'loaded'
@@ -2300,13 +2305,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // reaches an Archive sequence its projection holds, like the turn scrollbar; active history
   // shows only a loaded message. Either way the jump settles once: shown (the row reached is
   // highlighted briefly) or not, which sends the caller to the History view.
-  const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => jump({
-    seq, exact: true, flash: true, settle, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
+  const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void, current?: () => boolean) => jump({
+    seq, current, exact: true, flash: true, settle, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
   }), [jump])
   // A timeline opens a tool call: the Activity or tool group that folds it opens, and the call is
   // highlighted in place of the whole row.
-  const revealStep = useCallback((seq: number, step: number, settle: (shown: boolean) => void) => jump({
-    seq, exact: true, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
+  const revealStep = useCallback((seq: number, step: number, settle: (shown: boolean) => void, current: () => boolean) => jump({
+    seq, current, exact: true, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
     settle: shown => {
       settle(shown)
       if (!shown) return
@@ -2314,7 +2319,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         const message = `[data-detail-seq="${seq}"]`
         return timeline.querySelector<HTMLElement>(`${message} [data-search-tool-index="${step - 1}"]`) ?? timeline.querySelector<HTMLElement>(message)
       }
-      const land = () => jump({ seq, direct: true, place: 'context', flash: true, find: (timeline, reached) => findStep(timeline) ?? findMessageRow(timeline, seq, reached) })
+      const land = () => jump({ seq, current, direct: true, place: 'context', flash: true, find: (timeline, reached) => findStep(timeline) ?? findMessageRow(timeline, seq, reached) })
       const activity = currentHistoryRef.current.messages.find(message => message.conversation?.activity?.detailCount
         && message.conversation.seq <= seq && seq <= message.conversation.lastSeq)?.conversation
       const timeline = committedTimelineRef.current
@@ -2325,7 +2330,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     },
   }), [jump])
   useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded && (isFullHistoryLoaded || earlierHistoryError), timelineView, onTimelineViewChange,
-    (seq, settle, step) => step === undefined ? revealMessage(seq, settle) : revealStep(seq, step, settle))
+    (seq, settle, current, step) => step === undefined ? revealMessage(seq, settle, current) : revealStep(seq, step, settle, current))
 
   // Find over the whole Session (D-webui-find-whole-session). It counts messages, newest first,
   // so earlier ones found later never move the current one. A match loads and shows like any

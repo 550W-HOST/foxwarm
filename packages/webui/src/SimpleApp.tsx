@@ -6,7 +6,7 @@ import { codeFileHref, type OpenCodeFileHandler } from './components/CodeFileLin
 import { hasBrief, useBriefUnread } from './sessionBrief'
 import { loadMasterNodeOffered } from './masterNode'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
-import { requestMessageReveal, type MessageHit } from './globalSearch'
+import { beginJump, noteRevealPlace, requestMessageReveal, type MessageHit } from './globalSearch'
 import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 import Chat from './components/Chat'
 import SimpleSidebar, { SimpleDrawer } from './components/SimpleSidebar'
@@ -167,6 +167,7 @@ export default function SimpleApp() {
   const [creating, setCreating] = useState(false)
   const [detail, setDetail] = useState<SubtreeSession | 'brief' | null>(null)
   const openChild = detail === 'brief' ? null : detail
+  useEffect(() => { noteRevealPlace([topicId, openChild?.id]) }, [topicId, openChild?.id])
   const [fileLinksReady, setFileLinksReady] = useState(false)
   useEffect(() => {
     if (detail === 'brief' && !isMember() && !fileLinksReady) {
@@ -371,7 +372,7 @@ export default function SimpleApp() {
     if (topic !== topicId) { openTopic(topic); setTopicName(hit.topicName || null) }
     if (hit.sessionId === topic) setDetail(null)
     else setDetail({ id: hit.sessionId, displayName: hit.displayName ?? null })
-    if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, { onUnavailable: () => setMessageGone(Date.now()) })
+    if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, { current: beginJump(), onUnavailable: () => setMessageGone(Date.now()) })
   }, [closeSearch, openTopic, topicId])
 
   // A Session a command opened (`/session new`, `/fork --attach`): a topic (a top-level Session

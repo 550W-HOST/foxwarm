@@ -117,6 +117,35 @@ internal static partial class ConversationTiming
             ? new ConversationWorkInterval(from, to) : null;
     }
 
+    // When a recorded call worked. A script's record starts later by the approvals its calls waited
+    // for, which would lay its earlier work over the wait. Its calls keep their own times, so the
+    // gaps before them show where it was held.
+    private static IEnumerable<ConversationWorkInterval> WorkIntervals(JsonObject response)
+    {
+        if (ReadWorkInterval(response["executionTiming"]) is not { } run) yield break;
+        var calls = ((response["__meta"] as JsonObject)?["toolScriptSubCalls"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Where(call => Timestamp(call["startedAt"]) is not null)
+            .Select(call => (Start: Timestamp(call["startedAt"])!.Value, Duration: Number(call["durationMs"])))
+            .OrderBy(call => call.Start)
+            .ToArray();
+        var from = calls.Length > 0 ? Math.Min(calls[0].Start, run.Start) : run.Start;
+        var held = run.Start - from;
+        var reached = from;
+        foreach (var call in calls)
+        {
+            var gap = Math.Min(held, call.Start - reached);
+            if (gap > 0)
+            {
+                if (call.Start - gap > from) yield return new(from, call.Start - gap);
+                from = call.Start;
+                held -= gap;
+            }
+            reached = Math.Max(reached, call.Duration is double duration ? call.Start + duration : run.End);
+        }
+        yield return new(Math.Min(from + held, run.End), run.End);
+    }
+
     private static bool HeldWithoutRunning(JsonObject? response)
     {
         if (ReadWorkInterval(response?["executionTiming"]) is not null) return false;
@@ -369,7 +398,7 @@ internal static partial class ConversationTiming
             foreach (var part in Parts(message))
             {
                 if (part["functionResponse"] is not JsonObject response) continue;
-                if (ReadWorkInterval(response["executionTiming"]) is { } execution) spans.Add(execution);
+                spans.AddRange(WorkIntervals(response));
                 if (Text(response["tool_use_id"]) is { Length: > 0 } responseId) responses[responseId] = response;
             }
         }

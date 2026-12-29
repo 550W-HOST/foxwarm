@@ -357,8 +357,7 @@ internal sealed partial class SessionOwner
     // once the script has left the foreground (detached) or while another approval already marks
     // it. Returns the marker to clear.
     //
-    // Each marker, like an approval lease of BeginTool, also opens one of the turn's approval
-    // waits, so a running turn's work time can leave out the time it was held.
+    // The time the script was held stays on its call (`heldMs`), as its record will leave it out.
     internal JsonObject? MarkScriptApproval(string scriptCallId, string approvalId)
     {
         JsonObject? marker = null;
@@ -374,8 +373,9 @@ internal sealed partial class SessionOwner
                 {
                     ["id"] = approvalId,
                     ["status"] = "pending",
+                    ["since"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 };
-                BeginApprovalWait(marker);
+                TrackHeldLocked();
                 ShowRunningToolLocked();
             }
         }
@@ -389,34 +389,46 @@ internal sealed partial class SessionOwner
         var cleared = false;
         lock (runtimeGate)
         {
-            EndApprovalWait(marker);
             foreach (var (projection, _) in runningTools)
                 if (projection["tool"] is JsonObject tool && ReferenceEquals(tool["approval"], marker))
+                {
                     cleared = tool.Remove("approval");
+                    var since = SessionWait.Number(marker["since"])!.Value;
+                    tool["heldMs"] = (SessionWait.Number(tool["heldMs"]) ?? 0)
+                        + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - since;
+                }
             if (cleared)
+            {
+                TrackHeldLocked();
                 ShowRunningToolLocked();
+            }
         }
         if (cleared)
             PublishStateChanged();
     }
 
-    private sealed class ApprovalWait(object key, long start)
+    private sealed class ApprovalWait(long start)
     {
-        internal object Key { get; } = key;
         internal long Start { get; } = start;
         internal long? End { get; set; }
     }
 
-    // The current turn's foreground approval waits, under runtimeGate.
+    // When the current turn was held, under runtimeGate: every foreground call that ran waited for
+    // an approval. While one of them still works the turn works, as its recorded calls will say.
     private readonly List<ApprovalWait> approvalWaits = [];
 
-    private void BeginApprovalWait(object key) =>
-        approvalWaits.Add(new(key, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-
-    private void EndApprovalWait(object key)
+    private void TrackHeldLocked()
     {
-        if (approvalWaits.Find(wait => ReferenceEquals(wait.Key, key)) is { } wait)
-            wait.End ??= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var held = runningTools.Count > 0
+            && runningTools.TrueForAll(tool => tool.Projection["tool"]?["approval"] is not null);
+        var open = approvalWaits.Count > 0 && approvalWaits[^1].End is null ? approvalWaits[^1] : null;
+        if (held == open is not null)
+            return;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (open is not null)
+            open.End = now;
+        else
+            approvalWaits.Add(new(now));
     }
 
     // Waits of this busy period; those of earlier turns are dropped. A pending one has no end.

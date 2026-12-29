@@ -231,6 +231,51 @@ try {
   }
   await shot('timeline-step-compacted')
 
+  // A jump whose history fails or comes late: Retry carries it on, going elsewhere gives it up.
+  let historyReply = null
+  await page.setRequestInterception(true)
+  page.on('request', request => {
+    if (historyReply && new URL(request.url()).pathname.endsWith('/history/conversation')) historyReply(request)
+    else request.continue()
+  })
+  const fail = request => request.respond({ status: 503, contentType: 'application/json', body: '{}' })
+  const late = request => setTimeout(() => request.continue().catch(() => {}), 3000)
+  const retry = () => page.evaluateHandle(() => [...document.querySelectorAll('.foxwarm-chat-root [data-continuous-history] button')].find(button => button.checkVisibility()))
+  const shown = text => page.evaluate(text => [...document.querySelectorAll('.foxwarm-chat-root .foxwarm-tool-card')].some(item => item.checkVisibility() && item.textContent.includes(text)), text)
+  const stays = async (label, check, ms = 2500) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) assert(await check(), label)
+  }
+  for (const [name, reply] of [['failed', fail], ['late', late]]) {
+    await useView('grouped')
+    historyReply = reply
+    await openStep(old, 'echo early-step')
+    await page.waitForFunction(() => localStorage.getItem('foxwarm_timeline_view_v1') === 'conversation')
+    if (name === 'failed') await until(async () => (await retry()).asElement(), 'the failed history', 10000)
+    await open(work)
+    historyReply = null
+    await open(old)
+    await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-root')].some(root => root.checkVisibility() && root.textContent.includes('Plain reply.')))
+    await stays('a jump given up does not run later: ' + name, async () => !await flashed() && !await shown('Read the early log'), 4000)
+  }
+  await useView('grouped')
+  historyReply = fail
+  await openStep(old, 'echo early-step')
+  const again = await until(async () => (await retry()).asElement(), 'the failed history', 10000)
+  historyReply = null
+  await again.click()
+  await until(async () => (await flashed()).includes('Read the early log'), 'the jump after Retry', 15000)
+  await stays('the retried jump stays', () => shown('Read the early log'), 1500)
+
+  // Of two steps asked for one after the other, the later one is shown.
+  await useView('conversation')
+  historyReply = late
+  await openStep(old, 'echo early-step')
+  await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${old.id}"]`)
+  await openStep(old, 'echo other-step')
+  historyReply = null
+  await until(async () => (await flashed()).includes('Read another log'), 'the later step', 15000)
+  await stays('the earlier step does not come back', async () => !(await flashed()).includes('Read the early log'), 4000)
+
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
   await open(work)

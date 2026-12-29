@@ -17,7 +17,7 @@ import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
-import { beginJump, checkReference, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
+import { beginJump, checkReference, noteRevealPlace, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -595,6 +595,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   placeRef.current = () => place + window.location.hash
   const focusedChatRef = useRef(focusedChatSessionId)
   focusedChatRef.current = focusedChatSessionId
+  const focusedChatTabSession = focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : null
+  useEffect(() => { noteRevealPlace([focusedChatSessionId, focusedChatTabSession]) }, [place, focusedChatSessionId, focusedChatTabSession])
   // Workbench layout shortcuts (D-webui-workbench-shortcuts), only with the desktop layout, whose
   // tabs are visible. Focused content that takes the key, such as xterm sending a control key to
   // the shell, has handled it already; the Code workbench is its own document. While a modal
@@ -1319,7 +1321,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     const open = (id: string) => {
       // The Chat reports a message it can't show after the Session has opened.
       const here = () => latest() && (placeRef.current() === origin || focusedChatRef.current === id)
-      requestMessageReveal(id, seq, { onUnavailable: () => { if (here()) inHistory() }, switchView: fromSearch ? here : undefined })
+      requestMessageReveal(id, seq, { current: here, onUnavailable: inHistory, switchView: fromSearch })
       void showChatTab(id)
     }
     void readSessionsById([sessionId], new AbortController().signal).then(

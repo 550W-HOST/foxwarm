@@ -118,11 +118,13 @@ public sealed partial class ToolApprovalGateTests
         var held = await Until("held", state => SessionCatalog.Flag(state["awaitingApproval"]));
         Assert.Equal("script", SessionWait.Text(held["tool"]!["id"]));
         Assert.Equal(SessionWait.Text(pending["id"]), SessionWait.Text(held["tool"]!["approval"]!["id"]));
+        // The other command still works, so this isn't waiting time yet.
+        Assert.False(held.ContainsKey("approvalWaits"));
         if (background)
         {
             var left = await Until("left the foreground", state => SessionWait.Text(state["tool"]?["id"]) == "command");
             Assert.False(SessionCatalog.Flag(left["awaitingApproval"]));
-            Assert.NotNull(left["approvalWaits"]!.AsArray().Single()!["end"]);
+            Assert.False(left.ContainsKey("approvalWaits"));
         }
         await File.WriteAllTextAsync(Path.Combine(f.Work, "release"), "");
         if (!background)
@@ -130,6 +132,9 @@ public sealed partial class ToolApprovalGateTests
             var alone = await Until("the command ended", state => state["moreRunning"] is null);
             Assert.True(SessionCatalog.Flag(alone["awaitingApproval"]));
             Assert.Equal("script", SessionWait.Text(alone["tool"]!["id"]));
+            var wait = Assert.Single(alone["approvalWaits"]!.AsArray())!;
+            Assert.Null(wait["end"]);
+            Assert.True(SessionWait.Number(wait["start"]) > SessionWait.Number(alone["tool"]!["approval"]!["since"]));
         }
         await f.Manager.DecideToolApprovalAsync(owner, SessionWait.Text(pending["id"])!, true, null, Administrator);
         await turn.WaitAsync(TimeSpan.FromSeconds(30));

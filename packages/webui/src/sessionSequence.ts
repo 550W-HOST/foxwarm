@@ -224,13 +224,13 @@ export function liveSequenceEvents(sessions: SequenceSession[], now: number): Se
     const state = session.runtimeState
     if (!state?.busy && !session.busy) continue
     if (state?.awaitingApproval) {
-      const pending = (state.approvalWaits || []).filter(wait => wait.end === undefined).map(wait => wait.start)
-      const start = pending.length ? Math.min(...pending) : state.tool?.startedAt ?? state.since
+      // A batch that settles its approvals may name no call.
+      const start = state.tool?.approval?.since ?? state.approvalWaits?.find(wait => wait.end === undefined)?.start ?? state.tool?.startedAt ?? state.since
       if (start) result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool?.name, start, end: Math.max(now, start), live: true, preview: state.tool?.argsPreview, awaitingApproval: true })
     } else if (state?.state === 'running-tool' && state.tool?.startedAt) {
       // Like a recorded call, a script's own time leaves out the approvals it waited for.
       const startedAt = state.tool.startedAt
-      const held = (state.approvalWaits || []).reduce((sum, wait) => sum + (wait.end !== undefined && wait.start >= startedAt ? wait.end - wait.start : 0), 0)
+      const held = state.tool.heldMs ?? 0
       result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool.name, start: startedAt + held, end: Math.max(now, startedAt + held), status: 'ok', live: true, preview: state.tool.argsPreview })
     } else if (state?.state === 'requesting-model' && state.since) {
       result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'llm', start: state.since, end: Math.max(now, state.since), live: true, modelId: state.active?.modelKey })

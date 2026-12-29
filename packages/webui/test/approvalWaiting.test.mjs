@@ -144,9 +144,16 @@ test('a decided approval keeps its bar before the call it held', () => {
 
 test('a running script leaves out the approvals it waited for, as its record will', () => {
   const now = 1_000 * SECOND
-  const script = { ...running(now - 100 * SECOND), approvalWaits: [{ start: now - 90 * SECOND, end: now - 30 * SECOND }] }
+  const script = running(now - 100 * SECOND)
+  script.tool.heldMs = 60 * SECOND
   const [call] = buildWaterfallModel(sequence([], script), now).sessions.get('main/a').calls
   assert.equal(call.end - call.start, 40 * SECOND)
+  // Asking beside a command that still runs: the turn itself has no wait yet, the script has.
+  const asking = held(now - 100 * SECOND, undefined)
+  delete asking.approvalWaits
+  asking.tool.approval.since = now - 20 * SECOND
+  const [wait] = buildWaterfallModel(sequence([], asking), now).sessions.get('main/a').calls
+  assert.equal(wait.end - wait.start, 20 * SECOND)
 })
 
 // Timing facts are asserted in dotnet/Foxwarm.Tests/Channels/ConversationActivityTests.cs.
