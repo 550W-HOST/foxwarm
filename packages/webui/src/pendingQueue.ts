@@ -4,7 +4,7 @@ import type { SubmittedContent } from './composerSubmissions'
 import type { SendResult } from './sendFailure'
 import type { SendDelivery } from './sendDelivery'
 import { afterPost, canEditPending, needsCheck, PendingBatch, pendingSend, replacePending, retention, type PendingSend } from './pendingSends'
-import { pendingTransaction, watchPending } from './pendingStore'
+import { loginCurrent, pendingTransaction, watchLoginChange, watchPending } from './pendingStore'
 import { webUiRealtime } from './realtime'
 import { BEFORE_UPDATE_RELOAD } from './updateReload'
 
@@ -29,6 +29,7 @@ export function pendingQueue(sessionId: string) {
 }
 
 watchPending(scope => { for (const queue of queues.values()) queue.refresh(scope) })
+watchLoginChange(() => { if (loginCurrent()) for (const queue of queues.values()) queue.connect(navigator.onLine) })
 if (typeof window !== 'undefined') {
   webUiRealtime.onConnected = () => {
     for (const queue of queues.values()) if (queue.snapshot().rows.length) queue.connect(true)
@@ -116,14 +117,14 @@ class PendingQueue {
   }
 
   private async open() {
-    if (this.scope || this.opening || this.view.denied || !navigator.onLine) return
+    if (this.scope || this.opening || this.view.denied || !navigator.onLine || !loginCurrent()) return
     this.opening = true
     window.clearTimeout(this.scopeTimer)
     try {
       const response = await fetch(this.url + '-scope', { method: 'POST', signal: AbortSignal.timeout(15_000) })
       if (this.denied(response.status)) return
       const { sendScope, serverTime } = await response.json()
-      if (response.ok && sendScope && Number.isFinite(serverTime)) {
+      if (response.ok && loginCurrent() && sendScope && Number.isFinite(serverTime)) {
         this.clockOffset = serverTime - Date.now()
         this.bind(sendScope)
       }
@@ -181,7 +182,7 @@ class PendingQueue {
   sendingHere(row: PendingSend) { return row.state === 'posting' && this.postingId === row.clientMessageId }
 
   append(content: SubmittedContent, delivery: SendDelivery) {
-    if (this.view.denied) return false
+    if (this.view.denied || !loginCurrent()) return false
     const row = pendingSend(content.draft, delivery, this.clockOffset)
     this.batch.release(row)
     if (content.files.length) this.files.set(row.id, { edit: row.edit, files: content.files })
@@ -237,7 +238,7 @@ class PendingQueue {
   }
 
   private run(check = false, first?: PendingSend, manual = false) {
-    if (this.running || !this.submit || !navigator.onLine || !this.view.rows.length) return
+    if (this.running || !this.submit || !navigator.onLine || !this.view.rows.length || !loginCurrent()) return
     this.running = true
     window.clearTimeout(this.retryTimer)
     // A new POST starts immediately. The lock lets another tab wait before checking
@@ -247,7 +248,7 @@ class PendingQueue {
       if (started && !await started) return
       // The previous owner may have completed or closed while we waited for the lock.
       if (!started && navigator.locks && this.view.rows[0]?.state === 'posting') await this.sync()
-      while (this.submit && navigator.onLine && this.view.rows.length) {
+      while (this.submit && navigator.onLine && this.view.rows.length && loginCurrent()) {
         const head = this.view.rows[0]
         if (needsCheck(head)) {
           if (head.state === 'posting' && !navigator.locks && !manual) return
@@ -292,6 +293,8 @@ class PendingQueue {
       if (result.sendScope) this.bind(result.sendScope)
       return true
     }
+    // The login changed on the way. Its owner, back here or on a new page, asks whether it arrived.
+    if (!loginCurrent()) { this.update(row, { state: 'uncertain', unbound: !sendScope }); return false }
     const { failure } = result
     if (failure?.kind === 'rejected' && this.denied(failure.status, failure.code)) return false
     const state = afterPost(result)

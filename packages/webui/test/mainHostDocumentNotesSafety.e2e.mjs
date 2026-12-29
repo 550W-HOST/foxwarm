@@ -23,7 +23,8 @@ const model = createServer(async (request, response) => {
     functionCall('w2', 'write', { filePath: 'docs/list.txt', content: Array.from({ length: 600 }, (_, index) => `item ${index + 1}`).join('\n') }),
     functionCall('w3', 'ctl', { command: 'session brief docs/brief.md', summary: 'Bind the brief' }),
     functionCall('w4', 'write', { filePath: 'docs/brief.md', content: '## Next\n\n- Announce on Friday\n' }),
-  ] : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `Done ${++calls}.` }] }]
+  ] : text.includes('WRITE-AGAIN') ? [functionCall('again', 'write', { filePath: 'docs/guide.md', content: GUIDE, overwrite: true })]
+    : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `Done ${++calls}.` }] }]
   response.writeHead(200, { 'content-type': 'text/event-stream' })
   response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { id: 'r' + received.length, output, usage: { input_tokens: 10, output_tokens: 4 } } }) + '\n\n')
 })
@@ -34,7 +35,7 @@ const fixture = await createHostFixture('document-notes-safety')
 let page
 try {
   await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:${model.address().port}\n    apiKey: synthetic\n    models: [wire]\n`)
-  await appendFile(join(fixture.data, 'state/config.yaml'), 'access:\n  identities:\n    reader: {token: synthetic-reader, surfaces: {webui: {sessions: [release]}}}\n')
+  await appendFile(join(fixture.data, 'state/config.yaml'), 'access:\n  identities:\n    reader: {token: synthetic-reader, surfaces: {webui: {sessions: [release, website, upload]}}}\n')
   await fixture.start()
   const create = async (sessionId, name) => {
     const id = (await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId })).body.sessionId
@@ -43,6 +44,7 @@ try {
   }
   const id = await create('release', 'Release')
   const other = await create('website', 'Website')
+  const third = await create('upload', 'Upload')
   await fixture.api('POST', `/api/sessions/${id}/message`, { text: 'WRITE-DOCS' })
   await until(async () => { const { session } = (await fixture.api('GET', `/api/sessions/${id}/state`)).body; return !session.busy && session.messageCount >= 4 }, 'the documents')
   const guide = join(fixture.data, 'agents/main/docs/guide.md')
@@ -94,6 +96,7 @@ try {
   }
   const sendFromViewer = async target => {
     const before = received.length
+    await target.bringToFront()
     await target.click('[data-notes-send]')
     await until(() => received.length > before, 'the viewer message')
     await target.waitForFunction(() => !document.querySelector('[data-file-viewer]'))
@@ -162,6 +165,7 @@ try {
   await sleep(1200)
   assert.equal(received.length, count)
   assert.ok(await page.$('[data-file-viewer]'))
+  // None are left, so there is nothing to say.
   assert.equal(await page.$('[data-notes-bar]'), null)
 
   await add(page, 'Stop the timer.', 'MOVED')
@@ -176,6 +180,7 @@ try {
   await sleep(1200)
   assert.equal(received.length, count)
   assert.deepEqual([(await stored(page)).length, (await stored(page, other)).map(note => note.comment)], [0, ['MOVED']])
+  assert.match(await page.$eval('[data-notes-bar] [role="alert"]', node => node.textContent), /comments changed/)
   await close(page)
 
   // A note written meanwhile isn't part of the batch and stays.
@@ -240,6 +245,29 @@ try {
   const both = await sendFromViewer(page)
   assert.ok(both.includes('original') && both.includes('half a thought'))
 
+  // Two tabs with the same comment open: the later one doesn't undo or bring back anything.
+  await open(page)
+  await add(page, 'Stop the timer.', 'shared')
+  await open(second)
+  const edit = async target => { await target.bringToFront(); await target.click('[data-note-marker="1"]'); await target.waitForSelector('[data-note-comment]') }
+  const closed = target => target.waitForFunction(() => !document.querySelector('[data-note-comment]'))
+  await edit(page)
+  await edit(second)
+  await second.keyboard.type(' by B')
+  await second.click('[data-note-save]')
+  await closed(second)
+  await page.bringToFront()
+  await page.keyboard.press('Escape')
+  await closed(page)
+  assert.deepEqual((await stored(page)).map(note => note.comment), ['shared by B'])
+  await edit(page)
+  await sendFromViewer(second)
+  await page.bringToFront()
+  await page.type('[data-note-comment]', '!')
+  await closed(page)
+  assert.deepEqual(await stored(page), [])
+  await close(page)
+
   // 5. Sent without the viewer, lines are said to be unchecked; the viewer looks again.
   await open(page)
   await add(page, '4.5 days refunded', 'In hours.')
@@ -285,6 +313,107 @@ try {
   await comeBack()
   await sleep(500)
   assert.equal(reads, before + 1)
+  await close(page)
+
+  // 7. Someone else signs in from another tab: the pages the first person left open send nothing
+  // of theirs, to a Session opened before (release) or never (website), and load anew.
+  await second.close()
+  // A new page loads only the latest turns; give it one with the file.
+  const turns = received.length
+  await fixture.api('POST', `/api/sessions/${id}/message`, { text: 'WRITE-AGAIN' })
+  await until(async () => received.length >= turns + 2 && !(await fixture.api('GET', `/api/sessions/${id}/state`)).body.session.busy, 'the file again')
+  // A page that has not heard yet, as when the event is late: only the credential itself tells.
+  const asleep = await page.browserContext().newPage()
+  await asleep.setViewport({ width: 1280, height: 860 })
+  await asleep.evaluateOnNewDocument(() => {
+    const listen = window.addEventListener
+    window.addEventListener = function (type, ...rest) { if (type !== 'storage' && type !== 'focus') return listen.call(this, type, ...rest) }
+  })
+  await asleep.goto(`${fixture.origin}/#${encodeURIComponent(id)}`, { waitUntil: 'load' })
+  await waitForWebUiReady(asleep)
+  await open(asleep)
+  await add(asleep, 'Stop the timer.', 'FOR-WEBSITE')
+  await asleep.click('[data-notes-target]')
+  await asleep.type('[data-notes-bar] [data-session-selector-input]', 'Website')
+  await asleep.waitForSelector(`[data-session-option="${other}"]`)
+  await asleep.click(`[data-session-option="${other}"]`)
+  const moved = (await stored(asleep, other)).length
+  assert.ok(moved > 0)
+  await open(page)
+  await add(page, 'Start the timer.', 'LEFT-BEHIND')
+  await close(page)
+  // And one whose first message is still uploading its file, its Session's send scope not yet known.
+  const uploading = await page.browserContext().newPage()
+  await uploading.setViewport({ width: 1280, height: 860 })
+  await uploading.setRequestInterception(true)
+  let holding = false
+  const uploads = [], questions = [], posts = []
+  uploading.on('request', request => {
+    const { pathname } = new URL(request.url())
+    if (pathname.endsWith('/message-scope')) void request.abort()
+    else if (holding && pathname.endsWith('/api/upload')) uploads.push(request)
+    else if (holding && pathname.endsWith('/auth/session')) questions.push(request)
+    else {
+      if (pathname.endsWith('/message')) posts.push(pathname)
+      void request.continue()
+    }
+  })
+  await uploading.goto(`${fixture.origin}/#${encodeURIComponent(third)}`, { waitUntil: 'load' })
+  await waitForWebUiReady(uploading)
+  const attached = join(fixture.root, 'attached.txt')
+  await writeFile(attached, 'FIRST-PERSONS-FILE')
+  await (await uploading.waitForSelector('[data-composer-file-input]')).uploadFile(attached)
+  await uploading.waitForSelector('[data-composer-attachment-ref]')
+  for (const target of [page, asleep, uploading]) await target.evaluate(() => { window.sameDocument = true })
+  const quiet = received.length
+  const signIn = async token => {
+    const login = await page.browserContext().newPage()
+    await login.goto(`${fixture.origin}/login.html`, { waitUntil: 'load' })
+    await login.type('input[type="password"]', token)
+    await login.click('button[type="submit"]')
+    await waitForWebUiReady(login)
+    return login
+  }
+  // The same person signing in again changes nothing.
+  await (await signIn(fixture.token)).close()
+  await sleep(500)
+  assert.deepEqual([await page.evaluate(() => window.sameDocument), await composerText(page)], [true, '1 comment'])
+  await uploading.bringToFront()
+  holding = true
+  await uploading.click('.foxwarm-chat-composer [contenteditable="true"]')
+  await uploading.keyboard.type('FIRST-PERSONS-MESSAGE')
+  await uploading.keyboard.down('Control'); await uploading.keyboard.press('Enter'); await uploading.keyboard.up('Control')
+  await until(() => uploads.length > 0, 'the upload')
+  // The server took the file from the first person; only its answer comes late.
+  const form = new FormData()
+  form.append('file', new Blob(['FIRST-PERSONS-FILE'], { type: 'text/plain' }), 'attachment1_attached.txt')
+  const taken = await fetch(`${fixture.origin}/api/upload`, { method: 'POST', body: form, headers: { authorization: `Bearer ${fixture.token}` } })
+  const uploadReply = await taken.text()
+  assert.equal(taken.status, 200, uploadReply)
+  const reader = await signIn('synthetic-reader')
+  for (const request of uploads.splice(0)) await request.respond({ status: 200, contentType: 'application/json', body: uploadReply })
+  await sleep(1200)
+  // Not even asked: the server would refuse this one only for its file.
+  assert.deepEqual([posts, received.length], [[], quiet])
+  holding = false
+  for (const request of questions.splice(0)) void request.continue()
+  await uploading.waitForFunction(() => !window.sameDocument && document.querySelector('.foxwarm-chat-composer'), { polling: 100 })
+  await page.waitForFunction(() => !window.sameDocument && document.querySelector('.foxwarm-chat-composer'), { polling: 100 })
+  await asleep.evaluate(() => document.querySelector('[data-notes-send]')?.click())
+  await asleep.waitForFunction(() => !window.sameDocument && document.querySelector('.foxwarm-chat-composer'), { polling: 100 })
+  await sleep(1000)
+  assert.equal(received.length, quiet)
+  // Every page now has the reader's own comment from before, and only that.
+  for (const target of [page, asleep, reader]) {
+    await target.bringToFront()
+    await target.click('[data-composer-notes-toggle]')
+    assert.deepEqual(await target.$$eval('[data-composer-notes] [data-note]', notes => notes.map(note => note.textContent.includes('READER-NOTE'))), [true])
+    await target.click('[data-composer-notes-toggle]')
+  }
+  const fromReader = await sendFromComposer(reader, 'As the reader.')
+  assert.ok(fromReader.includes('READER-NOTE') && !fromReader.includes('LEFT-BEHIND'))
+  // Nothing of the first person's was lost.
+  assert.deepEqual([(await stored(page)).map(note => note.comment).includes('LEFT-BEHIND'), (await stored(page, other)).length], [true, moved])
   console.log('Document notes safety browser test passed.')
 } catch (error) {
   if (process.env.FOXWARM_SCREENSHOT_DIR) { await mkdir(process.env.FOXWARM_SCREENSHOT_DIR, { recursive: true }); await page?.screenshot({ path: join(process.env.FOXWARM_SCREENSHOT_DIR, 'notes-safety-failure.png'), captureBeyondViewport: false }).catch(() => {}) }

@@ -6,6 +6,7 @@ const saved = new Map()
 globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => { if (globalThis.full) throw new Error('quota'); saved.set(key, value) }, removeItem: key => saved.delete(key) }
 globalThis.window = { location: { pathname: '/', origin: 'https://example.test' }, addEventListener() {} }
 globalThis.location = globalThis.window.location
+globalThis.document = { cookie: '', addEventListener() {} }
 const result = await build({
   stdin: { contents: "export * from './src/docNotes.ts'; export * from './src/messageQuote.ts'; export { setPendingOwner } from './src/pendingStore.ts'", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent', external: ['react'],
@@ -13,11 +14,13 @@ const result = await build({
 const module = { exports: {} }
 const { createRequire } = await import('node:module')
 new Function('module', 'exports', 'require', result.outputFiles[0].text)(module, module.exports, createRequire(import.meta.url))
-const { putNote, notesAvailable, notesUnchanged, setPendingOwner, moveNotes, readNotes, relocateNote, removeNotes, serializeNotes, parseUserTextSegments, serializeDocumentQuote, withoutQuotes, MAX_NOTES } = module.exports
+const { editNote, documentVersion, notesAvailable, notesUnchanged, setPendingOwner, moveNotes, readNotes, relocateNote, removeNotes, serializeNotes, parseUserTextSegments, serializeDocumentQuote, withoutQuotes, MAX_NOTES } = module.exports
 assert.equal(notesAvailable(), false)
-assert.equal(putNote('', { id: 'early', file: '/a', quote: '', comment: 'x' }), false)
+assert.equal(editNote({ id: 'early', file: '/a', quote: '', comment: 'x' }, true).put('', { id: 'early', file: '/a', quote: '', comment: 'x' }), 'failed')
 setPendingOwner({})
 
+/** Writes as a box just opened on the note would. */
+const putNote = (session, next) => { const own = readNotes(session).find(item => item.id === next.id); return editNote(own ?? next, !own).put(session, next) === 'kept' }
 const note = (over = {}) => ({ id: 'n', file: '/w/a.md', node: 'box', lines: '3', quote: 'stop the job', source: '2. stop the job, wait', comment: 'say how', ...over })
 
 test('notes become quotes of a file, brief or image place, each followed by its comment', () => {
@@ -60,6 +63,12 @@ test('a note follows its whole paragraph or row; anything less is marked changed
   assert.ok(changed(document.replace('4 days', '5 days')))
   assert.ok(changed(`a\n${row}\nb\nc\n${row}\n`))
   assert.ok(changed(''))
+  // Of two equal rows, the lines are only right in the very document the note was written in.
+  const twice = `title\n\n${row}\n${row}\n`
+  const secondRow = { ...placed, lines: '4', version: documentVersion(twice) }
+  assert.equal(relocateNote(secondRow, twice), secondRow)
+  assert.equal(relocateNote(secondRow, `new\n${twice}`).changed, true)
+  assert.equal(relocateNote(secondRow, `${twice}more\n`).changed, true)
   // The stored note isn't touched, so an older or restored version still places it.
   assert.deepEqual([placed.lines, placed.changed], ['3', undefined])
   const image = note({ lines: undefined, source: undefined, quote: '', region: '1,2' })
@@ -87,6 +96,25 @@ test('what is typed is sent as it is, a cancelled edit keeps the note, and one w
   putNote('drafts', note({ comment: 'other words' }))
   assert.equal(notesUnchanged('drafts', [before]), false)
   assert.equal(notesUnchanged('elsewhere', [before]), false)
+})
+
+test('a box writes only over what it last saw, so a note changed, sent or deleted elsewhere stays that way', () => {
+  putNote('boxes', note())
+  const open = () => editNote(readNotes('boxes')[0])
+  const [mine, other] = [open(), open()]
+  assert.equal(other.put('boxes', note({ draft: 'typing' })), 'kept')
+  assert.equal(other.put('boxes', note({ comment: 'theirs' })), 'kept')
+  for (const next of [note({ draft: 'mine' }), note({ comment: 'mine' }), note()]) assert.equal(mine.put('boxes', next), 'stale')
+  assert.equal(readNotes('boxes')[0].comment, 'theirs')
+  const late = open()
+  removeNotes('boxes', new Set(['n']))
+  assert.equal(late.put('boxes', note()), 'stale')
+  assert.equal(readNotes('boxes').length, 0)
+  // A new comment can be emptied and begun again in its own box, but not once it was sent.
+  const fresh = editNote(note({ comment: '' }), true)
+  assert.deepEqual(['a', '', 'b'].map(draft => fresh.put('boxes', note({ comment: '', draft }))), ['kept', 'kept', 'kept'])
+  removeNotes('boxes', new Set(['n']))
+  assert.equal(fresh.put('boxes', note({ comment: '', draft: 'bc' })), 'stale')
 })
 
 test('notes belong to a Session, can move to another, and a full store keeps what it had', () => {

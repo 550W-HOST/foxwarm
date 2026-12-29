@@ -1,3 +1,4 @@
+import { existingBrowserAuthToken } from './browserAuth'
 import { API_BASE_PATH } from './config'
 import { retention, type PendingSend } from './pendingSends'
 
@@ -9,13 +10,68 @@ interface SavedQueue { scope: string; sessionId: string; owner: string; rows: Pe
 let owner = 'instance'
 let verified = false
 
-/** Prefix of what this verified login keeps in the browser for this installation; empty until the login is known. */
-export const ownStorageKey = (key: string) => verified ? `${key}:${API_BASE_PATH}:${owner}` : ''
+type Auth = { accountId?: string; identityId?: string }
+const ownerOf = (auth: Auth) => auth.accountId ? `account:${auth.accountId}` : auth.identityId ? `identity:${auth.identityId}` : 'instance'
 
 /** The same verified auth payload that owns the browser log, including individual guests. */
-export function setPendingOwner(auth: { accountId?: string; identityId?: string }) {
+export function setPendingOwner(auth: Auth) {
+  owner = ownerOf(auth)
+  if (!verified && typeof window !== 'undefined') watchLogin()
   verified = true
-  owner = auth.accountId ? `account:${auth.accountId}` : auth.identityId ? `identity:${auth.identityId}` : 'instance'
+}
+
+/** Prefix of what this verified login keeps in the browser for this installation; empty while there is none. */
+export const ownStorageKey = (key: string) => verified && loginCurrent() ? `${key}:${API_BASE_PATH}:${owner}` : ''
+
+// All tabs share the browser's login. Once another tab signs in as someone else, this page must
+// neither show nor send what the first person left: requests would already go out as the other.
+let credential = existingBrowserAuthToken()
+let asked: string | null | undefined
+let replaced = false
+let confirming: Promise<void> | undefined
+const loginListeners = new Set<() => void>()
+/** Runs when this page's login is in doubt and when it is confirmed again. */
+export function watchLoginChange(listener: () => void) { loginListeners.add(listener) }
+const loginChanged = () => { for (const listener of loginListeners) listener() }
+
+/** Whether requests still go out as the person this page was opened by. False until a new credential is confirmed. */
+export function loginCurrent(): boolean {
+  if (replaced) return false
+  const now = existingBrowserAuthToken()
+  if (now === credential) return true
+  if (now !== asked) void confirmLogin()
+  return false
+}
+
+/** `fetch` for what this page's person sends; an upload before it can outlast their login. */
+export const ownFetch: typeof fetch = (input, init) => loginCurrent() ? fetch(input, init) : Promise.reject(new TypeError('The browser login changed'))
+
+/** Asks whose the browser's login is now. The same person goes on; anyone else gets a fresh page. */
+function confirmLogin(): Promise<void> {
+  return confirming ??= (async () => {
+    const now = asked = existingBrowserAuthToken()
+    try {
+      const response = await fetch(`${API_BASE_PATH}/auth/session`, { cache: 'no-store' })
+      // Signed out: nothing is anyone's until the next sign-in.
+      if (response.status === 401) return
+      if (!response.ok) throw new Error()
+      if (ownerOf(await response.json()) === owner) credential = now
+      else { replaced = true; location.reload() }
+      loginChanged()
+    } catch { window.setTimeout(() => { if (!loginCurrent()) void confirmLogin() }, 5000) }
+    // Another sign-in may have followed while this one was asked about.
+  })().finally(() => { confirming = undefined; loginCurrent() })
+}
+
+function watchLogin() {
+  window.addEventListener('storage', event => {
+    if (event.key !== null && event.key !== 'foxwarm_token') return
+    if (!loginCurrent()) { loginChanged(); void confirmLogin() }
+  })
+  // A credential the page can't read is asked about when the page is looked at again.
+  const shown = () => { if (!document.hidden && (!loginCurrent() || credential === null)) void confirmLogin() }
+  window.addEventListener('focus', shown)
+  document.addEventListener('visibilitychange', shown)
 }
 let connection: Promise<IDBDatabase> | undefined
 let channel: BroadcastChannel | undefined

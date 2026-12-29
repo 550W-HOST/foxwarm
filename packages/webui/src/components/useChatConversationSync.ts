@@ -23,7 +23,7 @@ import { MessageSendError, createPreviewImages, isImageInput, postReferencedMess
 import { findOwnAuthor } from './ownMessage'
 import { classifySendError, type SendResult } from '../sendFailure'
 import type { ComposerMessage } from '../pendingQueue'
-import { clearPendingQueues } from '../pendingStore'
+import { clearPendingQueues, ownFetch } from '../pendingStore'
 import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
 import { SESSION_STATE_UNAVAILABLE, webUiRealtime, type WebUiRealtimeMessage } from '../realtime'
@@ -1352,7 +1352,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     let requestText = userMessage
     let uploadedFiles
     try {
-      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, fetch, webUiIdentityMode || isMember() ? sessionId : undefined)
+      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, ownFetch, webUiIdentityMode || isMember() ? sessionId : undefined)
     } catch (err) {
       console.error('File upload failed:', err)
       setLoading(false)
@@ -1405,7 +1405,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
     let opened: { openSessionId: string; openParentSessionId: string | null; openAgentId: string | null } | undefined
     try {
-      const request: typeof fetch = attempt ? (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(60_000) }) : fetch
+      const request: typeof fetch = attempt ? (url, init) => ownFetch(url, { ...init, signal: AbortSignal.timeout(60_000) }) : ownFetch
       const posted = await postReferencedMessage(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/message`, {
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),

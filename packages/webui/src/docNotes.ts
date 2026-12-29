@@ -1,7 +1,7 @@
 // Notes on a document, kept in this browser until they are sent. They belong to the Session they
 // will go to, like its composer draft; notes written where no Session is chosen yet wait under ''.
 import { useMemo, useSyncExternalStore } from 'react'
-import { ownStorageKey } from './pendingStore'
+import { ownStorageKey, watchLoginChange } from './pendingStore'
 import { documentQuoteName, serializeDocumentQuote, type DocumentQuote } from './messageQuote'
 
 export interface DocNote extends DocumentQuote {
@@ -10,6 +10,8 @@ export interface DocNote extends DocumentQuote {
   quote: string
   /** The whole source lines of `lines` when written: the paragraph or table row it is looked for by. */
   source?: string
+  /** Tells whether the document is still the one the note was written in. */
+  version?: string
   /** Empty until the note is added. */
   comment: string
   /** What the open comment box has, until it is saved or cancelled. */
@@ -63,6 +65,7 @@ function write(session: string, notes: readonly DocNote[]): boolean {
 if (typeof window !== 'undefined') window.addEventListener?.('storage', event => {
   if (event.key === null || event.key.startsWith(PREFIX)) for (const listener of listeners) listener()
 })
+watchLoginChange(() => { for (const listener of listeners) listener() })
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
 export const sameDocument = (a: DocumentQuote, b: DocumentQuote) => a.brief !== undefined || b.brief !== undefined ? a.brief === b.brief : a.file === b.file && a.node === b.node
@@ -75,13 +78,27 @@ export function useNotes(session: string, document?: DocumentQuote): readonly Do
 
 export const newNoteId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
-/** Adds or replaces a note; one left without words is dropped. */
-export function putNote(session: string, note: DocNote): boolean {
-  const notes = readNotes(session)
-  const known = notes.some(other => other.id === note.id)
-  if (!noteText(note)) return !known || removeNotes(session, new Set([note.id]))
-  if (!known && notes.length >= MAX_NOTES) return false
-  return write(session, known ? notes.map(other => other.id === note.id ? note : other) : [...notes, note])
+export interface NoteEdit {
+  /** The note as the box was opened on it. */
+  note: DocNote
+  /** Stores a new state of it; one without words is dropped. `stale`: another tab changed, sent or deleted it, and nothing is written. */
+  put: (session: string, note: DocNote) => 'kept' | 'stale' | 'full' | 'failed'
+}
+
+/** One comment box's hold on a note, stored already or `fresh`: it only ever replaces what it last saw. */
+export function editNote(note: DocNote, fresh = false): NoteEdit {
+  let seen = fresh ? '' : JSON.stringify(note)
+  return { note, put: (session, next) => {
+    const notes = readNotes(session)
+    const index = notes.findIndex(other => other.id === note.id)
+    if ((index < 0 ? '' : JSON.stringify(notes[index])) !== seen) return 'stale'
+    const state = noteText(next) ? JSON.stringify(next) : ''
+    if (state === seen) return 'kept'
+    if (index < 0 && notes.length >= MAX_NOTES) return 'full'
+    if (!write(session, !state ? notes.filter(other => other.id !== note.id) : index < 0 ? [...notes, next] : notes.map(other => other.id === note.id ? next : other))) return 'failed'
+    seen = state
+    return 'kept'
+  } }
 }
 export const removeNotes = (session: string, ids: ReadonlySet<string>): boolean => write(session, readNotes(session).filter(note => !ids.has(note.id)))
 /** Whether every note is still stored as it is here. */
@@ -122,18 +139,28 @@ export const sourceLines = (value: string, lines: string | undefined): string | 
 /** A note whose text can't be pointed at: it keeps its quote and names no lines. */
 export const markChanged = (note: DocNote): DocNote => ({ ...note, lines: undefined, changed: true })
 
+let hashed = { text: '', version: '' }
+/** A short fingerprint of a document's text (FNV-1a and its length), kept for the last one asked about. */
+export function documentVersion(text: string): string {
+  if (hashed.version && hashed.text === text) return hashed.version
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193)
+  hashed = { text, version: `${text.length}-${(hash >>> 0).toString(36)}` }
+  return hashed.version
+}
+
 /**
- * Where a note's lines are in the document as it is now: in place, or at the one place that has
- * all of them. Anything else counts as changed, even where the quoted words still appear.
+ * Where a note's lines are in the document as it is now: where they were in an unchanged one,
+ * else at the one place that has all of them. Lines that a changed document has twice can't be
+ * told apart, and the quoted words alone prove nothing; both count as changed.
  * Views and the message derive this; the stored note keeps the place it was written at.
  */
 export function relocateNote(note: DocNote, document: string): DocNote {
-  const start = parseLines(note.lines)?.start
-  if (!start || note.source === undefined) return note
+  if (!note.lines || note.source === undefined || note.version === documentVersion(document)) return note
   const all = splitLines(document)
   const wanted = note.source.split('\n')
-  const at = (index: number) => wanted.every((line, offset) => all[index + offset] === line)
-  if (at(start - 1)) return note
-  const found = all.flatMap((_, index) => at(index) ? [index + 1] : [])
-  return found.length === 1 ? { ...note, lines: formatLines(found[0], found[0] + wanted.length - 1) } : markChanged(note)
+  const found = all.flatMap((_, index) => wanted.every((line, offset) => all[index + offset] === line) ? [index + 1] : [])
+  if (found.length !== 1) return markChanged(note)
+  const lines = formatLines(found[0], found[0] + wanted.length - 1)
+  return lines === note.lines ? note : { ...note, lines }
 }
