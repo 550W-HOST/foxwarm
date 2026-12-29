@@ -614,6 +614,20 @@ test('GitHub installation, pending approval and repository selection on desktop 
   }
 })
 
+test('GitHub reconnect preselects the same owner and repositories after an App reinstall', async () => {
+  reset({ github: [{ id: uuid(10), version: uuid(11), provider: 'github', createdBy: ALICE, status: 'reconnect',
+    installation: { ...owners[0], id: '17' }, agents: [], repositories: [repos[1]] }] })
+  const page = await open()
+  try {
+    await click(page, '[data-connection-reconnect]')
+    await waitText(page, '[data-github-repositories]', repos[1].fullName)
+    assert.equal(await page.$('[data-removed-repos]'), null)
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(RETURN, { hidden: true })
+    assert.deepEqual(posts('confirm'), [{ candidate: uuid(89), installationId: owners[0].id, repositoryIds: ['32'], agents: [] }])
+  } finally { await page.close() }
+})
+
 test('GitHub reconnect keeps available choices across retries and reports removed repositories', async () => {
   const old = [...repos, ...Array.from({ length: 4 }, (_, i) => ({ id: String(40 + i), fullName: `tidepool-labs/project-${i}` }))]
   reset({ github: [{ id: uuid(10), version: uuid(11), provider: 'github', createdBy: ALICE, status: 'reconnect', installation: owners[0], agents: [], repositories: old }] })

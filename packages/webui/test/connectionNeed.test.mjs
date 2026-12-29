@@ -25,6 +25,15 @@ test('a working fallback to another service replaces a missing connection within
   assert.equal(findConnectionNeed([none('a'), user('next'), github], true).answered, true)
 })
 
+test('an available service does not hide a failed command on another service', () => {
+  const failed = { role: 'tool', parts: [{ functionResponse: { name: 'functions.exec', tool_use_id: 'a',
+    response: { provider: 'github', code: 'connection_unavailable', reason: 'paused', repositoryId: '31' } } }] }
+  const fallback = list('b', { connections: [{ id: 'c' }] })
+  assert.deepEqual(findConnectionNeed([failed, fallback], true), {
+    provider: 'github', repositoryId: '31', key: 'connection:a', endIndex: 1, answered: false,
+  })
+})
+
 test('a window that stops before the latest message offers nothing to continue and never ends the turn early', () => {
   assert.equal(findConnectionNeed([user('publish'), none('a'), said('stopped')], false), null)
   assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later')], false), { provider: 'cloudflare', key: 'connection:a', endIndex: 2, answered: true })

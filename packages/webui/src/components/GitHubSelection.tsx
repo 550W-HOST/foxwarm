@@ -33,7 +33,8 @@ export default function GitHubSelection({ grant, previous, value, onChange, onBu
   const install = useRef<HTMLAnchorElement>(null)
   const check = useRef<HTMLButtonElement>(null)
   const focus = useRef<'owner' | 'check'>('owner')
-  const original = previous?.installation.id
+  const previousOwner = previous?.installation.accountId
+  const original = choices.installations.find(item => item.accountId === previousOwner)?.id
   const options = choices.installations.map(item => ({ value: item.id, label: item.login,
     detail: t(item.type === 'Organization' ? 'connections.github.organization' : 'connections.github.personal') }))
   const first = !options.length
@@ -57,12 +58,10 @@ export default function GitHubSelection({ grant, previous, value, onChange, onBu
         setPending(unchanged)
         if (unchanged) focus.current = 'check'
         setChoices(updated)
-        if (!updated.installations.some(item => item.id === next)) next = ''
-        if (!next && original && !installationId && updated.installations.some(item => item.id === original)) {
-          next = original
-          selected = previous?.repositories
-          onChange({ installationId: next, repositoryIds: [] })
-        }
+        const account = choices.installations.find(item => item.id === next)?.accountId ?? previousOwner
+        next = updated.installations.find(item => item.accountId === account)?.id ?? ''
+        if (next && !installationId) selected = previous?.repositories
+        if (next && next !== installationId) onChange({ installationId: next, repositoryIds })
         retry = true
       }
       selected ??= next === original ? previous?.repositories ?? [] : []
@@ -83,12 +82,12 @@ export default function GitHubSelection({ grant, previous, value, onChange, onBu
   }
   const restored = useRef(false)
   useEffect(() => {
-    if (!original || restored.current) return
+    if (!previous || restored.current) return
     restored.current = true
-    if (grant.installations.some(item => item.id === original)) {
+    if (original) {
       onChange({ installationId: original, repositoryIds: [] })
       void load(original)
-    } else setRemoved(previous!.repositories.map(repo => repo.fullName))
+    } else setRemoved(previous.repositories.map(repo => repo.fullName))
   }, [])
   const choose = (next: string) => {
     if (next === installationId) return

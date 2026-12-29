@@ -25,12 +25,12 @@ export const ConnectionCardContext = createContext<ConnectionCardHost | null>(nu
 const REASONS: readonly unknown[] = ['none', 'reconnect', 'not_allowed', 'paused']
 
 /** Reads the result object only, never text; other failures keep the ordinary tool presentation. */
-function readResult(result: FunctionResponse | undefined): 'missing' | 'usable' | null {
+function readResult(result: FunctionResponse | undefined): 'empty' | 'failed' | 'usable' | null {
   const value = result?.response as Record<string, unknown> | undefined
   if (value?.provider !== 'cloudflare' && value?.provider !== 'github') return null
   const name = result!.name.replace(/^functions\./, '')
-  if (name === 'ctl' && Array.isArray(value.connections)) return value.connections.length ? 'usable' : REASONS.includes(value.reason) ? 'missing' : null
-  return name === 'exec' && value.code === 'connection_unavailable' && REASONS.includes(value.reason) ? 'missing' : null
+  if (name === 'ctl' && Array.isArray(value.connections)) return value.connections.length ? 'usable' : REASONS.includes(value.reason) ? 'empty' : null
+  return name === 'exec' && value.code === 'connection_unavailable' && REASONS.includes(value.reason) ? 'failed' : null
 }
 
 export interface ConnectionNeed {
@@ -57,7 +57,7 @@ export function findConnectionNeed(messages: readonly Message[], atLatest: boole
       if (!result) continue
       const { provider, repositoryId } = part.functionResponse!.response as { provider: ConnectionProvider; repositoryId?: string }
       if (result === 'usable') { usable.add(provider); continue }
-      if (!ended || usable.has(provider === 'github' ? 'cloudflare' : 'github')) return null
+      if (!ended || result === 'empty' && usable.has(provider === 'github' ? 'cloudflare' : 'github')) return null
       return {
         key: `connection:${part.functionResponse!.tool_use_id ?? index}`, endIndex, provider, answered: answered || usable.has(provider),
         ...(provider === 'github' && typeof repositoryId === 'string' && { repositoryId }),
