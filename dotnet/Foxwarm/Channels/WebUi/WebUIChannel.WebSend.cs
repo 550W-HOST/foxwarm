@@ -13,12 +13,15 @@ internal sealed partial class WebUIChannel
         return $"{principal.Kind}:{principal.Id}";
     }
 
-    private static WebSend? ReadWebSend(HttpRequest request, JsonObject input)
+    private static WebSend? ReadWebSend(HttpRequest request, JsonObject input, bool initialPost = false)
     {
         var id = SessionWait.Text(input["clientMessageId"]);
-        if (!WebSend.ValidId(id) || SessionWait.Text(input["sendScope"]) is not { Length: > 0 } scope
-            || input["attempt"] is not JsonValue value || !value.TryGetValue<int>(out var attempt) || attempt < 1)
+        if (!WebSend.ValidId(id) || input["attempt"] is not JsonValue value
+            || !value.TryGetValue<int>(out var attempt) || attempt < 1)
             return null;
+        var scope = SessionWait.Text(input["sendScope"]);
+        if (initialPost && attempt == 1 && !input.ContainsKey("sendScope")) scope = "";
+        else if (string.IsNullOrEmpty(scope)) return null;
         return new(scope, WebSender(request), id!, attempt);
     }
 

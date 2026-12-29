@@ -105,6 +105,24 @@ public sealed class WebUiSendDeliveryTests
     private static string NewId(int days = 0) => $"{DateTimeOffset.UtcNow.AddDays(days).ToUnixTimeMilliseconds()}-{Guid.NewGuid():N}";
 
     [Fact]
+    public Task Only_the_first_post_can_obtain_its_scope_during_admission() =>
+        WithChat(async (_, chat, _, client) =>
+        {
+            var body = new { attempt = 1, clientMessageId = NewId(), text = "first input" };
+            var responses = await Task.WhenAll(client.PostAsJsonAsync(Message, body), client.PostAsJsonAsync(Message, body));
+            var scope = await Scope(client);
+            foreach (var response in responses)
+            {
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                Assert.Equal(scope, (await response.Content.ReadFromJsonAsync<JsonObject>())!["sendScope"]!.GetValue<string>());
+            }
+            Assert.True(await Close(client, scope, body.clientMessageId, 1));
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(Message, body with { attempt = 2 })).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(Message + "-close", body)).StatusCode);
+            Assert.Single(chat.Entry.Snapshot().Queue);
+        });
+
+    [Fact]
     public Task Closing_an_attempt_fences_late_posts_and_does_not_disclose_other_senders() =>
         WithChat(async (_, chat, admin, alice) =>
         {

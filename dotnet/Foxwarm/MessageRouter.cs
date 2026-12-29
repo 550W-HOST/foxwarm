@@ -53,7 +53,7 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
         if (attachmentOwner is null)
             await runtime.SubmitAndRunAsync(context.SessionId, item, delivery);
         else if (!await runtime.SubmitAndRunAsync(attachmentOwner, item, beforeAdmission, delivery, send))
-            return new(202, new JsonObject { ["accepted"] = true });
+            return new(202, new JsonObject { ["accepted"] = true, ["sendScope"] = send!.Scope });
         runtime.Manager.Overview.InputAdmitted(
             attachmentOwner?.Id ?? context.SessionId,
             context.Platform,
@@ -61,7 +61,7 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
                 ? SessionWait.Text(message.Sender!["id"])
                 : null
         );
-        if (send is not null) return new(202, new JsonObject { ["accepted"] = true });
+        if (send is not null) return new(202, new JsonObject { ["accepted"] = true, ["sendScope"] = send.Scope });
         return new(
             202,
             new JsonObject

@@ -464,7 +464,7 @@ internal sealed partial class WebUIChannel(
                 WebSend? send = null;
                 if (input.ContainsKey("sendScope") || input.ContainsKey("attempt"))
                 {
-                    send = ReadWebSend(request, input);
+                    send = ReadWebSend(request, input, initialPost: true);
                     if (send is null || controlId is not null || MessageRouter.IsKnownCommand(text, allowMention: true))
                         return Results.BadRequest(new JsonObject { ["error"] = "Invalid ordinary message attempt." });
                 }
@@ -495,11 +495,16 @@ internal sealed partial class WebUIChannel(
                         if (send is not null)
                         {
                             scoped?.Require(owner.Id);
+                            if (send.Scope.Length == 0)
+                            {
+                                var instance = await owner.Entry.SaveLane.WebSendInstanceAsync(() => scoped?.Require(owner.Id));
+                                send = send with { Scope = $"{instance}:{send.Sender}" };
+                            }
                             var prior = owner.Entry.WithState(state => send.Read(state.Meta));
                             if (prior >= send.Attempt)
                                 throw new WebSendConflict("attempt_closed");
                             if (prior == 0)
-                                return Results.Json(new JsonObject { ["accepted"] = true }, statusCode: 202);
+                                return Results.Json(new JsonObject { ["accepted"] = true, ["sendScope"] = send.Scope }, statusCode: 202);
                         }
                     }
                     if (hasUploads && MessageRouter.IsKnownCommand(text, allowMention: true))
