@@ -1319,17 +1319,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     const open = (id: string) => {
       // The Chat reports a message it can't show after the Session has opened.
       const here = () => latest() && (placeRef.current() === origin || focusedChatRef.current === id)
-      requestMessageReveal(id, seq, () => {
-        if (!here()) return
-        if (!fromSearch || timelineView === 'conversation') { inHistory(); return }
-        setTimelineView('conversation')
-        // Once the Chat has changed its view: until then it would answer for the old one.
-        window.setTimeout(() => requestMessageReveal(id, seq, () => {
-          if (!here()) return
-          setTimelineView(timelineView)
-          inHistory()
-        }))
-      })
+      requestMessageReveal(id, seq, { onUnavailable: () => { if (here()) inHistory() }, switchView: fromSearch ? here : undefined })
       void showChatTab(id)
     }
     void readSessionsById([sessionId], new AbortController().signal).then(

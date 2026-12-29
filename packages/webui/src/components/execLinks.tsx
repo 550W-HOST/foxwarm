@@ -51,7 +51,7 @@ export const findExecLinkMessageIndex = (messages: readonly Message[], execId: s
   : !!part.system && COMPLETION_FRAME.exec(part.system)?.[1] === execId))
 
 export interface ExecLinkController {
-  /** An Activity to open at one of its messages; `ready` once that message shows, with `execId` once its link does. */
+  /** An Activity or a tool group to open at one of its messages; `ready` once that message shows, with `execId` once its link does. */
   reveal?: { row: string; seq: number; execId?: string; role?: ExecLinkRole; ready: () => void }
   /** Whether the counterpart of this item is in loaded history. */
   hasCounterpart: (execId: string, role: ExecLinkRole) => boolean

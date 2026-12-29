@@ -7,6 +7,7 @@ import { isMember } from './memberAccess'
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { openSessionAtSeq } from './chatViewportState'
+import type { TimelineView } from './chatPreferences'
 import { t } from './i18n/core'
 import type { Session } from './components/SessionListCore'
 
@@ -394,8 +395,15 @@ export interface MessageRevealRequest {
    * hasn't loaded it.
    */
   onUnavailable?: () => void
+  /**
+   * Lets Conversation, which reads the Archive too, show a message the view in use can't
+   * (compacted out of the current context). Asked at that moment: false once the user went on.
+   */
+  switchView?: () => boolean
   /** A tool call of the message, from 1: shown inside its opened Activity. */
   step?: number
+  /** Set once the request waits for Conversation: the view to go back to if that fails too. */
+  returnTo?: TimelineView
   at: number
 }
 
@@ -404,38 +412,53 @@ const REVEAL_TTL_MS = 20_000
 const pendingReveals = new Map<string, MessageRevealRequest>()
 const revealListeners = new Set<(request: MessageRevealRequest) => void>()
 
-export function requestMessageReveal(sessionId: string, seq: number, onUnavailable?: () => void, step?: number) {
-  const request = { sessionId, seq, onUnavailable, step, at: Date.now() }
+export function requestMessageReveal(sessionId: string, seq: number, options: Pick<MessageRevealRequest, 'onUnavailable' | 'switchView' | 'step'> = {}) {
+  const request = { sessionId, seq, ...options, at: Date.now() }
   pendingReveals.set(sessionId, request)
   for (const listener of revealListeners) listener(request)
 }
 
 /** Opens a Session at one of its messages, from a timeline; a tool call is shown and highlighted. */
 export function openSessionAtStep(sessionId: string, seq: number | undefined, step: number | undefined, open: (sessionId: string) => void) {
-  if (seq !== undefined) requestMessageReveal(sessionId, seq, undefined, step)
+  let latest = () => true
+  if (seq !== undefined) requestMessageReveal(sessionId, seq, { step, switchView: () => latest() })
   openSessionAtSeq(sessionId, seq, open)
+  // After `open`, which starts a jump of its own.
+  latest = beginJump()
 }
 
 /**
- * Takes reveal requests for a Chat once its history is ready, including one made before it
- * mounted. `reveal` calls `settle` once: true when the row is shown, false when it can't be.
+ * Takes reveal requests for a Chat once the history of its view is ready, including one made
+ * before it mounted. `reveal` calls `settle` once: true when the row is shown, false when it
+ * can't be. A request that then moves to Conversation is taken again when that view is ready.
  */
-export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, reveal: (seq: number, settle: (shown: boolean) => void, step?: number) => void) {
+export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, view: TimelineView, setView: ((view: TimelineView) => void) | undefined, reveal: (seq: number, settle: (shown: boolean) => void, step?: number) => void) {
   const callback = useRef(reveal)
   callback.current = reveal
+  const changeView = useRef(setView)
+  changeView.current = setView
   const key = sessionIds.filter(Boolean).join('\n')
   useEffect(() => {
     if (!ready) return
     const ids = key.split('\n')
     const take = (request: MessageRevealRequest) => {
       if (!ids.includes(request.sessionId) || pendingReveals.get(request.sessionId) !== request) return
+      if (request.returnTo && view !== 'conversation') return
       pendingReveals.delete(request.sessionId)
       if (Date.now() - request.at > REVEAL_TTL_MS) return
       let settled = false
       callback.current(request.seq, shown => {
         if (settled) return
         settled = true
-        if (!shown) request.onUnavailable?.()
+        if (shown) return
+        if (request.returnTo) {
+          if (request.switchView?.()) changeView.current?.(request.returnTo)
+        } else if (view !== 'conversation' && changeView.current && request.switchView?.()) {
+          pendingReveals.set(request.sessionId, { ...request, returnTo: view, at: Date.now() })
+          changeView.current('conversation')
+          return
+        }
+        request.onUnavailable?.()
       }, request.step)
     }
     for (const id of ids) {
@@ -444,5 +467,5 @@ export function useMessageRevealRequests(sessionIds: readonly (string | undefine
     }
     revealListeners.add(take)
     return () => { revealListeners.delete(take) }
-  }, [key, ready])
+  }, [key, ready, view])
 }

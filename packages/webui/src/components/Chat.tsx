@@ -2303,25 +2303,28 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => jump({
     seq, exact: true, flash: true, settle, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
   }), [jump])
-  // A timeline opens a tool call: its Activity opens around the call's message, and the call is
-  // highlighted in place of the Activity.
+  // A timeline opens a tool call: the Activity or tool group that folds it opens, and the call is
+  // highlighted in place of the whole row.
   const revealStep = useCallback((seq: number, step: number, settle: (shown: boolean) => void) => jump({
     seq, exact: true, find: (timeline, reached) => findMessageRow(timeline, seq, reached),
     settle: shown => {
       settle(shown)
       if (!shown) return
       const findStep = (timeline: HTMLElement) => {
-        const message = timeline.querySelector<HTMLElement>(`[data-detail-seq="${seq}"]`)
-        return message?.querySelector<HTMLElement>(`[data-search-tool-index="${step - 1}"]`) ?? message
+        const message = `[data-detail-seq="${seq}"]`
+        return timeline.querySelector<HTMLElement>(`${message} [data-search-tool-index="${step - 1}"]`) ?? timeline.querySelector<HTMLElement>(message)
       }
       const land = () => jump({ seq, direct: true, place: 'context', flash: true, find: (timeline, reached) => findStep(timeline) ?? findMessageRow(timeline, seq, reached) })
       const activity = currentHistoryRef.current.messages.find(message => message.conversation?.activity?.detailCount
         && message.conversation.seq <= seq && seq <= message.conversation.lastSeq)?.conversation
-      if (activity) setExecReveal({ row: activity.key, seq, ready: land })
+      const timeline = committedTimelineRef.current
+      const group = timeline && findMessageRow(timeline, seq, true)?.closest<HTMLElement>('[data-tool-group-expanded="false"]')?.dataset.toolGroup
+      const row = activity?.key ?? group
+      if (row) setExecReveal({ row, seq, ready: land })
       else land()
     },
   }), [jump])
-  useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded,
+  useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded && (isFullHistoryLoaded || earlierHistoryError), timelineView, onTimelineViewChange,
     (seq, settle, step) => step === undefined ? revealMessage(seq, settle) : revealStep(seq, step, settle))
 
   // Find over the whole Session (D-webui-find-whole-session). It counts messages, newest first,

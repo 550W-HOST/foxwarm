@@ -371,7 +371,7 @@ export default function SimpleApp() {
     if (topic !== topicId) { openTopic(topic); setTopicName(hit.topicName || null) }
     if (hit.sessionId === topic) setDetail(null)
     else setDetail({ id: hit.sessionId, displayName: hit.displayName ?? null })
-    if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, () => setMessageGone(Date.now()))
+    if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, { onUnavailable: () => setMessageGone(Date.now()) })
   }, [closeSearch, openTopic, topicId])
 
   // A Session a command opened (`/session new`, `/fork --attach`): a topic (a top-level Session

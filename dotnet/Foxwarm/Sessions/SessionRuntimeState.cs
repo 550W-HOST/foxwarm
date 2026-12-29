@@ -351,10 +351,11 @@ internal sealed partial class SessionOwner
         return true;
     }
 
-    // A call nested in the foreground ToolScript waits for an approval: the script's own call,
-    // still the turn's running tool, names the pending approval, so the turn reads as waiting on
-    // a decision rather than running. Nothing is marked once the script has left the foreground
-    // (detached) or while another approval already marks it. Returns the marker to clear.
+    // A call nested in a foreground ToolScript waits for an approval: the script's own running
+    // call names the pending approval, also while the status names another call of a parallel
+    // batch, so the turn reads as waiting on a decision rather than running. Nothing is marked
+    // once the script has left the foreground (detached) or while another approval already marks
+    // it. Returns the marker to clear.
     //
     // Each marker, like an approval lease of BeginTool, also opens one of the turn's approval
     // waits, so a running turn's work time can leave out the time it was held.
@@ -364,17 +365,19 @@ internal sealed partial class SessionOwner
         lock (runtimeGate)
         {
             if (
-                foregroundRuntime?["tool"] is JsonObject tool
-                && SessionWait.Text(tool["id"]) == scriptCallId
+                runningTools.Find(item => SessionWait.Text(item.Projection["tool"]?["id"]) == scriptCallId)
+                    .Projection?["tool"] is JsonObject tool
                 && tool["approval"] is null
             )
+            {
                 tool["approval"] = marker = new JsonObject
                 {
                     ["id"] = approvalId,
                     ["status"] = "pending",
                 };
-            if (marker is not null)
                 BeginApprovalWait(marker);
+                ShowRunningToolLocked();
+            }
         }
         if (marker is not null)
             PublishStateChanged();
@@ -387,11 +390,11 @@ internal sealed partial class SessionOwner
         lock (runtimeGate)
         {
             EndApprovalWait(marker);
-            if (
-                foregroundRuntime?["tool"] is JsonObject tool
-                && ReferenceEquals(tool["approval"], marker)
-            )
-                cleared = tool.Remove("approval");
+            foreach (var (projection, _) in runningTools)
+                if (projection["tool"] is JsonObject tool && ReferenceEquals(tool["approval"], marker))
+                    cleared = tool.Remove("approval");
+            if (cleared)
+                ShowRunningToolLocked();
         }
         if (cleared)
             PublishStateChanged();

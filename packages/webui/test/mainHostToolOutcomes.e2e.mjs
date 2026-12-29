@@ -51,8 +51,10 @@ const batches = {
     exec('Print the build log', 'seq -f "row %g of the synthetic build log" 1 4000; exit 3'),
     exec('Search for a name', 'grep absent notes.txt'),
     call('out-edit', 'edit', { filePath: 'notes.txt', edits: [{ oldText: 'one', newText: 'ONE\nONE AND A HALF' }, { oldText: 'three', newText: 'THREE' }] }),
+    call('out-empty', 'edit', { filePath: 'empty.txt', edits: [] }),
   ],
 }
+batches.EARLY = [exec('Read the early log', 'sleep 1.5; echo early-step'), exec('Read another log', 'sleep 1.5; echo other-step')]
 const failures = []
 const model = createServer(async (request, response) => {
   try {
@@ -63,7 +65,7 @@ const model = createServer(async (request, response) => {
       const prompt = input.filter(row => row.role === 'user').flatMap(row => row.content || []).map(part => part.text || '').join('\n')
       output = [call('compact-plan', 'submit_compact_plan', { replaceAsBlocks: requiredCompactOperations(prompt, 'Earlier work.') })]
     } else {
-      const name = input.filter(row => row.role === 'user').map(row => JSON.stringify(row.content).match(/RUN-([A-Z]+)/)?.[1]).filter(Boolean).at(-1)
+      const name = input.filter(row => row.role === 'user').map(row => JSON.stringify(row.content).match(/RUN-([A-Z]+)|FILLER/)).filter(Boolean).at(-1)?.[1]
       output = !batches[name] ? [message('Plain reply. ' + 'Enough text to take a few lines. '.repeat(20))] : input.at(-1)?.type === 'function_call_output' ? [message(name + '-DONE')] : batches[name]
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -133,6 +135,7 @@ try {
   assert.equal(row(done, 'Print the build log').status, null, 'a non-zero exit code is not a failed call')
   assert.equal(row(done, 'Search for a name').outcome, zh ? '退出码 1' : 'Exit code 1')
   assert.equal(row(done, 'notes.txt').edits, '-2/+3')
+  assert.equal(row(done, 'empty.txt').status, 'failed', 'a refused edit without replacements shows like any failed call')
   await shot('exit-codes')
   await page.evaluate(() => [...document.querySelectorAll('.foxwarm-tool-card')].find(card => card.textContent.includes('Print the build log')).querySelector('.foxwarm-tool-header').click())
   const note = await page.waitForSelector('[data-output-log]')
@@ -147,16 +150,39 @@ try {
   await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
   await open(work)
   assert.equal((await rows()).length, 0, 'the Activities are folded again')
-  await page.evaluate(() => { location.hash = 'agents' })
-  await chooseManagementSection(page, 'timeline')
-  await (await page.waitForSelector(`[data-waterfall-key="session|${work.id}"][aria-expanded="false"] button`)).click()
-  await (await page.waitForFunction(() => [...document.querySelectorAll('[data-waterfall-row]')].find(item => item.textContent.includes('test -f release;')))).click()
-  await page.waitForFunction(() => document.querySelector('.fw-exec-link-flash')?.textContent.includes('Run the test suite'), { timeout: 15000 })
-  assert(!await page.$eval('.fw-exec-link-flash', element => element.textContent.includes('Show recent commits')), 'only the one call is highlighted')
-  await shot('timeline-step')
+  const flashed = () => page.$eval('.fw-exec-link-flash', element => element.textContent).catch(() => '')
+  const openStep = async (session, command) => {
+    await page.evaluate(() => { location.hash = 'agents' })
+    await chooseManagementSection(page, 'timeline')
+    const key = `[data-waterfall-key="session|${session.id}"]`
+    await (await page.waitForSelector(key)).evaluate(element => { if (element.getAttribute('aria-expanded') === 'false') element.querySelector('button').click() })
+    await (await page.waitForFunction(command => [...document.querySelectorAll('[data-waterfall-row]')].find(item => item.textContent.includes(command)), {}, command)).click()
+  }
+  const view = () => page.evaluate(() => localStorage.getItem('foxwarm_timeline_view_v1'))
+  const useView = async name => {
+    await page.evaluate(name => localStorage.setItem('foxwarm_timeline_view_v1', name), name)
+    await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)
+  }
+  for (const name of ['conversation', 'grouped', 'detailed']) {
+    if (name !== 'conversation') { await useView(name); await open(work) }
+    await openStep(work, 'test -f release;')
+    const text = await until(async () => (await flashed()).includes('Run the test suite') && flashed(), 'the step in ' + name, 15000)
+    assert(!text.includes('Show recent commits'), 'only the one call is highlighted in ' + name)
+    assert.equal(await view(), name)
+    await sleep(500)
+    await shot(name === 'conversation' ? 'timeline-step' : 'timeline-step-' + name)
+    // The group it opened folds again like any other.
+    if (name === 'grouped') {
+      const group = await page.waitForSelector('[data-tool-group-expanded="true"]')
+      await group.$eval('button', button => button.click())
+      await page.waitForFunction(() => !document.querySelector('[data-tool-group-expanded="true"]'))
+    }
+  }
 
   // A compacted message found in the Search tab while the Chat shows Grouped.
+  await useView('conversation')
   const old = await create('compacted')
+  await old.send('RUN-EARLY'); await old.settled('EARLY-DONE')
   for (let turn = 10; turn < 50; turn++) { await old.send('FILLER ' + turn); await old.settled('FILLER ' + turn) }
   const early = (await old.history()).messages.find(item => JSON.stringify(item.parts).includes('FILLER 12')).__meta.seq
   await old.send('/compact')
@@ -189,6 +215,21 @@ try {
   const [button, target] = await page.evaluate(() => [document.querySelector('[data-chat-scroll-button="top"]'), [...document.querySelectorAll('[data-chat-message-anchor-key]')].find(element => element.textContent.includes('FILLER 12'))].map(element => element.getBoundingClientRect().toJSON()))
   assert(target.top >= button.bottom, JSON.stringify({ button, target }))
   await shot('search-compacted')
+
+  // A step of a compacted call: Conversation shows it, from either technical view, and the place
+  // the reader left in that view doesn't pull the timeline back.
+  for (const name of ['grouped', 'detailed']) {
+    await useView(name)
+    await openStep(old, 'echo early-step')
+    await until(async () => { const text = await flashed(); return text.includes('Read the early log') && !text.includes('Read another log') }, 'the compacted step from ' + name, 15000)
+    assert.equal(await view(), 'conversation')
+    await sleep(1200)
+    assert(await page.evaluate(() => {
+      const card = [...document.querySelectorAll('.foxwarm-chat-root .foxwarm-tool-card')].find(item => item.textContent.includes('Read the early log')).getBoundingClientRect()
+      return card.top >= 0 && card.bottom <= innerHeight
+    }), 'the call stays in view')
+  }
+  await shot('timeline-step-compacted')
 
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.reload({ waitUntil: 'networkidle0' }); await waitForWebUiReady(page)

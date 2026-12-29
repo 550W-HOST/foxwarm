@@ -642,6 +642,9 @@ internal sealed partial class SessionOwner
         lock (runtimeGate)
         {
             EndApprovalWait(lease);
+            // A script that leaves the foreground no longer holds the turn for its approval.
+            if ((lease as JsonObject)?["tool"]?["approval"] is { } marker)
+                EndApprovalWait(marker);
             runningTools.RemoveAll(tool => ReferenceEquals(tool.Projection, lease));
             // A ToolScript's last call can hold a lease under the script's own call ID; the
             // script's call ends with the script.

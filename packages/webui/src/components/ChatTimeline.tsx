@@ -1136,7 +1136,7 @@ const MessageRow = memo(function MessageRow({
   return (
     <div
       data-search-row={messageKey}
-      data-detail-seq={nestedDepth > 0 ? msg.__meta?.seq : undefined}
+      data-detail-seq={msg.__meta?.seq}
       data-queued-preview={msg.__meta?.queuedPreview ? 'true' : undefined}
       data-quote-source={quoteSource(msg)}
       data-chat-history-start-key={nestedDepth === 0 ? getMessageViewportAnchorKey(msg) || undefined : undefined}
@@ -1266,6 +1266,16 @@ interface TimelineGroupProps {
 
 const TimelineGroup = memo(function TimelineGroup({ group, rows, rowProps, onToggle }: TimelineGroupProps) {
   const expanded = group.keepExpanded || !rows[0].collapsedGroup
+  // Opens for a call inside it that a timeline step jumps to; the user can fold it again.
+  const reveal = useContext(ExecLinkContext)?.reveal
+  const target = reveal?.row === group.key ? reveal : undefined
+  const landed = useRef<typeof target>()
+  useEffect(() => { if (target) onToggle(group.key, true) }, [target, group.key, onToggle])
+  useLayoutEffect(() => {
+    if (!target || !expanded || landed.current === target) return
+    landed.current = target
+    target.ready()
+  }, [target, expanded])
   const { ref, prepare } = useThreadCardHeightTransition(expanded)
   const expand = useCallback(() => { prepare(); onToggle(group.key, true) }, [group.key, onToggle, prepare])
   const collapse = useCallback(() => { prepare(); onToggle(group.key, false) }, [group.key, onToggle, prepare])

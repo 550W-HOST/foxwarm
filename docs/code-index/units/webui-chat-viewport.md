@@ -49,7 +49,7 @@ All three [ACP views](./webui-chat-loaded-rows.md#windowed-acp-history) reuse th
 | Find step | the match's rendered Range | mounts from the start of the group the match is folded into; some lines above stay in view; marked by Find instead of flashed |
 | [execId link](./webui-running-commands.md) | the counterpart link | a mounted one is reached at once; some lines above stay in view; flashes. Without a searchable row (always in Conversation) it leaves the loaded range the timeline shows |
 | [Global search](./webui-global-search.md#behavior), [message quote](./webui-message-quote.md#behavior), whole-Session Find | the message's row (`findMessageRow`) | `exact`; flashes; reports through `settle` |
-| [Timeline step](./webui-session-sequence.md) | the message's row, then the tool call in its opened Activity | first `exact` as for global search; then the Activity opens (`execReveal`) and the call alone flashes |
+| [Timeline step](./webui-session-sequence.md) | the message's row, then the tool call in its opened Activity or tool group | first `exact` as for global search; then what folds the call opens (`execReveal`) and the call alone flashes |
 | CTX-BLOCK quote | the block's row | loaded rows only; flashes; reports through `settle` |
 | Turn scrollbar | the turn's row | a mounted one is reached at once; rows around a gap may stand for it; no highlight |
 | Context overview | a fraction of a row, at the very top | mounts the whole loaded history |
