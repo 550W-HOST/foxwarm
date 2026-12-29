@@ -9,6 +9,7 @@ import { isMember } from '../memberAccess'
 import type { SystemViewProps } from '../components/SystemView'
 import type { SetupViewProps } from '../components/SetupView'
 import type { TaskFocusRequest } from '../components/TasksView'
+import type { TaskActions } from '../components/TaskWork'
 import type { ProposalFocusRequest } from '../components/ProposalsView'
 import WorkbenchTabErrorBoundary from '../components/WorkbenchTabErrorBoundary'
 import { ManagementOffers, ManagementWebhooks, useManagementOffers, useManagementWebhooks } from './offered'
@@ -93,6 +94,7 @@ interface ManagementRuntimeProps {
   system?: Omit<SystemViewProps, 'targets' | 'navigate' | 'onOpenSetupAuthorization'>
   setup: Omit<SetupViewProps, 'targets' | 'navigate'>
   taskFocus?: TaskFocusRequest | null
+  taskActions?: TaskActions
   proposalFocus?: ProposalFocusRequest | null
   /** A setting to focus once its section first shows (Simple mode's Settings opened from search). */
   initialFocus?: ManagementFocusTarget | null
@@ -105,7 +107,7 @@ interface ManagementRuntimeProps {
  * sits. The last place that displayed an editor owns its lifetime until closed. This also
  * covers an inactive child tab after merging panes, and the phone's visited home pages.
  */
-export function ManagementRuntimeProvider({ children, tabsById, retainedOwners, navigate, system, setup, taskFocus, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
+export function ManagementRuntimeProvider({ children, tabsById, retainedOwners, navigate, system, setup, taskFocus, taskActions, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
   const { t } = useI18n()
   const focus = useState<ManagementFocusTarget | null>(initialFocus)
   const [hosts, setHosts] = useState<Map<string, ManagementHost>>(() => new Map())
@@ -205,7 +207,7 @@ export function ManagementRuntimeProvider({ children, tabsById, retainedOwners, 
       }} />)}
       {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
     </ManagementFocus.Provider>
-    {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} /></Suspense>)}
+    {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} actions={taskActions} /></Suspense>)}
     {containers.has('proposals') && target('proposals').render(<Suspense fallback={loading}><ProposalsView phone={shown.get('proposals')?.phone} onOpenSession={system?.onSelectSession} focus={proposalFocus} /></Suspense>)}
     {containers.has('logs') && target('logs').render(<Suspense fallback={loading}><LogsView /></Suspense>)}
   </ManagementOffers.Provider></ManagementWebhooks.Provider></Registration.Provider>

@@ -2482,6 +2482,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
             {moveDialog}
             {pushNotice}
             <ManagementRuntimeProvider retainedOwners={retainedOwners} tabsById={tabsById} navigate={openManagementSection} taskFocus={taskFocus} proposalFocus={proposalFocus}
+              taskActions={{ sendKeyMode, onOpenCodeFile: isMember() ? undefined : openPanelFile, onOpenCodeCommit: isMember() ? undefined : openCodeCommit }}
               system={{
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,

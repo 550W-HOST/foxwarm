@@ -70,6 +70,14 @@ public sealed class HostedActivityTests
         // Every batch continues where the last one ended: all rows once, in order.
         Assert.Equal(2000, rows.Count);
         Assert.Equal(rows.Distinct().OrderByDescending(row => row.At).ThenByDescending(row => row.Session, StringComparer.Ordinal).ThenByDescending(row => row.Part).ThenByDescending(row => row.Sub), rows);
+        // Rows started by a time, its own included.
+        var until = new List<long>();
+        archive.ReadFileEffects([Fixture.SessionId, other], group.Tools, reader =>
+        {
+            until.Add(reader.GetInt64(2));
+            return true;
+        }, 100);
+        Assert.Equal(rows.Where(row => row.At <= 100).Select(row => row.At), until);
         // One Session's rows in a sequence range, for a Conversation page.
         var turn = new List<long>();
         archive.ReadTurnEffects(Fixture.SessionId, 2, 2, ["edit"], reader => turn.Add(reader.GetInt64(1)));

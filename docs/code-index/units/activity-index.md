@@ -20,7 +20,7 @@ A granted start or continuation records `runId` and `refs.skillRunGrant` (grant 
 
 ## Row contents
 
-[Turn files](./webui-turn-files.md) reads the same file effects for one Conversation turn.
+[Turn files](./webui-turn-files.md) reads the same file effects for one Conversation turn, and [Tasks](./webui-tasks.md#d-webui-tasks-attention-delivery) for the time a Task was worked on.
 
 Each row records the Agent that owned the Session when it was written (`agent`), the start time and duration from `executionTiming` (falling back to the row timestamp), origin, the canonical tool (`target` name/source/server/node, or for older rows the `call_tool` wrapper's tool ID and the exec record's Node), the `action` argument when present, outcome, error type (the result's `code`, or the legacy `error.type`; [D-tool-error-shape](./tools-registry.md#d-tool-error-shape)), approval status and decider, the deciding rules, a bounded argument summary (`SessionToolExecutor.ActivitySummary`: masked, then `ToolArgsPreview` in the one-line [argument text](./shared-node-tools.md#d-tool-call-argument-text), at most 200 characters), the initiator of the turn and the input row it came from (`input_seq`), the ToolScript run ID for direct script records, and bounded references (`refs`).
 

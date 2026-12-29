@@ -143,6 +143,33 @@ internal sealed partial class WebUIChannel
             }
         );
 
+        // The files a Task's owner and its descendants sent and changed while it worked on the Task.
+        // Administrators only, as every other file list.
+        app.MapGet(
+            "/api/tasks/{id}/files",
+            async (HttpRequest request, string id) =>
+            {
+                try
+                {
+                    if (await sessions.Tasks.WorkPeriodAsync(id) is not { } work)
+                        return Results.Json(sessions.Activity.PeriodFiles([], 0, 0));
+                    var scope = await sessions.Catalog.QueryAsync<IReadOnlyCollection<string>>(() =>
+                        SessionCatalog.Text(sessions.Catalog.Resolve(work.Owner)["sessionId"]) is { } owner
+                            ? sessions.Activity.TreeSessions(owner) : []);
+                    return Results.Json(await Task.Run(() => sessions.Activity.PeriodFiles(scope, work.From, work.Until),
+                        request.HttpContext.RequestAborted));
+                }
+                catch (TaskError error)
+                {
+                    return TaskErrorResult(error);
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    return TaskUnavailable();
+                }
+            }
+        );
+
         MapTaskWrite(app, "/api/tasks", "create", false, 201);
         MapTaskWrite(app, "/api/tasks/{id}/claim", "claim", true, 200);
         MapTaskWrite(app, "/api/tasks/{id}/assign", "assign", true, 200);

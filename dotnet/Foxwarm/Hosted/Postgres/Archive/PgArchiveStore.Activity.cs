@@ -105,12 +105,13 @@ internal sealed partial class PgArchiveStore : IActivityStore
         ORDER BY k.started_at DESC,k.seq DESC,k.session_id DESC,k.part DESC,k.sub DESC
         """;
 
-    public void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Func<System.Data.Common.DbDataReader, bool> take) =>
+    public void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Func<System.Data.Common.DbDataReader, bool> take, long? until = null) =>
         database.Read(tx =>
         {
             var group = ArchiveToolEffects.FileGroups.Single(group => group.Tools.SequenceEqual(tools));
             var ids = sessions.ToArray();
-            object?[]? after = null;
+            // The last of the rows started after `until`, so the first batch begins below it.
+            object?[]? after = until is { } last ? [last + 1, 0L, "", 0, 0] : null;
             // Batches double from a few rows, which answer the usual read.
             for (var batch = 8; ; batch = Math.Min(batch * 2, 512))
             {

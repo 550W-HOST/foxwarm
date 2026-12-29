@@ -246,6 +246,21 @@ public sealed class ActivityIndexTests
         Send(tool + 101, paths[0]);
         var left = f.Manager.Activity.TurnFiles(f.Owner.Id)([(1, tool + 101)])[0]!;
         Assert.Equal(paths[1], (string?)Assert.Single(left["items"]!.AsArray())!["path"]);
+
+        // A period has the calls started in it, both ends included, and applies the same rule.
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var period = f.Manager.Activity.PeriodFiles([f.Owner.Id], 1000, now);
+        Assert.Equal([paths[0], "/elsewhere/index.html"], period["sent"]!.AsArray().Select(file => (string)file!["path"]!));
+        var changed = Assert.Single(period["changed"]!.AsArray())!.AsObject();
+        Assert.Equal(paths[1], (string?)changed["path"]);
+        Assert.True((bool)changed["created"]!);
+        Assert.False((bool)period["more"]!);
+        var early = f.Manager.Activity.PeriodFiles([f.Owner.Id], 1000, 1000);
+        Assert.Equal(2, early["sent"]!.AsArray().Count);
+        Assert.Empty(early["changed"]!.AsArray());
+        var late = f.Manager.Activity.PeriodFiles([f.Owner.Id], 1001, now);
+        Assert.Empty(late["sent"]!.AsArray());
+        Assert.Equal(2, late["changed"]!.AsArray().Count);
     }
 
     [Fact]

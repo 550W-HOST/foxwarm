@@ -9,12 +9,14 @@ import { ManagementSectionActions } from '../management/ManagementRuntime'
 import SessionSelector from './SessionSelector'
 import Select from './Select'
 import SegmentedControl from './SegmentedControl'
-import { TaskStatusBadge, taskStatusLabel } from './StatusBadge'
+import { StatusBadge, TaskStatusBadge, taskStatusLabel } from './StatusBadge'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import './TasksView.css'
 import { copyTextToClipboard } from './chatShared'
 import { listenForFocusIntoFrame } from './menuPositioning'
+import { taskNeedsAnswer, useTaskSessions } from '../taskSessions'
+import { TaskDelivery, TaskQuestions, splitTaskResult, type TaskActions } from './TaskWork'
 
 const STATUSES = ['open', 'active', 'completed', 'cancelled'] as const
 type TaskStatus = typeof STATUSES[number]
@@ -164,21 +166,24 @@ function SessionReference({ sessionId, agent, compact = true, onOpenSession }: {
 /** A request to show one Task; the nonce repeats a request for the same Task. */
 export interface TaskFocusRequest { taskId: string; nonce: number }
 
-export default function TasksView({ phone, active, onOpenSession: navigateToSession, focus }: {
+const NeedsAnswerBadge = () => <StatusBadge data-task-needs-answer tone="warning">{t('sessionPanel.requests')}</StatusBadge>
+
+export default function TasksView({ phone, active, onOpenSession: navigateToSession, focus, actions }: {
   phone: boolean
   active: boolean
   onOpenSession?: (sessionId: string) => void
   focus?: TaskFocusRequest | null
+  actions?: TaskActions
 }) {
   useI18n()
   const rootRef = useRef<HTMLElement>(null)
   const filterRef = useRef<HTMLDivElement>(null)
   const detailRef = useRef<HTMLElement>(null)
-  const [sessionNames, setSessionNames] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [view, setView] = useState<'table' | 'board'>('table')
   const [scope, setScope] = useState<TaskScope>('work')
+  const [answerOnly, setAnswerOnly] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [tasks, setTasks] = useState<TaskSummary[]>([])
   const [omittedByStatus, setOmittedByStatus] = useState<Record<typeof STATUSES[number], number>>({ open: 0, active: 0, completed: 0, cancelled: 0 })
@@ -226,22 +231,12 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     return () => observer.disconnect()
   }, [])
 
-  useEffect(() => {
-    const ids = [...new Set(tasks.flatMap(task => [task.ownerSessionId, task.createdBySessionId]).filter((id): id is string => !!id))]
-    if (!ids.length) return
-    const controller = new AbortController()
-    const chunks = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) => ids.slice(index * 100, index * 100 + 100))
-    void Promise.all(chunks.map(async ids => {
-      const response = await fetch(makeApiUrl('/session-list/by-id'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids, includePaths: false }), signal: controller.signal,
-      })
-      if (!response.ok) return []
-      const payload = await response.json() as { results?: { requestedId: string; session?: { displayName?: string } | null }[] }
-      return (payload.results || []).flatMap(item => item.session?.displayName?.trim() ? [[item.requestedId, item.session.displayName.trim()] as const] : [])
-    })).then(results => { if (!controller.signal.aborted) setSessionNames(Object.fromEntries(results.flat())) }).catch(() => {})
-    return () => controller.abort()
-  }, [tasks])
+  // The details' Task may be outside the loaded windows.
+  const shownTask = details?.task
+  const known = useMemo(() => shownTask ? [...tasks, shownTask] : tasks, [tasks, shownTask])
+  const taskSessions = useTaskSessions(known.flatMap(task => [task.ownerSessionId, task.createdBySessionId]).filter((id): id is string => !!id),
+    known.flatMap(task => task.ownerSessionId && (task.status === 'open' || task.status === 'active') ? [task.ownerSessionId] : []))
+  const sessionNames = useMemo(() => Object.fromEntries(Object.entries(taskSessions).flatMap(([id, session]) => session.name ? [[id, session.name]] : [])), [taskSessions])
 
   useEffect(() => {
     if (!filtersOpen) return
@@ -281,13 +276,18 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
   const scopedOmitted = useMemo(() => scopedStatuses.reduce((total, status) => total + (omittedByStatus[status] || 0), 0), [omittedByStatus, scopedStatuses])
   const agentOptions = useMemo(() => [...new Set(scopedTasks.flatMap(task => [task.ownerAgent, task.createdByAgent]
     .filter((agent): agent is string => !!agent)))].sort((a, b) => a.localeCompare(b)), [scopedTasks])
+  const waitingIds = useMemo(() => new Set(scopedTasks.filter(task => taskNeedsAnswer(task, taskSessions)).map(task => task.id)), [scopedTasks, taskSessions])
+  // The filter ends with the last Task it finds, whose button would be gone.
+  const answering = answerOnly && waitingIds.size > 0
+  useEffect(() => { if (answerOnly && !loading && !waitingIds.size) setAnswerOnly(false) }, [answerOnly, loading, waitingIds])
   const visibleTasks = useMemo(() => scopedTasks.filter(task => {
+    if (answering && !waitingIds.has(task.id)) return false
     const agentMatches = !agentFilter || (agentRelation === 'owner' ? task.ownerAgent === agentFilter
       : agentRelation === 'creator' ? task.createdByAgent === agentFilter
       : task.ownerAgent === agentFilter || task.createdByAgent === agentFilter)
     const query = search.trim().toLocaleLowerCase()
     return agentMatches && (!query || [task.title, task.ownerSessionId, task.createdBySessionId, sessionNames[task.ownerSessionId || '']].some(text => text?.toLocaleLowerCase().includes(query)))
-  }), [agentFilter, agentRelation, scopedTasks, search, sessionNames])
+  }).sort((a, b) => Number(waitingIds.has(b.id)) - Number(waitingIds.has(a.id))), [agentFilter, agentRelation, answering, scopedTasks, search, sessionNames, waitingIds])
 
   const filteredOut = scopedTasks.length - visibleTasks.length
 
@@ -428,6 +428,14 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     <button type="button" data-task-new aria-label={t('tasks.new')} data-tooltip className="task-button task-primary bg-fw-accent" onClick={openCreate}><Plus size={15} /><span className="management-action-label">{t('tasks.new')}</span></button>
   </>
 
+  const finished = shownTask?.status === 'completed' || shownTask?.status === 'cancelled'
+  const owner = shownTask?.ownerSessionId ? taskSessions[shownTask.ownerSessionId] : undefined
+  const needsAnswer = !!shownTask && taskNeedsAnswer(shownTask, taskSessions)
+  const result = useMemo(() => splitTaskResult(shownTask?.result ?? null), [shownTask?.result])
+  const openChildren = finished ? details!.children.filter(child => child.status === 'open' || child.status === 'active') : []
+  const otherChildren = details?.children.filter(child => !openChildren.includes(child)) ?? []
+  const childList = (children: TaskDetails['children']) => <ul className="space-y-2">{children.map(child => <li key={child.id}><button type="button" onClick={() => setSelectedId(child.id)} className="break-words text-left text-sm text-fw-accent hover:underline">{child.title}</button><span className="ml-2 text-xs text-fw-text-muted">{taskStatusLabel(child.status)}</span></li>)}</ul>
+
   const detailPanel = selectedId && (
     <aside ref={detailRef} data-task-details data-task-narrow={isNarrow || undefined} data-frame-layer={isNarrow || undefined} {...(isNarrow ? { role: 'dialog', 'aria-modal': 'true' } : {})} aria-label={t('tasks.details.title')} aria-busy={detailsLoading} className="tasks-detail-panel text-fw-text">
       <div className="tasks-detail-head mb-4 flex items-center justify-between gap-2" data-frame-row={isNarrow ? 'column' : undefined} data-frame-drag={isNarrow ? '' : undefined}><h3 className="text-sm font-semibold">{t('tasks.details.title')}</h3><button type="button" className={buttonClass} data-task-details-close aria-label={t('tasks.details.close')} data-tooltip onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></button></div>
@@ -435,32 +443,34 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
       {detailsLoading ? <p role="status" className="text-sm text-fw-text-muted">{t('tasks.details.loading')}</p>
         : detailsError ? <p role="alert" className="text-sm text-fw-danger">{detailsError}</p>
         : details && <>
-          <TaskStatusBadge status={details.task.status} /><h4 className="tasks-detail-title">{details.task.title}</h4>
+          <span className="flex flex-wrap items-center gap-2"><TaskStatusBadge status={details.task.status} />{needsAnswer && <NeedsAnswerBadge />}</span><h4 className="tasks-detail-title">{details.task.title}</h4>
           <p className="mb-4 break-all text-xs text-fw-text-muted">{details.task.id}</p>
-          {details.task.status !== 'completed' && details.task.status !== 'cancelled' && <div className="mb-4 flex flex-wrap gap-2">
+          {owner && !finished && <TaskQuestions key={owner.id} session={owner} isMobile={phone} sendKeyMode={actions?.sendKeyMode} />}
+          {!finished && <div className="mb-4 flex flex-wrap gap-2">
             <button type="button" data-task-complete className="fw-button min-h-11 md:min-h-0" onClick={() => setClosing({ task: details.task, action: 'complete' })}>{t('tasks.complete.open')}</button>
             <button type="button" data-task-cancel className="fw-button min-h-11 md:min-h-0" onClick={() => setClosing({ task: details.task, action: 'cancel' })}>{t('tasks.cancel.open')}</button>
           </div>}
           <dl className="space-y-3 text-sm">
             {[
-
+              ...(finished && result.text ? [[t('tasks.field.result'), result.text]] : []),
               ...(details.task.description ? [[t('tasks.field.description'), details.task.description]] : []),
               ...(details.task.parentTaskId ? [[t('tasks.field.parent'), details.task.parentTaskId]] : []),
-              [t('tasks.field.owner'), details.task.ownerSessionId ? <SessionReference sessionId={details.task.ownerSessionId} agent={details.task.ownerAgent} compact={false} onOpenSession={onOpenSession} /> : t('tasks.unassigned')],
+              [t(details.task.status === 'completed' ? 'tasks.field.doneBy' : 'tasks.field.owner'), details.task.ownerSessionId ? <SessionReference sessionId={details.task.ownerSessionId} agent={details.task.ownerAgent} compact={details.task.status === 'completed'} onOpenSession={onOpenSession} /> : t('tasks.unassigned')],
               [t('tasks.field.createdBy'), details.task.createdByKind === 'user' ? t('tasks.user') : details.task.createdBySessionId ? <SessionReference sessionId={details.task.createdBySessionId} agent={details.task.createdByAgent} compact={false} onOpenSession={onOpenSession} /> : t('tasks.unknown')],
               [t('tasks.field.updated'), formatTime(details.task.updatedAt)],
-              ...(details.task.result ? [[t('tasks.field.result'), details.task.result]] : []),
               ].map(([label, value]) => <div key={String(label)}><dt className="mb-1 text-xs text-fw-text-muted">{label}</dt><dd className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{value}</dd></div>)}
           </dl>
-          <section className="tasks-detail-section">
+          {!finished && <section className="tasks-detail-section">
             <h4 className="mb-2 text-sm font-semibold">{t('tasks.field.owner')}</h4>
-            <SessionSelector value={ownerDraft} onChange={setOwnerDraft} allowUnassigned={!isMember() || !!details.task.createdBySessionId} disabled={ownerSaving || details.task.status === 'completed' || details.task.status === 'cancelled'} placeholder={t('tasks.chooseOwner')} />
-            <label className="mt-3 flex items-center gap-2 text-xs text-fw-text-muted"><input type="checkbox" checked={ownerNotify} onChange={event => setOwnerNotify(event.target.checked)} disabled={ownerSaving || details.task.status === 'completed' || details.task.status === 'cancelled'} /> {t('tasks.owner.notify')}</label>
+            <SessionSelector value={ownerDraft} onChange={setOwnerDraft} allowUnassigned={!isMember() || !!details.task.createdBySessionId} disabled={ownerSaving} placeholder={t('tasks.chooseOwner')} />
+            <label className="mt-3 flex items-center gap-2 text-xs text-fw-text-muted"><input type="checkbox" checked={ownerNotify} onChange={event => setOwnerNotify(event.target.checked)} disabled={ownerSaving} /> {t('tasks.owner.notify')}</label>
             {ownerError && <p role="alert" className="mt-2 text-xs text-fw-danger">{ownerError}</p>}
-            <button type="button" data-task-owner-save className={`${buttonClass} mt-3`} onClick={() => void submitOwner()} disabled={ownerSaving || details.task.status === 'completed' || details.task.status === 'cancelled' || ownerDraft === details.task.ownerSessionId}>{ownerSaving ? t('tasks.saving') : t('tasks.owner.save')}</button>
-          </section>
-          <h4 className="mb-2 mt-5 text-sm font-semibold">{t('tasks.children.title')}</h4>
-          {details.children.length === 0 ? <p className="text-xs text-fw-text-muted">{t('tasks.children.none')}</p> : <ul className="space-y-2">{details.children.map(child => <li key={child.id}><button type="button" onClick={() => setSelectedId(child.id)} className="break-words text-left text-sm text-fw-accent hover:underline">{child.title}</button><span className="ml-2 text-xs text-fw-text-muted">{taskStatusLabel(child.status)}</span></li>)}</ul>}
+            <button type="button" data-task-owner-save className={`${buttonClass} mt-3`} onClick={() => void submitOwner()} disabled={ownerSaving || ownerDraft === details.task.ownerSessionId}>{ownerSaving ? t('tasks.saving') : t('tasks.owner.save')}</button>
+          </section>}
+          {finished && openChildren.length > 0 && <section data-task-open-children className="mt-5"><h4 className="mb-2 text-sm font-semibold">{t('tasks.children.unfinished')}</h4>{childList(openChildren)}</section>}
+          {details.task.status === 'completed' && <TaskDelivery taskId={details.task.id} commits={result.commits} isMobile={phone} {...actions} />}
+          {(!finished || otherChildren.length > 0 || details.childrenOmitted > 0) && <h4 className="mb-2 mt-5 text-sm font-semibold">{t('tasks.children.title')}</h4>}
+          {otherChildren.length > 0 ? childList(otherChildren) : !finished && <p className="text-xs text-fw-text-muted">{t('tasks.children.none')}</p>}
           {details.childrenOmitted > 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('tasks.children.more', { count: details.childrenOmitted })}</p>}
           <h4 className="mb-2 mt-5 text-sm font-semibold">{t('tasks.notes.title')}</h4>
           {details.notes.length === 0 ? <p className="text-xs text-fw-text-muted">{t('tasks.notes.none')}</p> : <ul className="space-y-3">{details.notes.map((note, index) => <li key={index} className="tasks-note">
@@ -542,14 +552,14 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
             <div className="tasks-list-summary" data-task-summary>
               <strong>{t('tasks.count', { count: visibleTasks.length })}</strong>
               <span className="sr-only">{t('tasks.loadedScope', { scope: t(TASK_SCOPE_LABELS[scope]) })}</span>
-              <span className="tasks-status-counts" data-task-status-counts>{scopedStatuses.map(status => <span key={status}><span className="tasks-count-dot" data-status={status} />{taskStatusLabel(status)} {scopedTasks.filter(task => task.status === status).length}</span>)}</span>
+              <span className="tasks-status-counts" data-task-status-counts>{waitingIds.size > 0 && <button type="button" data-task-answer-filter aria-pressed={answering} onClick={() => setAnswerOnly(!answering)} className="tasks-answer-filter"><span className="tasks-count-dot" />{t('sessionPanel.requests')} {waitingIds.size}</button>}{scopedStatuses.map(status => <span key={status}><span className="tasks-count-dot" data-status={status} />{taskStatusLabel(status)} {scopedTasks.filter(task => task.status === status).length}</span>)}</span>
             </div>
             {(filteredOut > 0 || scopedOmitted > 0) && <p className="tasks-secondary-summary" data-task-secondary-summary>{filteredOut > 0 && scopedOmitted > 0 ? t('common.sentences', { first: t('tasks.hiddenByFilters', { count: filteredOut }), second: t('tasks.notLoaded', { count: scopedOmitted }) }) : filteredOut > 0 ? t('tasks.hiddenByFilters', { count: filteredOut }) : t('tasks.notLoaded', { count: scopedOmitted })}</p>}
             {view === 'table' ? visibleTasks.length === 0 ? <div className="tasks-empty"><ClipboardList size={28} /><p>{agentFilter || search ? t('tasks.noMatches') : t('tasks.empty')}</p></div> : <div className="tasks-table-shell">
               <table className="tasks-table">
                 <thead><tr><th scope="col">{t('tasks.column.task')}</th><th scope="col">{t('tasks.column.status')}</th><th scope="col">{t('tasks.field.owner')}</th><th scope="col">{t('tasks.field.updated')}</th></tr></thead>
                 <tbody>{visibleTasks.map(task => <tr key={task.id} data-task-row={task.id} data-selected={selectedId === task.id || undefined}>
-                  <td className="tasks-title-cell"><button type="button" onClick={() => setSelectedId(task.id)} className="tasks-title-button" title={task.title}><span>{task.title}</span></button></td>
+                  <td className="tasks-title-cell"><button type="button" onClick={() => setSelectedId(task.id)} className="tasks-title-button" title={task.title}><span>{task.title}</span></button>{waitingIds.has(task.id) && <NeedsAnswerBadge />}</td>
                   <td className="tasks-status-cell"><TaskStatusBadge status={task.status} /></td>
                   <td className="tasks-owner-cell">{task.ownerSessionId ? <><SessionReference sessionId={task.ownerSessionId} agent={task.ownerAgent} onOpenSession={onOpenSession} /><span className="tasks-owner-agent">{task.ownerAgent}</span></> : <span className="text-fw-text-muted">{t('tasks.unassigned')}</span>}</td>
                   <td className="tasks-updated-cell"><time title={formatTime(task.updatedAt)} dateTime={new Date(task.updatedAt).toISOString()}>{relativeTime(task.updatedAt)}</time></td>
@@ -561,7 +571,7 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
                 return <section key={status} data-task-column={status} aria-label={taskStatusLabel(status)} className="tasks-board-column">
                   <h3><TaskStatusBadge status={status} /><span>{column.length}</span></h3>
                   {column.length === 0 ? <p className="tasks-board-empty">{t('tasks.board.empty')}</p> : <div className="tasks-board-cards">{column.map(task => <div key={task.id} data-task-card={task.id} data-selected={selectedId === task.id || undefined} role="button" tabIndex={0} onClick={() => setSelectedId(task.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedId(task.id) } }} className="tasks-board-card">
-                    <span className="tasks-card-title" title={task.title}>{task.title}</span>
+                    <span className="tasks-card-title" title={task.title}>{task.title}</span>{waitingIds.has(task.id) && <NeedsAnswerBadge />}
                     <span className="tasks-card-owner">{task.ownerSessionId ? <SessionReference sessionId={task.ownerSessionId} agent={task.ownerAgent} onOpenSession={onOpenSession} /> : t('tasks.unassigned')}</span>
                     <time title={formatTime(task.updatedAt)} dateTime={new Date(task.updatedAt).toISOString()}>{relativeTime(task.updatedAt)}</time>
                   </div>)}</div>}

@@ -1,11 +1,11 @@
 # Unit: WebUI Tasks
 
-Files: packages/webui/src/components/StatusBadge.tsx, packages/webui/src/components/TasksView.tsx, packages/webui/src/components/TasksView.css, packages/webui/src/components/SessionSelector.tsx, packages/webui/src/components/TaskCloseDialog.tsx, packages/webui/test/mainHostTaskClose.e2e.mjs
+Files: packages/webui/src/components/StatusBadge.tsx, packages/webui/src/components/TasksView.tsx, packages/webui/src/components/TasksView.css, packages/webui/src/components/SessionSelector.tsx, packages/webui/src/components/TaskCloseDialog.tsx, packages/webui/src/components/TaskWork.tsx, packages/webui/src/taskSessions.ts, packages/webui/test/mainHostTaskClose.e2e.mjs, packages/webui/test/mainHostTaskWork.e2e.mjs, packages/webui/test/taskSessions.test.mjs
 Secondary files: packages/webui/src/index.css, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/SystemNodes.tsx, packages/webui/src/App.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/EmbeddedWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/test/sessionListAndWorkbenchState.test.mjs
 
 ## Purpose
 
-Provides Management's Session tasks section with Table and Board views, manual Refresh, task details, and the three authenticated user actions: create, comment and owner change/release. It observes tasks independently of Session history and does not add realtime subscriptions, card dragging or account/role controls.
+Provides Management's Session tasks section with Table and Board views, manual Refresh, task details, and the three authenticated user actions: create, comment and owner change/release. It observes tasks independently of Session history and adds no Task realtime subscription, card dragging or account/role controls; only the owners' open questions follow the Session list's pushes.
 
 ## Key exports and function index
 
@@ -19,6 +19,8 @@ Provides Management's Session tasks section with Table and Board views, manual R
 | `writeTask` | Send deployment-relative JSON user mutations and surface server task errors |
 | `formatTime` / `relativeTime` | Display full local timestamps and compact relative list dates through the [i18n](./webui-i18n.md) formatters |
 | `SessionNames` / `SessionReference` | Hydrate bounded Session display names while retaining exact identity, copy, and navigation |
+| `useTaskSessions` / `taskNeedsAnswer` | Names and question counts of the Sessions that Tasks name, live for the owners of unfinished ones; whether a Task waits for the user |
+| `TaskQuestions` / `TaskDelivery` | The owner's questions answered in place; a completed Task's delivery and changed files |
 | `STATUSES` / `LIST_LIMIT` | Select all four status windows with at most 50 tasks each |
 
 ## Data and presentation
@@ -56,12 +58,23 @@ The [Management Center](./webui-management.md) owns the section's slots, tab pla
 
 [User decision, 2026-12-24; replaces the 2026-10-07 rule that left completing and cancelling to Agents] The details of an open or active Task offer **Complete…** and **Cancel task…**, whether or not it has an owner; nothing has to be claimed first. `TaskCloseDialog` confirms, with an optional result or reason, and keeps a failed save's message and text. Its dismiss button beside "Cancel task" reads "Keep task". The dialog sits outside the Tasks section, so Escape closes it without closing the details. Closed Tasks show neither action. Who hears about it: [Task closing notifications](./tasks-timers.md#d-tasks-close-notifications).
 
+### D-webui-tasks-attention-delivery
+
+[User decision, 2026-12-29] **Needs your answer.** An unfinished Task whose owner has an open question or pending approval carries that mark, in the words of the Sessions list's section, beside its unchanged status. Such Tasks come first, and the count above the list filters them. The [Session panel](./webui-session-panel.md) marks its Task rows from its subtree read. Only the owner's own requests count: a child's are marked on the child's Task. Several unfinished Tasks of one owner are all marked, since a question belongs to a Session and names no Task. The details answer it in place with the shared `QuestionDockView`, through the Session's own question and approval routes; no Task state is added.
+
+[User decision, 2026-12-29] **What a completed Task left.** Its details lead with the result and hide the owner form. Then come unfinished subtasks, **Delivered**, and **Changed during the task**; an empty group is absent.
+
+- Delivered has the commits that `<foxwarm-commit />` markers in the result name, and the files actually sent. A bare hash stays text, and the `task` tool's description says nothing about markers.
+- Changed files are not called a delivery: the Sessions may have worked on something else too. They follow the [turn files](./webui-turn-files.md) rules (file tools only, code folded, a sent file not repeated).
+- `GET /api/tasks/{id}/files` reads both from the activity index (`ActivityIndex.PeriodFiles`) for the last owner and its descendants, from `ownerAssignedAt` (creation when absent) to completion, at most 100 files of each kind. It is for administrators, like every file list; members see the rest of the Task.
+
 ### D-webui-tasks-navigation
 
 [2026-12-16, user decision] Session tasks is next to Sessions in Management on desktop and phone. The desktop Sidebar, rail and phone bottom bar have no separate Tasks entry. The [status bar](./webui-workbench.md) keeps a preview with clickable Task rows and a link to the list. Task cards, Session panel and search results use the same `openTask` path to reveal the section, switch to All and select the requested Task. The embedded Sidebar reaches Session tasks through Manage.
 
 ## Tests
 
+- `mainHostTaskWork.e2e.mjs` covers the mark, its filter, answering in place, and a completed Task's groups on desktop and phone.
 - `mainHostTaskClose.e2e.mjs` completes an unowned Task on a desktop and cancels an owned one on a phone.
 - `mainHostManagement.e2e.mjs` covers status-bar detail navigation, split layout and phone detail, `mainHostSearchTab.e2e.mjs` and `mainHostSessionPanel.e2e.mjs` exercise linked Tasks, and `sessionListAndWorkbenchState.test.mjs` restores old tabs.
 

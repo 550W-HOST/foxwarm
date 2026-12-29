@@ -49,7 +49,7 @@ export function BriefCodeButton({ brief, onOpen }: { brief: BriefDocument; onOpe
   return brief.path && brief.codeTarget && onOpen ? <button type="button" className="fw-button fw-button-secondary fw-button-compact shrink-0" onClick={() => onOpen(brief.path!, undefined, brief.codeTarget)}>{t('sessionPanel.brief.openInCode')}</button> : null
 }
 
-function BriefCommit({ target, onOpen }: { target: CodeCommitTarget; onOpen?: OpenCodeCommitHandler }) {
+export function BriefCommit({ target, onOpen }: { target: CodeCommitTarget; onOpen?: OpenCodeCommitHandler }) {
   const { t } = useI18n()
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [error, setError] = useState('')

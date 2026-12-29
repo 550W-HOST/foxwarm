@@ -709,6 +709,20 @@ internal sealed class TaskService : IDisposable
         return $"{taskId} — {title}\nStatus: {status}{(string.IsNullOrEmpty(body) ? "" : $"\n{body[..Math.Min(limit, body.Length)]}")}";
     }
 
+    /// <summary>
+    /// The Session that owns a Task and when it worked on it: from its assignment (a Task owned
+    /// before that was recorded: from its creation) until the Task ended, or now. Null without an owner.
+    /// </summary>
+    internal async Task<(string Owner, long From, long Until)?> WorkPeriodAsync(string taskId)
+    {
+        var task = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId }, null)).Payload["task"]!;
+        if (Text(task["ownerSessionId"]) is not { } owner)
+            return null;
+        long? At(string field) => task[field] is JsonValue value && value.TryGetValue<long>(out var at) ? at : null;
+        return (owner, await store.OwnerAssignedAtAsync(taskId) ?? At("createdAt") ?? 0,
+            At("completedAt") ?? At("cancelledAt") ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+    }
+
     internal async Task<JsonObject> ExecuteForWebUiAsync(
         JsonObject args,
         string? targetSessionId,

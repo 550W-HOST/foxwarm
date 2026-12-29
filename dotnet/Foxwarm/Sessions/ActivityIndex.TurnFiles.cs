@@ -54,19 +54,51 @@ internal sealed partial class ActivityIndex
                     Take(reader);
             }
         }
-        static (string?, string?) Place(JsonObject file) => (SessionWait.Text(file["nodeId"]), SessionWait.Text(file["path"]));
         return turns.Select(groups =>
         {
-            var sent = groups["sent"].Values.Select(Place).ToHashSet();
-            var files = groups["changed"].Values.Concat(groups["memory"].Values.Select(file => { file["memory"] = true; return file; }))
-                .Where(file => file["located"] is not null || !sent.Contains(Place(file)))
-                .OrderByDescending(file => SessionWait.Number(file["lastSeq"])).ToArray();
+            var files = NotSent(groups["changed"].Values, groups["memory"].Values, groups["sent"].Values, "lastSeq");
             if (files.Length == 0)
                 return null;
-            foreach (var file in files)
-                foreach (var field in new[] { "lastAt", "lastSeq", "sessionId" })
-                    file.Remove(field);
             return new JsonObject { ["count"] = files.Length, ["items"] = new JsonArray(files.Take(MaxTurnFiles).ToArray<JsonNode?>()) };
         }).ToArray();
     };
+
+    /// <summary>
+    /// What some Sessions sent and changed through file tools in a period, newest first:
+    /// <c>{sent: [...], changed: [...], more}</c> with the items of <see cref="TurnFiles"/>.
+    /// </summary>
+    internal JsonObject PeriodFiles(IReadOnlyCollection<string> sessions, long from, long until)
+    {
+        var groups = Files(sessions, ArchiveToolEffects.FileGroups.ToDictionary(group => group.Name, _ => new FileRead(MaxTurnFiles)),
+            (from, until), created: true);
+        JsonObject[] Items(string group) => groups[group]!["items"]!.AsArray().Select(item => item!.DeepClone().AsObject()).ToArray();
+        var sent = Items("sent");
+        var changed = NotSent(Items("changed"), Items("memory"), sent, "lastAt");
+        foreach (var file in sent)
+            Strip(file);
+        return new JsonObject
+        {
+            ["sent"] = new JsonArray(sent),
+            ["changed"] = new JsonArray(changed.Take(MaxTurnFiles).ToArray<JsonNode?>()),
+            ["more"] = changed.Length > MaxTurnFiles || groups.Any(group => group.Value is JsonObject read && SessionCatalog.Flag(read["more"])),
+        };
+    }
+
+    private static JsonObject[] NotSent(IEnumerable<JsonObject> changed, IEnumerable<JsonObject> memory, IEnumerable<JsonObject> sent, string order)
+    {
+        static (string?, string?) Place(JsonObject file) => (SessionWait.Text(file["nodeId"]), SessionWait.Text(file["path"]));
+        var places = sent.Select(Place).ToHashSet();
+        var files = changed.Concat(memory.Select(file => { file["memory"] = true; return file; }))
+            .Where(file => file["located"] is not null || !places.Contains(Place(file)))
+            .OrderByDescending(file => SessionWait.Number(file[order])).ToArray();
+        foreach (var file in files)
+            Strip(file);
+        return files;
+    }
+
+    private static void Strip(JsonObject file)
+    {
+        foreach (var field in new[] { "lastAt", "lastSeq", "sessionId" })
+            file.Remove(field);
+    }
 }

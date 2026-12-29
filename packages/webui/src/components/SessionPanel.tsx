@@ -14,7 +14,7 @@ import { isSectionCollapsed, SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, isActiveCh
 import { sessionPanelMemory, type SessionPanelMemory } from '../sessionPanelMemory'
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId, type WebUiNodeTarget } from '../nodeTargets'
-import { TaskStatusBadge } from './StatusBadge'
+import { StatusBadge, TaskStatusBadge } from './StatusBadge'
 import WaitReasonText from './WaitReasonText'
 import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
 import { NodePagePorts } from './NodePagePorts'
@@ -76,10 +76,12 @@ function MoreButton({ id, all, count, indent, busy, onClick }: { id: string; all
   )
 }
 
-function TaskRows({ sessionId, state, busy, resolveSession, onOpen, onMore }: {
+function TaskRows({ sessionId, state, busy, waiting, resolveSession, onOpen, onMore }: {
   sessionId: string
   state: ReturnType<typeof useSessionTasks>['state']
   busy: boolean
+  /** Sessions with a question or approval for the user. */
+  waiting: ReadonlySet<string>
   resolveSession: (id: string) => { id: string; displayName?: string } | undefined
   onOpen: (task: PanelTask) => void
   /** Reads the next step of Tasks. */
@@ -106,6 +108,7 @@ function TaskRows({ sessionId, state, busy, resolveSession, onOpen, onMore }: {
               <span className="flex w-full min-w-0 items-center gap-1.5">
                 <span className="shrink-0"><TaskStatusBadge status={task.status} /></span>
                 <span className={`min-w-0 flex-1 truncate text-[13.5px] leading-5 ${task.status === 'completed' || task.status === 'cancelled' ? 'text-fw-text-muted' : 'text-fw-text-strong'}`}>{task.title}</span>
+                {task.ownerSessionId && (task.status === 'open' || task.status === 'active') && waiting.has(resolveSession(task.ownerSessionId)?.id ?? task.ownerSessionId) && <StatusBadge data-task-needs-answer tone="warning">{t('sessionPanel.requests')}</StatusBadge>}
                 {task.updatedAt ? <span className="shrink-0 pl-1 text-[11.5px] text-fw-text-subtle">{formatAge(task.updatedAt, now)}</span> : null}
               </span>
               <span className="w-full truncate text-xs leading-[17px] text-fw-text-muted">{owner(task)}</span>
@@ -387,6 +390,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
   }), [subtree, reload, nameOf])
   const own = subtree?.requests.find(group => group.sessionId === subtree.sessionId)
   const ownCount = (own?.questions.length ?? 0) + (own?.approvals.length ?? 0)
+  const waiting = useMemo(() => new Set(subtree?.requests.filter(group => group.questions.length + group.approvals.length > 0).map(group => group.sessionId)), [subtree])
   const ownFirst = own?.approvals[0]?.id ?? own?.questions[0]?.id
 
   // What moves when a Session in the Files scope appends rows or starts or ends a turn. Model
@@ -441,7 +445,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
           {subtree ? <ChildRows subtree={subtree} memory={remembered} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>
         <Section id="tasks" title={t('sessionPanel.tasks')} count={tasks && !tasks.failed ? tasks.total : null}>
-          <TaskRows sessionId={sessionId} state={tasks} busy={tasksBusy} resolveSession={resolveSession} onOpen={task => onOpenTask?.(task.id)} onMore={() => { void moreTasks(SESSION_PANEL_STEP) }} />
+          <TaskRows sessionId={sessionId} state={tasks} busy={tasksBusy} waiting={waiting} resolveSession={resolveSession} onOpen={task => onOpenTask?.(task.id)} onMore={() => { void moreTasks(SESSION_PANEL_STEP) }} />
         </Section>
         <Section id="files" title={t('sessionPanel.files')} count={null}
           action={<label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-fw-text-muted hover:text-fw-text-strong">
