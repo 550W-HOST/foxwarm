@@ -356,19 +356,12 @@ public sealed class SessionTurnRunner
                 try
                 {
                     completed = false;
-                    var waitingViewers = entry.WaitingViewers;
-                    entry.WaitingViewers = [];
                     var result = await host.ChatAsync(turnId, providerShutdown.Token)
                         .ConfigureAwait(false);
                     foreground.Seal(SessionForeground.Outcome(result));
                     completed = !result.Suspended;
-                    var resultAt = completed ? host.RecordResult() : null;
-                    var viewers = SessionTurnResult.Viewers(entry.TurnInputs);
-                    if (viewers.Length == 0) viewers = waitingViewers;
-                    entry.WaitingViewers = result.Suspended && entry.WithState(s => SessionWait.Current(s.Meta) is not null)
-                        ? viewers : [];
-                    if (resultAt is { } time && viewers.Length > 0)
-                        registry.OnResult?.Invoke(time, viewers);
+                    if (completed)
+                        await NotifyResultAsync(entry, host.RecordResult());
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)
                         && !closing
@@ -609,6 +602,24 @@ public sealed class SessionTurnRunner
                 }
             }
         }
+    }
+
+    private async Task NotifyResultAsync(SessionEntry entry, long? time)
+    {
+        var viewers = SessionTurnResult.Viewers(entry.TurnInputs);
+        if (viewers.Length == 0 && entry.WithState(s => s.Meta[SessionTurnResult.Recipients] is null)) return;
+        bool moreWork;
+        try { moreWork = registry.HasActiveChildren is { } active && await active(); }
+        catch (Exception) { return; } // A catalog failure must not fail the turn.
+        var alert = entry.WithState(state =>
+        {
+            if (state.Stopping || SessionWait.Current(state.Meta) is not null) return null;
+            SessionTurnResult.Remember(state.Meta, viewers);
+            if (time.HasValue) return SessionTurnResult.Finish(state.Meta, time.Value, moreWork);
+            if (!moreWork) state.Meta.Remove(SessionTurnResult.Recipients);
+            return null;
+        });
+        if (alert is not null) registry.OnResult?.Invoke(alert);
     }
 
     /// <summary>Queued input a drain may take now: everything but compact wakes and held when-idle input.</summary>

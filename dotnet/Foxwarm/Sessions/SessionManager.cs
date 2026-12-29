@@ -1183,7 +1183,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             catch (Exception error) when (error is IOException or InvalidOperationException) { }
             await MaybeRefreshStaleAsync(hosted);
         };
-        registry.OnResult = (time, viewers) => Alert?.Invoke(hosted, new("result", time.ToString(), viewers));
+        registry.HasActiveChildren = () => HasActiveChildrenAsync(hosted);
+        registry.OnResult = alert => Alert?.Invoke(hosted, alert);
         registry.OnTurnCompleted = (_, result) =>
         {
             if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
@@ -1222,6 +1223,23 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 ? hosted.StartProcessing()
                 : Task.CompletedTask;
         return hosted;
+    }
+
+    private async Task<bool> HasActiveChildrenAsync(SessionOwner owner)
+    {
+        // Use the same live activity and durable waits as the Session panel. No child loads.
+        var children = await Catalog.QueryAsync(() => Catalog.IdentityChildren(owner.Id));
+        foreach (var row in children)
+        {
+            if (SessionCatalog.Flag(row["archived"]) || SessionCatalog.Text(row["id"]) is not { } id) continue;
+            var current = LocalProjection(id) ?? row;
+            if (SessionCatalog.Flag(current["busy"]) || current["meta"]?["wait"] is not null
+                || SessionCatalog.Flag(current["_runtimeState"]?["processing"])
+                || SessionCatalog.Flag(current["_compacting"])
+                || SessionWait.Number(current["queueLength"]) > 0 && !SessionCatalog.Flag(current["passiveQueue"])
+                || SessionWait.Number(current["meta"]?["questions"]?["open"]) > 0) return true;
+        }
+        return false;
     }
 
     // A persisted runtime event in the parent, like a background completion; it is

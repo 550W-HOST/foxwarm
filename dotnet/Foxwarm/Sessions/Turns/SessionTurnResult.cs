@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace Foxwarm.Sessions;
 
-internal sealed record SessionAlert(string Kind, string Id, string[]? Viewers = null);
+internal sealed record SessionAlert(string Kind, string Id, string[]? Viewers = null, bool MoreWork = false);
 
 /// <summary>
 /// Whether a finished turn left the user a new result: it wrote a reply, and the reply is for
@@ -12,6 +12,27 @@ internal sealed record SessionAlert(string Kind, string Id, string[]? Viewers = 
 internal static class SessionTurnResult
 {
     internal const string Field = "lastResultAt";
+    // Private Session metadata, never projected to a prompt, wait declaration or list row.
+    // False: awaiting the first reply. True: already notified, awaiting only completion.
+    internal const string Recipients = "completionViewers";
+
+    internal static void Remember(JsonObject meta, string[] viewers)
+    {
+        if (viewers.Length == 0) return;
+        var recipients = (meta[Recipients] ??= new JsonObject()).AsObject();
+        foreach (var viewer in viewers) recipients[viewer] = false;
+    }
+
+    internal static SessionAlert? Finish(JsonObject meta, long time, bool moreWork)
+    {
+        if (meta[Recipients] is not JsonObject recipients) return null;
+        var viewers = recipients.Where(pair => !moreWork || !(bool)pair.Value!).Select(pair => pair.Key).ToArray();
+        if (moreWork)
+            foreach (var viewer in viewers) recipients[viewer] = true;
+        else
+            meta.Remove(Recipients);
+        return viewers.Length > 0 ? new("result", time.ToString(), viewers, moreWork) : null;
+    }
 
     // Only an authenticated WebUI input identifies a recipient. In particular, a normal
     // result in the list can also have been produced by a timer or another Session.
@@ -35,6 +56,7 @@ internal static class SessionTurnResult
     {
         if (!Replied(state))
             return false;
+        if (state.Meta[Recipients] is JsonObject { Count: > 0 }) return true;
         var sources = inputs.Select(Source).OfType<TurnSource>().ToArray();
         // Background notices start nothing: the turn goes on with the input they followed.
         if (sources.Length == 0 && Followed(state) is { } followed)

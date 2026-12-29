@@ -410,6 +410,7 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
     if (!args?.close && call.id) return [...questions.byId.values()].find(item => item.toolCallId === call.id)
     return undefined
   }, [questions, questionId, call.id, args?.close])
+  const cardRef = useDisplayedRequest(record?.status === 'open' && !questions?.readOnly ? questions?.sessionId : undefined, record?.id, true)
   const error = response?.response && typeof response.response === 'object' && (response.response as Record<string, unknown>).error
   if (typeof args?.close === 'string') {
     return (
@@ -435,7 +436,7 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
   // questions and the form. The ask's context stays here, in the flow of the timeline.
   if (answerable && record && questions && !error) {
     return (
-      <div data-ask-user-card={record.id} data-question-status="open" data-question-compact="" className={`${cardClass(tone)} cursor-pointer !py-2`}
+      <div ref={cardRef} data-ask-user-card={record.id} data-question-status="open" data-question-compact="" className={`${cardClass(tone)} cursor-pointer !py-2`}
         onClick={event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) }}>
         <QuestionContextView text={context} />
         <div className="flex min-w-0 items-center gap-1.5 text-sm">
@@ -489,10 +490,11 @@ function DesktopRequestCard({ node, reason, record, mode, failed, callId, header
   const open = record?.status === 'open'
   const waiting = open && !!questions?.waitingIds.has(record.id)
   const answerable = open && !!questions && !questions.readOnly && record.canDecide !== false
+  const cardRef = useDisplayedRequest(answerable ? questions.sessionId : undefined, record?.id, true)
   const outcome = open ? '' : failed ? '' : record ? questionOutcomeLabel(record) : mode === 'all' ? t('desktopSharing.outcome.all') : mode === 'off' ? t('desktopSharing.outcome.off') : ''
   const tint = waiting ? 'text-fw-warning' : open ? 'text-fw-accent' : 'text-fw-text-muted'
   return (
-    <div data-ask-user-card={record?.id || callId} data-desktop-request-card="" data-question-status={record?.status || (failed ? 'error' : 'resolved')} className={`${cardClass(waiting ? 'waiting' : open ? 'open' : 'resolved')} ${answerable ? 'cursor-pointer !py-2' : ''}`}
+    <div ref={cardRef} data-ask-user-card={record?.id || callId} data-desktop-request-card="" data-question-status={record?.status || (failed ? 'error' : 'resolved')} className={`${cardClass(waiting ? 'waiting' : open ? 'open' : 'resolved')} ${answerable ? 'cursor-pointer !py-2' : ''}`}
       onClick={answerable ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
       <div className={`flex min-w-0 items-center gap-1.5 ${answerable ? 'text-sm' : 'text-xs text-fw-text-muted'}`}>
         <AppWindow size={14} aria-hidden="true" className={`shrink-0 ${tint}`} />

@@ -422,10 +422,11 @@ public sealed partial class SessionSaveLane
     internal async Task<string?> StartWaitAsync(JsonObject declaration)
     {
         using var admission = entry.AdmitMutation();
-        return await MutateWaitAsync(
-            (meta, queue, stopping) =>
+        var viewers = SessionTurnResult.Viewers(entry.TurnInputs);
+        return await MutateQueueAsync(
+            (state, meta, queue) =>
             {
-                if (stopping)
+                if (state.Stopping)
                     return null;
                 if (
                     SessionWait.Current(meta)?["waitAll"]?["deferredQueue"] is JsonArray
@@ -438,6 +439,7 @@ public sealed partial class SessionSaveLane
                     );
                 var wait = (JsonObject)declaration.DeepClone();
                 meta["wait"] = wait;
+                SessionTurnResult.Remember(meta, viewers);
                 // Fast replies/events were admitted while tools ran; apply exactly the same transition now.
                 var existing = queue.ToArray();
                 var zone = entry.State.Clock.Zone;
@@ -451,6 +453,10 @@ public sealed partial class SessionSaveLane
                         )
                     );
                 return SessionWait.Text(wait["id"]);
+            },
+            afterPublish: state =>
+            {
+                if (!state.Stopping) SessionTurnResult.Remember(state.Meta, viewers);
             }
         );
     }

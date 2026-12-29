@@ -30,7 +30,10 @@ async function openNotification(target) {
         setTimeout(() => resolve(false), 750)
       })
       client.postMessage({ type: 'foxwarm-open-push', target }, [channel.port2])
-      if (await acknowledged) { await client.focus(); return }
+      if (await acknowledged) {
+        try { await client.focus() } catch { /* The page already owns this click. */ }
+        return
+      }
     } catch { /* the window may have closed */ }
     break
   }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { subscribeLocale, t } from './i18n'
-import { coversResult, localDevice, pushSnapshot, refreshPush } from './pushDevice'
+import { activePush, coversResult, localDevice, refreshPush } from './pushDevice'
 import { cleanPushNotifications } from './pushNavigation'
 import { getSessionRuntimeStateName, isSessionTurnActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
 import { sessionDisplayTitle } from './sessionTitle'
@@ -359,7 +359,7 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
 
   useEffect(() => {
     const notifyIdle = async (session: SessionIdleNotificationSession) => {
-      const covered = trackerRef.current.completed.has(session.id) && session.lastResultAt && pushSnapshot().current?.completion
+      const covered = trackerRef.current.completed.has(session.id) && session.lastResultAt
         && await coversResult(session.id, session.lastResultAt)
       const notification = covered ? null : showSessionIdleNotification(session)
       if (notification) {
@@ -379,7 +379,7 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
     }
     for (const session of trackerRef.current.observe(sessions, modesRef.current)) void notifyIdle(session)
     for (const session of trackerRef.current.observeQuestions(sessions, modesRef.current, questionModeRef.current)) {
-      if (localDevice() && pushSnapshot().current && Notification.permission === 'granted') continue
+      if (activePush()) continue
       if (!isSessionOutOfSight(session.id, canonicalVisibleSessionIds, document.visibilityState)) continue
       const notification = showSessionQuestionNotification(session)
       if (notification) notificationRegistryRef.current?.retain(session.id, notification, canonicalSessionId => openSessionRef.current?.(canonicalSessionId))

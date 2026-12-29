@@ -67,7 +67,6 @@ public sealed class SessionEntry
 
     // Input rows the current turn has committed; one busy period can run several turns.
     internal List<JsonObject> TurnInputs { get; } = [];
-    internal string[] WaitingViewers { get; set; } = [];
     internal Func<Exception?, Task>? TurnEnded { get; set; }
     internal Func<Task>? TurnStopped { get; set; }
 
@@ -435,6 +434,7 @@ public sealed class SessionEntry
         lock (stateGate)
         {
             CancelPrewarm?.Invoke();
+            if (!runQueued) State.Meta.Remove(SessionTurnResult.Recipients);
             // A history mutation holds the processor claim without running a turn.
             idle =
                 !State.Busy

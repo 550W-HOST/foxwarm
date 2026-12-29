@@ -91,7 +91,7 @@ export default function NotificationSettings() {
             if (await confirm({ title: t('notifications.push.resetTitle'), body: t('notifications.push.resetHint'), confirmLabel: t('notifications.push.reset') })) {
               void run(async () => { await pushRequest('reset', {}); await refreshPush(pushChoices()) })
             }
-          }}>{t('notifications.push.reset')}</button> : current ? <Switch checked disabled={busy} aria-label={t('notifications.push.title')} onChange={() => void run(() => removePush(push.id!))} />
+          }}>{t('notifications.push.resetAction')}</button> : current ? <Switch checked disabled={busy} aria-label={t('notifications.push.title')} onChange={() => void run(() => removePush(push.id!))} />
             : !obstacle && <button type="button" className="fw-button fw-button-primary foxwarm-touch-target" disabled={busy} onClick={() => void run(() => enablePush(pushChoices()))}>{t('notifications.push.enable')}</button>}
         </div>
         <p className="mt-1 text-sm text-fw-text-muted">{t(push.unreadable ? 'notifications.push.unreadable' : obstacle ?? 'notifications.push.lead')}</p>
@@ -118,13 +118,13 @@ export default function NotificationSettings() {
         <p className="mt-1 text-sm text-fw-text">{t('notifications.permission.lead')}</p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <span className="text-sm text-fw-text">{rich('notifications.permission.status', { state: <span key="state" className={`font-medium ${permission === 'granted' ? 'text-fw-success' : permission === 'denied' ? 'text-fw-danger' : 'text-fw-text-strong'}`}>{t(PERMISSION_LABEL[permission])}</span> })}</span>
-          {permission === 'default' && (
-            <button type="button" disabled={requesting} onClick={() => void requestPermission()} className="fw-button fw-button-primary">
+          {permission === 'default' && window.isSecureContext && (
+            <button type="button" disabled={requesting} onClick={() => void requestPermission()} className="fw-button foxwarm-touch-target">
               {t('notifications.permission.allow')}
             </button>
           )}
         </div>
-        {permission === 'denied' && <p className="mt-2 text-sm text-fw-text-muted">{t('notifications.permission.blocked')}</p>}
+        {permission === 'denied' && (push.unreadable || obstacle !== 'notifications.permission.blocked') && <p className="mt-2 text-sm text-fw-text-muted">{t('notifications.permission.blocked')}</p>}
         {permission === 'unsupported' && <p className="mt-2 text-sm text-fw-text-muted">{t('notifications.permission.noSupport')}</p>}
       </section>
 
@@ -162,7 +162,7 @@ export default function NotificationSettings() {
             <button type="button" disabled={busy} className="fw-button foxwarm-touch-target" onClick={async () => {
               if (device.id !== push.id && !await confirm({ title: t('notifications.push.removeTitle'), body: t(platformName[device.platform]), confirmLabel: t('notifications.push.remove') })) return
               void run(() => removePush(device.id))
-            }}>{t(device.id === push.id ? 'notifications.push.disable' : 'notifications.push.remove')}</button>
+            }}>{t(device.id === push.id ? 'notifications.push.disable' : 'notifications.push.removeAction')}</button>
           </li>)}
         </ul>
       </section>}

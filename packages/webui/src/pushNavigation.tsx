@@ -21,6 +21,11 @@ export function usePushNavigation(open: (target: Arrival) => void, ready = true)
   const openRef = useRef(open)
   openRef.current = open
   const [notice, setNotice] = useState<'handled' | 'missing' | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    const dismiss = setTimeout(() => setNotice(null), 4500)
+    return () => clearTimeout(dismiss)
+  }, [notice])
   const latest = useRef('')
   useEffect(() => {
     if (!ready || window !== window.top) return
@@ -64,15 +69,16 @@ export function cleanPushNotifications(displayed?: { session: string; request: s
 }
 
 /** A retained hidden chat, a collapsed dock and a covered mobile pane are not a view. */
-export function useDisplayedRequest(session?: string, request?: string) {
+export function useDisplayedRequest(session?: string, request?: string, fullCard = false) {
   const guest = useContext(ScopedWebUiContext) && !isMember()
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = ref.current
     if (guest || !element || !session || !request || typeof IntersectionObserver === 'undefined') return
     let reported = false
+    let visible = false
     const report = () => {
-      if (reported || document.visibilityState !== 'visible') return
+      if (reported || !visible || document.visibilityState !== 'visible') return
       const rect = element.getBoundingClientRect()
       const top = Math.max(0, rect.top), bottom = Math.min(window.innerHeight, rect.bottom)
       if (bottom <= top || !element.contains(document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2))) return
@@ -80,7 +86,11 @@ export function useDisplayedRequest(session?: string, request?: string) {
       void pushRequest('seen', { session, request }).catch(() => { reported = false })
       cleanPushNotifications({ session, request })
     }
-    const observer = new IntersectionObserver(report)
+    const observer = new IntersectionObserver(entries => {
+      const entry = entries[entries.length - 1]
+      visible = entry.isIntersecting && (!fullCard || entry.intersectionRatio >= 0.999)
+      report()
+    }, { threshold: fullCard ? 0.999 : 0 })
     observer.observe(element)
     document.addEventListener('visibilitychange', report)
     window.addEventListener('focus', report)
@@ -89,6 +99,6 @@ export function useDisplayedRequest(session?: string, request?: string) {
       document.removeEventListener('visibilitychange', report)
       window.removeEventListener('focus', report)
     }
-  }, [session, request, guest])
+  }, [session, request, guest, fullCard])
   return ref
 }

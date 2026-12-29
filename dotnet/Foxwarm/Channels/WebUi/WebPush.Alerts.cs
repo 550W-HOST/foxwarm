@@ -96,7 +96,7 @@ internal sealed partial class WebPush
 
     private bool Covered(JsonObject device, string viewer, JsonObject body)
     {
-        if ((bool?)device["preferences"]?["completion"] != true || Text(body["session"]) is not { } session
+        if (device["error"] is not null || (bool?)device["preferences"]?["completion"] != true || Text(body["session"]) is not { } session
             || Text(body["result"]) is not { } result) return false;
         if (access.Manager.FindCanonical(session) is { } owner)
             lock (gate)
@@ -128,23 +128,18 @@ internal sealed partial class WebPush
             : Text(preferences["questions"]) == "all" || Text(preferences["questions"]) == "watched"
                 && preferences["watched"]!.AsArray().Any(id => Text(id) == session);
 
-    private static bool CurrentResult(SessionState state, long time) =>
-        !state.Busy && !state.Stopping && SessionWait.Current(state.Meta) is null
-        && !state.Queue.Any(SessionTurnRunner.Deliverable) && SessionWait.Number(state.Meta[SessionTurnResult.Field]) == time
-        && SessionQuestions.Open(state.Meta).Length == 0 && SessionApprovals.Pending(state.Meta).Length == 0;
-
     private static JsonObject? RequestRecord(SessionState state, string kind, string id) => kind == "approval"
         ? SessionApprovals.Find(state.Meta, id) is { } a && SessionApprovals.Status(a) == "pending" ? a : null
         : SessionQuestions.Find(state.Meta, id) is { } q && SessionQuestions.Status(q) == "open" ? q : null;
 
     private async Task<bool> EligibleAsync(SessionOwner owner, BrowserPrincipal principal, Notice notice, CancellationToken token)
     {
-        var (kind, id, _) = notice.Alert;
+        var (kind, id, _, _) = notice.Alert;
         var viewer = principal.Viewer!;
         if (kind == "result")
         {
             var time = long.Parse(id);
-            return !access.Manager.Seen.HasSeen(viewer, owner.Id, time) && owner.Entry.WithState(state => CurrentResult(state, time));
+            return !access.Manager.Seen.HasSeen(viewer, owner.Id, time);
         }
         if (notice.Seen.ContainsKey(viewer)) return false;
         if (kind == "approval" && !principal.Administrator)
@@ -173,16 +168,24 @@ internal sealed partial class WebPush
         }
         if (!Visible(principal, session)) return;
         var eligible = new List<Notice>();
-        foreach (var notice in batch.DistinctBy(n => n.Alert.Id).OrderBy(n => n.Alert.Kind))
+        foreach (var notice in batch.Where(n => n.Alert.Kind != "result").DistinctBy(n => n.Alert.Id).OrderBy(n => n.Alert.Kind))
             if (Interested(preferences, notice.Alert, session, viewer) && await EligibleAsync(owner, principal, notice, token))
                 eligible.Add(notice);
+        // Only requests in this batch take precedence. A background turn can advance the
+        // list's result cursor without replacing the audience of an already finished reply.
+        var result = batch.LastOrDefault(n => n.Alert.Kind == "result" && Interested(preferences, n.Alert, session, viewer));
+        if (eligible.Count == 0 && result is not null && await EligibleAsync(owner, principal, result, token))
+            eligible.Add(result);
         if (eligible.Count == 0 || access.Manager.FindCanonical(session) != owner) return;
-        var first = eligible[0];
-        var alert = first.Alert;
+        var alert = eligible[0].Alert;
+        var cursor = result is null ? null : owner.Entry.WithState(state => (long?)state.Meta[SessionTurnResult.Field]);
+        if (alert.Kind == "result" && (cursor is null || cursor < long.Parse(alert.Id))) return;
         var target = Guid.NewGuid().ToString("N");
         var title = Text(access.Manager.Catalog.Get(session)?["displayName"]);
-        var preview = (bool)preferences["preview"]! ? owner.Entry.WithState(state => Preview(state, alert)) : null;
-        var payload = Payload(title, preview, Text(preferences["locale"]) == "zh-CN", alert.Kind, eligible.Count);
+        var preview = (bool)preferences["preview"]! && (alert.Kind != "result" || cursor.ToString() == alert.Id)
+            ? owner.Entry.WithState(state => Preview(state, alert)) : null;
+        var payload = Payload(string.IsNullOrWhiteSpace(title) ? session : title, preview,
+            Text(preferences["locale"]) == "zh-CN", alert.Kind, eligible.Count, alert.MoreWork);
         payload["tag"] = Stamp(id + ":" + session)[..32];
         payload["target"] = target;
         // The generation-fenced document write claims all combined events before HTTP.
@@ -197,15 +200,13 @@ internal sealed partial class WebPush
             while (targets.Count >= 64) targets.RemoveAt(0);
             targets[target] = new JsonObject
             {
-                ["session"] = session, ["time"] = Now, ["kind"] = alert.Kind, ["id"] = alert.Id,
+                ["session"] = session, ["time"] = Now, ["kind"] = alert.Kind, ["id"] = alert.Kind == "result" ? cursor.ToString() : alert.Id,
                 ["events"] = new JsonArray(eligible.Select(n => (JsonNode?)n.Alert.Id).ToArray()),
-                ["result"] = batch.LastOrDefault(n => n.Alert.Viewers?.Contains(viewer) == true)?.Alert.Id,
+                ["result"] = cursor?.ToString(),
             };
             return true;
         })) return;
-        if (access.Manager.FindCanonical(session) == owner && await PrincipalAsync(device, token) is { } currentPrincipal
-            && Visible(currentPrincipal, session) && await EligibleAsync(owner, currentPrincipal, first, token))
-            await DeliverAsync(id, device, payload, token);
+        await DeliverAsync(id, device, payload, token);
     }
 
     private static IEnumerable<JsonObject> Targets(JsonNode device) =>
@@ -221,12 +222,13 @@ internal sealed partial class WebPush
             ? Text(record["questions"]?[0]?["question"]) : null;
     }
 
-    internal static JsonObject Payload(string? name, string? preview, bool zh, string kind, int count)
+    internal static JsonObject Payload(string name, string? preview, bool zh, string kind, int count, bool moreWork = false)
     {
         var title = count > 1 ? zh ? $"有 {count} 项等你处理" : $"{count} items need your attention"
+            : moreWork ? zh ? "有新回复" : "New reply"
             : kind == "result" ? zh ? "工作已完成" : "Work completed"
             : kind == "approval" ? zh ? "等待审批" : "Approval needed" : zh ? "等你回答" : "Question for you";
-        var body = string.IsNullOrWhiteSpace(name) ? zh ? "未命名会话" : "Untitled session" : Short(name);
+        var body = Short(name);
         if (!string.IsNullOrWhiteSpace(preview)) body += " · " + Short(preview);
         return new() { ["title"] = title, ["body"] = body };
 

@@ -180,7 +180,7 @@ public sealed class WebPushTests
         var registry = new SessionRegistry(new InMemorySessionAuthorityStore(), chat) { TriggerOverride = _ => Task.CompletedTask };
         var entry = registry.Add("s");
         var results = new List<(long At, string[] Viewers)>();
-        registry.OnResult = (at, viewers) => results.Add((at, viewers));
+        registry.OnResult = alert => results.Add((long.Parse(alert.Id), alert.Viewers!));
         async Task Send(JsonObject? sender)
         {
             chat.EnqueuePlan(_ => Task.FromResult("Done"));

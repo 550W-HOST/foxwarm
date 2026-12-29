@@ -116,6 +116,7 @@ public sealed partial class SessionSaveLane
             meta["messageCount"] = 0;
             meta["lastMessageTime"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             meta.Remove("wait");
+            meta.Remove(SessionTurnResult.Recipients);
             meta.Remove("runQueuedAfterStop");
             meta.Remove("llmFailed");
             // A new external context starts from its own currentNode tag, like a new Session.
@@ -159,6 +160,7 @@ public sealed partial class SessionSaveLane
                     ]!.DeepClone();
                 state.Meta["lastMessageTime"] = meta["lastMessageTime"]!.DeepClone();
                 state.Meta.Remove("wait");
+                state.Meta.Remove(SessionTurnResult.Recipients);
                 state.Meta.Remove("runQueuedAfterStop");
                 state.Meta.Remove("llmFailed");
                 state.Meta.Remove("lastRuntimeNode");

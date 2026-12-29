@@ -186,6 +186,8 @@ try {
   await page.setRequestInterception(false)
   await page.goto(fixture.origin + '/')
   await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
+  const thirdId = view.questions.find(item => item.questions[0].question === THIRD).id
+  const cardSeen = page.waitForRequest(req => req.url().endsWith('/api/push/seen') && JSON.parse(req.postData()).request === thirdId)
   await open(page, sessionId, 'detailed', 'light')
   await until(async () => (await geometry(page, THIRD)).card, 'latest card')
   await toBottom(page)
@@ -193,6 +195,11 @@ try {
   assert.equal(seen.card, undefined, 'the first ask is outside the mounted rows')
   seen = await until(async () => { const value = await geometry(page, FIRST); return value.dock && value }, 'dock shown')
   assert.equal(seen.dock.expanded, false, JSON.stringify(seen))
+  // Reading a complete card in the chat also counts, without expanding the dock.
+  await page.$eval(`[data-ask-user-card="${thirdId}"]`, card => card.scrollIntoView({ block: 'center' }))
+  await cardSeen
+  assert.equal((await geometry(page, THIRD)).dock.expanded, false)
+  await toBottom(page)
 
   // Expanding the dock on the first question mounts and reveals its card; the dock shows no
   // context for it.

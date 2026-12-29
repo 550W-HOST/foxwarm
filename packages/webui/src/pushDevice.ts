@@ -11,6 +11,11 @@ interface Snapshot { id: string | null; current: PushPreferences | null; devices
 const subscribers = new Set<() => void>()
 let snapshot: Snapshot = { id: null, current: null, devices: [], failed: false }
 export const pushSnapshot = () => snapshot
+export function activePush() {
+  const { id, devices, failed, current } = snapshot
+  return id && id === localDevice() && !failed && !devices.find(device => device.id === id)?.error
+    && Notification.permission === 'granted' ? current : null
+}
 export function subscribePush(listener: () => void) {
   subscribers.add(listener)
   return () => { subscribers.delete(listener) }
@@ -36,7 +41,7 @@ export function pushObstacle(): PlainMessageKey | null {
   if ((platform() === 'iphone' || platform() === 'ipad') && !matchMedia('(display-mode: standalone)').matches
     && !(navigator as Navigator & { standalone?: boolean }).standalone) return 'notifications.push.home'
   if (window.top !== window || !navigator.serviceWorker || !window.PushManager || !window.Notification) return 'notifications.push.unsupported'
-  if (Notification.permission === 'denied') return 'notifications.push.blocked'
+  if (Notification.permission === 'denied') return 'notifications.permission.blocked'
   return null
 }
 
@@ -167,7 +172,7 @@ export async function disconnectPush() {
 }
 
 export async function coversResult(session: string, result: number) {
-  const { id, current } = snapshot
-  if (!id || !current?.completion) return false
+  const { id } = snapshot
+  if (!activePush()?.completion) return false
   return pushRequest<{ covered: boolean }>('covered', { id, session, result: String(result) }).then(r => r.covered, () => false)
 }
